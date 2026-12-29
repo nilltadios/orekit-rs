@@ -9,6 +9,7 @@
 mod aim;
 mod corrector;
 mod equations;
+pub mod field;
 pub use equations::{Equations, Term};
 mod jet;
 mod integration;
@@ -34,20 +35,20 @@ pub type State<T = f64> = [T; 14];
 
 /// What to minimize. A thrust (N) is the largest one allowed.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Cost {
+pub enum Cost<T = f64> {
     /// The time of flight. The thrust is taken for an acceleration (m/s²), as in Orekit.
-    Duration { thrust: f64 },
+    Duration { thrust: T },
     /// Half the integral of the square of the acceleration; the mass does not count.
     EnergyWithoutMass,
     /// Half the integral of the square of the thrust.
     Energy,
-    BoundedEnergy { thrust: f64 },
+    BoundedEnergy { thrust: T },
     /// The integral of the thrust.
-    Fuel { thrust: f64 },
+    Fuel { thrust: T },
     /// The same with a quadratic term, whose weight goes from 0 to 1.
-    QuadraticFuel { thrust: f64, weight: f64 },
+    QuadraticFuel { thrust: T, weight: T },
     /// The same with logarithmic terms, as in Orekit: they make the thrust small where that of `Fuel` is full.
-    BarrierFuel { thrust: f64, weight: f64 },
+    BarrierFuel { thrust: T, weight: T },
 }
 
 /// Second zonal harmonic of the central body.

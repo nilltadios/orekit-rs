@@ -159,7 +159,7 @@ public final class SeveralEstimationParity {
         Observation rust(ObservedMeasurement<?> m, List<World> w, OneAxisEllipsoid earth, AbsoluteDate reference, List<String> names) {
             if (pair == null) {
                 Observation o = plan.rust(m, w.get(of), earth, reference, names);
-                return new Observation(o.date(), o.station(), o.link(), o.value(), o.sigma(), o.weight(), o.bias(), o.found(), outlier, of, of);
+                return new Observation(o.date(), o.station(), o.link(), o.value(), o.sigma(), o.weight(), o.bias(), o.found(), outlier, o.covariance(), of, of);
             }
             int[] found = new int[RustMeasurements.PARAMETERS], bias = {pair.biases == null ? -1 : names.indexOf(pair.biases[0])};
             Arrays.fill(found, -1);
@@ -302,6 +302,10 @@ public final class SeveralEstimationParity {
         } },
         /** So many unknowns that Hipparchus sums them up in two pieces. */
         MANY { @Override boolean has(Case c) { return RustEstimation.names(c.satellites()).size() + c.others.length > 52 && c.crafts.size() < 9; } },
+        /** A later part of a measurement of several has errors that go together. */
+        CORRELATED { @Override boolean has(Case c) {
+            return c.groups.subList(0, c.filtered(true)).stream().anyMatch(g -> g.parts.stream().skip(1).anyMatch(p -> p.plan != null && p.plan.covariance() != null));
+        } },
         NINE { @Override boolean has(Case c) { return c.crafts.size() == 9; } };
 
         abstract boolean has(Case c);
@@ -601,19 +605,20 @@ public final class SeveralEstimationParity {
                 last[0] = e;
             }
         });
-        double[][] out = new double[all.size()][];
+        double[][] out = new double[all.size()][], matrices = new double[out.length][];
         try {
             for (int i = 0; i < out.length; i++) {
                 double[] states = states(step.apply(all.get(i))), found = estimator.getPhysicalEstimatedState().toArray();
                 out[i] = EstimationParity.join(states, Arrays.copyOfRange(found, c.satellites().stream().mapToInt(RustEstimation.Satellite::coordinates).sum(), found.length), EstimationParity.join(estimator.getPhysicalEstimatedCovarianceMatrix().getData()),
                     parts(c.groups.get(i), last[0].getPredictedMeasurement().getEstimatedValue()), parts(c.groups.get(i), last[0].getCorrectedMeasurement().getEstimatedValue()));
+                matrices[i] = EstimationParity.matrices(last[0]);
             }
-            return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> EstimationParity.join(x.getState().toArray(), EstimationParity.join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new));
+            return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> EstimationParity.join(x.getState().toArray(), EstimationParity.join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new), matrices);
         } catch (OrekitException | MathRuntimeException e) {
             Set<String> where = Arrays.stream(e.getStackTrace()).map(StackTraceElement::getMethodName).collect(Collectors.toSet());
             if (where.contains("finalizeEstimation") && where.stream().anyMatch(x -> x.startsWith("estimate") && !x.equals("estimationStep"))) out[(int) Arrays.stream(out).filter(Objects::nonNull).count()] = UNSEEN;
             if (Arrays.stream((e.getCause() == null ? e : e.getCause()).getStackTrace()).anyMatch(s -> s.getMethodName().equals("inverseCrossProducts"))) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = EstimationParity.LOST;
-            return new Smoothed(out, null);
+            return new Smoothed(out, null, matrices);
         }
     }
 
@@ -648,6 +653,10 @@ public final class SeveralEstimationParity {
                     int value = j;
                     EstimationParity.check(counts, way, steps[k] == null ? Double.NaN : steps[k][j], same[j], text, () -> WAYS[f] + " %d, measurement %d, value %d of %d".formatted(i, m, value, same.length));
                 }
+            }
+            for (int k = 0; k < size && java.matrices()[k] != null; k++) for (int j = 0; j < rust.matrices()[k].length; j++) {
+                int m = k, value = j;
+                EstimationParity.check(counts, way, java.matrices()[k][j], rust.matrices()[k][j], text, () -> WAYS[f] + " %d, measurement %d, value %d of the matrices".formatted(i, m, value));
             }
             if (steps[size - 1] == null) counts[way][3]++;
             if (smooth == null) counts[2][3]++;

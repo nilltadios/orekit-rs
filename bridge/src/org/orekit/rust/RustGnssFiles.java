@@ -216,6 +216,31 @@ public final class RustGnssFiles implements AutoCloseable {
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
+    private static final MethodHandle RECEIVER = Native.bind("orekit_rs_receiver_clock", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle TOGETHER = Native.bind("orekit_rs_observed_together", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
+
+    /** The offset, rate and acceleration of the clock of the receiver at each date, as {@code RinexObservation.extractClockModel}: NaN outside of the observations, null if there is no such model. */
+    public double[] receiverClock(int points, List<AbsoluteDate> dates) {
+        try (Arena local = Arena.ofConfined()) {
+            MemorySegment out = local.allocate(JAVA_DOUBLE, 3L * dates.size());
+            return switch ((int) RECEIVER.invokeExact(handle, (long) points, (long) dates.size(), RustTles.epochs(local, dates), out)) {
+                case 0 -> out.toArray(JAVA_DOUBLE);
+                case 1 -> null;
+                default -> throw new IllegalArgumentException("not a file with observations");
+            };
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** The end of the rows of satellites that were observed together, as {@code RinexObservation.bundleByDates}. */
+    public long[] together() {
+        try (Arena local = Arena.ofConfined()) {
+            int n = (int) (long) TOGETHER.invokeExact(handle, MemorySegment.NULL, 0L);
+            MemorySegment out = local.allocate(JAVA_LONG, n);
+            long all = (long) TOGETHER.invokeExact(handle, out, (long) n);
+            return out.toArray(JAVA_LONG);
+        } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
     /** Phase center variations in some directions, for a pattern in the order of the {@code pattern} records; NaN where there is none. */
     public double[] variations(int pattern, List<Vector3D> directions) {
         try (Arena local = Arena.ofConfined()) {

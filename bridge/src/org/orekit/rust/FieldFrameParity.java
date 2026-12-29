@@ -234,6 +234,42 @@ public final class FieldFrameParity {
             IntStream.range(0, who.size()).parallel().mapToObj(i -> place(kind, BodyFramesParity.body(who.get(i)), BodyFramesParity.frame(where.get(i)), dates.get(i), shifts.get(i))).toArray(double[][]::new));
     }
 
+    private static final MethodHandle SERIES = Native.bind("orekit_rs_field_short_series", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+
+    /** The Sun and the Moon by short series: positions in any frame of the Earth, and velocities and accelerations in EME2000 and GCRF. */
+    private void series(FieldKind<?> kind, World world, RustFrameTree tree, List<Pair> earth, List<AbsoluteDate> dates, int n) {
+        ExtendedPositionProvider[] bodies = {new AnalyticalLunarPositionProvider(), new AnalyticalSolarPositionProvider()};
+        Pair eme = earth.stream().filter(p -> p.orekit().getName().equals("EME2000")).findFirst().orElseThrow();
+        for (int k = 0; k < 6; k++) {
+            Pair to = k == 0 ? eme : any(earth, 0), other = k % 2 == 0 ? eme : earth.get(0);
+            List<double[]> want = new ArrayList<>();
+            double[][] got;
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment who = arena.allocate(JAVA_INT, n), ds = arena.allocate(JAVA_DOUBLE, 2L * n), xs = arena.allocate(JAVA_DOUBLE, (long) n * kind.size), out = arena.allocate(JAVA_DOUBLE, 12L * n * kind.size);
+                for (int i = 0; i < n; i++) {
+                    int sun = r.nextInt(2);
+                    AbsoluteDate date = any(dates);
+                    double[] shift = shift(kind, i);
+                    who.setAtIndex(JAVA_INT, i, sun);
+                    FieldCoordinateCases.write(ds, 2L * i, date);
+                    MemorySegment.copy(shift, 0, xs, JAVA_DOUBLE, 8L * i * kind.size, kind.size);
+                    want.add(series(kind, bodies[sun], to.orekit(), other.orekit(), date, shift));
+                }
+                SERIES.invokeExact(world.context(IERSConventions.IERS_2010, false).handle, tree.handle, kind.code, (long) n, who, arena.allocateFrom(JAVA_INT, eme.rust(), to.rust(), other.rust()), ds, xs, out);
+                got = RustFrameTree.rows(out, n, 12 * kind.size);
+            } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+            report("short series in " + to.orekit() + ", " + kind.name, got, want.toArray(double[][]::new));
+        }
+    }
+
+    private static <T extends CalculusFieldElement<T>> double[] series(FieldKind<T> kind, ExtendedPositionProvider body, Frame to, Frame other, AbsoluteDate from, double[] shift) {
+        FieldAbsoluteDate<T> date = FieldCoordinateCases.at(kind, from, kind.read(shift, 0));
+        Results<T> r = new Results<>(kind);
+        r.vector(body.getPosition(date, to));
+        r.place(body.getPVCoordinates(date, other));
+        return r.row(12);
+    }
+
     private static <T extends CalculusFieldElement<T>> double[] place(FieldKind<T> kind, CelestialBody body, Frame frame, AbsoluteDate from, double[] shift) {
         FieldAbsoluteDate<T> date = FieldCoordinateCases.at(kind, from, kind.read(shift, 0));
         Results<T> r = new Results<>(kind);
@@ -602,9 +638,9 @@ public final class FieldFrameParity {
 
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 100;
-        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("steps", "earth", "old", "trees", "tables", "bodies", "poles", "formulas", "moving", "peers", "states", "searches");
+        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("steps", "earth", "old", "trees", "tables", "bodies", "poles", "formulas", "moving", "peers", "states", "searches", "series");
         // the formulas have random numbers of their own, so that the other parts keep theirs
-        FieldFrameParity p = new FieldFrameParity(77), own = new FieldFrameParity(157);
+        FieldFrameParity p = new FieldFrameParity(77), own = new FieldFrameParity(157), last = new FieldFrameParity(203);
         var tally = new AlmanacFramesParity.Tally();
         Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2015, 1, 1, TimeScalesFactory.getTDB());
@@ -639,6 +675,7 @@ public final class FieldFrameParity {
                 if (parts.contains("moving") || parts.contains("missing")) p.missing(kind, world, known, centers, n);
                 if (parts.contains("peers")) p.peers(kind, world, known, wide, n);
                 if (parts.contains("states")) p.states(kind, tree, earth, bodies, centers, n);
+                if (parts.contains("series")) last.series(kind, world, tree, earth, wide, n);
                 if (parts.contains("searches")) p.searches(kind, 20 * n);
             }
             if (args.length == 0) for (FieldKind<?> kind : FieldOrbitParity.kinds()) if (kind.size > 1) {
@@ -653,6 +690,7 @@ public final class FieldFrameParity {
             tally.report();
             p.c.failures += own.c.failures + ForceParity.failures;
         }
+        p.c.failures += last.c.failures;
         p.c.finish();
     }
 }

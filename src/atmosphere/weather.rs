@@ -13,7 +13,7 @@ pub struct SpaceWeather { days: Vec<Day>, span: [Epoch; 2], last_observed: Epoch
 pub(crate) struct Days { days: Vec<Day>, span: Option<[Epoch; 2]>, last_observed: Option<Epoch>, last_predicted: Option<Epoch> }
 
 /// One line: a day, or a month in the long-term predictions.
-struct Day { date: Epoch, kp: [f64; 8], mean_kp: f64, ap: f64, flux: f64, mean_flux: f64 }
+struct Day { date: Epoch, kp: [f64; 8], ap3: [f64; 8], mean_kp: f64, ap: f64, flux: f64, mean_flux: f64 }
 
 /// Activity as NRLMSISE-00 needs it.
 #[derive(Clone, Copy, Debug)]
@@ -63,13 +63,28 @@ impl SpaceWeather {
         Some(Activity { flux: self.value(date.shifted(-DAY), |d| d.flux)?, mean_flux: self.value(date, |d| d.mean_flux)?, ap: self.value(date, |d| d.ap)? })
     }
 
+    /// The day of a date, and which eighth of it this is.
+    fn eighth(&self, date: Epoch, utc: &Utc) -> Option<(&Day, usize)> {
+        let day = self.around(date)?.0;
+        let in_day = date.since_exact(day.date) + (utc.offset_from_tai(date) - utc.offset_from_tai(day.date));
+        Some((day, ((in_day.to_f64() / 3600.0 / 3.0) as usize).min(7)))
+    }
+
+    /// Magnetic indices: that of the day, those of the three hours at the date and 3, 6 and 9 hours before, and the means of the eight that end 12 and 36 hours before.
+    pub fn history(&self, date: Epoch, utc: &Utc) -> Option<[f64; 7]> {
+        let ago = |hours: f64| date.shifted(-hours * 3600.0);
+        let daily = |date: Epoch| self.value(date, |d| d.ap);
+        let one = |date: Epoch| if date < self.last_observed.shifted(DAY) { self.eighth(date, utc).map(|(day, i)| day.ap3[i]) } else { daily(date) };
+        let mean = |date: Epoch| if date > self.last_predicted { daily(date) } else { (0..8).try_fold(0.0, |sum, i| Some(sum + one(date.shifted(-3.0 * 3600.0 * i as f64))?)).map(|sum| sum / 8.0) };
+        Some([daily(date)?, one(date)?, one(ago(3.0))?, one(ago(6.0))?, one(ago(9.0))?, mean(ago(12.0))?, mean(ago(36.0))?])
+    }
+
     /// Activity as DTM2000 needs it, with the delays that Orekit applies: none.
     pub fn for_dtm2000(&self, date: Epoch, utc: &Utc) -> Option<dtm2000::Indices> {
         let kp24 = self.value(date, |d| d.mean_kp)?;
         let kp3 = if date > self.last_observed { kp24 } else {
-            let day = self.around(date)?.0;
-            let in_day = date.since_exact(day.date) + (utc.offset_from_tai(date) - utc.offset_from_tai(day.date));
-            day.kp[((in_day.to_f64() / 3600.0 / 3.0) as usize).min(7)]
+            let (day, eighth) = self.eighth(date, utc)?;
+            day.kp[eighth]
         };
         Some(dtm2000::Indices { flux: self.interpolated(date, |d| d.flux)?, mean_flux: self.value(date, |d| d.mean_flux)?, kp3, kp24 })
     }
@@ -122,16 +137,17 @@ impl Days {
                 let values = || {
                     let mut kp = [0.0; 8];
                     for (i, kp) in kp.iter_mut().enumerate() { *kp = 0.1 * number(19 + 3 * i, 21 + 3 * i)?; }
+                    let mut ap3 = [0.0; 8];
+                    for (i, ap) in ap3.iter_mut().enumerate() { *ap = number(47 + 4 * i, 50 + 4 * i)?; }
                     // Orekit reads these too
                     let check = |a: usize, b: usize| (whole(&line.as_bytes()[a..b]) || number(a, b).is_some()).then_some(());
-                    for i in 0..8 { check(47 + 4 * i, 50 + 4 * i)?; }
                     int(99, 100)?;
                     for start in [93, 101, 107, 125] { check(start, start + 5)?; }
-                    Some(Day { date, kp, mean_kp: 0.1 * number(43, 46)? / 8.0, ap: number(79, 82)?, flux: number(113, 118)?, mean_flux: number(119, 124)? })
+                    Some(Day { date, kp, ap3, mean_kp: 0.1 * number(43, 46)? / 8.0, ap: number(79, 82)?, flux: number(113, 118)?, mean_flux: number(119, 124)? })
                 };
                 if !how.is_strict() && !seen.insert(date) { if values().is_none() { how.remark(n, "a second line for a date, which cannot be read"); } return Some(None); }
                 let day = values()?;
-                if ![day.mean_kp, day.ap, day.flux, day.mean_flux].iter().chain(&day.kp).all(|v| v.is_finite()) { how.remark(n, "a number that is not finite"); }
+                if ![day.mean_kp, day.ap, day.flux, day.mean_flux].iter().chain(&day.kp).chain(&day.ap3).all(|v| v.is_finite()) { how.remark(n, "a number that is not finite"); }
                 Some(Some(day))
             };
             let day = day();

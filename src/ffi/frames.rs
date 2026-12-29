@@ -150,7 +150,15 @@ pub unsafe extern "C" fn orekit_rs_context_sinex(ctx: &Context, file: &GnssFile,
     }
 }
 
-/// The days of the Earth orientation, 13 numbers each: seconds and attoseconds of the date, year of the ITRF, then the bits of UT1-UTC, length of
+/// How sure the Earth orientation is at `n` dates, as the number of an [`EopKind`].
+/// # Safety
+/// `epochs` and `out` must point to `n` items.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_eop_kinds(ctx: &Context, n: usize, epochs: *const Epoch, out: *mut i32) {
+    for (o, &date) in unsafe { slice::from_raw_parts_mut(out, n).iter_mut().zip(slice::from_raw_parts(epochs, n)) } { *o = ctx.earth.eop.kind(date) as i32; }
+}
+
+/// The days of the Earth orientation, 13 numbers each: seconds and attoseconds of the date, year of the ITRF and 65536 times the number of what [`EopKind`] they are of, then the bits of UT1-UTC, length of
 /// day, pole, its rates, dX, dY and the corrections of the nutation. Returns how many days there are.
 /// # Safety
 /// `out` must point to `13 * room` integers.
@@ -159,7 +167,7 @@ pub unsafe extern "C" fn orekit_rs_eop_entries(ctx: &Context, room: usize, out: 
     let (entries, out) = (ctx.earth.eop.entries(), unsafe { slice::from_raw_parts_mut(out, room) });
     for (o, e) in out.iter_mut().zip(entries) {
         let values = [e.ut1_utc, e.lod, e.x, e.y, e.x_rate, e.y_rate, e.dx, e.dy, e.dd_psi, e.dd_epsilon];
-        [o[0], o[1], o[2]] = [e.date.0.seconds, e.date.0.attos, e.itrf.year() as i64];
+        [o[0], o[1], o[2]] = [e.date.0.seconds, e.date.0.attos, e.itrf.year() as i64 + ((e.kind as i64) << 16)];
         for (o, v) in o[3..].iter_mut().zip(values) { *o = v.to_bits() as i64; }
     }
     entries.len()

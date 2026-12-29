@@ -6,6 +6,7 @@ mod cpf;
 mod decimal;
 mod frames;
 mod iirv;
+pub mod made;
 mod oem;
 pub(crate) mod oem_writer;
 mod stk;

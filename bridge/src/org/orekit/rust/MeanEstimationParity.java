@@ -24,13 +24,15 @@ import org.orekit.rust.RustEstimation.*;
 import org.orekit.rust.RustMeanElements.*;
 import org.orekit.time.*;
 import org.orekit.utils.*;
+import org.orekit.utils.drivers.*;
 
 /** Compares mean orbits found from simulated measurements with those that Orekit's SemiAnalyticalUnscentedKalmanEstimator and SemiAnalyticalKalmanEstimator find, bit for bit. */
 public final class MeanEstimationParity {
     static final Frame GCRF = FramesFactory.getGCRF();
 
     /** The {@code world} makes the measurements for Orekit, which changes their order. */
-    record Case(Job guess, List<String> parameters, double scale, PropagationType kind, List<Plan> plans, Function<Plan, ObservedMeasurement<?>> java, List<Observation> rust, double[][] covariance, double[][] noise, Growing growing, Spread spread) { }
+    /** @param numbers those of the observations with their {@code names}, whose errors come from a provider of their own if they stand {@code apart} */
+    record Case(Job guess, List<String> parameters, List<String> names, double[][] numbers, boolean apart, double scale, PropagationType kind, List<Plan> plans, Function<Plan, ObservedMeasurement<?>> java, List<Observation> rust, double[][] covariance, double[][] noise, Growing growing, Spread spread) { }
 
     /** Always the same steps. */
     record Steps(Settings set, Job job) implements ODEIntegratorBuilder {
@@ -76,7 +78,7 @@ public final class MeanEstimationParity {
         return null;
     }
 
-    static Case make(SplittableRandom r, int i, String name, boolean extended, boolean named, boolean twice, boolean lost, boolean moving, MeanElementsParity.World world, Settings set) {
+    static Case make(SplittableRandom r, int i, String name, boolean extended, boolean named, boolean seeks, boolean twice, boolean lost, boolean moving, MeanElementsParity.World world, Settings set) {
         Mean truth = MeanElementsParity.random(r, world.date().shiftedBy(1e6 * r.nextDouble()));
         double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(MeanElementsParity.orbit(truth), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
         // from hours, all within one step, to days
@@ -103,22 +105,24 @@ public final class MeanEstimationParity {
             if (end == null) return null;
         }
         Map<String, Given> numbers = new HashMap<>();
-        // what the measurements depend on is known here
-        Function<String, Given> number = x -> numbers.computeIfAbsent(x, y -> { double truly = y.startsWith("bias") ? 0 : EstimationParity.given(r, EstimationParity.ofEarth(y) ? i : 0, y).truth(); return new Given(truly, truly, 0); });
+        // what the measurements depend on is known here, unless this is about it; then only the Earth is
+        Function<String, Given> number = x -> numbers.computeIfAbsent(x, y -> { if (seeks && !EstimationParity.ofEarth(y)) return EstimationParity.given(r, 3, y); double truly = y.startsWith("bias") ? 0 : EstimationParity.given(r, EstimationParity.ofEarth(y) ? i : 0, y).truth(); return new Given(truly, truly, 0); });
         List<GeodeticPoint> points = Stream.generate(() -> new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble())).limit(4).toList();
         List<CartesianOrbit> others = Stream.generate(() -> new CartesianOrbit(PropagationParity.orbit(r, start, set.mu()))).limit(3).toList();
         // some stations move, on an Earth that is turned
         List<List<Moving>> moves = points.stream().map(x -> moving ? Moving.some(r, x, start) : null).toList();
         List<Plan> plans = new ArrayList<>();
         var w = new EstimationParity.World(world.earth(), points, moves, others);
+        // Orekit fails for positions if the clock of the satellite is to be found (F195 in docs/UPSTREAM-FINDINGS.md)
+        boolean positions = w.satellite().getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale() > 0);
         for (int k = 0; k < n; k++) {
             AbsoluteDate date = twice && k == n - 1 ? end : k % 7 == 6 ? plans.get(k - 1).date() : start.shiftedBy(span * when[k]);
-            Plan plan = EstimationParity.plan(r, i, k, date, true);
+            Plan plan = EstimationParity.plan(r, i, k, date, positions);
             double[] value = plan.whole(w, world.earth(), number, start, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue();
             for (int j = 0; j < value.length; j++) plan.value()[j] = value[j] + plan.sigma()[j] * (r.nextDouble() + r.nextDouble() - 1);
             plans.add(plan);
         }
-        if (lost) {
+        if (lost && positions) {
             // the last position is so far away that the corrected orbit is no ellipse
             int k = IntStream.range(0, n).boxed().max(Comparator.comparing(j -> plans.get(j).date())).orElseThrow();
             AbsoluteDate date = plans.get(k).date();
@@ -141,10 +145,17 @@ public final class MeanEstimationParity {
             area += 0.2 * (r.nextDouble() - 0.5);
             drag += 0.2 * (r.nextDouble() - 0.5);
         }
+        // the numbers of the observations that are looked for; what no measurement shows does not exist for Orekit
+        List<String> names = plans.stream().flatMap(x -> x.whole(w, world.earth(), number, start, false).getParametersDrivers().stream()).filter(ParameterDriver::isSelected).map(ParameterDriver::getName).distinct().sorted().toList();
+        double[][] shown = names.stream().map(x -> EstimationParity.shown(x, number.apply(x))).toArray(double[][]::new);
+        boolean apart = names.size() > 0 && i % 2 == 0 && i % 3 != 2;
+        sigma = Arrays.copyOf(sigma, sigma.length + names.size());
+        for (int j = 0; j < names.size(); j++) sigma[sigma.length - names.size() + j] = 3 * shown[j][1];
         int size = sigma.length;
         double[][] covariance = new double[size][size], noise = new double[size][size];
         for (int j = 0; j < size; j++) for (int k = 0; k <= j; k++) {
             covariance[j][k] = covariance[k][j] = sigma[j] * sigma[k] * (j == k ? 1 : 0.1 * (r.nextDouble() - 0.5));
+            if (apart && j >= size - names.size() && k < size - names.size()) covariance[j][k] = covariance[k][j] = 0;
             noise[j][k] = noise[k][j] = i % 5 == 0 ? 0 : 1e-6 * covariance[j][k];
         }
         double[] local = sigma.clone();
@@ -152,7 +163,7 @@ public final class MeanEstimationParity {
         var guess = new Job(new Mean(truth.date(), e, truth.mass()), truth.date(), tolerances, real.area(), area, real.dragArea(), drag, real.values());
         double scale = Math.pow(10, 2 * r.nextDouble());
         PropagationType kind = !twice && i % 3 == 1 ? PropagationType.OSCULATING : PropagationType.MEAN;
-        if (!twice && !lost && i % 8 == 3) {
+        if (!twice && !lost && !seeks && i % 8 == 3) {
             // the last measurement hardly before the end of a step, after which there is one more without measurements
             var first = plans.stream().map(Plan::date).min(Comparator.naturalOrder()).get();
             var last = plans.stream().map(Plan::date).max(Comparator.naturalOrder()).get();
@@ -165,14 +176,14 @@ public final class MeanEstimationParity {
             if (!ends.isEmpty()) {
                 AbsoluteDate latest = ends.getLast().shiftedBy(TimeOffset.ATTOSECOND.negate());
                 plans.removeIf(x -> x.date().isAfter(latest));
-                Plan plan = EstimationParity.plan(r, i, 0, latest, true);
+                Plan plan = EstimationParity.plan(r, i, 0, latest, positions);
                 double[] value = plan.whole(w, world.earth(), number, start, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(latest)}).getEstimatedValue();
                 System.arraycopy(value, 0, plan.value(), 0, value.length);
                 plans.add(plan);
             }
         }
-        List<Observation> seen = plans.stream().map(x -> x.rust(x.whole(w, world.earth(), number, start, false), w, world.earth(), start, List.of())).toList();
-        return new Case(guess, parameters, scale, kind, plans, x -> x.whole(w, world.earth(), number, start, false), seen, covariance, noise,
+        List<Observation> seen = plans.stream().map(x -> x.rust(x.whole(w, world.earth(), number, start, false), w, world.earth(), start, names)).toList();
+        return new Case(guess, parameters, names, shown, apart, scale, kind, plans, x -> x.whole(w, world.earth(), number, start, false), seen, covariance, noise,
             i % 3 == 2 ? EstimationParity.growing(r, local) : null, extended ? null : r.nextBoolean() ? new Spread(0, 0, 2 * r.nextInt(2) * r.nextDouble()) : new Spread(r.nextBoolean() ? 0.5 : 0.1 + 0.9 * r.nextDouble(), 2, r.nextInt(2) * r.nextDouble()));
     }
 
@@ -187,23 +198,38 @@ public final class MeanEstimationParity {
     static MeanFiltered orekit(Case c, Settings set, List<DSSTForceModel> models) {
         var builder = builder(c.guess, c.scale, c.kind, set, models);
         for (var d : builder.getPropagationParametersDrivers().getDrivers()) d.setSelected(c.parameters.contains(d.getName()));
-        var provider = EstimationParity.provider(c.covariance, c.noise, c.growing, 6 + c.parameters.size());
+        int orbit = 6 + c.parameters.size(), all6 = c.covariance.length;
+        var provider = EstimationParity.provider(c.apart ? part(c.covariance, 0, orbit) : c.covariance, c.apart ? part(c.noise, 0, orbit) : c.noise, c.growing, orbit);
+        var ofNumbers = c.apart ? EstimationParity.provider(part(c.covariance, orbit, all6), part(c.noise, orbit, all6), null, 0) : null;
         List<ObservedMeasurement<?>> all = new ArrayList<>(c.plans.stream().<ObservedMeasurement<?>>map(c.java).toList()), given = List.copyOf(all);
+        var seen = new ParameterDriversList();
+        for (String name : c.names) for (var m : given) for (var d : m.getParametersDrivers()) if (d.getName().equals(name)) seen.add(d);
         double[][] after = new double[all.size()][];
         KalmanObserver observer = new KalmanObserver() {
             @Override public void evaluationPerformed(KalmanEstimation e) {
                 double[] correction = (e instanceof SemiAnalyticalKalmanModel x ? x.getEstimate() : ((SemiAnalyticalUnscentedKalmanModel) e).getEstimate()).getState().toArray();
                 // the extended filter scales it
-                if (c.spread == null) for (int j = 0; j < correction.length; j++) correction[j] *= (j < 6 ? e.getEstimatedOrbitalParameters().getDrivers().get(j) : e.getEstimatedPropagationParameters().getDrivers().get(j - 6)).getScale();
+                if (c.spread == null) for (int j = 0; j < correction.length; j++) correction[j] *= (j < 6 ? e.getEstimatedOrbitalParameters().getDrivers().get(j) : j < orbit ? e.getEstimatedPropagationParameters().getDrivers().get(j - 6) : e.getEstimatedMeasurementsParameters().getDrivers().get(j - orbit)).getScale();
                 after[given.indexOf(e.getCorrectedMeasurement().getObservedMeasurement())] = EstimationParity.join(e instanceof SemiAnalyticalKalmanModel x ? corrected(x) : MeanElementsParity.elements(e.getCorrectedSpacecraftStates()[0].getOrbit()),
-                    correction, EstimationParity.join(e.getPhysicalEstimatedCovarianceMatrix().getData()), EstimationParity.six(e.getPredictedMeasurement().getEstimatedValue()), EstimationParity.six(e.getCorrectedMeasurement().getEstimatedValue()));
+                    correction, EstimationParity.join(e.getPhysicalEstimatedCovarianceMatrix().getData()), EstimationParity.six(e.getPredictedMeasurement().getEstimatedValue()), EstimationParity.six(e.getCorrectedMeasurement().getEstimatedValue()), room(EstimationParity.matrices(e), correction.length));
             }
         };
         try {
-            var last = (c.spread == null ? extended(builder, provider, observer) : unscented(builder, provider, observer, c.spread, 6 + c.parameters.size())).apply(all).getInitialState();
+            var last = (c.spread == null ? extended(builder, provider, seen, ofNumbers, observer) : unscented(builder, provider, seen, ofNumbers, observer, c.spread, all6)).apply(all).getInitialState();
             return new MeanFiltered(0, last.getDate(), EstimationParity.join(MeanElementsParity.elements(last.getOrbit()),
-                c.parameters.stream().mapToDouble(x -> builder.getPropagationParametersDrivers().findByName(x).getValue()).toArray()), after);
+                c.parameters.stream().mapToDouble(x -> builder.getPropagationParametersDrivers().findByName(x).getValue()).toArray(),
+                seen.getDrivers().stream().mapToDouble(ParameterDriver::getValue).toArray()), after);
         } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { return new MeanFiltered(1, null, null, after); }
+    }
+
+    private static double[][] part(double[][] m, int from, int to) { return Arrays.stream(m, from, to).map(row -> Arrays.copyOfRange(row, from, to)).toArray(double[][]::new); }
+
+    /** In room for a measurement of six numbers. */
+    private static double[] room(double[] matrices, int n) {
+        double[] all = new double[(n + 6) * (n + 6)];
+        Arrays.fill(all, Double.NaN);
+        System.arraycopy(matrices, 0, all, 0, matrices.length);
+        return all;
     }
 
     /** The osculating elements, which the model shows nobody. */
@@ -215,15 +241,15 @@ public final class MeanEstimationParity {
         } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
     }
 
-    static Function<List<ObservedMeasurement<?>>, DSSTPropagator> extended(DSSTPropagatorBuilder builder, CovarianceMatrixProvider provider, KalmanObserver observer) {
-        var filter = new SemiAnalyticalKalmanEstimatorBuilder().addPropagationConfiguration(builder, provider).build();
+    static Function<List<ObservedMeasurement<?>>, DSSTPropagator> extended(DSSTPropagatorBuilder builder, CovarianceMatrixProvider provider, ParameterDriversList numbers, CovarianceMatrixProvider ofNumbers, KalmanObserver observer) {
+        var filter = new SemiAnalyticalKalmanEstimatorBuilder().estimatedMeasurementsParameters(numbers, ofNumbers).addPropagationConfiguration(builder, provider).build();
         filter.setObserver(observer);
         return filter::processMeasurements;
     }
 
-    static Function<List<ObservedMeasurement<?>>, DSSTPropagator> unscented(DSSTPropagatorBuilder builder, CovarianceMatrixProvider provider, KalmanObserver observer, Spread s, int n) {
+    static Function<List<ObservedMeasurement<?>>, DSSTPropagator> unscented(DSSTPropagatorBuilder builder, CovarianceMatrixProvider provider, ParameterDriversList numbers, CovarianceMatrixProvider ofNumbers, KalmanObserver observer, Spread s, int n) {
         var spread = s.alpha() == 0 ? new JulierUnscentedTransform(n, s.kappa()) : new MerweUnscentedTransform(n, s.alpha(), s.beta(), s.kappa());
-        var filter = new SemiAnalyticalUnscentedKalmanEstimatorBuilder().addPropagationConfiguration(builder, provider).unscentedTransformProvider(spread).build();
+        var filter = new SemiAnalyticalUnscentedKalmanEstimatorBuilder().estimatedMeasurementsParameters(numbers, ofNumbers).addPropagationConfiguration(builder, provider).unscentedTransformProvider(spread).build();
         filter.setObserver(observer);
         return filter::processMeasurements;
     }
@@ -231,7 +257,7 @@ public final class MeanEstimationParity {
     record Result(long values, long bad, int missing, boolean thrown, int code, String text) { }
 
     static Result compared(RustContext ctx, Settings set, Case c, String name, int i, List<DSSTForceModel> models) {
-        MeanFiltered java = orekit(c, set, models), rust = RustEstimation.filterMean(ctx, set.elements(c.kind, PropagationType.MEAN), c.guess, c.scale, c.parameters, c.rust, c.spread, c.covariance, c.noise, c.growing);
+        MeanFiltered java = orekit(c, set, models), rust = RustEstimation.filterMean(ctx, set.elements(c.kind, PropagationType.MEAN), c.guess, c.scale, c.parameters, c.numbers, c.rust, c.spread, c.covariance, c.noise, c.growing);
         var text = new StringBuilder();
         long values = 0, bad = 0;
         int missing = 0;
@@ -269,11 +295,12 @@ public final class MeanEstimationParity {
             for (String title : List.of("zonal 6", "tesseral 4x4", "sunlight", "all 6x6", "extended: zonal 6", "extended: J2 squared", "extended: tesseral 4x4", "extended: Moon", "extended: all 6x6",
                 "extended: sunlight", "extended: Harris-Priester drag", "sunlight with parameters", "extended: zonal 6 with parameters", "extended: sunlight with parameters",
                 "extended: Harris-Priester drag with parameters", "extended: NRLMSISE-00 drag with parameters", "extended: all 6x6 with parameters", "all 4x4 with own values", "extended: all 4x4 with own values with parameters",
-                "zonal 6 of other attraction", "extended: zonal 6 of other attraction with parameters", "extended: tesseral 4x4 of other attraction with parameters", "extended: all 4x4 of other attraction with parameters")) {
+                "zonal 6 of other attraction", "extended: zonal 6 of other attraction with parameters", "extended: tesseral 4x4 of other attraction with parameters", "extended: all 4x4 of other attraction with parameters",
+                "zonal 6 with numbers of the measurements", "extended: zonal 6 with numbers of the measurements", "extended: all 6x6 with numbers of the measurements", "extended: Harris-Priester drag with parameters with numbers of the measurements")) {
                 if (args.length > 1 && Arrays.stream(titles.split(",")).noneMatch(title::contains)) continue;
                 compared = true;
-                boolean extended = title.startsWith("extended: "), named = title.endsWith(" with parameters");
-                String name = title.replace("extended: ", "").replace(" with parameters", "");
+                boolean extended = title.startsWith("extended: "), named = title.contains(" with parameters"), seeks = title.endsWith(" with numbers of the measurements");
+                String name = title.replace("extended: ", "").replace(" with parameters", "").replace(" with numbers of the measurements", "");
                 Settings set = world.settings(name);
                 // one more for every 20 has a tiny step at the last measurement, one loses the satellite there, and two have stations that move
                 int more = (n + 19) / 20, known = name.equals("all 6x6") && !extended ? 1 : 0, total = n + 4 * more + known;
@@ -285,7 +312,7 @@ public final class MeanEstimationParity {
                     Settings mine = twice ? set.from(1e-3) : set;
                     Case c = null;
                     // some measurements cannot be made
-                    while (c == null) try { c = make(r, hyperbola ? 1277 : i, name, extended, named, twice, i >= n + more && i < n + 2 * more, i >= n + 2 * more && !hyperbola, world, mine); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { }
+                    while (c == null) try { c = make(r, hyperbola ? 1277 : i, name, extended, named, seeks, twice, i >= n + more && i < n + 2 * more, i >= n + 2 * more && !hyperbola, world, mine); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { }
                     return compared(ctx, mine, c, title, i, world.models(name, c.guess));
                 }).toList();
                 results.forEach(x -> System.out.print(x.text));

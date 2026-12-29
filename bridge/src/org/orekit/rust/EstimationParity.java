@@ -8,13 +8,13 @@ import org.hipparchus.analysis.UnivariateFunction;
 import org.hipparchus.analysis.polynomials.PolynomialFunction;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
-import org.hipparchus.linear.MatrixUtils;
+import org.hipparchus.linear.*;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.*;
 import org.hipparchus.util.*;
 import org.orekit.bodies.*;
 import org.orekit.errors.OrekitException;
 import org.orekit.errors.OrekitIllegalArgumentException;
-import org.orekit.estimation.leastsquares.BatchLSEstimator;
+import org.orekit.estimation.leastsquares.*;
 import org.orekit.estimation.measurements.*;
 import org.orekit.estimation.measurements.gnss.*;
 import org.orekit.estimation.measurements.modifiers.*;
@@ -159,9 +159,21 @@ public final class EstimationParity {
         /** Whether the shift of the Earth moves both of two stations. */
         boolean turned(List<List<Moving>> moves) { return paired() && moves.get(from) != null && moves.get(second) != null; }
 
+        /** That of a third of all positions, with or without velocities, whose errors go together; otherwise null. */
+        double[][] covariance() {
+            if (kind != null || link != null || seed == 0 || seed % 3 != 0) return null;
+            var r = Seeds.random(seed);
+            double[][] c = new double[sigma.length][sigma.length];
+            for (int i = 0; i < c.length; i++) for (int j = 0; j <= i; j++) c[i][j] = c[j][i] = sigma[i] * sigma[j] * (i == j ? 0.8 + 0.4 * r.nextDouble() : 0.28 * (r.nextDouble() - 0.5));
+            return c;
+        }
+
         ObservedMeasurement<?> made(World w) {
             if (link != null) return MeasurementParity.received(link, w.others.get(from), w.satellite, date, value[0], sigma[0], weight[0], WAVELENGTH, w.ambiguities);
             if (kind != null) return MeasurementParity.measured(kind, twoWay, w.stations.get(from), paired() ? w.stations.get(second) : null, w.satellite, date, value, sigma, weight, reference(), FREQUENCY, WAVELENGTH, w.ambiguities);
+            double[][] covariance = covariance();
+            if (covariance != null) return value.length == 3 ? new PositionMeasurement(date, new Vector3D(value), covariance, weight[0], w.satellite)
+                : new PVMeasurement(date, new Vector3D(value[0], value[1], value[2]), new Vector3D(value[3], value[4], value[5]), covariance, weight[0], w.satellite);
             if (value.length == 3) return new PositionMeasurement(date, new Vector3D(value), sigma, weight[0], w.satellite);
             return new PVMeasurement(date, new Vector3D(value[0], value[1], value[2]), new Vector3D(value[3], value[4], value[5]), sigma, weight[0], w.satellite);
         }
@@ -255,7 +267,8 @@ public final class EstimationParity {
                 var o = w.others.get(from).getPVCoordinatesProvider().getPVCoordinates(reference, GCRF);
                 other = new Between(link, Way.KNOWN, date, List.of(o, o), WAVELENGTH, ambiguity, details);
             }
-            return new Observation(date, station, other, value, sigma, weight, bias, found, outlier);
+            double[][] c = covariance();
+            return new Observation(date, station, other, value, c == null ? sigma : IntStream.range(0, c.length).mapToDouble(j -> Math.sqrt(c[j][j])).toArray(), weight, bias, found, outlier, c);
         }
     }
 
@@ -454,8 +467,13 @@ public final class EstimationParity {
     static double[] orekit(PropagatorBuilder builder, List<ObservedMeasurement<?>> all, Method method, double threshold, Function<SpacecraftState, double[]> values) {
         var estimator = new BatchLSEstimator(method == Method.GAUSS_NEWTON ? new GaussNewtonOptimizer() : new LevenbergMarquardtOptimizer(), builder);
         estimator.setParametersConvergenceThreshold(threshold);
-        estimator.setMaxIterations(30);
-        estimator.setMaxEvaluations(50);
+        return orekit(estimator, all, values);
+    }
+
+    static double[] orekit(BatchLSEstimator estimator, List<ObservedMeasurement<?>> all, Function<SpacecraftState, double[]> values) {
+        // what is known already makes the steps shorter (NEW-13)
+        estimator.setMaxIterations(estimator instanceof SequentialBatchLSEstimator ? 80 : 30);
+        estimator.setMaxEvaluations(estimator instanceof SequentialBatchLSEstimator ? 80 : 50);
         for (var m : all) estimator.addMeasurement(m);
         // Orekit keeps the estimates of the last orbit it tried only, which a method may have rejected; the same orbit may be tried twice, with a cost that differs since signals start from what was found before
         List<Map.Entry<double[], Map<ObservedMeasurement<?>, EstimatedMeasurement<?>>>> tried = new ArrayList<>();
@@ -475,7 +493,8 @@ public final class EstimationParity {
             double[][] covariance;
             try { covariance = estimator.getPhysicalCovariances(1e-11).getData(); } catch (OrekitException e) { covariance = new double[size][size]; for (double[] row : covariance) Arrays.fill(row, Double.NaN); }
             for (double[] row : covariance) for (double x : row) out.add(x);
-            var estimated = tried.stream().filter(x -> Arrays.equals(x.getKey(), join(point, new double[] {estimator.getOptimum().getCost()}))).findFirst().orElseThrow().getValue();
+            // one that goes by what is known has another cost, but always ends with the orbit it tried last
+            var estimated = estimator instanceof SequentialBatchLSEstimator ? tried.getLast().getValue() : tried.stream().filter(x -> Arrays.equals(x.getKey(), join(point, new double[] {estimator.getOptimum().getCost()}))).findFirst().orElseThrow().getValue();
             for (var m : all) {
                 boolean outlier = estimated.get(m).getStatus() == EstimatedMeasurementBase.Status.REJECTED;
                 double[] value = estimated.get(m).getEstimatedValue(), real = m.getObservedValue(), sigma = m.getTheoreticalStandardDeviation(), weight = m.getBaseWeight();
@@ -533,7 +552,7 @@ public final class EstimationParity {
                 last[0] = e;
             }
         });
-        double[][] out = new double[all.size()][];
+        double[][] out = new double[all.size()][], matrices = new double[out.length][];
         try {
             for (int i = 0; i < out.length; i++) {
                 double mass = step.apply(all.get(i))[0].getInitialState().getMass();
@@ -541,14 +560,23 @@ public final class EstimationParity {
                 out[i] = join(Arrays.copyOf(state, 6), new double[] {mass}, Arrays.copyOfRange(state, 6, state.length),
                     Arrays.stream(estimator.getPhysicalEstimatedCovarianceMatrix().getData()).flatMapToDouble(Arrays::stream).toArray(),
                     six(last[0].getPredictedMeasurement().getEstimatedValue()), six(last[0].getCorrectedMeasurement().getEstimatedValue()));
+                matrices[i] = matrices(last[0]);
             }
-            return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> join(x.getState().toArray(), join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new));
+            return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> join(x.getState().toArray(), join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new), matrices);
         } catch (OrekitException | MathRuntimeException | NullPointerException e) {
             rethrowUnlessLimb(e);
             if (lost(e)) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = LOST;
-            return new Smoothed(out, null);
+            return new Smoothed(out, null, matrices);
         }
     }
+
+    /** All matrices that Orekit shows of a correction, one after the other; not numbers for those it lacks. */
+    static double[] matrices(KalmanEstimation e) {
+        int n = e.getPhysicalEstimatedCovarianceMatrix().getRowDimension(), m = e.getPredictedMeasurement().getObservedMeasurement().getDimension();
+        return join(numbers(e.getPhysicalStateTransitionMatrix(), n * n), numbers(e.getPhysicalMeasurementJacobian(), n * m), numbers(e.getPhysicalInnovationCovarianceMatrix(), m * m), numbers(e.getPhysicalKalmanGain(), n * m));
+    }
+
+    private static double[] numbers(RealMatrix m, int size) { return m == null ? DoubleStream.generate(() -> Double.NaN).limit(size).toArray() : join(m.getData()); }
 
     static double[] six(double[] x) { return DoubleStream.concat(Arrays.stream(x), DoubleStream.generate(() -> Double.NaN)).limit(6).toArray(); }
 
@@ -600,7 +628,7 @@ public final class EstimationParity {
     }
 
     static Result compared(RustContext ctx, RustPropagation.Settings settings, Case c, String name, int i, double area, Supplier<List<ForceModel>> forces) {
-        long[][] counts = new long[4][4];
+        long[][] counts = new long[5][4];
         var text = new StringBuilder();
         double[] x = orekit(c, forces.get()), y = rust(ctx, settings, c, area);
         for (int way = 0; way < 2; way++) {
@@ -614,6 +642,10 @@ public final class EstimationParity {
                 int m = k, value = j;
                 check(counts, way, steps[k] == null ? Double.NaN : steps[k][j], same[k][j], text, () -> name + FILTERS[f] + " %d, measurement %d, value %d".formatted(i, m, value));
             }
+            for (int k = 0; k < steps.length && java.matrices()[k] != null; k++) for (int j = 0; j < rust.matrices()[k].length; j++) {
+                int m = k, value = j;
+                check(counts, way, java.matrices()[k][j], rust.matrices()[k][j], text, () -> name + FILTERS[f] + " %d, measurement %d, value %d of the matrices".formatted(i, m, value));
+            }
             if (steps[steps.length - 1] == null) counts[way][3]++;
             if (smooth == null) counts[2][3]++;
             if (steps[steps.length - 1] != LOST) for (int k = 0; k < better.length; k++) for (int j = 0; j < better[k].length; j++) {
@@ -626,7 +658,52 @@ public final class EstimationParity {
             int value = j;
             check(counts, 3, x[j], y[j], text, () -> name + "fit %d, value %d".formatted(i, value));
         }
+        otherSearches(ctx, settings, c, name, i, area, forces, counts, text);
         return new Result(counts, (int) (Double.isNaN(y[0]) ? y[1] : y[0]), none ? null : x[8], text.toString());
+    }
+
+    /** Fits that end when the root mean square stays the same; and two after each other, where the first starts with a covariance and the second goes by what the first has learned. */
+    private static void otherSearches(RustContext ctx, RustPropagation.Settings settings, Case c, String name, int i, double area, Supplier<List<ForceModel>> forces, long[][] counts, StringBuilder text) {
+        var r = Seeds.random(1000L * name.hashCode() + i);
+        Function<SpacecraftState, double[]> values = s -> PropagationParity.values(s.getPVCoordinates());
+        Function<Search, Function<Earlier[], double[]>> rust = way -> learned -> numbers(RustEstimation.fit(ctx, settings, job(settings, c, area), model(settings, c), c.rust, way, learned));
+        double threshold = Math.pow(10, -1 - 5 * r.nextDouble()) * (r.nextBoolean() ? 1 : -1);
+        var byRms = new BatchLSEstimator(c.method == Method.GAUSS_NEWTON ? new GaussNewtonOptimizer() : new LevenbergMarquardtOptimizer(), c.builder(forces.get()));
+        byRms.setConvergenceChecker(new RMSConvergenceChecker(threshold));
+        together(counts, orNothing(orekit(byRms, c.measurements(), values)), rust.apply(new Search(c.method, true, threshold, 30, 50, null)).apply(null), text, name + "fit %d by the root mean square".formatted(i));
+
+        int n = c.covariance.length;
+        boolean usual = r.nextBoolean();
+        double[] size = new double[n];
+        for (int j = 0; j < n; j++) size[j] = Math.pow(10, i % 4 == 3 ? 6 * r.nextDouble() - 1 : 1 + 3 * r.nextDouble()) / Math.sqrt(c.covariance[j][j]);
+        double[][] covariance = new double[n][n];
+        for (int j = 0; j < n; j++) for (int k = 0; k < n; k++) covariance[j][k] = usual && j != k ? 0 : c.covariance[j][k] * size[j] * size[k];
+        SequentialGaussNewtonOptimizer optimizer = null;
+        RealVector zero = MatrixUtils.createRealVector(n);
+        RealMatrix matrix = MatrixUtils.createRealMatrix(covariance);
+        try { optimizer = usual ? new SequentialGaussNewtonOptimizer().withAPrioriData(zero, matrix) : new SequentialGaussNewtonOptimizer().withAPrioriData(zero, matrix, 1e-6, 1e-8); } catch (MathRuntimeException e) { }
+        Earlier known = Earlier.of(covariance, usual ? 1e-15 : 1e-6, usual ? 1e-10 : 1e-8);
+        check(counts, 4, optimizer == null ? 0 : 1, known == null ? 0 : 1, text, () -> name + "covariance %d can be used".formatted(i));
+        for (int k = 0; k < 2 && optimizer != null && known != null; k++) {
+            var estimator = new SequentialBatchLSEstimator(optimizer, c.builder(forces.get()));
+            estimator.setParametersConvergenceThreshold(c.threshold);
+            Earlier[] learned = new Earlier[1];
+            double[] java = orNothing(orekit(estimator, c.measurements(), values));
+            together(counts, java, rust.apply(new Search(Method.GAUSS_NEWTON, false, c.threshold, 80, 80, known)).apply(learned), text, name + "fit %d with what is known, number %d".formatted(i, k));
+            known.close();
+            known = learned[0];
+            optimizer = Double.isNaN(java[0]) ? null : optimizer.withEvaluation(estimator.getOptimum());
+        }
+        if (known != null) known.close();
+    }
+
+    private static void together(long[][] counts, double[] x, double[] y, StringBuilder text, String what) {
+        boolean none = Double.isNaN(x[0]);
+        if (none) counts[4][3]++;
+        for (int j = 0; j < (none == Double.isNaN(y[0]) ? x.length : 1); j++) {
+            int value = j;
+            check(counts, 4, x[j], y[j], text, () -> what + ", value " + value);
+        }
     }
 
     public static void main(String[] args) throws Throwable {
@@ -666,16 +743,16 @@ public final class EstimationParity {
                 int none = 0, iterations = 0;
                 double worst = 0;
                 Map<Integer, Integer> why = new TreeMap<>();
-                long[][] sum = new long[4][4];
+                long[][] sum = new long[5][4];
                 for (Result x : results) {
                     System.out.print(x.text);
                     if (x.rms == null) none++; else worst = Math.max(worst, x.rms);
                     if (x.iterations < 0) why.merge(x.iterations, 1, Integer::sum); else iterations += x.iterations;
-                    for (int k = 0; k < 4; k++) for (int j = 0; j < 4; j++) sum[k][j] += x.counts[k][j];
+                    for (int k = 0; k < 5; k++) for (int j = 0; j < 4; j++) sum[k][j] += x.counts[k][j];
                 }
                 long bad = Arrays.stream(sum).mapToLong(s -> s[1]).sum();
                 System.out.printf("%-4s %s: %d fits, %d iterations, %,d values, %,d differ (Orekit throws for %d, Rust says %s; largest rms %.2f)%n", sum[3][1] == 0 ? "PASS" : "FAIL", name, cases.size(), iterations, sum[3][0], sum[3][1], none, why, worst);
-                for (int k = 0; k < 3; k++) System.out.printf("%-4s %s, %s: %,d values, %,d differ (Orekit throws in %d, %,d values are missing)%n", sum[k][1] == 0 ? "PASS" : "FAIL", name, FILTERS[k], sum[k][0], sum[k][1], sum[k][3], sum[k][2]);
+                for (int k = 0; k < 5; k++) if (k != 3) System.out.printf("%-4s %s, %s: %,d values, %,d differ (Orekit throws in %d, %,d values are missing)%n", sum[k][1] == 0 ? "PASS" : "FAIL", name, k == 4 ? "fits that end by the root mean square, or go by what is known" : FILTERS[k], sum[k][0], sum[k][1], sum[k][3], sum[k][2]);
                 failures += bad;
                 // the others would tell nothing new
                 if (failures > 0) break;

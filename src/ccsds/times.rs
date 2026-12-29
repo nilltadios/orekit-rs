@@ -1,5 +1,5 @@
 //! The time systems of messages.
-use super::token::{read_number, Outcome};
+use super::token::{read_number, Outcome, Token};
 use crate::frames::Earth;
 use std::cell::Cell;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
@@ -12,14 +12,32 @@ pub struct Times<'u> {
     pub earth: Option<&'u Earth>,
     /// The date of the mission from which MET, MRT and SCLK count, and every date that is given as a number of seconds. OCM and ACM have their own one, and TDM and CDM none.
     pub mission: Option<Epoch>,
+    pub units: Units,
+    /// Looks at the parts of a message before they are read, for instance to repair a message with known mistakes.
+    pub filter: Option<Filter<'u>>,
 }
 
+/// Which units count where a message gives them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Units {
+    /// Those of the standard, whatever the message says.
+    Standard,
+    /// Those of the message, if they measure the same.
+    #[default]
+    Given,
+    /// Others than those of the standard are errors.
+    Strict,
+}
+
+/// Is given a part of a message, and gives what is to be read instead of it to the function: nothing, itself, or others.
+pub type Filter<'u> = &'u dyn Fn(&Token, &mut dyn FnMut(&Token) -> Outcome) -> Outcome;
+
 impl<'u> From<&'u Utc> for Times<'u> {
-    fn from(utc: &'u Utc) -> Self { Self { utc, earth: None, mission: None } }
+    fn from(utc: &'u Utc) -> Self { Self { utc, earth: None, mission: None, units: Units::default(), filter: None } }
 }
 
 impl<'u> From<&'u Earth> for Times<'u> {
-    fn from(earth: &'u Earth) -> Self { Self { utc: &earth.utc, earth: Some(earth), mission: None } }
+    fn from(earth: &'u Earth) -> Self { Self { earth: Some(earth), ..(&earth.utc).into() } }
 }
 
 /// Where something in the token being read is noted that is wrong, but that Orekit reads; `None` if it is an error, as when reading strictly.

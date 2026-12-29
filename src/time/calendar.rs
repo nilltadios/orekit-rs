@@ -60,7 +60,57 @@ impl Date {
         era.last_day(year - 1) + Self::before_month(month, era.leap(year) as i32) + day
     }
 
+    /// The same if this were a date of the Gregorian calendar, also before that began; None if there is no such day in it.
+    pub(super) fn gregorian_day(self) -> Option<i32> {
+        // four centuries repeat
+        let cycles = (self.year - 2000).div_euclid(400);
+        let year = self.year - 400 * cycles;
+        let leap = Era::Gregorian.leap(year) as i32;
+        let end = if self.month == 12 { 365 + leap } else { Self::before_month(self.month + 1, leap) };
+        let day = Self::before_month(self.month, leap) + self.day;
+        (day <= end).then(|| Era::Gregorian.last_day(year - 1) + day + 146097 * cycles)
+    }
+
     pub fn mjd(self) -> i32 { MJD_TO_J2000 + self.j2000_day() }
+
+    /// From the number of a day in its year, which begins with 1.
+    pub fn from_day_of_year(year: i32, day: i32) -> Option<Self> {
+        let date = Self::from_j2000_day(Self::year_end(year - 1).checked_add(day)?);
+        (day > 0 && date.year == year).then_some(date)
+    }
+
+    pub fn day_of_year(self) -> i32 { self.j2000_day() - Self::year_end(self.year - 1) }
+
+    fn year_end(year: i32) -> i32 { Self { year, month: 12, day: 31 }.j2000_day() }
+
+    /// Monday of the first week of a year, which is the week with its first Thursday.
+    fn first_monday(year: i32) -> i32 {
+        let first = Self { year, month: 1, day: 1 }.j2000_day();
+        let offset = 4 - (first + 2) % 7;
+        first + offset - if offset > 3 { 7 } else { 0 }
+    }
+
+    /// From a week and a day in it, which begins with 1 for Monday.
+    pub fn from_week(year: i32, week: i32, day: i32) -> Option<Self> {
+        let date = Self::from_j2000_day(Self::first_monday(year) + 7 * week + day - 8);
+        (week == date.week() && day == date.day_of_week()).then_some(date)
+    }
+
+    /// The number of the week, which may belong to the year before or after.
+    pub fn week(self) -> i32 {
+        let (day, monday) = (self.j2000_day(), Self::first_monday(self.year));
+        let mut days = day - monday;
+        if days < 0 {
+            days = day - Self::first_monday(self.year - 1);
+        } else if days > 363 {
+            let length = Self::first_monday(self.year + 1) - monday;
+            if days >= length { days -= length; }
+        }
+        1 + days / 7
+    }
+
+    /// From 1 for Monday to 7 for Sunday.
+    pub fn day_of_week(self) -> i32 { match (self.j2000_day() + 6) % 7 { d if d < 1 => d + 7, d => d } }
 }
 
 /// Calendar date and time of day; `second` can reach 60.x during a leap second.
@@ -78,17 +128,9 @@ impl DateTime {
     /// This time, or the next full minute if the seconds would be rounded up to it when they are given with so many decimals.
     pub fn rounded_up(self, minute_duration: i64, decimals: u32) -> Self {
         let limit = TimeOffset { seconds: minute_duration - 1, attos: 1_000_000_000_000_000_000 - 5 * 10_i64.pow(17 - decimals.min(17)) };
-        if self.second < limit { return self; }
+        if !self.second.is_nan() && self.second < limit { return self; }
         let minutes = 60 * self.hour + self.minute + 1;
-        Self { date: Date::from_j2000_day(self.date.j2000_day() + minutes / 1440), hour: minutes / 60 % 24, minute: minutes % 60, second: TimeOffset::ZERO }
-    }
-
-    /// As in ISO 8601, with as many decimals as it takes, but at least three.
-    pub fn text(&self) -> String {
-        let Date { year, month, day } = self.date;
-        let decimals = format!("{:018}", self.second.attos);
-        let decimals = &decimals[..decimals.trim_end_matches('0').len().max(3)];
-        format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{decimals}", self.hour, self.minute, self.second.seconds)
+        Self { date: Date::from_j2000_day(self.date.j2000_day().wrapping_add(minutes / 1440)), hour: minutes / 60 % 24, minute: minutes % 60, second: TimeOffset::ZERO }
     }
 
     pub fn seconds_in_day(&self) -> f64 { (self.second + TimeOffset::new((3600 * self.hour + 60 * self.minute) as i64, 0)).to_f64() }

@@ -74,6 +74,15 @@ pub(crate) fn solve(q: &mut [impl AsMut<[f64]> + AsRef<[f64]>], y: &mut [impl As
     true
 }
 
+/// The same as Hipparchus has it, which goes on with what is not a number.
+pub(crate) fn solve_any(q: &mut [impl AsMut<[f64]> + AsRef<[f64]>], y: &mut [impl AsMut<[f64]> + AsRef<[f64]>], threshold: f64) -> bool {
+    let mut diagonal = vec![0.0; q.len()];
+    decompose(q, &mut diagonal, threshold);
+    if diagonal.iter().any(|d| d.abs() <= threshold) { return false; }
+    substitute(q, &diagonal, y);
+    true
+}
+
 /// The solution from a decomposition.
 #[inline]
 fn substitute(q: &[impl AsRef<[f64]>], diagonal: &[f64], y: &mut [impl AsMut<[f64]> + AsRef<[f64]>]) {

@@ -5,6 +5,7 @@ import java.lang.foreign.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.util.FastMath;
 import org.orekit.bodies.GeodeticPoint;
 import org.orekit.data.*;
@@ -144,6 +145,27 @@ public final class MagneticParity {
                 rust.undulation(count, p, out, 3);
                 // at the exact poles, where the longitude is lost, Orekit's result may be NaN
                 c.compare("geoid of degree " + sizes[i][0] + ", order " + sizes[i][1], count, out, k -> new double[] {java.getUndulation(points[k].getLatitude(), points[k].getLongitude(), AbsoluteDate.J2000_EPOCH)});
+                double[][] items = new double[count][];
+                for (int k = 0; k < count; k++) {
+                    // from space to a point on the ground, or past the Earth, close to the entry, to the exit or far away
+                    Vector3D from = reference.transform(new GeodeticPoint(points[k].getLatitude(), points[k].getLongitude(), c.uniform(-400, 2e6))), to = reference.transform(new GeodeticPoint(c.uniform(-1.57, 1.57), c.uniform(-3.14, 3.14), c.uniform(-400, 9000)));
+                    Vector3D target = switch (k % 4) { case 0 -> from.add(from.orthogonal().scalarMultiply(1e6)); case 1 -> from.add(new Vector3D(c.uniform(-1e6, 1e6), c.uniform(-1e6, 1e6), c.uniform(-1e6, 1e6))); default -> to; };
+                    Vector3D near = switch (k % 3) { case 0 -> from; case 1 -> to; default -> from.scalarMultiply(c.uniform(-1.5, 1.5)); };
+                    double[] x = {from.getX(), from.getY(), from.getZ(), points[k].getLatitude(), points[k].getLongitude(), points[k].getAltitude(), 0, 0, 0, 0, 0, 0, 0, 0, 0};
+                    for (int j = 0; j < 3; j++) System.arraycopy(new Vector3D[] {from, target, near}[j].toArray(), 0, x, 6 + 3 * j, 3);
+                    items[k] = x;
+                }
+                MemorySegment over = c.allocate(12L * count);
+                rust.points(count, c.rows(count, k -> items[k]), over, 3);
+                AbsoluteDate now = AbsoluteDate.J2000_EPOCH;
+                c.compare("points and lines over the geoid of degree " + sizes[i][0], count, over, k -> {
+                    double[] x = items[k];
+                    Vector3D q = new Vector3D(x[0], x[1], x[2]);
+                    GeodeticPoint high = java.transform(q, itrf, now), met = java.getIntersectionPoint(new org.hipparchus.geometry.euclidean.threed.Line(new Vector3D(x[6], x[7], x[8]), new Vector3D(x[9], x[10], x[11]), 0), new Vector3D(x[12], x[13], x[14]), itrf, now);
+                    Vector3D place = java.transform(new GeodeticPoint(x[3], x[4], x[5])), below = java.projectToGround(q, now, itrf);
+                    return new double[] {high.getLatitude(), high.getLongitude(), high.getAltitude(), place.getX(), place.getY(), place.getZ(), below.getX(), below.getY(), below.getZ(),
+                        met == null ? Double.NaN : met.getLatitude(), met == null ? Double.NaN : met.getLongitude(), met == null ? Double.NaN : met.getAltitude()};
+                });
                 if (sizes[i][0] == 60) EnvironmentCheck.speed("geoid, degree 60", 500, () -> {
                     double sum = 0;
                     for (int k = 0; k < 500; k++) sum += java.getUndulation(points[k].getLatitude(), points[k].getLongitude(), AbsoluteDate.J2000_EPOCH);

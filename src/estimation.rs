@@ -3,6 +3,7 @@
 //!
 //! The orbits of several satellites can be found together ([`Sought`]), also by what they measure of each other. What is looked for besides are numbers ([`Model::others`]); [`Numbers`] gives them for parameters with names.
 mod batch;
+mod built;
 mod filter;
 pub mod initial;
 mod mean;
@@ -13,8 +14,9 @@ mod several;
 mod smoother;
 mod timings;
 mod unscented;
-pub use batch::{fit, Fit, Limits, Method};
-pub use filter::{Errors, Filter, Filtered};
+pub use batch::{fit, Fit, Known, Limits, Method, Threshold};
+pub use built::{fit_built, Built, BuiltFilter};
+pub use filter::{Errors, Filter, Filtered, Matrices};
 pub use mean::{MeanFiltered, MeanModel};
 pub use mean_batch::{fit_mean, MeanOrbits};
 pub use noise::Noise;
@@ -170,6 +172,8 @@ pub struct Observation<'a> {
     pub quantity: Quantity<'a>, pub date: Epoch, pub value: [f64; 6], pub sigma: [f64; 6],
     /// Only for [`fit`].
     pub weight: [f64; 6],
+    /// How the errors of the values go together, if they do: their covariance, with the squares of [`Self::sigma`]. Only for filters.
+    pub covariance: Option<&'a [[f64; 6]; 6]>,
     /// Which of the satellites that are looked for has measured or was measured, and the other one if it is something between them.
     pub of: [usize; 2],
     /// Clock of the first of these.

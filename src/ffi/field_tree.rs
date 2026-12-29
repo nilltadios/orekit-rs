@@ -2,6 +2,7 @@
 use super::field_frames::{epoch, put_change};
 use super::fields::{for_kind, Numbers, Results, Row};
 use super::tree::{Growing, Moving};
+use super::Context;
 use super::bodies::{center, frame, FrameOf};
 use crate::bodies::Ephemeris;
 use crate::coordinates::{FieldPlace, FieldTurn, Triple};
@@ -9,6 +10,7 @@ use crate::frames::{FieldKinematicTransform, FieldProvider, FieldStaticTransform
 use crate::math::field_roots::{solve, surround};
 use crate::math::roots::Accuracy;
 use crate::math::scalar::Scalar;
+use crate::propagation::field::{ShortSeries, Whereabouts};
 use crate::time::{Epoch, FieldEpoch};
 use std::slice;
 
@@ -106,6 +108,26 @@ pub unsafe extern "C" fn orekit_rs_field_body_places(ephemeris: &Ephemeris, kind
     let Some(asked) = centers.iter().zip(frames).map(|(&c, &f)| Some((center(c)?, frame(ephemeris, f)?))).collect::<Option<Vec<_>>>() else { return -1 };
     unsafe { for_kind!(kind, all(ephemeris, n, &asked, dates, shifts, out)) }
     0
+}
+
+/// The Sun or the Moon (0) by a short series at `n` dates: the position in a frame of the tree, and the position, velocity and acceleration in another one. `frames` has that of EME2000 and these two.
+/// # Safety
+/// `suns` must point to `n` items, `dates` and `shifts` as for [`orekit_rs_field_tree_changes`], `out` to 12 numbers for each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_field_short_series(ctx: &Context, growing: &Growing, kind: i32, n: usize, suns: *const i32, frames: &[i32; 3], dates: *const [i64; 2], shifts: *const f64, out: *mut f64) {
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn all<T: Row>(ctx: &Context, growing: &Growing, n: usize, suns: *const i32, frames: &[i32; 3], dates: *const [i64; 2], shifts: *const f64, out: *mut f64) {
+        let (suns, dates, shifts) = unsafe { (slice::from_raw_parts(suns, n), slice::from_raw_parts(dates, n), slice::from_raw_parts(shifts, n * T::SIZE)) };
+        let (tree, [eme2000, to, other]) = (field_tree::<T>(growing), frames.map(|f| growing.frames[f as usize]));
+        for (((&sun, &date), shift), out) in suns.iter().zip(dates).zip(shifts.chunks_exact(T::SIZE)).zip(unsafe { slice::from_raw_parts_mut(out, n * 12 * T::SIZE) }.chunks_exact_mut(12 * T::SIZE)) {
+            let date = FieldEpoch::from(epoch(date)).shifted_by(T::read(shift));
+            let series = ShortSeries { sun: sun != 0, utc: &ctx.earth.utc, eme2000 };
+            let mut r = Results(out);
+            match (series.position_at(&tree, &date, to), series.stamped_at(&tree, &date, other)) { (Ok(p), Ok(s)) => { r.vector(p); r.place(s.place); } _ => r.nothing::<T>(12) }
+            r.end();
+        }
+    }
+    unsafe { for_kind!(kind, all(ctx, growing, n, suns, frames, dates, shifts, out)) }
 }
 
 /// Four coefficients, start, two limits, step and growth of the steps; the ends of the interval, the root between the limits and the one in that interval.

@@ -29,43 +29,17 @@ fn parse_date(text: &str) -> Option<Date> {
     let Some(dash) = b.iter().position(|&c| c == b'-') else {
         let (y, rest) = b.split_at_checked(4)?;
         return match rest {
-            [b'W', w @ .., d] => week_date(year(y)?, digits(w, 2)?, digits(&[*d], 1)?),
+            [b'W', w @ .., d] => Date::from_week(year(y)?, digits(w, 2)?, digits(&[*d], 1)?),
             _ if rest.len() == 4 => Date::new(year(y)?, digits(&rest[..2], 2)?, digits(&rest[2..], 2)?),
-            _ => day_of_year(year(y)?, digits(rest, 3)?),
+            _ => Date::from_day_of_year(year(y)?, digits(rest, 3)?),
         };
     };
     let year = year(&b[..dash])?;
     match &b[dash + 1..] {
-        [b'W', w @ .., b'-', d] => week_date(year, digits(w, 2)?, digits(&[*d], 1)?),
+        [b'W', w @ .., b'-', d] => Date::from_week(year, digits(w, 2)?, digits(&[*d], 1)?),
         [m1, m2, b'-', d @ ..] => Date::new(year, digits(&[*m1, *m2], 2)?, digits(d, 2)?),
-        day => day_of_year(year, digits(day, 3)?),
+        day => Date::from_day_of_year(year, digits(day, 3)?),
     }
-}
-
-fn day_of_year(year: i32, day: i32) -> Option<Date> {
-    let date = Date::from_j2000_day(Date { year: year - 1, month: 12, day: 31 }.j2000_day() + day);
-    (day > 0 && date.year == year).then_some(date)
-}
-
-/// Monday of the first week of a year, which is the week with its first Thursday.
-fn first_monday(year: i32) -> i32 {
-    let first = Date { year, month: 1, day: 1 }.j2000_day();
-    let offset = 4 - (first + 2) % 7;
-    first + offset - if offset > 3 { 7 } else { 0 }
-}
-
-fn week_date(year: i32, week: i32, day: i32) -> Option<Date> {
-    let date = Date::from_j2000_day(first_monday(year) + 7 * week + day - 8);
-    let n = date.j2000_day();
-    let mut days = n - first_monday(date.year);
-    if days < 0 {
-        days = n - first_monday(date.year - 1);
-    } else if days > 363 {
-        let length = first_monday(date.year + 1) - first_monday(date.year);
-        if days >= length { days -= length; }
-    }
-    let day_of_week = match (n + 6) % 7 { d if d < 1 => d + 7, d => d };
-    (week == 1 + days / 7 && day == day_of_week).then_some(date)
 }
 
 /// Hour, minute, second and offset from UTC in minutes.

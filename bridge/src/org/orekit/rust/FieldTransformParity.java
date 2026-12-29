@@ -77,10 +77,14 @@ public final class FieldTransformParity {
         FieldPVCoordinates<T> seen = ka.transformOnlyPV(pv);
         r.vector(seen.getPosition()); r.vector(seen.getVelocity());
         for (T[] row : a.getPVJacobian()) for (T number : row) r.put(number);
-        for (FieldPVCoordinates<T> w : List.of(a.transformPVCoordinates(pv), a.transformPVCoordinates(fixed), plain.transformPVCoordinates(pv))) r.place(w);
+        for (FieldPVCoordinates<T> w : seconds > 0 ? List.of(a.transformPVCoordinates(new TimeStampedFieldPVCoordinates<>(date, pv)), a.transformPVCoordinates(new TimeStampedPVCoordinates(DATE, fixed)),
+            plain.transformPVCoordinates(new TimeStampedFieldPVCoordinates<>(date, pv))) : List.of(a.transformPVCoordinates(pv), a.transformPVCoordinates(fixed), plain.transformPVCoordinates(pv))) r.place(w);
         T[][] jacobian = MathArrays.buildArray(kind.field, 9, 9);
-        a.getJacobian(CartesianDerivativesFilter.USE_PVA, jacobian);
+        double[][] without = new double[9][9];
+        // those of positions alone or with velocities are parts of the whole
+        for (var part : List.of(CartesianDerivativesFilter.USE_PVA, CartesianDerivativesFilter.USE_PV, CartesianDerivativesFilter.USE_P)) { a.getJacobian(part, jacobian); plain.getJacobian(part, without); }
         for (T[] row : jacobian) for (T number : row) r.put(number);
+        for (double[] row : without) for (double number : row) r.put(number);
         return r.row(RESULTS);
     }
 

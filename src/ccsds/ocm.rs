@@ -484,7 +484,7 @@ fn check_units(given: Option<&Value>, usual: &[Unit]) -> Outcome {
 /// A unit of a list that was read before, which is when it was refused, or noted, if a number in it is too large.
 fn noted_unit(name: &str) -> Outcome<Option<Unit>> { read_unit(name, Some(&Cell::default())) }
 
-fn same_unit(a: Unit, b: Unit) -> bool { a.same_dimension(&b) && a.scale.to_bits().abs_diff(b.scale.to_bits()) <= 1 }
+fn same_unit(a: Unit, b: Unit) -> bool { a.same_dimension(&b) && a.same_scale(&b) }
 
 /// What is in the lines of a table, and how many numbers each of them gives.
 fn plan(part: usize, metadata: &Block) -> Outcome<(Vec<Field>, usize)> {

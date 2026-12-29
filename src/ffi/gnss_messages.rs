@@ -10,7 +10,7 @@ fn header(h: &Header) -> [f64; 7] { [h.time, h.interval, h.more_follow as f64, h
 
 /// The number of a message and all of its contents in the order of the structures in `gnss::rtcm`, except broadcast orbits and states. Lists are
 /// preceded by their length, letters are numbers, and masks are cut in halves of 32 bits.
-fn values(number: i32, content: &Content) -> Vec<f64> {
+pub(super) fn values(number: i32, content: &Content) -> Vec<f64> {
     let mut v = vec![number as f64];
     match content {
         Content::Ephemeris(e) => v.extend([e.clock_issue, e.l2_codes, e.l2p_flag, e.fit_interval, e.invalid].map(f64::from)),

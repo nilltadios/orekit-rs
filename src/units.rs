@@ -90,6 +90,9 @@ impl Unit {
 
     pub fn same_dimension(&self, other: &Self) -> bool { self.powers == other.powers }
 
+    /// Whether the scales are equal but for the last bit.
+    pub(crate) fn same_scale(&self, other: &Self) -> bool { self.scale.to_bits().abs_diff(other.scale.to_bits()) <= 1 }
+
     pub fn to_si(&self, value: f64) -> f64 { value * self.scale }
 
     pub fn from_si(&self, value: f64) -> f64 { value / self.scale }

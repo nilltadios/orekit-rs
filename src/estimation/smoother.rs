@@ -1,7 +1,7 @@
 //! Better orbits at all measurements after the last one, by the method of Rauch, Tung and Striebel, as `RtsSmoother`.
 use super::filter::{Filter, Matrix, SINGULAR};
 use super::{Guess, Unfit};
-use crate::math::matrix::{by_transposed, dot_in_blocks, dot_in_pieces, solve, transposed};
+use crate::math::matrix::{by_transposed, dot_in_blocks, dot_in_pieces, solve_any, transposed};
 use crate::time::Epoch;
 
 /// What a filter remembers of the start and of each measurement.
@@ -17,7 +17,7 @@ pub struct Smoothed { pub date: Epoch, pub values: Vec<f64>, pub covariance: Mat
 impl Predicted {
     /// `cross` is the covariance between the prediction, by rows, and the state it was made from.
     pub fn new(point: &[f64], covariance: &Matrix, mut cross: Matrix) -> Result<Self, Unfit> {
-        if !solve(&mut transposed(covariance), &mut cross, SINGULAR) { return Err(Unfit::Singular); }
+        if !solve_any(&mut transposed(covariance), &mut cross, SINGULAR) { return Err(Unfit::Singular); }
         Ok(Self { point: point.to_vec(), covariance: covariance.clone(), gain: transposed(&cross) })
     }
 }

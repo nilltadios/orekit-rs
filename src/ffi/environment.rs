@@ -4,14 +4,15 @@
 use super::Context;
 use crate::reading::Reading;
 use crate::atmosphere::gradient::Instant;
-use crate::atmosphere::msis::Seasons;
-use crate::atmosphere::{dtm2000, jacchia_bowman, Activities, Atmosphere, Known, SolarIndices, SpaceWeather};
+use crate::atmosphere::msis::{Seasons, Settings};
+use crate::atmosphere::{dtm2000, jacchia_bowman, Activities, Atmosphere, Forecast, Known, SolarIndices, SpaceWeather};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::displacement::{post_seismic, tectonic, Loading, OceanMoment, SolidMoment, SolidTide};
 use crate::gnss::sinex::{Axis, PostSeismic};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::Spin;
 use crate::geoid::{Geoid, Reference};
+use crate::math::line::Line;
 use crate::ionosphere::{Day, Interpolation, Ionex, Klobuchar, NeQuick, Path, ToEarth, Version};
 use crate::magnetic::{Elements, Field, FieldWork, MagneticModels};
 use crate::math::gradient::Gradient;
@@ -407,6 +408,22 @@ pub unsafe extern "C" fn orekit_rs_undulation(geoid: &Geoid, n: usize, points: *
     fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, GravityWork::default, |work, i| geoid.undulation(p[i].latitude, p[i].longitude, work));
 }
 
+/// Points and lines over the geoid. An item has an Earth-fixed point, a place with its height above the geoid, two points of a line and one close to it; for it come the geodetic coordinates of the point, the place as a point, the point of the geoid at the
+/// first one, and where the line meets the geoid, not a number if it does not.
+/// # Safety
+/// `items` and `out` must point to `n` items.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_geoid_points(geoid: &Geoid, n: usize, items: *const [[f64; 3]; 5], out: *mut [[f64; 3]; 4], threads: i32) {
+    let items = unsafe { slice::from_raw_parts(items, n) };
+    fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, GravityWork::default, |work, i| {
+        let [p, place, a, b, close] = items[i];
+        let [p, a, b, close] = [p, a, b, close].map(|[x, y, z]| Vector3::new(x, y, z));
+        let (three, of) = (|p: Vector3| [p.x, p.y, p.z], |g: Geodetic| [g.latitude, g.longitude, g.altitude]);
+        let place = Geodetic { latitude: place[0], longitude: place[1], altitude: place[2] };
+        [of(geoid.geodetic(p, work)), three(geoid.position(&place, work)), three(geoid.below(p, work)), geoid.intersection(&Line::through(a, b), close, work).map_or([f64::NAN; 3], of)]
+    });
+}
+
 /// Reads the solar indices of JB2008 from SOLFSMY.TXT and DTCFILE.TXT; null if they cannot be read.
 /// # Safety
 /// `fluxes` and `storms` must point to as many bytes as their lengths say.
@@ -513,6 +530,32 @@ pub unsafe extern "C" fn orekit_rs_density_gradient(ctx: &Context, ephemeris: Op
         let Gradient { v, d: [a, b, c, d] } = if inertial != 0 { atmosphere.density_with_derivatives_in_gcrf(&ctx.earth, &ellipsoid, at, p, &spin, seasons) }
             else { atmosphere.density_with_derivatives(&ctx.earth, &ellipsoid, at, p, &spin, seasons) };
         [v, a, b, c, d]
+    });
+    0
+}
+
+/// Air density (kg/m3) by NRLMSISE-00 with other settings, at `n` dates and Earth-fixed positions as for [`orekit_rs_density_gradient`]: with four derivatives, and then without. `switches` are `count` pairs of a number and its value, one after the other;
+/// with an ephemeris, the solar time is the hour angle of the Sun. The activity comes from a forecast if there is one. Returns 1 for an unknown switch.
+/// # Safety
+/// `switches` must point to `count` pairs, `epochs`, `slopes` and `positions` to `n` items, and `out` to `n` times six doubles.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_msis_density(ctx: &Context, sun: Option<&Ephemeris>, weather: &SpaceWeather, forecast: Option<&Forecast>, count: usize, switches: *const [i32; 2], radius: f64, flattening: f64,
+        n: usize, epochs: *const Epoch, slopes: *const [f64; 4], positions: *const [[f64; 5]; 3], out: *mut [f64; 6], threads: i32) -> i32 {
+    let (epochs, slopes, positions) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(slopes, n), slice::from_raw_parts(positions, n)) };
+    let mut settings = Settings::USUAL;
+    settings.sun = sun;
+    for &[number, value] in unsafe { slice::from_raw_parts(switches, count) } {
+        let Some(new) = usize::try_from(number).ok().and_then(|number| settings.with_switch(number, value)) else { return 1 };
+        settings = new;
+    }
+    let ellipsoid = Ellipsoid { radius, flattening };
+    let atmosphere = Atmosphere::Nrlmsise00By(forecast.map_or(Activities::Measured(weather), Activities::Predicted), &settings);
+    fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, Seasons::default, |seasons, i| {
+        let (date, p) = (epochs[i], positions[i]);
+        let spin = ctx.earth.gcrf_to_itrf(date, None);
+        let Gradient { v, d: [a, b, c, d] } = atmosphere.density_with_derivatives(&ctx.earth, &ellipsoid, Instant { date, d: slopes[i] }, p.map(|[v, d @ ..]| Gradient { v, d }), &spin, seasons);
+        [v, a, b, c, d, atmosphere.density(&ctx.earth, &ellipsoid, date, Vector3::new(p[0][0], p[1][0], p[2][0]), &spin, seasons)]
     });
     0
 }

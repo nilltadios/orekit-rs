@@ -10,6 +10,7 @@ mod leaps;
 mod offset;
 mod scales;
 mod spans;
+mod text;
 mod timeline;
 mod unit;
 pub use calendar::{Date, DateTime};
@@ -17,10 +18,11 @@ pub use clock_scales::{ClockScale, SatelliteClock};
 pub use codes::{calendar_segmented, day_segmented, unsegmented};
 pub use field::FieldEpoch;
 pub use field_scales::FieldScale;
-pub use interpolation::{time_parameter, Dated, Interpolation, Paired, Stamped};
+pub use interpolation::{time_parameter, Dated, Interpolation, Moving, Paired, Stamped};
 pub use offset::TimeOffset;
 pub use scales::{Leap, Scale, Utc};
 pub use spans::FieldSpans;
+pub use text::{duration_text, month_name, parse_month, zone_text, Interval};
 pub use timeline::Timeline;
 pub use unit::Unit;
 
@@ -34,9 +36,9 @@ pub const JULIAN_YEAR: f64 = 31557600.0;
 pub struct Epoch(pub TimeOffset);
 
 impl Epoch {
-    /// J2000.0, i.e. 2000-01-01T12:00:00 TT.
     /// 2000-01-01T12:00:00 TAI, the origin of the internal count.
     pub const J2000_TAI: Self = Self(TimeOffset::ZERO);
+    /// J2000.0, i.e. 2000-01-01T12:00:00 TT.
     pub const J2000: Self = Self(TimeOffset::new(-33, 816_000_000_000_000_000));
 
     pub const PAST_INFINITY: Self = Self(TimeOffset::NEG_INFINITY);

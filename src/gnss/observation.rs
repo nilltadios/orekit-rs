@@ -9,6 +9,7 @@
 //! - negative counts, header lists that are not finished, dates without seconds, and values beyond the last announced type.
 //!
 //! Refused either way are files where a program gives two types the same name, because types are found by name here.
+use crate::clocks::{Clock, Offset, Samples};
 use super::custom::{Definitions, OwnTypes};
 pub(crate) use super::hatanaka::Fault;
 use super::hatanaka::{is_compressed, Hatanaka};
@@ -193,6 +194,28 @@ impl Observations {
         let range = self.starts[row] as usize..self.starts[row + 1] as usize;
         let of = move |i: usize| (self.values[i], self.flags[i]);
         self.types(self.satellites[row].system).iter().zip(range).map(move |(&kind, i)| { let (value, f) = of(i); Observation { kind, value, loss_of_lock: f >> 4, strength: f & 15 } })
+    }
+
+    /// The clock of the receiver, from its offsets at the epochs with observations, of which `points` are used for one interpolation. None if all offsets are zero or there are too few.
+    /// Epochs less than half the interval after the one before do not count, and only the first one does if the header has no interval.
+    pub fn clock(&self, points: usize) -> Option<Clock<f64>> {
+        let (mut offsets, mut previous) = (Vec::new(), None);
+        for (i, e) in self.epochs.iter().enumerate().filter(|(i, _)| !self.rows(*i).is_empty()) {
+            if previous.is_none_or(|p| self.epochs[i].date.since(p) > 0.5 * self.header.interval) { offsets.push(Offset { at: e.date.into(), bias: e.clock, rate: f64::NAN, acceleration: f64::NAN }); }
+            previous = Some(e.date);
+        }
+        if offsets.iter().all(|o| o.bias == 0.0) { return None; }
+        Some(Clock::Sampled(Samples::new(offsets, points)?))
+    }
+
+    /// The rows of satellites that were observed together: at dates that are no more than a hundredth of the interval after the first of them, or at the same date if the header has no interval.
+    pub fn together(&self) -> Vec<std::ops::Range<usize>> {
+        let tolerance = if self.header.interval.is_nan() { 0.0 } else { 0.01 * self.header.interval };
+        let mut all: Vec<(Epoch, std::ops::Range<usize>)> = Vec::new();
+        for (i, e) in self.epochs.iter().enumerate().filter(|(i, _)| !self.rows(*i).is_empty()) {
+            match all.last_mut() { Some((first, rows)) if e.date.since(*first).abs() <= tolerance => rows.end = self.rows(i).end, _ => all.push((e.date, self.rows(i))) }
+        }
+        all.into_iter().map(|a| a.1).collect()
     }
 
     /// Everything in the header, for programs that cannot see the Rust structures.

@@ -4,7 +4,7 @@
 //! position with its derivatives ([`StateMessage`]). Almanacs give the same as the first kind, without corrections. Positions are Earth-fixed. Like Orekit, this takes the Earth-fixed frame of
 //! each system as ITRF and treats geostationary BeiDou satellites like all others (finding F30).
 //!
-//! Also what goes with their signals: observations ([`observation`]), clocks ([`clock`]), antennas ([`antenna`]), how satellites turn ([`attitude`]), stations and biases ([`sinex`]), messages of receivers and correction services ([`rtcm`]), subframes of GPS ([`subframe`]), and what is made of them: [`ambiguity`], [`slips`], [`smoothing`] and [`dop`].
+//! Also what goes with their signals: observations ([`observation`]), clocks ([`clock`]), antennas ([`antenna`]), how satellites turn ([`attitude`]), stations and biases ([`sinex`]), messages of receivers and correction services ([`rtcm`]), also from casters on the network ([`ntrip`]), subframes of GPS ([`subframe`]), and what is made of them: [`ambiguity`], [`slips`], [`smoothing`] and [`dop`].
 mod almanac;
 pub mod ambiguity;
 pub mod antenna;
@@ -24,6 +24,7 @@ mod hatanaka;
 pub(crate) mod header;
 mod navigation;
 mod navigation_writer;
+pub mod ntrip;
 pub mod observation;
 mod observation_writer;
 mod orbit;
@@ -47,7 +48,7 @@ use crate::math::Vector3;
 use crate::time::Epoch;
 
 const WEEK: f64 = 604800.0;
-const SPEED_OF_LIGHT: f64 = 299792458.0;
+pub(crate) const SPEED_OF_LIGHT: f64 = 299792458.0;
 
 /// In the order of the numbers used by the bridge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -14,9 +14,16 @@ use std::cell::Cell;
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 
+pub mod field;
+
 const Y: State = State::fixed(Vector3::PLUS_J);
 const DOWN: State = State::fixed(Vector3::new(0.0, 0.0, -1.0));
 const TOLERANCE: f64 = 1.0e-9;
+/// With the Sun closer to the plane of the orbit (rad), its side is the one where the turn started: 0.07 degrees.
+const NEAR_PLANE: f64 = 0.0012217304763960308;
+
+/// What ends at some date.
+trait Last { fn last(&self) -> Epoch; }
 
 /// A type of satellite. Yaw rates are in rad/s, and biases in rad.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -127,8 +134,9 @@ fn yaw(beta: f64, along: f64) -> f64 { atan2(-tan(beta), sin(along)) }
 #[derive(Clone, Copy, Debug)]
 struct Turn { start: Epoch, end: Epoch, margin: f64, duration: f64, trust: [f64; 2] }
 
+impl Last for Turn { fn last(&self) -> Epoch { self.end.shifted(self.margin) } }
+
 impl Turn {
-    fn last(&self) -> Epoch { self.end.shifted(self.margin) }
     fn holds(&self, date: Epoch) -> bool { date.since(self.start) >= 0.0 && date.since(self.last()) <= 0.0 }
 
     /// Estimates from dates closer to the start or the end replace others.
@@ -144,13 +152,15 @@ impl Turn {
 
 /// Turns by their last dates in a red-black tree, the one of Java. The last dates change while they are in it (F111); which turn is
 /// found after that depends on the shape of the tree. One without a length, whose dates are not numbers, is never found, but has its place at the end.
-#[derive(Clone, Debug, Default)]
-struct Turns { nodes: Vec<Node>, root: Option<usize> }
+#[derive(Clone, Debug)]
+struct Turns<T> { nodes: Vec<Node<T>>, root: Option<usize> }
+
+impl<T> Default for Turns<T> { fn default() -> Self { Self { nodes: Vec::new(), root: None } } }
 
 #[derive(Clone, Debug)]
-struct Node { turn: Turn, above: Option<usize>, below: [Option<usize>; 2], red: bool }
+struct Node<T> { turn: T, above: Option<usize>, below: [Option<usize>; 2], red: bool }
 
-impl Turns {
+impl<T: Last> Turns<T> {
     /// The first turn that ends at a date or later.
     fn from(&self, date: Epoch) -> Option<usize> {
         let (mut at, mut found) = (self.root, None);
@@ -165,7 +175,7 @@ impl Turns {
     }
 
     /// Does nothing if there is one with the same last date.
-    fn insert(&mut self, turn: Turn) {
+    fn insert(&mut self, turn: T) {
         let (mut at, mut above, mut side) = (self.root, None, 0);
         while let Some(i) = at {
             above = at;
@@ -361,7 +371,7 @@ impl<'a> Scene<'a> {
 
 /// The attitudes of one satellite, with the turns seen so far.
 #[derive(Clone, Debug)]
-pub struct Steering { block: Block, turns: Turns }
+pub struct Steering { block: Block, turns: Turns<Turn> }
 
 impl Steering {
     pub fn new(block: Block) -> Self { Self { block, turns: Turns::default() } }

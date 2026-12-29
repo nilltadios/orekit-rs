@@ -195,6 +195,33 @@ public final class GnssFilesParity {
             }
             compared++;
             if (epoch + 1 != count) fail("epochs " + (epoch + 1) + " and " + count);
+            if (!sets.isEmpty()) receiver(java, rust);
+        }
+
+        /** The clock of the receiver between the epochs, and which satellites were observed together. */
+        static void receiver(RinexObservation java, RustGnssFiles rust) {
+            int points = 1 + R.nextInt(5);
+            List<ObservationDataSet> sets = java.getObservationDataSets();
+            List<AbsoluteDate> dates = new ArrayList<>();
+            double span = sets.getLast().getDate().durationFrom(sets.getFirst().getDate());
+            for (int i = 0; i < 12; i++) dates.add(i < 4 ? sets.get(R.nextInt(sets.size())).getDate() : sets.getFirst().getDate().shiftedBy(span * (1.1 * R.nextDouble() - 0.05)));
+            double[] want = null;
+            try {
+                var model = java.extractClockModel(points);
+                if (model != null) want = dates.stream().flatMapToDouble(d -> {
+                    try { var o = model.getOffset(d); return DoubleStream.of(o.getBias(), o.getRate(), o.getAcceleration()); } catch (RuntimeException e) { return DoubleStream.of(Double.NaN, Double.NaN, Double.NaN); }
+                }).toArray();
+            } catch (RuntimeException e) { /* too few epochs */ }
+            double[] got = rust.receiverClock(points, dates);
+            compared += want == null ? 1 : want.length;
+            if (!Arrays.equals(want, got)) fail("receiver clock " + Arrays.toString(want) + " and " + Arrays.toString(got));
+            // without an interval Orekit never comes to an end
+            if (Double.isNaN(java.getHeader().getInterval())) return;
+            List<Long> ends = new ArrayList<>();
+            long end = 0;
+            for (List<ObservationDataSet> bundle : java.bundleByDates()) ends.add(end += bundle.size());
+            compared += ends.size();
+            if (!ends.equals(Arrays.stream(rust.together()).boxed().toList())) fail("observed together " + ends + " and " + Arrays.toString(rust.together()));
         }
 
         /** All combinations of a file. */

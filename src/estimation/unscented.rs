@@ -1,8 +1,8 @@
 //! Unscented Kalman filter, as `UnscentedKalmanEstimator`: instead of derivatives, it follows some orbits spread around the best one.
-use super::filter::{Filter, Filtered, Matrix, SINGULAR};
+use super::filter::{add, Filter, Filtered, Matrices, Matrix, SINGULAR};
 use super::smoother::Predicted;
 use super::{rounded, Measurement, Unfit};
-use crate::math::matrix::{by_transposed, dot_in_blocks, dot_in_pieces, solve, transposed};
+use crate::math::matrix::{by_transposed, dot_in_blocks, dot_in_pieces, solve_any, transposed};
 use crate::propagation::{propagate, Failure, Parameter, State, Variables};
 
 /// How far the orbits are spread, and with which weights they count. There are two for each unknown and one in the middle.
@@ -44,15 +44,15 @@ impl Spread {
             .fold(0.0, |sum, (i, (a, b))| sum + (a[j] - mean_a[j]) * (b[k] - mean_b[k]) * weight(i))).collect()).collect()
     }
 
-    /// Corrects a prediction, given `points` around it, what each should give, with the mean and the covariance of these, and how far the measurement is from that.
-    pub(super) fn correct(&self, points: &Matrix, (mean, covariance): (&mut [f64], &mut Matrix), (estimates, expected, difference): (&Matrix, &[f64], &Matrix), innovation: &[f64]) -> Result<(), Unfit> {
+    /// Corrects a prediction, given `points` around it, what each should give, with the mean and the covariance of these, and how far the measurement is from that. Returns the gain.
+    pub(super) fn correct(&self, points: &Matrix, (mean, covariance): (&mut [f64], &mut Matrix), (estimates, expected, difference): (&Matrix, &[f64], &Matrix), innovation: &[f64]) -> Result<Matrix, Unfit> {
         let mut gain = transposed(&self.covariance((points, mean), (estimates, expected)));
-        if !solve(&mut transposed(difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
+        if !solve_any(&mut transposed(difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
         let gain = transposed(&gain);
         for (x, row) in mean.iter_mut().zip(&gain) { *x += dot_in_blocks(row, innovation); }
         let known_better = by_transposed(&by_transposed(&gain, &transposed(difference), dot_in_pieces), &gain, dot_in_blocks);
         for (row, better) in covariance.iter_mut().zip(known_better) { for (c, b) in row.iter_mut().zip(better) { *c -= b; } }
-        Ok(())
+        Ok(gain)
     }
 }
 
@@ -127,15 +127,17 @@ impl Filter<'_> {
         }).collect::<Option<Matrix>>().ok_or(Unfit::Measurement(self.count))?;
         let expected = spread.mean(&estimates);
         let mut difference = spread.covariance((&estimates, &expected), (&estimates, &expected));
-        for (i, row) in difference.iter_mut().enumerate() { row[i] += 1.0; }
+        add(&mut difference, &numbers.noise);
         let predicted: Vec<f64> = expected.iter().zip(&numbers.sigma).map(|(x, sigma)| x * sigma).collect();
 
         // Orekit compares with the last of the orbits, not with the prediction (F96 in docs/UPSTREAM-FINDINGS.md)
         let deviations: Vec<f64> = difference.iter().enumerate().map(|(j, row)| row[j].sqrt()).collect();
         let left_out = numbers.is_outlier(&last, self.count + 1, None) || numbers.is_outlier(&predicted, self.count + 1, Some(&deviations));
+        self.last = None;
         if !left_out {
             let innovation: Vec<f64> = numbers.observed.iter().zip(&predicted).zip(&numbers.sigma).map(|((o, p), sigma)| (o - p) / sigma).collect();
-            spread.correct(&points, (&mut mean, &mut covariance), (&estimates, &expected, &difference), &innovation)?;
+            let gain = spread.correct(&points, (&mut mean, &mut covariance), (&estimates, &expected, &difference), &innovation)?;
+            self.last = Some((Matrices { transition: None, sight: None, difference, gain }, numbers.sigma));
         }
 
         let mut values = self.values(&mut mean);

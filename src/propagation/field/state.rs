@@ -1,7 +1,8 @@
 //! The state of a satellite with derivatives, as `FieldSpacecraftState`.
 use super::Error;
 use crate::attitude::Motion;
-use crate::coordinates::{FieldAbsolute, FieldTurn, StampedPlace, StampedTurn, Triple};
+use crate::coordinates::{FieldAbsolute, FieldPlace, FieldTurn, StampedPlace, StampedTurn, Triple};
+use crate::covariance::Reference;
 use crate::frames::{Chain, FieldStaticTransform, FieldTransform, FieldTree, Frame, FrameError, Tree};
 use crate::math::scalar::Scalar;
 use crate::math::Convention::VectorOperator;
@@ -30,6 +31,19 @@ impl<T: Scalar> FieldAttitude<T> {
     /// Along the axes of the frame `axes`, as `FrameAlignedProvider` gives it to a satellite in `frame`.
     pub fn aligned(tree: &FieldTree<'_, T>, axes: Frame, at: &FieldEpoch<T>, frame: Frame) -> Result<Self, Error> {
         Ok(Self { frame, stamped: tree.transform::<FieldTransform<T>>(frame, axes, at)?.turn.at(*at) })
+    }
+
+    /// From a message, as `AttitudeEndpoints.build`: the turn into the body of the satellite, or out of it if not `into_body`, from or to a frame of the tree or a local orbital frame. `state` gives the motion of the satellite in `frame`, for the latter.
+    pub fn of_message(tree: &FieldTree<'_, T>, outer: &Reference, turn: StampedTurn<T>, into_body: bool, frame: Frame, state: impl FnOnce() -> FieldPlace<T>) -> Result<Self, Error> {
+        let stamped = if into_body { turn } else { turn.revert() };
+        match *outer {
+            Reference::Frame(outer, _) => Self { frame: outer, stamped }.in_frame(tree, frame),
+            Reference::Local(axes) => {
+                let place = state();
+                let local = if axes.inertial { axes.field_rotation(&place).map(FieldTurn::still) } else { axes.field_transform(&place).map(|t| t.turn) };
+                Ok(Self { frame, stamped: stamped.after(local.ok_or(Error::Attitude)?) })
+            }
+        }
     }
 
     /// The date loses its derivatives, as in Orekit.

@@ -221,27 +221,38 @@ impl Content {
     /// A message of RTCM 3, without its frame (preamble, length and checksum), and its number. `rollover` tells cycles of week numbers, see
     /// [`GnssDate::new`].
     pub fn rtcm(data: &[u8], utc: &Utc, rollover: Option<i32>) -> Result<(i32, Self), Failure> {
-        let mut b = Bits { data, at: 0 };
-        let number = b.int(12)?;
+        let number = rtcm_number(data)?;
+        let mut b = Bits { data, at: 12 };
         Ok((number, match number {
             1019 | 1042 | 1044..=1046 => Self::Ephemeris(ephemeris(&mut b, number, rollover)?),
             1020 => Self::Glonass(glonass(&mut b, utc)?.into()),
-            1077 | 1087 | 1097 | 1107 | 1117 | 1127 => Self::Observations(observations(&mut b, number)?),
-            1057 | 1058 | 1060 | 1063 | 1064 | 1066 | 1240 | 1241 | 1243 => Self::Corrections(corrections(&mut b, number)?),
-            _ => return Err(Failure::Unknown(number)),
+            1077..=1127 => Self::Observations(observations(&mut b, number)?),
+            _ => Self::Corrections(corrections(&mut b, number)?),
         }))
     }
 
     /// A message of the IGS, without its frame, and its number.
     pub fn igs(data: &[u8]) -> Result<(i32, Self), Failure> {
-        // the number of RTCM and the version
-        let mut b = Bits { data, at: 15 };
-        let number = b.int(8)?;
-        Ok((number, match number {
-            21..=127 if (1..=7).contains(&(number % 20)) => Self::Corrections(igs_corrections(&mut b, number)?),
-            201 => Self::Ionosphere(ionosphere(&mut b)?),
-            _ => return Err(Failure::Unknown(number)),
-        }))
+        let number = igs_number(data)?;
+        let mut b = Bits { data, at: 23 };
+        Ok((number, if number == 201 { Self::Ionosphere(ionosphere(&mut b)?) } else { Self::Corrections(igs_corrections(&mut b, number)?) }))
+    }
+}
+
+/// The number of a message of RTCM 3, if it is one of those that can be read.
+pub(super) fn rtcm_number(data: &[u8]) -> Result<i32, Failure> {
+    match (Bits { data, at: 0 }).int(12)? {
+        number @ (1019 | 1020 | 1042 | 1044..=1046 | 1077 | 1087 | 1097 | 1107 | 1117 | 1127 | 1057 | 1058 | 1060 | 1063 | 1064 | 1066 | 1240 | 1241 | 1243) => Ok(number),
+        number => Err(Failure::Unknown(number)),
+    }
+}
+
+/// The same for one of the IGS.
+pub(super) fn igs_number(data: &[u8]) -> Result<i32, Failure> {
+    // after the number of RTCM and the version
+    match (Bits { data, at: 15 }).int(8)? {
+        number if number == 201 || (21..=127).contains(&number) && (1..=7).contains(&(number % 20)) => Ok(number),
+        number => Err(Failure::Unknown(number)),
     }
 }
 

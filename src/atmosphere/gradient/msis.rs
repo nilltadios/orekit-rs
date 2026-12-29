@@ -1,5 +1,5 @@
 //! NRLMSISE-00 with derivatives; see the version without.
-use crate::atmosphere::msis::{narrow, wide, Seasons, AMU, DAY, DEG, FLUX_REF, HOUR, MASS as MASSES, MIN_TEMP, R_GAS, SEC, ZLB, ZMIX, ZN1, ZN2, ZN3};
+use crate::atmosphere::msis::{faded, narrow, wide, Seasons, Settings, AMU, DAY, DEG, FLUX_REF, HOUR, MASS as MASSES, MIN_TEMP, R_GAS, SEC, ZLB, ZMIX, ZN1, ZN2, ZN3};
 use crate::atmosphere::tables::*;
 use crate::atmosphere::Activity;
 use crate::math::fast::{cos, exp};
@@ -15,8 +15,8 @@ pub(super) struct Place<T: Scalar> {
     pub altitude: T,
 }
 
-struct Model<'a, T: Scalar> {
-    at: &'a Place<T>, activity: &'a Activity, seasons: &'a Seasons,
+struct Model<'a, T: Scalar, const USUAL: bool> {
+    at: &'a Place<T>, activity: &'a Activity, settings: &'a Settings<'a>, history: &'a [f64; 7], seasons: &'a Seasons,
     /// Gravity at the surface and effective Earth radius at this latitude.
     g_lat: T, r_lat: T,
     /// Legendre polynomials by order and degree.
@@ -25,6 +25,8 @@ struct Model<'a, T: Scalar> {
     tide: [(T, T); 3], lon: (T, T), angle: T,
     /// Magnetic activity term of the last set used by `globe`.
     magnetic: f64,
+    /// The same if it is that of the last days.
+    faded: T,
 }
 
 /// Temperatures between 72.5 and 123 km for given exospheric values.
@@ -117,9 +119,9 @@ fn join<T: Scalar>(dd: T, dm: T, zhm: f64, xmm: f64, xm: f64) -> T {
     if y.value() < -10.0 { dd } else if y.value() > 10.0 { dm } else { (y.exp() + 1.0).pow(1.0 / a) * dd }
 }
 
-impl<'a, T: Scalar> Model<'a, T> {
-    fn new(at: &'a Place<T>, activity: &'a Activity, seasons: &'a Seasons) -> Self {
-        let c2 = (at.latitude * (2.0 * DEG)).cos();
+impl<'a, T: Scalar, const USUAL: bool> Model<'a, T, USUAL> {
+    fn new(at: &'a Place<T>, activity: &'a Activity, settings: &'a Settings<'a>, history: &'a [f64; 7], seasons: &'a Seasons) -> Self {
+        let c2 = (if settings.of::<USUAL>(2) == 0.0 { T::from(45.0) } else { at.latitude } * (2.0 * DEG)).cos();
         let g_lat = (c2 * -0.0026373 + 1.0) * 980.616;
         let r_lat = g_lat * 2.0 / (c2 * 2.27e-9 + 3.085462e-6) * 1.0e-5;
         let (c, s) = (at.latitude * DEG).sin_cos();
@@ -141,7 +143,7 @@ impl<'a, T: Scalar> Model<'a, T> {
         let one = (at.solar_time * HOUR).sin_cos();
         let two = add(one, one);
         let angle = at.longitude * DEG;
-        Self { at, activity, seasons, g_lat, r_lat, plg: p, tide: [one, two, add(one, two)], lon: angle.sin_cos(), angle, magnetic: 0.0 }
+        Self { at, activity, settings, history, seasons, g_lat, r_lat, plg: p, tide: [one, two, add(one, two)], lon: angle.sin_cos(), angle, magnetic: 0.0, faded: T::ZERO }
     }
 
     /// Global variation of set `i` with place, season, solar time and activity.
@@ -153,40 +155,67 @@ impl<'a, T: Scalar> Model<'a, T> {
         // odd or even degrees of one order
         let row = |m: usize, [n1, n2, n3]: [usize; 3], [k1, k2, k3]: [usize; 3]| l[m][n1] * p[k1] + l[m][n2] * p[k2] + l[m][n3] * p[k3];
         let wave = |x: T, k: usize, rate: f64| ((x - p[k]) * rate).cos();
+        let (on, cross) = (|i| self.settings.of::<USUAL>(i), |i| self.settings.in_others::<USUAL>(i));
+        let daily = cd14 * cross(5);
         let df = self.activity.flux - self.activity.mean_flux;
         let dfa = self.activity.mean_flux - FLUX_REF;
         let t0 = T::from(p[19] * df * (1.0 + p[59] * dfa) + p[20] * df * df + p[21] * dfa + p[29] * dfa * dfa);
-        let f1 = 1.0 + (p[47] * dfa + p[19] * df + p[20] * df * df);
-        let f2 = 1.0 + (p[49] * dfa + p[19] * df + p[20] * df * df);
-        let t1 = row(0, [2, 4, 6], [1, 2, 22]) + l[0][2] * (p[14] * dfa) + l[0][1] * p[26];
+        let f1 = 1.0 + (p[47] * dfa + p[19] * df + p[20] * df * df) * cross(1);
+        let f2 = 1.0 + (p[49] * dfa + p[19] * df + p[20] * df * df) * cross(1);
+        let t1 = row(0, [2, 4, 6], [1, 2, 22]) + l[0][2] * (p[14] * dfa * cross(1)) + l[0][1] * p[26];
         let t2 = T::from(p[18] * cd32);
         let t3 = (l[0][2] * p[16] + p[15]) * cd18;
         let t4 = (l[0][1] * p[9] + l[0][3] * p[10]) * (f1 * cd14);
         let t5 = l[0][1] * (p[37] * cd39);
-        let (t71, t72) = (l[1][2] * (p[11] * cd14), l[1][2] * (p[12] * cd14));
+        let (t71, t72) = (l[1][2] * (p[11] * daily), l[1][2] * (p[12] * daily));
         let t6 = ((row(1, [1, 3, 5], [3, 4, 27]) + t71) * c1 + (row(1, [1, 3, 5], [6, 7, 28]) + t72) * s1) * f2;
-        let t81 = (l[2][3] * p[23] + l[2][5] * p[35]) * cd14;
-        let t82 = (l[2][3] * p[33] + l[2][5] * p[36]) * cd14;
+        let t81 = (l[2][3] * p[23] + l[2][5] * p[35]) * daily;
+        let t82 = (l[2][3] * p[33] + l[2][5] * p[36]) * daily;
         let t7 = ((l[2][2] * p[5] + l[2][4] * p[41] + t81) * c2 + (l[2][2] * p[8] + l[2][4] * p[42] + t82) * s2) * f2;
-        let third = |a: usize, b: usize, c: usize| l[3][3] * p[a] + (l[3][4] * p[b] + l[3][6] * p[c]) * cd14;
+        let third = |a: usize, b: usize, c: usize| l[3][3] * p[a] + (l[3][4] * p[b] + l[3][6] * p[c]) * daily;
         let t13 = (third(39, 93, 46) * s3 + third(40, 94, 48) * c3) * f2;
         let apd = self.activity.ap - 4.0;
         let p44 = if p[43] < 0.0 { 1.0e-5 } else { p[43] };
         let ap = apd + (p[44] - 1.0) * (apd + (exp(-p44 * apd) - 1.0) / p44);
-        self.magnetic = ap;
         let odd = [1, 3, 5];
-        let t8 = (l[0][2] * p[45] + l[0][4] * p[34] + p[32] + row(0, odd, [100, 101, 102]) * cd14 + row(1, odd, [121, 122, 123]) * wave(hl, 124, HOUR)) * ap;
+        let t8 = (l[0][2] * p[45] + l[0][4] * p[34] + p[32] + row(0, odd, [100, 101, 102]) * daily + row(1, odd, [121, 122, 123]) * cross(7) * wave(hl, 124, HOUR)) * ap;
         let (sl, cl) = self.lon;
         // sums go on from term to term
         let east = |[a, b, c, d, e, f]: [usize; 6], odd: [usize; 3]|
-            row(1, [2, 4, 6], [a, b, c]) + l[1][1] * p[d] + l[1][3] * p[e] + l[1][5] * p[f] + row(1, [1, 3, 5], odd) * cd14;
-        let t10 = (east([64, 65, 66, 103, 104, 105], [109, 110, 111]) * cl + east([90, 91, 92, 106, 107, 108], [112, 113, 114]) * sl) * (1.0 + p[80] * dfa);
-        let t11 = (l[0][1] * p[95] + 1.0) * (1.0 + p[81] * dfa) * (l[0][1] * (p[119] * cd14) + 1.0) * row(0, odd, [68, 69, 70]) * wave(sec, 71, SEC);
-        let t11 = t11 + row(2, [3, 5, 7], [76, 77, 78]) * (1.0 + p[137] * dfa) * ((sec - p[79]) * SEC + self.angle * 2.0).cos();
-        let t12 = (l[0][1] * p[120] + 1.0) * ap * row(1, [2, 4, 6], [60, 61, 62]) * wave(lon, 63, DEG)
-            + row(1, odd, [115, 116, 117]) * (ap * cd14) * wave(lon, 118, DEG)
-            + row(0, odd, [83, 84, 85]) * ap * wave(sec, 75, SEC);
-        [t0, t1, t2, t3, t4, t5, t6, t7, t8, t10, t11, t12, t13].into_iter().fold(T::from(p[30]), |sum, t| sum + t)
+            row(1, [2, 4, 6], [a, b, c]) + l[1][1] * p[d] + l[1][3] * p[e] + l[1][5] * p[f] + row(1, [1, 3, 5], odd) * daily;
+        let t10 = (east([64, 65, 66, 103, 104, 105], [109, 110, 111]) * cl + east([90, 91, 92, 106, 107, 108], [112, 113, 114]) * sl) * (1.0 + p[80] * dfa * cross(1));
+        let t11 = (l[0][1] * p[95] + 1.0) * (1.0 + p[81] * dfa * cross(1)) * (l[0][1] * (p[119] * daily) + 1.0) * row(0, odd, [68, 69, 70]) * wave(sec, 71, SEC);
+        let t11 = t11 + row(2, [3, 5, 7], [76, 77, 78]) * (cross(11) * (1.0 + p[137] * dfa * cross(1))) * ((sec - p[79]) * SEC + self.angle * 2.0).cos();
+        let t12 = (l[0][1] * p[120] + 1.0) * (ap * cross(11)) * row(1, [2, 4, 6], [60, 61, 62]) * wave(lon, 63, DEG)
+            + row(1, odd, [115, 116, 117]) * (ap * cross(11) * daily) * wave(lon, 118, DEG)
+            + row(0, odd, [83, 84, 85]) * (ap * cross(12)) * wave(sec, 75, SEC);
+        let (faded, t8, t12) = if USUAL || !self.settings.by_history() { (self.faded, t8, t12) } else if p[51] == 0.0 { (self.faded, T::ZERO, T::ZERO) } else {
+            let ap = self.of_last_days(p);
+            (ap, (l[0][2] * p[96] + l[0][4] * p[54] + p[50] + row(0, odd, [125, 126, 127]) * daily + row(1, odd, [128, 129, 130]) * cross(7) * wave(hl, 131, HOUR)) * ap,
+                ap * cross(11) * (l[0][1] * p[132] + 1.0) * row(1, [2, 4, 6], [52, 98, 67]) * wave(lon, 97, DEG)
+                    + ap * (cross(11) * daily) * row(1, odd, [133, 134, 135]) * wave(lon, 136, DEG)
+                    + ap * cross(12) * row(0, odd, [55, 56, 57]) * wave(sec, 58, SEC))
+        };
+        let east = on(10);
+        let all = [t0 * on(1), t1 * on(2), t2 * on(3), t3 * on(4), t4 * on(5), t5 * on(6), t6 * on(7), t7 * on(8), t8 * on(9), t10 * (east * on(11)), t11 * (east * on(12)), t12 * (east * on(13)), t13 * on(14)];
+        (self.magnetic, self.faded) = (ap, faded);
+        all.into_iter().fold(T::from(p[30]), |sum, t| sum + t)
+    }
+
+    /// The magnetic activity of the last days.
+    fn of_last_days(&self, p: &[f64; 150]) -> T {
+        let ex = (((-self.at.latitude.abs() + 45.0) * p[138] + 1.0).inverse() * (-10800.0 * p[51].abs())).exp();
+        let ex = if ex.value() > 0.99999 { T::from(0.99999) } else { ex };
+        let [_, g1, g2, g3, g4, g5, g6] = self.history.map(|ap| faded(ap, p[24].max(1.0e-4), p[25]));
+        let ex2 = ex.square();
+        let (ex3, ex4) = (ex * ex2, ex2.square());
+        let ex8 = ex4.square();
+        let ex12 = ex4 * ex8;
+        let later = ex * g2 + ex2 * g3 + ex3 * g4;
+        let days = ex4 * g5 + ex12 * g6;
+        let rest = -ex + 1.0;
+        let sum = (-(ex3 * ex4 * ex12) + 1.0) / rest * ex.sqrt() + 1.0;
+        ((-ex8 + 1.0) * days / rest + later + g1) / sum
     }
 
     /// The same for the coefficient sets of the lower atmosphere.
@@ -195,23 +224,25 @@ impl<'a, T: Scalar> Model<'a, T> {
         let [cd32, cd18, cd14, cd39, a, b, c, d] = self.seasons.narrow[i];
         let [(s1, c1), (s2, c2), (s3, c3)] = self.tide;
         let row = |m: usize, [n1, n2, n3]: [usize; 3], [k1, k2, k3]: [usize; 3]| l[m][n1] * p[k1] + l[m][n2] * p[k2] + l[m][n3] * p[k3];
+        let (on, cross) = (|i| self.settings.of::<USUAL>(i), |i| self.settings.in_others::<USUAL>(i));
+        let daily = cd14 * cross(5);
         let t0 = T::from(p[21] * (self.activity.mean_flux - FLUX_REF));
         let t1 = row(0, [2, 4, 6], [1, 2, 22]) + l[0][1] * p[26] + l[0][3] * p[14] + l[0][5] * p[59];
         let t2 = (l[0][2] * p[47] + l[0][4] * p[29] + p[18]) * cd32;
         let t3 = (l[0][2] * p[16] + l[0][4] * p[30] + p[15]) * cd18;
         let t4 = row(0, [1, 3, 5], [9, 10, 20]) * cd14;
         let t5 = l[0][1] * p[37] * cd39;
-        let (t71, t72) = (l[1][2] * p[11] * cd14, l[1][2] * p[12] * cd14);
+        let (t71, t72) = (l[1][2] * p[11] * daily, l[1][2] * p[12] * daily);
         let t6 = (l[1][1] * p[3] + l[1][3] * p[4] + t71) * c1 + (l[1][1] * p[6] + l[1][3] * p[7] + t72) * s1;
-        let t81 = (l[2][3] * p[23] + l[2][5] * p[35]) * cd14;
-        let t82 = (l[2][3] * p[33] + l[2][5] * p[36]) * cd14;
+        let t81 = (l[2][3] * p[23] + l[2][5] * p[35]) * daily;
+        let t82 = (l[2][3] * p[33] + l[2][5] * p[36]) * daily;
         let t7 = (l[2][2] * p[5] + l[2][4] * p[41] + t81) * c2 + (l[2][2] * p[8] + l[2][4] * p[42] + t82) * s2;
         let t13 = l[3][3] * p[39] * s3 + l[3][3] * p[40] * c3;
-        let t8 = (l[0][2] * p[45] + p[32]) * self.magnetic;
+        let t8 = if USUAL || !self.settings.by_history() { (l[0][2] * (p[45] * cross(2)) + p[32]) * self.magnetic } else { (l[0][2] * (p[96] * cross(2)) + p[50]) * self.faded };
         let (sl, cl) = self.lon;
         let east = |[a, b, c, d, e, f]: [usize; 6]| row(1, [2, 4, 6], [a, b, c]) + l[1][1] * p[d] + l[1][3] * p[e] + l[1][5] * p[f];
-        let t10 = (l[0][1] * (p[80] * a + p[85] * b) + (1.0 + p[83] * c + p[87] * d)) * (east([64, 65, 66, 74, 75, 76]) * cl + east([90, 91, 92, 77, 78, 79]) * sl);
-        [t0, t1, t2, t3, t4, t5, t6, t7, t8, t10, t13].into_iter().fold(T::ZERO, |sum, t| sum + t)
+        let t10 = (l[0][1] * (p[80] * cross(5) * a + p[85] * cross(6) * b) + (1.0 + p[83] * cross(3) * c + p[87] * cross(4) * d)) * (east([64, 65, 66, 74, 75, 76]) * cl + east([90, 91, 92, 77, 78, 79]) * sl);
+        [t0 * on(1), t1 * on(2), t2 * on(3), t3 * on(4), t4 * on(5), t5 * on(6), t6 * on(7), t7 * on(8), t8 * on(9), t10 * (on(10) * on(11)), t13 * on(14)].into_iter().fold(T::ZERO, |sum, t| sum + t)
     }
 
     /// Geopotential height difference.
@@ -272,32 +303,35 @@ impl<'a, T: Scalar> Model<'a, T> {
         let k = T::from;
         let alt = if ground.value() > ZN2[0] { ground } else { k(ZN2[0]) };
         let xmm = PDM[2][4];
+        let settings = self.settings;
+        let on = |i| settings.of::<USUAL>(i);
+        let mixed = on(15) != 0.0;
         let mut t_inf = k(PTM[0] * PT[0]);
-        if alt.value() > ZN1[0] { t_inf = t_inf * (self.globe(0) + 1.0); }
+        if alt.value() > ZN1[0] { t_inf = t_inf * (self.globe(0) * on(16) + 1.0); }
         let mut g0 = k(PTM[3] * PS[0]);
-        if alt.value() > ZN1[4] { g0 = g0 * (self.globe(1) + 1.0); }
-        let t_lb = k(PTM[1] * PD[3][0]) * (self.globe(5) + 1.0);
+        if alt.value() > ZN1[4] { g0 = g0 * (self.globe(1) * on(19) + 1.0); }
+        let t_lb = k(PTM[1] * PD[3][0]) * (self.globe(5) * on(17) + 1.0);
         let s = g0 / (t_inf - t_lb);
         let mut tn1 = [0.0, PTM[6] * PTL[0][0], PTM[2] * PTL[1][0], PTM[7] * PTL[2][0], PTM[4] * PTL[3][0]].map(k);
         let mut gradient = k(PTM[8] * PMA[8][0]);
         if alt.value() < 300.0 {
             let r = PTM[4] * PTL[3][0];
-            for (i, t) in tn1[1..].iter_mut().enumerate() { *t = *t / (-self.region(i) + 1.0); }
-            gradient = gradient * (self.region(4 + 8) + 1.0);
+            for (i, t) in tn1[1..].iter_mut().enumerate() { *t = *t / (-(self.region(i) * (on(18) * if i < 3 { 1.0 } else { on(20) })) + 1.0); }
+            gradient = gradient * (self.region(4 + 8) * (on(18) * on(20)) + 1.0);
             gradient = gradient * (tn1[4] * tn1[4] / (r * r));
         }
         let p = self.profile(t_inf, t_lb, s, &tn1, gradient);
         let here = self.level(alt, &p);
 
         // molecular nitrogen first: the other gases refer to it
-        let g28 = self.globe(4);
+        let g28 = self.globe(4) * on(21);
         let db28 = g28.exp() * (PDM[2][0] * PD[2][0]);
         let mut n2 = self.density(&here, &p, db28, 28.0, 0.0);
-        let zhf = ((self.at.latitude * DEG).sin() * (PDL[0][24] * cos(DAY * (self.at.day_of_year as f64 - PT[13]))) + 1.0) * PDL[1][24];
+        let zhf = ((self.at.latitude * DEG).sin() * (on(5) * PDL[0][24] * cos(DAY * (self.at.day_of_year as f64 - PT[13]))) + 1.0) * PDL[1][24];
         let zhm = PDM[2][3] * PDL[1][5];
         let b28 = self.density(&self.level(zhf * PDM[2][2], &p), &p, db28, 28.0 - xmm, -1.0);
         let mut dm28 = T::ZERO;
-        if alt.value() <= 160.0 {
+        if mixed && alt.value() <= 160.0 {
             dm28 = self.density(&here, &p, b28, xmm, 0.0);
             n2 = join(n2, dm28, zhm, xmm, 28.0);
         }
@@ -305,14 +339,14 @@ impl<'a, T: Scalar> Model<'a, T> {
         let turbo = self.level(k(PDM[1][2]), &p);
         // diffusive density of a gas, joined with the mixed one below `limit`; and the latter's base value
         let gas = |me: &mut Self, set: usize, row: usize, mass: f64, alpha: f64, limit: f64| {
-            let base = me.globe(2 + set).exp() * (PDM[row][0] * PD[set][0]);
+            let base = (me.globe(2 + set) * on(21)).exp() * (PDM[row][0] * PD[set][0]);
             let d = me.density(&here, &p, base, mass, alpha);
-            if alt.value() > limit { return (d, None); }
+            if !mixed || alt.value() > limit { return (d, None); }
             let b = if PDM[row][2] == PDM[1][2] { me.density(&turbo, &p, base, mass - xmm, alpha - 1.0) }
                 else { me.density(&me.level(k(PDM[row][2]), &p), &p, base, mass - xmm, alpha - 1.0) };
             (join(d, me.density(&here, &p, b, xmm, 0.0), zhm, xmm, mass), Some(b))
         };
-        let dissociation = 1.0 + PDL[0][23] * (self.activity.mean_flux - FLUX_REF);
+        let dissociation = 1.0 + on(1) * PDL[0][23] * (self.activity.mean_flux - FLUX_REF);
 
         let (mut he, b) = gas(self, 0, 0, 4.0, -0.38, 200.0);
         if let Some(b) = b { he = he * correction(alt, (b28 * PDM[0][1] / b).log(), PDM[0][5] * PDL[1][1], PDM[0][4] * PDL[1][0]); }
@@ -326,7 +360,7 @@ impl<'a, T: Scalar> Model<'a, T> {
 
         let (mut o2, b) = gas(self, 4, 3, 32.0, 0.0, 250.0);
         if let Some(b) = b { o2 = o2 * correction(alt, (b28 * PDM[3][1] / b).log(), PDM[3][5] * PDL[1][7], PDM[3][4] * PDL[1][6]); }
-        o2 = o2 * correction2(alt, PDM[3][3] * PDL[1][23] * dissociation, PDM[3][7] * PDL[1][22], PDM[3][6] * PDL[1][21], PDM[3][7] * PDL[0][22]);
+        if mixed { o2 = o2 * correction2(alt, PDM[3][3] * PDL[1][23] * dissociation, PDM[3][7] * PDL[1][22], PDM[3][6] * PDL[1][21], PDM[3][7] * PDL[0][22]); }
 
         let (mut ar, b) = gas(self, 5, 4, 40.0, 0.17, 240.0);
         if let Some(b) = b { ar = ar * correction(alt, (b28 * PDM[4][1] / b).log(), PDM[4][5] * PDL[1][9], PDM[4][4] * PDL[1][8]); }
@@ -344,7 +378,7 @@ impl<'a, T: Scalar> Model<'a, T> {
         }
 
         // atomic oxygen that is hotter than its surroundings
-        let hot_base = self.globe(10).exp() * (PDM[7][0] * PD[8][0]);
+        let hot_base = (self.globe(10) * on(21)).exp() * (PDM[7][0] * PD[8][0]);
         if ground.value() < ZN2[0] { return self.lower([he, n2, o2, ar].map(|d| d * 1.0e6), dm28 * 1.0e6, &tn1, gradient); }
         let t_hot = PDM[7][9] * PDL[0][6];
         let hp = self.profile(k(t_hot), k(t_hot), s, &tn1, gradient);
@@ -357,8 +391,9 @@ impl<'a, T: Scalar> Model<'a, T> {
     /// Below 72.5 km, where the gases are mixed. `at72`: helium, nitrogen, oxygen and argon at 72.5 km.
     fn lower(&self, at72: [T; 4], dm28: T, tn1: &[T; 5], gradient: T) -> T {
         let alt = self.at.altitude;
-        let node = |i: usize, v: usize| (-self.region(4 + i) + 1.0).inverse() * (PMA[i][0] * PAVGM[v]);
-        let slope = |i: usize, v: usize, t: T, r: f64| (self.region(4 + i) + 1.0) * (PMA[i][0] * PAVGM[v]) * t * t / (r * r);
+        let on = |i: usize| { let on = |i| self.settings.of::<USUAL>(i); match i { 0 | 1 => on(20), 2 | 9 => on(20) * on(22), _ => on(22) } };
+        let node = |i: usize, v: usize| (-(self.region(4 + i) * on(i)) + 1.0).inverse() * (PMA[i][0] * PAVGM[v]);
+        let slope = |i: usize, v: usize, t: T, r: f64| (self.region(4 + i) * on(i) + 1.0) * (PMA[i][0] * PAVGM[v]) * t * t / (r * r);
         let tn2 = [tn1[4], node(0, 0), node(1, 1), node(2, 2)];
         let slope2 = slope(9, 8, tn2[3], PMA[2][0] * PAVGM[2]);
         let xm = PDM[2][4];
@@ -395,5 +430,11 @@ fn mass<T: Scalar>(d: [T; 7]) -> T {
 /// Total mass density (kg/m^3); none where the reference gives up.
 pub(super) fn density<T: Scalar>(at: &Place<T>, activity: &Activity, seasons: &mut Seasons) -> Option<T> {
     seasons.update(at.day_of_year);
-    Some(Model::new(at, activity, seasons).total()).filter(|d| !d.value().is_nan())
+    Some(Model::<T, true>::new(at, activity, &Settings::USUAL, &[0.0; 7], seasons).total()).filter(|d| !d.value().is_nan())
+}
+
+/// The same with other settings and the indices of the last days.
+pub(super) fn density_by<T: Scalar>(at: &Place<T>, activity: &Activity, settings: &Settings, history: &[f64; 7], seasons: &mut Seasons) -> Option<T> {
+    seasons.update(at.day_of_year);
+    Some(Model::<T, false>::new(at, activity, settings, history, seasons).total()).filter(|d| !d.value().is_nan())
 }

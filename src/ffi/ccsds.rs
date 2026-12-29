@@ -2,7 +2,7 @@
 use super::Context;
 use super::ephemeris::{copy_text, Kind};
 use crate::reading::Reading;
-use crate::ccsds::{Defaults, Dump, File, Motion, Style, Times, ROOTS};
+use crate::ccsds::{Defaults, Dump, File, Motion, Order, Style, Times, Token, TokenKind, Units, ROOTS};
 use crate::ellipsoid::Ellipsoid;
 use crate::math::Vector3;
 use crate::time::Epoch;
@@ -19,13 +19,24 @@ pub type Text = Result<String, String>;
 
 /// Reads a message of kind 0: OPM, 1: OMM, 2: CDM, 3: TDM, 4: AEM, 5: APM, 6: OCM, 7: ACM,
 /// 8: NDM or 9: OEM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them. `mission` may be null, see `ccsds::Times`.
+/// `units` is 0, 1 or 2 as in `ccsds::Units`. `changes` has a line for every part of the message that is not read as it is: the key,
+/// alone if it is left out, or with the key that is read instead and maybe a value, between tabs; a key may have several lines.
 /// `how` says how to read, strictly if there is nothing. Returns null on failure, with the reason in `message` and its length.
 /// # Safety
-/// `text` must point to `len` bytes and `message` to `room` bytes.
+/// `text` must point to `len` bytes, `changes` to `changes_len` bytes and `message` to `room` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, mass: f64, mission: Option<&Epoch>, text: *const u8, len: usize,
-    message: *mut u8, room: usize, message_len: &mut usize, how: Option<&mut Reading>) -> *mut File {
-    let (bytes, times, defaults) = (unsafe { slice::from_raw_parts(text, len) }, times(ctx, mission), Defaults { mu, mass });
+    units: i32, changes: *const u8, changes_len: usize, message: *mut u8, room: usize, message_len: &mut usize, how: Option<&mut Reading>) -> *mut File {
+    let (bytes, changes, defaults) = (unsafe { slice::from_raw_parts(text, len) }, unsafe { slice::from_raw_parts(changes, changes_len) }, Defaults { mu, mass });
+    let changes = String::from_utf8_lossy(changes);
+    let filter = |t: &Token, read: &mut dyn FnMut(&Token) -> Result<(), String>| {
+        let mut own = changes.lines().map(|l| l.split('\t')).filter_map(|mut l| (t.kind != TokenKind::Raw && l.next() == Some(t.name)).then_some(l)).peekable();
+        if own.peek().is_none() { return read(t); }
+        for mut change in own { if let Some(name) = change.next() { read(&Token { name, content: change.next().unwrap_or(t.content), ..*t })?; } }
+        Ok(())
+    };
+    let units = [Units::Standard, Units::Given, Units::Strict][units as usize % 3];
+    let times = Times { units, filter: if changes.is_empty() { None } else { Some(&filter) }, ..times(ctx, mission) };
     let root = usize::try_from(kind).ok().and_then(|k| ROOTS.get(k)).copied().unwrap_or_default();
     match File::read(root, bytes, times, defaults, how.unwrap_or(&mut Reading::strict())) {
         Ok(file) => Box::into_raw(Box::new(file)),
@@ -116,6 +127,19 @@ pub unsafe extern "C" fn orekit_rs_ccsds_sgp4(ctx: &Context, file: &File, n: usi
         *o = [p.x, p.y, p.z, v.x, v.y, v.z];
     }
     0
+}
+
+/// The numbers of an ACM for a motion (see `Motion::elements`), of which there may be 13: `names` holds the kinds of attitude and rate and the order of the axes, between bars. Returns how many there are, or -1.
+/// # Safety
+/// `names` must point to `len` bytes, `motion` to 10 numbers and `out` to 13.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ccsds_elements(names: *const u8, len: usize, motion: *const [f64; 10], out: *mut f64) -> i32 {
+    let names = String::from_utf8_lossy(unsafe { slice::from_raw_parts(names, len) });
+    let mut names = names.split('|');
+    let (Some(attitude), Some(rate), order) = (names.next(), names.next(), names.next().and_then(Order::new)) else { return -1 };
+    let Some(all) = Motion::from_slice(unsafe { &*motion }).elements(attitude, rate, order) else { return -1 };
+    unsafe { std::ptr::copy_nonoverlapping(all.as_ptr(), out, all.len()) };
+    all.len() as i32
 }
 
 /// Attitudes of a satellite of an AEM or ACM at `n` dates: quaternion with the scalar first, rate (rad/s) and acceleration, NaN

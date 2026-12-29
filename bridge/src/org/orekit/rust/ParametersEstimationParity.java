@@ -119,10 +119,10 @@ public final class ParametersEstimationParity {
         Observation rust(EstimationParity.World w, AbsoluteDate reference, List<ZenithDelay> air) {
             Observation o = plan.rust(plan.whole(w, earth, name -> new Given(0, 0, 0), reference, false), w, earth, reference, List.of());
             Measurement s = o.station();
-            if (s == null) return new Observation(o.date(), null, null, o.value(), o.sigma(), o.weight(), o.bias(), o.found(), outlier);
+            if (s == null) return new Observation(o.date(), null, null, o.value(), o.sigma(), o.weight(), o.bias(), o.found(), outlier, o.covariance());
             Details d = s.details();
             var details = new Details(d.clocks(), d.offsets(), List.of(Effect.troposphere(air)), d.moves(), d.shifts(), d.chosen());
-            return new Observation(o.date(), new Measurement(s.kind(), s.twoWay(), s.date(), s.stateDate(), s.state(), s.station(), s.near(), s.axes(), s.second(), s.signal(), details), null, o.value(), o.sigma(), o.weight(), o.bias(), o.found(), outlier);
+            return new Observation(o.date(), new Measurement(s.kind(), s.twoWay(), s.date(), s.stateDate(), s.state(), s.station(), s.near(), s.axes(), s.second(), s.signal(), details), null, o.value(), o.sigma(), o.weight(), o.bias(), o.found(), outlier, o.covariance());
         }
     }
 

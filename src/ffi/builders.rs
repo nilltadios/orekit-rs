@@ -210,6 +210,21 @@ impl<'a> Orders<'a> {
         })
     }
 
+    /// Several builders for an estimator, each with a list of changes of its parameters. An error if one cannot be made.
+    pub(super) fn builders(&mut self) -> Option<Result<Vec<PropagatorBuilder<'a>>, Error>> {
+        let mut all = Vec::new();
+        for _ in 0..self.c.int()? {
+            let kind = self.c.int()?;
+            let mut b = match self.begun(kind)? { Ok(b) => b, Err(why) => return Some(Err(why)) };
+            for _ in 0..self.c.int()? {
+                let (name, what, x) = (self.name()?, self.c.int()?, self.c.double()?);
+                if let Err(why) = change_named(&mut b, &name, what, x) { return Some(Err(why)); }
+            }
+            all.push(b);
+        }
+        Some(Ok(all))
+    }
+
     /// The propagator of a builder that first does what its orders say.
     pub(super) fn built(&mut self, log: &Log) -> Option<Made<'a>> {
         let kind = self.c.int()?;

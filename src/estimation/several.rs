@@ -48,19 +48,29 @@ impl<'a> Measurement<'a> {
     pub(super) fn rows(&self) -> impl Iterator<Item = (usize, usize)> + use<'a> { self.parts().iter().enumerate().flat_map(|(i, o)| (0..o.quantity.width()).map(move |j| (i, j))) }
 
     pub(super) fn numbers(&self) -> Numbers {
-        let mut all = Numbers { observed: Vec::new(), sigma: Vec::new(), outlier: match self { Self::One(o) => o.outlier, Self::Together(_, outlier) => *outlier } };
+        let mut all = Numbers { observed: Vec::new(), sigma: Vec::new(), noise: Vec::new(), outlier: match self { Self::One(o) => o.outlier, Self::Together(_, outlier) => *outlier } };
         for (i, j) in self.rows() {
             let o = &self.parts()[i];
             all.observed.push(o.value[j]);
             // Orekit goes by the variances of several, but the root of a square is the same number again
             all.sigma.push(o.sigma[j]);
         }
+        let mut first = 0;
+        for o in self.parts() {
+            let width = o.quantity.width();
+            for i in 0..width {
+                let mut row = vec![0.0; all.sigma.len()];
+                match o.covariance { None => row[first + i] = 1.0, Some(c) => for j in 0..width { row[first + j] = c[i][j] / (o.sigma[i] * o.sigma[j]); } }
+                all.noise.push(row);
+            }
+            first += width;
+        }
         all
     }
 }
 
-/// All numbers of a measurement and their standard deviations.
-pub(super) struct Numbers { pub observed: Vec<f64>, pub sigma: Vec<f64>, pub outlier: Option<Outlier> }
+/// All numbers of a measurement, their standard deviations and how their errors correlate.
+pub(super) struct Numbers { pub observed: Vec<f64>, pub sigma: Vec<f64>, pub noise: Vec<Vec<f64>>, pub outlier: Option<Outlier> }
 
 impl Numbers {
     /// See [`Outlier::finds`].
@@ -228,7 +238,7 @@ mod tests {
                 let y = propagate(&forces, Variables::Cartesian, start, &y, date, &steps, &[], |_, _| {}).unwrap().y;
                 Satellite { date, position: Vector3::new(y[0], y[1], y[2]), velocity: Vector3::new(y[3], y[4], y[5]), acceleration: Vector3::ZERO, mu: forces.mu, clock: Clock::PERFECT, elements: None }
             });
-            let observation = |quantity, value, of| Observation { quantity, date, value, sigma: [1.0; 6], weight: [1.0; 6], of, clock: Clock::PERFECT, bias: [None; 6], found: [None; PARAMETERS], corrections: Default::default(), outlier: None };
+            let observation = |quantity, value, of| Observation { quantity, date, value, sigma: [1.0; 6], weight: [1.0; 6], covariance: None, of, clock: Clock::PERFECT, bias: [None; 6], found: [None; PARAMETERS], corrections: Default::default(), outlier: None };
             // the position comes last, as otherwise a fit takes it for that of the date when the signal was sent (F317 in docs/UPSTREAM-FINDINGS.md)
             [observation(Quantity::Between(link, Clock::PERFECT), [measure_link(link, [&a, &b], date).unwrap(), 0.0, 0.0, 0.0, 0.0, 0.0], [0, 1]),
                 observation(Quantity::Position, [a.position.x, a.position.y, a.position.z, 0.0, 0.0, 0.0], [0; 2])]
@@ -241,7 +251,7 @@ mod tests {
         let apart: Vec<Measurement> = pairs.iter().flatten().map(Measurement::One).collect();
         let together: Vec<Measurement> = pairs.iter().map(|p| Measurement::Together(p, None)).collect();
         for all in [&apart, &together] {
-            let found = fit(&sought, all, Method::GaussNewton, Limits { threshold: 1e-3, iterations: 20, evaluations: 20 }).unwrap();
+            let found = fit(&sought, all, Method::GaussNewton, Limits { threshold: crate::estimation::Threshold::Unknowns(1e-3), iterations: 20, evaluations: 20 }).unwrap();
             assert!(near(&found.states, &truth, 0.1), "{:?}", found.states);
             assert_eq!((found.estimates.len(), found.covariance.unwrap().len()), (78, 12));
         }
@@ -253,6 +263,6 @@ mod tests {
         for m in &together { filter.update(m).unwrap(); }
         let last = truth.map(|y| propagate(&forces, Variables::Cartesian, start, &y, start.shifted(7800.0), &steps, &[], |_, _| {}).unwrap().y);
         assert!(near(filter.states(), &last, 1.0), "{:?} {last:?}", filter.states());
-        assert!(matches!(fit(&sought[..1], &apart, Method::GaussNewton, Limits { threshold: 1e-3, iterations: 2, evaluations: 2 }), Err(Unfit::NoMeasurements)));
+        assert!(matches!(fit(&sought[..1], &apart, Method::GaussNewton, Limits { threshold: crate::estimation::Threshold::Unknowns(1e-3), iterations: 2, evaluations: 2 }), Err(Unfit::NoMeasurements)));
     }
 }

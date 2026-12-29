@@ -3,7 +3,7 @@
 //! `EncounterLOF`, `FieldStateCovariance` (type and frame conversions), and CDM probability with derivatives.
 use super::{FieldEncounter, FieldIntegrator, FieldProbability};
 use crate::ccsds::Cdm;
-use crate::collision::{Conjunction, Method, Passage, View, Plane};
+use crate::collision::{Conjunction, Method, Passage, Plane, Turn, View, TNW};
 use crate::covariance::{convert_at, Place, Representation};
 use crate::frames::{Earth, Spin, Transform};
 use super::frames::{mat_add, mat_mul, mat_mul_t, mat_t_mul, same_frame_only_pv, same_frame_position, still};
@@ -529,12 +529,12 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
             velocity: other.velocity - reference.velocity,
             acceleration: Vector3::ZERO,
         };
-        Some((Passage { view, relative }, self.combined_radius.value()))
+        let projection = plain_turn(&reference, &other).map_or([[f64::NAN; 3]; 2], |(place, turn)| turn.projection(reference.mu, &place));
+        Some((Passage { view, relative, projection }, self.combined_radius.value()))
     }
 
     /// Covariance of the relative position and position of the other object in the default encounter frame, without derivatives.
     fn plain_view(&self, reference: &Orbit, other: &Orbit) -> Option<([[f64; 3]; 3], [f64; 2])> {
-        const TNW: Lof = Lof { axes: Axes::Tnw, inertial: true };
         const CARTESIAN: Representation = Representation::Inertial(Variables::Cartesian);
         let (c1, c2) = (self.reference_covariance.plain_matrix(), self.other_covariance.plain_matrix());
         let place = Place { position: reference.position, velocity: reference.velocity, acceleration: reference.acceleration()? };
@@ -555,12 +555,18 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
             *c += o;
         }
 
-        let to_plane = encounter_transform(Plane::Default, [other.position, other.velocity], [reference.position, reference.velocity])?;
-        let change = to_tnw.inverse().then(&to_plane);
+        let (_, Turn { change, .. }) = plain_turn(reference, other)?;
         let combined = plain_transform_covariance(&change.jacobian(), &combined);
         let seen = change.position(place.transform(Lof { inertial: false, ..TNW }, reference.mu).position(other.position));
         Some((from_fn(|i| from_fn(|j| combined[i][j])), [seen.x, seen.y]))
     }
+}
+
+/// The first satellite, and how the default encounter frame lies in its local orbital frame.
+fn plain_turn(reference: &Orbit, other: &Orbit) -> Option<(Place, Turn)> {
+    let place = Place { position: reference.position, velocity: reference.velocity, acceleration: reference.acceleration()? };
+    let to_plane = encounter_transform(Plane::Default, [other.position, other.velocity], [reference.position, reference.velocity])?;
+    Some((place, Turn { change: place.transform(TNW, reference.mu).inverse().then(&to_plane), axes: [0, 1, 2] }))
 }
 
 /// Change from the inertial frame to the encounter frame at `origin` with an object at this position and velocity, without derivatives.

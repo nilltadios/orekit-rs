@@ -630,21 +630,27 @@ impl<'a> Orders<'a> {
     }
 }
 
+/// Calls `run` with something that reads the numbers after the first two, which are the radius and flattening of the Earth. `None` if they make no sense.
+/// # Safety
+/// Addresses among the numbers must be those of what they stand for.
+pub(super) unsafe fn with_orders<T>(ctx: &Context, tree: &Growing, ephemeris: Option<&Ephemeris>, ground: i32, numbers: &[i64], run: impl FnOnce(&mut Orders) -> Option<T>) -> Option<T> {
+    let [radius, flattening, code @ ..] = numbers else { return None };
+    let ellipsoid = Ellipsoid { radius: f64::from_bits(*radius as u64), flattening: f64::from_bits(*flattening as u64) };
+    let &ground = usize::try_from(ground).ok().and_then(|k| tree.frames.get(k))?;
+    let world = World { tree: &tree.tree, ground, earth: &ctx.earth, ephemeris };
+    let mut c = Reader::new(code, ellipsoid).with(ephemeris);
+    let numerics = unsafe { Numerics::read(ctx, &mut c) }?;
+    run(&mut Orders { ctx, c, world, frames: &tree.frames, ellipsoid, numerics: &numerics, method: None })
+}
+
 /// Makes a propagator and does with it what `orders` say; the first of the numbers are the radius and flattening of the Earth. Writes what happened to `out`, as far as there is `room`, and returns how
 /// much that is; -1 if the orders make no sense.
 /// # Safety
 /// `orders` must point to `len` numbers and `out` to `room`; addresses among the orders must be those of what they stand for.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_propagator(ctx: &Context, tree: &Growing, ephemeris: Option<&Ephemeris>, ground: i32, orders: *const i64, len: usize, out: *mut i64, room: usize) -> i64 {
-    let [radius, flattening, code @ ..] = (unsafe { slice::from_raw_parts(orders, len) }) else { return -1 };
-    let ellipsoid = Ellipsoid { radius: f64::from_bits(*radius as u64), flattening: f64::from_bits(*flattening as u64) };
-    let Some(&ground) = usize::try_from(ground).ok().and_then(|k| tree.frames.get(k)) else { return -1 };
-    let world = World { tree: &tree.tree, ground, earth: &ctx.earth, ephemeris };
     let log = Log::default();
-    let mut c = Reader::new(code, ellipsoid).with(ephemeris);
-    let Some(numerics) = (unsafe { Numerics::read(ctx, &mut c) }) else { return -1 };
-    let mut orders = Orders { ctx, c, world, frames: &tree.frames, ellipsoid, numerics: &numerics, method: None };
-    if orders.run(&log).is_none() { return -1; }
+    if unsafe { with_orders(ctx, tree, ephemeris, ground, slice::from_raw_parts(orders, len), |orders| orders.run(&log)) }.is_none() { return -1; }
     let log = log.0.lock().unwrap();
     let n = log.len().min(room);
     unsafe { std::ptr::copy_nonoverlapping(log.as_ptr(), out, n); }

@@ -44,12 +44,12 @@ public final class RustCollision {
     /**
      * Two satellites that pass each other: position of the second one in the plane of the collision and the standard deviations, which is what a probability method of one's own starts from
      * (as in {@code AbstractShortTermEncounter2DPOCMethod}); distance (m), square of the Mahalanobis distance, and Coppola's duration of the encounter (s); probability by Patera with a limit
-     * for the evaluations of its integral. Not numbers where Orekit throws.
+     * for the evaluations of its integral; the matrix that takes vectors in the inertial frame to the plane, before the axes there are turned. Not numbers where Orekit throws.
      */
-    public record Encounter(double x, double y, double sigmaX, double sigmaY, double missDistance, double squaredMahalanobisDistance, double duration, double patera) {
+    public record Encounter(double x, double y, double sigmaX, double sigmaY, double missDistance, double squaredMahalanobisDistance, double duration, double patera, double[][] projection) {
         private static Encounter read(MemorySegment s, long i) {
-            double[] v = s.asSlice(64 * i, 64).toArray(JAVA_DOUBLE);
-            return new Encounter(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+            double[] v = s.asSlice(112 * i, 112).toArray(JAVA_DOUBLE);
+            return new Encounter(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], new double[][] {Arrays.copyOfRange(v, 8, 11), Arrays.copyOfRange(v, 11, 14)});
         }
     }
 
@@ -57,7 +57,7 @@ public final class RustCollision {
     public static List<Encounter> encounters(double mu, EncounterLOFType plane, Representation first, Representation second, double zeroThreshold, int evaluations, List<Pair> pairs) {
         int n = pairs.size();
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment out = arena.allocate(64L * n, 8);
+            MemorySegment out = arena.allocate(112L * n, 8);
             if ((int) ENCOUNTERS.invokeExact(mu, plane.ordinal(), first.write(arena), second.write(arena), zeroThreshold, evaluations, (long) n, write(arena, pairs), out) != 0)
                 throw new IllegalArgumentException("unknown frame");
             return IntStream.range(0, n).mapToObj(i -> Encounter.read(out, i)).toList();
@@ -70,7 +70,7 @@ public final class RustCollision {
     /** The encounter of a conjunction data message, or null for another message, or if it does not give what is needed or gives the objects in different inertial frames. */
     public static Message encounter(RustContext context, RustCcsds message, EncounterLOFType plane, double radius, double zeroThreshold, int evaluations) {
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment out = arena.allocate(64, 8), states = arena.allocate(96, 8);
+            MemorySegment out = arena.allocate(112, 8), states = arena.allocate(96, 8);
             if ((int) MESSAGE.invokeExact(context.handle, message.handle, plane.ordinal(), radius, zeroThreshold, evaluations, out, states) != 0) return null;
             double[] s = states.toArray(JAVA_DOUBLE);
             return new Message(Encounter.read(out, 0), new PVCoordinates(new Vector3D(s[0], s[1], s[2]), new Vector3D(s[3], s[4], s[5])),

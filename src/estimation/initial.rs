@@ -1,12 +1,14 @@
-//! First orbits from three observations, as by Orekit's `IodGibbs`, `IodHerrickGibbs`, `IodLaplace`, `IodGauss` and `IodGooding`.
-//! All give position and velocity at the date of the second observation in the inertial frame of the vectors, or `None` where Orekit finds
+//! First orbits from three observations, as by Orekit's `IodGibbs`, `IodHerrickGibbs`, `IodLaplace`, `IodGauss` and `IodGooding`, or from two positions, as by `IodLambert`.
+//! But for the last, all give position and velocity at the date of the second observation in the inertial frame of the vectors, or `None` where Orekit finds
 //! no orbit. For two positions, see [`crate::lambert`].
 use crate::lambert::Lambert;
 use crate::math::fast::acos;
+use crate::math::field_vector::Triple;
 use crate::math::polynomial::roots;
+use crate::math::scalar::Scalar;
 use crate::math::Vector3;
 use crate::orbits::cartesian::shifted;
-use crate::time::Epoch;
+use crate::time::{Epoch, FieldEpoch};
 use std::f64::consts::FRAC_PI_2;
 
 type Orbit = (Vector3, Vector3);
@@ -29,6 +31,15 @@ pub fn gibbs(mu: f64, dates: [Epoch; 3], [r1, r2, r3]: [Vector3; 3]) -> Option<O
     Some((r2, if forward <= backward { v } else { back }))
 }
 
+/// From two positions and the number of full revolutions between them, by [`Lambert`]'s problem: of the two orbits with revolutions the low one, or the high one for a retrograde orbit. Gives position and
+/// velocity at the first date, `None` if the second one is before it or if there is no such orbit.
+pub fn lambert(mu: f64, dates: [Epoch; 2], [r1, r2]: [Vector3; 2], posigrade: bool, revolutions: u32) -> Option<Orbit> {
+    let dt = dates[1].since(dates[0]);
+    if dt < 0.0 { return None; }
+    let found = Lambert::new(mu, posigrade, r1, r2, dt)?.solutions(Some(revolutions)).ok()?;
+    Some((r1, found.get((revolutions > 0 && !posigrade) as usize)?.start))
+}
+
 /// From three positions close to each other (Herrick and Gibbs).
 pub fn herrick_gibbs(mu: f64, dates: [Epoch; 3], [r1, r2, r3]: [Vector3; 3]) -> Option<Orbit> {
     if !apart(dates) || !coplanar([r1, r2, r3], 3.0) { return None; }
@@ -38,6 +49,17 @@ pub fn herrick_gibbs(mu: f64, dates: [Epoch; 3], [r1, r2, r3]: [Vector3; 3]) -> 
     let c2 = (t32 - t21) * (1.0 / (t21 * t32) + pull(r2));
     let c3 = t21 * (1.0 / (t32 * t31) + pull(r3));
     Some((r2, r1.scale(c1) + r2.scale(c2) + r3.scale(c3)))
+}
+
+/// The same with derivatives, with the rounding that Orekit has then.
+pub fn field_herrick_gibbs<T: Scalar>(mu: f64, dates: [FieldEpoch<T>; 3], [r1, r2, r3]: [Triple<T>; 3]) -> Option<(Triple<T>, Triple<T>)> {
+    if !apart(dates.map(|d| d.date)) || !coplanar([r1, r2, r3].map(Triple::plain), 3.0) { return None; }
+    let (t32, t31, t21) = (dates[2].since(&dates[1]), dates[2].since(&dates[0]), dates[1].since(&dates[0]));
+    let pull = |r: Triple<T>| { let n = r.norm(); (n * n * n).inverse() * (mu / 12.0) };
+    let c1 = -t32 * ((t21 * t31).inverse() + pull(r1));
+    let c2 = (t32 - t21) * ((t21 * t32).inverse() + pull(r2));
+    let c3 = t21 * ((t32 * t31).inverse() + pull(r3));
+    Some((r2, r1.by(c1) + r2.by(c2) + r3.by(c3)))
 }
 
 fn apart([a, b, c]: [Epoch; 3]) -> bool { a != b && a != c && b != c }

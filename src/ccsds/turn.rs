@@ -320,6 +320,25 @@ impl Motion {
         Self::from_turn(Turn::<1>::from_angles(order, std::array::from_fn(|i| Jet([a[i], d[i], 0.0]))))
     }
 
+    /// The numbers that an ACM would give for this motion with these values of `ATT_TYPE` and `RATE_TYPE`, in SI units and radians. None if a kind is unknown or without numbers, or an order is missing.
+    pub fn elements(self, attitude: &str, rate: &str, order: Option<Order>) -> Option<Vec<f64>> {
+        let q = self.rotation;
+        let mut out = match attitude {
+            "QUATERNION" => vec![q.q1, q.q2, q.q3, q.q0],
+            "EULER_ANGLES" => angles(q, order?).to_vec(),
+            "DCM" => { let m = q.matrix(); (0..9).map(|i| m[i % 3][i / 3]).collect() }
+            _ => return None,
+        };
+        match rate {
+            "ANGVEL" => out.extend(jets(self.rate)),
+            "Q_DOT" => { let q = self.turn::<1>().0; out.extend([1, 2, 3, 0].map(|i| q[i].0[1])); }
+            "EULER_RATE" => out.extend(self.turn::<1>().angles(order?).map(|a| a.0[1])),
+            "NONE" => {}
+            _ => return None,
+        }
+        Some(out)
+    }
+
     /// The motion of a rotation with its derivatives.
     pub(crate) fn of(q: [Second; 4]) -> Self {
         let now = q.map(|q| q.v);

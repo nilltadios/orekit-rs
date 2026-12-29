@@ -29,6 +29,7 @@ public final class RustEarthFrames {
     private static final MethodHandle FILES = Native.bind("orekit_rs_context_files", FunctionDescriptor.of(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT,
         ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle DATA = Native.bind("orekit_rs_context_data", FunctionDescriptor.of(ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle KINDS = Native.bind("orekit_rs_eop_kinds", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle ENTRIES = Native.bind("orekit_rs_eop_entries", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     /** Numbers for each day of Earth orientation. */
     static final int ENTRY = 13;
@@ -96,7 +97,16 @@ public final class RustEarthFrames {
         } catch (IOException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
-    /** Days of the Earth orientation, {@value #ENTRY} numbers each: seconds and attoseconds of the date, year of the ITRF, then the bits of the values in the order of {@code EOPEntry}'s getters. */
+    /** The numbers of {@code EOPHistory.getEopDataType} at some dates. */
+    static int[] kinds(RustContext c, List<AbsoluteDate> dates) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(JAVA_INT, dates.size());
+            KINDS.invokeExact(c.handle, (long) dates.size(), RustTles.epochs(arena, dates), out);
+            return out.toArray(JAVA_INT);
+        } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Days of the Earth orientation, {@value #ENTRY} numbers each: seconds and attoseconds of the date, year of the ITRF and 65536 times the number of the {@code EopDataType}, then the bits of the values in the order of {@code EOPEntry}'s getters. */
     static long[] entries(RustContext c) {
         try (Arena arena = Arena.ofConfined()) {
             long n = (long) ENTRIES.invokeExact(c.handle, 0L, MemorySegment.NULL);

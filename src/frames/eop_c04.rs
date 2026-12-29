@@ -1,6 +1,6 @@
 //! EOP C04 text files of the IERS, in the layouts used until and since the 2020 series.
 use super::conventions::{Conventions, ARC_SECOND};
-use super::eop::{Eop, EopEntry};
+use super::eop::{Eop, EopEntry, EopKind};
 use super::realizations::ItrfVersion;
 use crate::gnss::Lines;
 use crate::reading::Reading;
@@ -82,7 +82,7 @@ impl Header {
         let offsets = offsets.map(|o| o * ARC_SECOND);
         let ([dx, dy], [dd_psi, dd_epsilon]) = if self.layout == Layout::Equinox { (conventions.to_pole_offsets(epoch, offsets), offsets) }
             else { (offsets, conventions.to_nutation_offsets(epoch, offsets)) };
-        Some(Ok(EopEntry { date: epoch, ut1_utc, lod, x, y, x_rate, y_rate, dx, dy, dd_psi, dd_epsilon, itrf: self.itrf? }))
+        Some(Ok(EopEntry { date: epoch, ut1_utc, lod, x, y, x_rate, y_rate, dx, dy, dd_psi, dd_epsilon, itrf: self.itrf?, kind: EopKind::Final }))
     }
 }
 

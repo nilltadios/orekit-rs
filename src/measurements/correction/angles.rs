@@ -52,7 +52,7 @@ pub(super) fn parallactic_refraction(case: &Case, height: f64, index: f64, value
 }
 
 /// The direction in which something is seen by a moving station, whose velocity over that of light is `-v`, turned into that for a station at rest.
-fn at_rest<T: Real>([alpha, delta]: [T; 2], v: Triple<T>, sin_cos: impl Fn(T) -> (T, T), quotient: impl Fn(T, T) -> T) -> Triple<T> {
+pub(in crate::measurements) fn at_rest<T: Real>([alpha, delta]: [T; 2], v: Triple<T>, sin_cos: impl Fn(T) -> (T, T), quotient: impl Fn(T, T) -> T) -> Triple<T> {
     let ((sa, ca), (sd, cd)) = (sin_cos(alpha), sin_cos(delta));
     let direction = Triple([ca * cd, sa * cd, sd]);
     let slower = (-v.norm_sq() + T::ONE).sqrt();

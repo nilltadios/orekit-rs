@@ -64,6 +64,33 @@ pub struct Passage {
     /// `None` if the covariances cannot be used.
     view: Option<View>,
     relative: Place,
+    projection: [[f64; 3]; 2],
+}
+
+/// From the local orbital frame of the first satellite to axes of which two span the plane, and the numbers of these two and of the third.
+#[derive(Clone, Copy, Debug)]
+struct Turn { change: Transform, axes: [usize; 3] }
+
+const TNW: Lof = Lof { axes: Axes::Tnw, inertial: true };
+
+impl Turn {
+    fn new(mu: f64, a: &Place, b: &Place, relative: &Place, plane: Plane) -> Self {
+        let (dp, dv) = (relative.position, relative.velocity);
+        let rotation = match plane {
+            Plane::Default => {
+                let z = dv.normalize();
+                Rotation::aligning([z.cross(dp), z], [Vector3::PLUS_J, Vector3::PLUS_K])
+            }
+            Plane::Valsecchi => Rotation::aligning([a.velocity.cross(b.velocity).normalize(), dv.normalize()], [Vector3::PLUS_I, Vector3::PLUS_J]),
+        };
+        let to_plane = Transform { translation: -a.position, velocity: Vector3::ZERO, spin: Spin { rotation, rate: Vector3::ZERO } };
+        Self { change: a.transform(TNW, mu).inverse().then(&to_plane), axes: match plane { Plane::Default => [0, 1, 2], Plane::Valsecchi => [0, 2, 1] } }
+    }
+
+    fn projection(&self, mu: f64, a: &Place) -> [[f64; 3]; 2] {
+        let m = a.transform(Lof { inertial: false, ..TNW }, mu).then(&self.change).spin.rotation.matrix();
+        [m[self.axes[0]], m[self.axes[1]]].map(|row| row.map(|v| 0.0 + v))
+    }
 }
 
 /// How the first satellite sees the second one.
@@ -76,8 +103,7 @@ struct View {
 }
 
 impl View {
-    fn new(mu: f64, [first, second]: [Satellite; 2], relative: &Place, plane: Plane) -> Option<Self> {
-        const TNW: Lof = Lof { axes: Axes::Tnw, inertial: true };
+    fn new(mu: f64, [first, second]: [Satellite; 2], Turn { change, axes }: &Turn) -> Option<Self> {
         const CARTESIAN: Representation = Representation::Inertial(Variables::Cartesian);
         let a = &first.place;
         // Orekit takes a covariance in the inertial frame of the orbits as Cartesian even if it is about elements (F91 in
@@ -89,21 +115,10 @@ impl View {
         let [mut combined, other] = [convert(first.covariance, a, mu, first.about, Representation::Local(TNW))?, convert(&inertial, a, mu, CARTESIAN, Representation::Local(TNW))?];
         for (c, o) in combined.as_flattened_mut().iter_mut().zip(other.as_flattened()) { *c += o; }
 
-        // from the local orbital frame of the first satellite to the plane
-        let (dp, dv) = (relative.position, relative.velocity);
-        let rotation = match plane {
-            Plane::Default => {
-                let z = dv.normalize();
-                Rotation::aligning([z.cross(dp), z], [Vector3::PLUS_J, Vector3::PLUS_K])
-            }
-            Plane::Valsecchi => Rotation::aligning([a.velocity.cross(second.place.velocity).normalize(), dv.normalize()], [Vector3::PLUS_I, Vector3::PLUS_J]),
-        };
-        let to_plane = Transform { translation: -a.position, velocity: Vector3::ZERO, spin: Spin { rotation, rate: Vector3::ZERO } };
-        let change = a.transform(TNW, mu).inverse().then(&to_plane);
         let combined = transform_covariance(&change.jacobian(), &combined);
         let seen = change.position(a.transform(Lof { inertial: false, ..TNW }, mu).position(second.place.position));
-        let (axes, seen) = match plane { Plane::Default => ([0, 1, 2], [seen.x, seen.y]), Plane::Valsecchi => ([0, 2, 1], [seen.x, seen.z]) };
-        Some(Self { covariance: axes.map(|i| axes.map(|j| combined[i][j])), seen })
+        let seen = [seen.x, seen.y, seen.z];
+        Some(Self { covariance: axes.map(|i| axes.map(|j| combined[i][j])), seen: [seen[axes[0]], seen[axes[1]]] })
     }
 }
 
@@ -112,8 +127,12 @@ impl Passage {
     pub fn new(mu: f64, satellites: [Satellite; 2], plane: Plane) -> Self {
         let [a, b] = satellites.map(|s| s.place);
         let relative = Place { position: b.position - a.position, velocity: b.velocity - a.velocity, acceleration: Vector3::ZERO };
-        Self { view: View::new(mu, satellites, &relative, plane), relative }
+        let turn = Turn::new(mu, &a, &b, &relative, plane);
+        Self { view: View::new(mu, satellites, &turn), relative, projection: turn.projection(mu, &a) }
     }
+
+    /// Takes vectors in the inertial frame of the satellites to the plane, without a turn to the principal axes.
+    pub fn projection(&self) -> [[f64; 3]; 2] { self.projection }
 
     /// The encounter along the principal axes, for satellites with this sum of radii (m). The axes are not turned if the covariance between those of the plane is up to `zero`.
     pub fn encounter(&self, radius: f64, zero: f64) -> Option<Encounter> {

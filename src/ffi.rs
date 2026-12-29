@@ -23,7 +23,9 @@ mod aims;
 mod analytical;
 mod attitudes;
 mod bodies;
+mod calendar;
 mod builders;
+mod built;
 mod ccsds;
 mod clocks;
 mod collision;
@@ -46,9 +48,11 @@ mod events;
 mod field_aims;
 mod field_collision;
 mod field_covariance;
+mod field_control;
 mod field_coordinates;
 mod field_frames;
 mod field_intelsat;
+mod field_messages;
 mod field_orbits;
 mod field_detectors;
 mod field_propagators;
@@ -79,6 +83,7 @@ mod maneuvers;
 mod matrices;
 mod mean_events;
 mod named;
+mod ntrip;
 mod names;
 mod orbit_covariances;
 mod measurements;
@@ -94,6 +99,7 @@ mod interpolation;
 mod lambert;
 mod parameters;
 mod partials;
+mod prediction;
 mod propagator;
 mod random;
 mod reading;
@@ -111,7 +117,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 186;
+pub const ABI_VERSION: i32 = 191;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
