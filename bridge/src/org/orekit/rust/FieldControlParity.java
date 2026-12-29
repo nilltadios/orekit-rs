@@ -130,7 +130,7 @@ public final class FieldControlParity {
         put(kind, x, 10, size, i % 29 == 7 ? new double[3] : along.toArray());
         put(kind, x, 13, 1, c.uniform(-100, 100));
         put(kind, x, 14, 1e-4, flow);
-        if (flow == 0) Arrays.fill(x, 14 * kind.size, 15 * kind.size, i % 6 == 0 ? 0.0 : -0.0);
+        if (flow == 0 && i % 9 > 0) Arrays.fill(x, 14 * kind.size, 15 * kind.size, i % 6 == 0 ? 0.0 : -0.0);
         put(kind, x, 15, 1, thrust);
         put(kind, x, 16, 0.1, c.uniform(0, 1));
         put(kind, x, 17, 1, r.nextInt(3) == 0 ? 0 : c.uniform(-100, 100));

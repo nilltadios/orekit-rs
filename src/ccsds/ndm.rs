@@ -70,7 +70,8 @@ impl Ndm {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut xml = Xml::new(text)?;
         let mut ndm = Self::default();
-        let mut closed = false;
+        // the element that has just started, what it says, and the name of the one that has just ended
+        let (mut leaf, mut content, mut closed) = (false, String::new(), "");
         // as in Orekit, what the filter makes of a part of one of the messages goes through it once more
         let twice = times.filter.map(|filter| move |t: &Token, read: &mut dyn FnMut(&Token) -> Outcome| filter(t, &mut |t| {
             if t.kind == Kind::Entry && t.name != "COMMENT" && t.content.is_empty() { Ok(()) } else { filter(t, read) }
@@ -78,49 +79,57 @@ impl Ndm {
         let of_messages = Times { filter: twice.as_ref().map(|f| f as _), ..times };
         loop {
             let (from, line) = (xml.position(), xml.line());
+            let mut offer = |t: Token| {
+                let mut add = |t: &Token| {
+                    match t.name {
+                        "ndm" => return Ok(()),
+                        "COMMENT" if t.kind != Kind::Entry => return Ok(()),
+                        "COMMENT" => {}
+                        _ => return if t.kind == Kind::Entry && t.content.is_empty() { Ok(()) } else { Err(format!("line {line}: unexpected {}", t.name)) },
+                    }
+                    // one that was emptied by the filter is no error
+                    if content.is_empty() && t.content.as_ptr() == content.as_ptr() || !ndm.messages.is_empty() { return Err(format!("line {line}: empty comment or comment after a message")); }
+                    ndm.comments.push(normalized(t.content));
+                    Ok(())
+                };
+                let t = Token { units: times.units, ..t };
+                match times.filter { Some(filter) => filter(&t, &mut add), None => add(&t) }
+            };
             match xml.next().map_err(|e| format!("line {}: {e}", xml.line()))? {
                 None => return Ok(ndm),
-                Some(Event::Start { name: "ndm", .. }) => closed = false,
-                Some(Event::Text(_)) => {}
-                // as in a single message, Orekit fails at an element that ends right after one of the same name in it
-                Some(Event::End(name)) => if std::mem::replace(&mut closed, true) { return Err(format!("line {line}: {name} within {name}")); }
-                Some(Event::Start { name: "COMMENT", .. }) => {
-                    closed = false;
-                    let comment = inside(&mut xml)?.ok_or_else(|| format!("line {line}: a comment with elements"))?;
-                    if comment.is_empty() || !ndm.messages.is_empty() { return Err(format!("line {line}: empty comment or comment after a message")); }
-                    let mut add = |t: &Token| {
-                        if t.name != "COMMENT" { return if t.content.is_empty() { Ok(()) } else { Err(format!("line {line}: unexpected {}", t.name)) }; }
-                        ndm.comments.push(normalized(t.content));
-                        Ok(())
-                    };
-                    let token = Token { kind: Kind::Entry, name: "COMMENT", content: &comment, unit: None, units: times.units };
-                    match times.filter { Some(filter) => filter(&token, &mut add), None => add(&token) }?;
+                Some(Event::Text(text)) => if leaf { content += &text; },
+                Some(Event::End(name)) => {
+                    // as in a single message, Orekit fails at an element that ends right after one of the same name in it
+                    if !leaf && closed == name { return Err(format!("line {line}: {name} within {name}")); }
+                    closed = name;
+                    if std::mem::take(&mut leaf) { offer(Token { content: &content, ..Token::mark(Kind::Entry, name) })?; }
+                    offer(Token::mark(Kind::Stop, name))?;
                 }
-                Some(Event::Start { name, .. }) => {
-                    if !ROOTS.contains(&name) { return Err(format!("line {line}: unexpected {name}")); }
-                    inside(&mut xml)?;
-                    closed = false;
+                Some(Event::Start { name, .. }) if name != "ndm" && ROOTS.contains(&name) => {
+                    skip(&mut xml)?;
+                    (leaf, closed) = (false, name);
                     let one = format!("<?xml version=\"1.0\"?>{}", &text[from..xml.position()]);
                     let mut own = how.another();
                     ndm.messages.push(File::read(name, one.as_bytes(), of_messages, defaults, &mut own).map_err(|e| format!("{name} after line {line}: {e}"))?);
                     how.within(own, line);
+                }
+                Some(Event::Start { name, .. }) => {
+                    offer(Token::mark(Kind::Start, name))?;
+                    (leaf, closed) = (true, "");
+                    content.clear();
                 }
             }
         }
     }
 }
 
-/// Moves behind the end of the element that has just started; returns its text if there are no elements in it.
-fn inside(xml: &mut Xml) -> Outcome<Option<String>> {
-    let (mut depth, mut text) = (1, Some(String::new()));
+/// Goes to the end of the element that has just started.
+fn skip(xml: &mut Xml) -> Outcome {
+    let mut depth = 1;
     while depth > 0 {
-        match xml.next().map_err(|e| format!("line {}: {e}", xml.line()))?.ok_or("unfinished XML document")? {
-            Event::Start { .. } => (depth, text) = (depth + 1, None),
-            Event::Text(part) => if let Some(text) = &mut text { *text += &part; },
-            Event::End(_) => depth -= 1,
-        }
+        match xml.next().map_err(|e| format!("line {}: {e}", xml.line()))?.ok_or("unfinished XML document")? { Event::Start { .. } => depth += 1, Event::Text(_) => {} Event::End(_) => depth -= 1 }
     }
-    Ok(text)
+    Ok(())
 }
 
 impl Message for Ndm {
