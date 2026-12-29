@@ -705,7 +705,7 @@ try MeanPartials $f "|| q * gamma * f)" "|| gamma * f * q)"
 try MeanPartials $f "|| a[0] * b[0] + a[1] * b[1])" "|| T::combine(a, b))"
 try MeanPartials $f "|| p.value_and_slope_at(x))" "|| plain_value_and_slope(p, x))"
 try MeanPartials src/dsst/term.rs "Self { v, ..self }" "Self::constant(v)"
-try MeanPartials src/dsst/osculating.rs "angle.total([v[5], eccentric, true_]" "angle.total([v[5], eccentric, eccentric]"
+try MeanPartials src/dsst/osculating.rs "let longitudes = [v[5], eccentric, true_];" "let longitudes = [v[5], eccentric, eccentric];"
 f=src/dsst.rs
 try MeanPartials $f "slope[i] = dot(&partials.elements[i], y) + own[i];" "slope[i] = (0..6).fold(own[i], |s, k| s + partials.elements[i][k] * y[k]);"
 try MeanPartials $f "for some in groups { all.parameters.extend(of(some).parameters); }" "for some in groups { all.parameters.extend(of(&parameters[..some.len()]).parameters); }"
@@ -746,7 +746,7 @@ try MeanEvents $m "w.effects[event.event].is_none()" "false"
 m=src/dsst/osculating.rs
 try MeanEvents $m "} else { date < self.from } { &self.now }" "} else { date <= self.from } { &self.now }"
 try MeanEvents $m "} else { date < self.from } { &self.now }" "} else { true } { &self.now }"
-try MeanEvents $m "if self.kept.is_some() { return; }" ""
+try MeanEvents $m "if self.kept { return; }" ""
 try MeanEvents $m "if !averaged.restart(date, &mean.state(mass), true) { return None; }" ""
 try MeanEvents src/dsst.rs "let date = if done.t == duration { end } else { start.shifted(done.t) };" "let date = end;"
 try MeanEvents src/events/watching.rs "effect.applied(&flight::State { date: view.date, orbit, mass }, &view, forward)" "effect.applied(&flight::State { date: view.date, orbit, mass }, &view, true)"
@@ -875,7 +875,7 @@ try Force $m "x: y.cross(axis).normalize()" "x: normal.normalize()"
 try Force $m "if panel.two_sided && along > 0.0" "if along > 0.0"
 try Force src/atmosphere/mod.rs "Known::Table(t) => t.at(date)" "Known::Table(t) => t.at(date.shifted(1e-3))"
 try Force src/propagation/mod.rs "chain(light).chain(more)" "chain(more).chain(light)"
-try Force src/propagation/mod.rs "self.left_range |= g.is_nan() && matches!(force, Force::Solar(_));" ""
+try Force src/propagation/mod.rs "let inside = g.is_nan() && matches!(force, Force::Solar(_));" "let inside = false;"
 try Force src/forces/spans.rs "self.later.iter().map(|s| s.0).collect::<Vec<_>>()" "self.later.iter().map(|s| s.0.shifted(1e-6)).collect::<Vec<_>>()"
 try Force src/forces/spans.rs ".rev().find(|s| s.0 <= date)" ".find(|s| s.0 <= date)"
 m=src/forces/empirical.rs
@@ -1945,8 +1945,8 @@ m=src/analytical/partials/moving.rs
 try GnssMatrices $m "* (inverse * inverse) }" "* inverse * inverse }"
 m=src/gnss/partials.rs
 try GnssMatrices $m "if N == 6 { number(v) } else { Gradient::variable(6 + i, v) });
-    rows(" "number(v));
-    rows("
+    let found" "number(v));
+    let found"
 try GnssMatrices $m "let there = down.map_or(to_earth, |down| down.inverse().then(&to_earth));" "let there = to_earth;"
 try GnssMatrices $m "shift(node - time * earth_rate)" "shift(node - T::constant(time.value()) * earth_rate)"
 try GnssMatrices $m "(size.inverse() * mu).sqrt().over(size)" "(T::constant(mu).over(size)).sqrt().over(size)"
@@ -4165,7 +4165,7 @@ try Partials $m "*sum += d.x * a.x + d.y * a.y + d.z * a.z;" "*sum += a.x * d.x 
 m=src/propagation/mod.rs
 try Propagation $m "let k = -self.mu / (r2 * r2.sqrt());" "let k = -self.mu / r2 / r2.sqrt();"
 try Propagation $m "-gm / (r2_earth * r2_earth.sqrt())" "-(gm / r2_earth / r2_earth.sqrt())"
-try Maneuver $m "if self.burns && y[6] <= 0.0 { self.left_range = true; return [f64::NAN; 7]; }" ""
+try Maneuver $m "if self.burns && y[6] <= 0.0 { self.ends(Fault::State); return [f64::NAN; 7]; }" ""
 m=src/forces/mod.rs
 try Force $m "Self::OnlyJ2 { .. } | Self::Air { .. } => true" "Self::OnlyJ2 { .. } => false, Self::Air { .. } => true"
 try Force $m "Self::Rediffused(r) => r.craft.turns()," "Self::Rediffused(_) => false,"
@@ -5034,7 +5034,7 @@ try Guidance $l "Self::Turning(start, _) => start.shifted(date.since(*start))," 
 try Guidance $l "Self::Joined(laws) => joined(laws, date).map_or(date, |l| l.date(date))," ""
 try Guidance $l "Self::Towards(target, _) =>" "Self::Towards(target, Yaw::Free) =>"
 try Guidance $l "base.rotation(date, around)?" "base.motion(date, around)?.rotation"
-try Guidance $l "Rotation::aligning(directions.map(|d| d.now(s.position, s.velocity, sun, ellipsoid, q)), *axes)" "{ let _ = (sun, s, q, ellipsoid, axes); self.motion(date, around)?.rotation }"
+try Guidance $l "Some(Rotation::aligning(seen, *axes)).filter(|q| !q.q0.is_nan() || span(seen))?" "{ let _ = (seen, axes); self.motion(date, around)?.rotation }"
 try Guidance $l "l.0 <= date" "l.0 < date"
 try Guidance $l "return joined(laws, date)?.rotation(date, around)" "return joined(laws, date)?.motion(date, around).map(|m| m.rotation)"
 try Guidance $l "let Some(axes) = axes else { return Some(offset) };" "let Some(axes) = axes.as_ref().filter(|_| false) else { return Some(offset) };"
@@ -5051,7 +5051,7 @@ try Guidance src/propagation/maneuvers.rs "if burn.thrust == 0.0 && !none { Vect
 try FreeManeuver src/propagation/maneuvers.rs "if burn.thrust == 0.0 && !none {" "if burn.thrust == 0.0 {"
 try FreeForce src/forces/mod.rs "is_some_and(|law| law.has_no_axes(q))" "is_some_and(|_| false)"
 # without this a propagation does not end
-JAVA_LIMIT=150 try Guidance $m "self.guide.is_some() && self.left_range" "false"
+JAVA_LIMIT=150 try Guidance $m "self.left_range && (self.guide.is_some() || self.work.inside)" "false"
 try Guidance $m "if self.guide.is_some() { return None; }" ""
 try Guidance $m " || self.guide.is_some() }" " }"
 try Guidance $m "self.met = met;" ""
@@ -5584,7 +5584,7 @@ FORMULA="1200 0 KEPLER,BROUWER,ECKSTEIN,TLE,NAVIGATION,SBAS,GLONASS,INTELSAT" ST
 m=src/propagator/common.rs
 try Propagator $m "self.start = Some(state.date);" ""
 try Propagator $m "self.complete(self.initial.clone().ok_or(Error::NoState)?)" "self.initial.clone().ok_or(Error::NoState)"
-try Propagator $m "        kept.clear();" ""
+try Propagator $m "*self.kept.get_mut() = kept;" "self.kept.get_mut().extend(kept);"
 try Propagator $m "path: &there })?, Tree::GCRF, frame, now)" "path: &there })?, Tree::GCRF, Tree::GCRF, now)"
 m=src/propagator/formula.rs
 try Propagator $m "if EVER.contains(&start) { return Err(Error::Infinite); }" ""
@@ -5599,7 +5599,7 @@ try Propagator $m "        self.last[1] = end.date;" ""
 try Propagator $m "        self.common.start = Some(end.date);" ""
 try Propagator $m "        usable(end)" "        Ok(end)"
 try Propagator $m "own: self.common.anew(Some(usable(self.initial()?).ok()?)), last: EVER" "own: self.common.clone(), last: EVER"
-try Propagator $m "last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))" "last: EVER, span: [a, b] }))"
+try Propagator $m "own: self.common.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))" "own: self.common.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: [a, b] }))"
 try Propagator $m "        std::mem::swap(&mut self.of.last, &mut self.last);
         self.of.bare = true;" "        self.of.bare = true;"
 try Propagator $m "        self.own.set(state.clone());" ""
@@ -5621,15 +5621,15 @@ try Propagator $m "tree.attitude(self.attitude, self.frame, frame, self.date)" "
 try Propagator $m "= tree.state(self.frame, frame, self.date, [position" "= tree.state(self.frame, Tree::GCRF, self.date, [position"
 try Propagator $m "attitude: self.attitude.shifted(dt), mass: self.mass + dt * self.mass_rate" "attitude: self.attitude, mass: self.mass + dt * self.mass_rate"
 try Propagator $m "mass: self.mass + dt * self.mass_rate, data" "mass: self.mass, data"
-try Propagator $m "if rates.len() > values.len() { return None; }" ""
+try Propagator $m "if !self.numbers_shift() { return None; }" ""
 try Propagator $m "{ *x += dt * rate; }" "{ let _ = (x, rate); }"
 try Propagator src/propagator.rs "self.run(start, target, along)" "self.run(self.initial().map_or(start, |s| s.date), target, along)"
 m=src/attitude/law.rs
 try Propagator $m "axes.acceleration = axes.rate; }" "}"
 KEPT=$CASES CASES="333 2 ADAPTED"
-try Propagator $m ".filter(|m| !m.rotation.q0.is_nan() || satellite.velocity.x.is_nan())?" "?"
+try Propagator $m ".filter(|m| !m.rotation.q0.is_nan() || both(directions, s, sun, ellipsoid, earth.rotation).is_some_and(span))?" "?"
 CASES=$KEPT
-try Propagator $m "(!motion.rotation.q0.is_nan() || s.position.x.is_nan() || s.velocity.x.is_nan())" "true"
+try Propagator $m "(!motion.rotation.q0.is_nan() || ![s.position, s.velocity].iter().all(|v| [v.x, v.y, v.z].iter().all(|x| x.is_finite())))" "true"
 try Propagator src/analytical/brouwer_lyddane.rs "+ 2.0 * dt_m2.0[0]" "+ dt_m2.0[0]"
 try Propagator src/analytical/brouwer_lyddane.rs "self.rates[2] * self.n0" "self.rates[1] * self.n0"
 # satellites that stand still above the Earth, next to the longitude of 180 degrees
@@ -5641,7 +5641,7 @@ CASES=$STORED
 m=src/propagator/kept.rs
 try Propagator $m "const BEYOND: f64 = 1.0;" "const BEYOND: f64 = 0.7;"
 try Propagator $m "last || self.table.reaches(date) }" "last || true }"
-try Propagator $m "Some(short) => path(self.about, &y, &slope).map(|_| short.add_to(date, &y)).ok_or(Error::Model(date))?," "Some(short) => short.add_to(date, &y),"
+try Propagator $m "Some(short) => path(self.about, &y, Some(&slope)).map(|_| short.add_to(self.landing(date), &y)).ok_or(Error::Model(date))?," "Some(short) => short.add_to(self.landing(date), &y),"
 try Propagator $m "        recording.ready(span[0].since(start), t);" ""
 try Propagator $m "    type Memory = ();
     const ANEW: bool = true;" "    type Memory = ();"
@@ -5664,27 +5664,27 @@ try Propagator src/propagation/ode.rs "find_from(near.unwrap_or(self.near), t)" 
 NUMERICAL="300 0 NUMERICAL" OTHERS="300 0 MEAN,FREE,INTEGRATED" CASES=$OTHERS
 m=src/propagator/integrated.rs
 try Propagator $m "        if from.date == target {" "        if false {"
-try Propagator $m "        self.common.attitude_alone(from.date, from.path)?;" ""
+try Propagator $m "} else { self.common.attitude_alone(from.date, path)?; }" "}"
 try Propagator $m "if ahead || !self.stays {" "if !self.stays {"
 try Propagator $m "if ahead || !self.stays {" "if true {"
 try Propagator $m "            self.dynamics.arrived();" ""
-try Propagator $m "self.leg(start, Along::default(), true)?;" "self.leg(start, Along::default(), false)?;"
+try Propagator $m "if first != start { self.leg(start, Along::default(), true)?; }" "if first != start { self.leg(start, Along::default(), false)?; }"
 try Propagator $m "self.dynamics.told(self.common.world, end)" "Ok(end)"
 try Propagator $m "if done.t == end { target } else { start.shifted(done.t) }" "start.shifted(done.t)"
 try Propagator $m "take_if(|_| leg.ahead)" "take_if(|_| false)"
 try Propagator $m "        self.free.stop = self.free.stop.or(stop);" "        let _ = stop;"
 CASES=$NUMERICAL
-try Propagator $m "State { mass_rate: slope[6], ..State::new" "State { mass_rate: 0.0, ..State::new"
+try Propagator $m "mass_rate: slope.filter(|_| common.mass_rates).map_or(0.0, |s| s[6])," "mass_rate: 0.0,"
 try Propagator $m "        self.kept = None;" ""
 try Propagator $m "[TimeOffset::NEG_INFINITY, TimeOffset::POS_INFINITY].contains(&start.0)" "[TimeOffset::POS_INFINITY].contains(&start.0)"
 try Propagator $m "filter(|m| leg.ahead && !m.impulses.is_empty())" "filter(|_| false)"
 try Propagator $m "forces.more.is_some_and(|m| m.oriented() || m.burns())" "forces.more.is_some_and(|m| m.burns())"
-try Propagator $m "forces.maneuvers.is_some_and(|m| m.follow_the_satellite())" "false"
+try Propagator $m "forces.maneuvers.is_some_and(|m| m.follow_the_satellite() || m.impulses.iter().any(|i| i.own))" "false"
 m=src/propagator/kept.rs
 try Propagator $m "if end.since(start) == t { end } else { start.shifted(t) }" "start.shifted(t)"
 try Propagator $m "facing: Some(path.alone().ok_or(Error::Model(date))?), " ""
-try Propagator $m "    type Memory = Option<usize>;
-    const ANEW: bool = true;" "    type Memory = Option<usize>;"
+try Propagator $m "    const SEARCHES: bool = true;
+    const ANEW: bool = true;" "    const SEARCHES: bool = true;"
 CASES="300 0 MEAN"
 try Propagator src/propagator/mean.rs "self.given = self.wanted;" ""
 m=src/dsst/observed.rs
@@ -5772,7 +5772,7 @@ CASES=$STEP
 try PropagatorEvent $m "effect.kick(view.turned_by(*attitude, || Some(view.at))?, s.mass, self.forward)?" "effect.kick(view.turned_by(*attitude, || Some(view.at))?, s.mass, true)?"
 try PropagatorEvent $m "m.turns().then(|| !m.frozen())" "m.turns().then_some(true)"
 try PropagatorEvent $m "m.turns().then(|| !m.frozen())" "None"
-try PropagatorEvent src/propagator/events.rs "(self.changed, &new) { changed(new); }" "(self.changed, &new) { }"
+try PropagatorEvent src/propagator/events.rs "if let Some(new) = &new { self.tell(new); }" ""
 m=src/propagator/integrated.rs
 try PropagatorEvent $m "if let Some(watch) = &mut watch { watch.finish(&from)?; }" ""
 try PropagatorEvent $m "let heard = watch.map_or(Ok(()), |mut w| w.finish(&end));" "let heard: Result<(), Error> = Ok(());"
@@ -5781,8 +5781,8 @@ try PropagatorEvent $m "if let Some(watch) = &mut self.watch { watch.begin(&firs
                 self.handler.begin(&first, target)" "self.handler.begin(&first, target)?;
                 if let Some(watch) = &mut self.watch { watch.begin(&first, target)?; }
                 Ok(())"
-try PropagatorEvent $m "if self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }" ""
-try PropagatorEvent $m "&& !slope.iter().any(|x| x.is_nan())" ""
+try PropagatorEvent $m "if self.inner.is_lost() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }" "if self.inner.is_lost() { return; }"
+try PropagatorEvent $m "&& (!slope[..P::CONTROLLED].iter().any(|x| x.is_nan()) || self.inner.goes_on())" ""
 try PropagatorEvent $m "        self.inner.noted(event.t);" ""
 try PropagatorEvent $m "        self.new = new;" "        drop(new);"
 try PropagatorEvent $m "        self.slope = slope();" "        self.slope = [0.0; N];"
@@ -5810,10 +5810,10 @@ m=src/propagator/formula.rs
 CASES="12 3 NAVIGATION"
 try PropagatorEvent src/events/flying.rs "o.acceleration()?; Some(Place::from(&o))" "Some(Place::from(&o))"
 CASES="273 0 NAVIGATION"
-try PropagatorData $m "            self.changed.push((after, state.clone()));" ""
-try PropagatorData $m "            self.changed.push((after, state.clone()));
-            return Ok(());" "            self.changed.push((after, state.clone()));"
-try PropagatorData $m "{ _ = self.of.follow(after, &state); }" "{ _ = (after, state); }"
+try PropagatorData $m "            self.changed.push((after, state.clone(), before));" ""
+try PropagatorData $m "            self.changed.push((after, state.clone(), before));
+            return Ok(());" "            self.changed.push((after, state.clone(), before.clone()));"
+try PropagatorData $m "{ _ = self.of.follow(after, &state, before); }" "{ _ = (after, state, before); }"
 CASES="420 3 BROUWER_LYDDANE"
 try PropagatorEvent $m "{ After::Start } else { After::Numbers }" "{ After::Start } else { After::Nothing }"
 # rare starts and searches
@@ -5834,7 +5834,7 @@ try PropagatorData src/propagation/observed.rs "End { inside: true, ..to }" "to"
 CASES="2050 0 MEAN"
 try PropagatorData src/dsst/osculating.rs "        if self.turned {" "        if false {"
 CASES="3914 11 MEAN"
-try Propagator src/propagator/integrated.rs "        self.dynamics.begins(&from);" ""
+try Propagator src/propagator/integrated.rs "        self.dynamics.begins(&from, numbers.is_ok());" ""
 CASES="64 22 MEAN"
 try Propagator src/dsst/osculating.rs "            if let Some(all) = &mut self.all {
                 let last" "            if let Some(all) = self.all.as_mut().filter(|_| false) {
@@ -5848,7 +5848,7 @@ try PropagatorData src/propagator/formula.rs "return done;" "return Ok(());"
 CASES="354 5 NAVIGATION"
 try PropagatorData src/propagator/formula.rs "if let Some(original) = self.of.original.take() { self.of.common = *original; }" "self.of.original = None;"
 CASES="645 9 MEAN"
-try PropagatorEvent src/dsst/osculating.rs "        if let Some(angles) = &self.angles {" "        if let (Some(angles), false) = (&self.angles, true) {"
+try PropagatorEvent src/dsst/osculating.rs "self.some.take().map(|s| s.0).or(all)" "all"
 CASES="262 9 MEAN"
 try PropagatorEvent src/propagation/observed.rs "if s.velocity().x.is_nan() { Err(Error::Model(s.date)) } else { Ok(s) }" "Ok(s)"
 CASES="497 9 GLONASS"
@@ -5856,14 +5856,14 @@ try PropagatorEvent src/orbits/orbit.rs "if p == Vector3::ZERO && !(a.scale(p.no
 CASES="306 8 MEAN"
 try PropagatorEvent src/propagation/ode.rs "if let Some(last) = self.pieces.last_mut() { last.1 = end; }" ""
 CASES="470 0 FREE"
-try PropagatorEvent src/propagation/observed.rs "if !self.events().is_empty() && self.failed.is_none() {" "if false {"
+try PropagatorEvent src/propagation/observed.rs "if !self.events().is_empty() && self.failed.is_none() && !self.inner.is_lost() {" "if false {"
 CASES="558 2 FREE"
 try PropagatorEvent src/propagation/observed.rs "is_none_or(|step| !step.is_point())" "is_none_or(|_| true)"
 CASES="503 2 NUMERICAL"
 try PropagatorEvent src/propagator/kept.rs "fn asked(&self, date: Epoch, near: &mut Option<usize>) -> Option<usize> { self.recording.asked(date.since(self.start), near) }" ""
 CASES="997 6 NUMERICAL"
 try PropagatorEvent src/propagation/mod.rs "        self.left_range |= self.watchers.iter().flatten().any(Watching::broken);" ""
-try PropagatorEvent src/propagation/observed.rs "    if motion.lost() { return Err(Failure::Singular.into()); }
+try PropagatorEvent src/propagation/observed.rs "    if motion.lost() { return Err(Error::Event(start)); }
     motion.recording" "    motion.recording"
 CASES="570 7 MEAN"
 try PropagatorEvent src/dsst/observed.rs "averaged.short_periods_of(&[(from, mean, mass)], |_| x);" "averaged.short_periods(&[(from, mean, mass)]);"
@@ -5872,7 +5872,7 @@ try PropagatorEvent src/propagator/formula.rs "        if self.is_lost() { retur
 CASES="64 3 MEAN"
 try PropagatorEvent src/dsst/osculating.rs "if from != self.from { (self.from, self.before)" "{ (self.from, self.before)"
 CASES="40 1 MEAN"
-try PropagatorEvent src/dsst/observed.rs "if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(Error::Model(date)); }" ""
+try PropagatorEvent src/dsst/observed.rs "if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { [f64::NAN; 7] } else { of_kind(date, y) }" "of_kind(date, y)"
 unset CASES
 # numbers that are computed for each state
 CASES="200 0 KEPLER,TLE,ADAPTED,NUMERICAL,FREE,INTEGRATED"
@@ -5883,31 +5883,31 @@ try PropagatorData $m "if waiting.len() == left.len() { break; }" "if waiting.le
 try PropagatorData $m "        left = waiting;" "        break;"
 try PropagatorData $m "state = change(state)?," "_ = change(state.clone())?,"
 try PropagatorData $m "Self::Change(_) => \"\"" "Self::Change(_) => \"change\""
-try PropagatorData $m "self.iter().filter(|(name, _)| !all.iter().any(|p| p.name() == &***name))" "self.iter().filter(|_| all.len() < 1000)"
+try PropagatorData src/propagator/common.rs "data.iter().filter(|(name, _)| !self.manages(name))" "data.iter()"
 m=src/propagator/common.rs
-try PropagatorData $m "if self.provided.iter().any(|p| p.name() == new.name()) { return Err(Error::Name(new.name().into())); }" ""
+try PropagatorData $m "if self.manages(name) { Err(Error::Name(name.into())) } else { Ok(()) }" "{ _ = name; Ok(()) }"
 try PropagatorData $m "Provided::Numbers(p) => p.begin(first, target)," "Provided::Numbers(p) => p.begin(first, first.date),"
-try PropagatorData $m "provided: self.provided.clone(), ..Self" "..Self"
+try PropagatorData $m "provided: self.provided.clone(), mass_rates" "mass_rates"
 try PropagatorData $m "        fill(&self.provided, state)" "        if self.provided.len() > 1 { state = fill(&self.provided[1..], state)?; } fill(&self.provided, state)"
-try PropagatorData $m "state.data.others(&self.provided).map(" "state.data.iter().map("
+try PropagatorData $m "flat_map(|state| self.others(&state.data))" "flat_map(|state| state.data.iter())"
 m=src/propagator/formula.rs
 try PropagatorData $m "        self.common.announce(target)?;" ""
-try PropagatorData $m "data.others(&new.common.provided)" "data.iter()"
+try PropagatorData $m "new.common.others(data)" "data.iter()"
 try PropagatorData $m "&self.common.provided }" "&[] }"
 try PropagatorData $m "{ self.common.provided.retain(|p| p.name() != name); }" "{ _ = name; }"
 try PropagatorData $m "{ self.own.provided.retain(|p| p.name() != name); }" "{ _ = name; }"
 try PropagatorData $m "{ self.own.provide(new) }" "{ self.own.provide(new.clone())?; self.of.provide(new) }"
 m=src/propagator/integrated.rs
 try PropagatorData $m "        self.common.announce(target)?;" ""
-try PropagatorData $m "if turned == Turned::Whole { common.complete(state) } else { Ok(state) }" "Ok(state)"
-try PropagatorData src/propagator/kept.rs "Self::with(common.anew(None), kept, data)" "Self::with_numbers(common.world, common.frame, kept, common.law.clone(), data)"
+try PropagatorData $m "if turned == Turned::Whole { common.whole(state, beside) } else { Ok(state) }" "{ _ = beside; Ok(state) }"
+try PropagatorData src/propagator/kept.rs "Self::with(common.anew(None), kept, &data)" "Self::with_numbers(common.world, common.frame, kept, common.law.clone(), &data)"
 # what a former or a first initial state has to do with it
 m=src/propagator/formula.rs
 CASES="200 0 KEPLER"
 try PropagatorData $m "matches!(self.theory(), Theory::Kepler(_))" "false"
 CASES="150 0 NAVIGATION"
 try PropagatorData $m "matches!(self.theory(), Theory::Navigation(..))" "false"
-try PropagatorData $m "let done = self.follow(after, state);" "let done = Ok(());"
+try PropagatorData $m "let done = self.follow(after, state, before);" "let done = { _ = before; Ok(()) };"
 CASES="100 0 STORED"
 try PropagatorData $m "else if self.formula.starts_plain()" "else if false"
 try PropagatorData src/stored.rs "fn starts_plain(&self) -> bool { false }" "fn starts_plain(&self) -> bool { true }"
@@ -5949,9 +5949,6 @@ try PropagatorEquations $i "common.mass_rates = D::NUMERICAL;" ""
 # which attitudes a start and a failure leave behind
 CASES="2000 43 NUMERICAL"
 try PropagatorEquations $i "self.common.still.set(*why != Failure::NoForce);" "self.common.still.set(true);"
-CASES="200 0 MEAN"
-# a law that fails at the start although nothing beside the motion asks it
-try Propagator $i "} else { self.common.attitude_alone(from.date, path)?; }" "}"
 CASES="4000 51 NUMERICAL"
 # a law that looks at the satellite at a date that is no number
 try PropagatorEquations src/attitude/guidance.rs "if self.orbit.as_ref().is_ok_and(|(orbit, _)| !orbit.moves_to(self.date)) { return None; }" ""
