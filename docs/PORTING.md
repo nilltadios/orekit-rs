@@ -207,7 +207,12 @@ satellite and whoever asks each have a frame of a `Tree`. Orekit's laws differ i
 | events, impulses, thrust, drag and light | the frame of the propagation | `Guidance` | `Law::Framed` in `Guidance` with `More::seen_in`; `events::fly_facing` |
 | `gnss.attitude` | an inertial one | `Steering` | `Navigation` |
 
-Orekit computes the rotation alone (`getAttitudeRotation`) in another way than the attitude with its rates: `rotation` and `motion` of a law are not the same bits, and for some laws not the same rotation. Left out are the `Field` versions of the laws.
+Orekit computes the rotation alone (`getAttitudeRotation`) in another way than the attitude with its rates: `rotation` and `motion` of a law are not the same bits, and for some laws not the same rotation.
+
+At dates with derivatives the laws are `Framed::field_attitude`, `field_rotation` and `Ground::field_target` (`src/attitude/framed/field.rs`), and `Seen` makes one of them a law for the propagators with derivatives. They are written from Orekit's `Field` methods, not
+from the plain laws, since these compute some things in another way: `GroundPointing` allows a larger tolerance, yaw compensation always goes by the frame of the body and back, and `LofOffsetPointing` gives its samples dates without derivatives (NEW-6). `FieldSky` has
+what the laws need beside the tree: frames for the numbers with two more derivatives by the time, in which directions and the point below are followed, bodies, and motions without torque, whose integral is computed once for each type of number. What code of the user
+gives for plain dates (builders of attitudes, transitions, things that move) and navigation satellites have no derivatives here: a clear error says so.
 
 Navigation satellites remember their turns, and interpolated and shifting frames their samples, so an answer can depend on all questions before. Orekit's integrator asks for an attitude before the first slope, for each detector and step handler at the start,
 for the check interval of each detector, for the function and the response of an event, for the state that an impulse changes, for each detector after a restart, for each date that is wanted, and for the step handler and the result at the end. `Problem::begins`, `wanted`,

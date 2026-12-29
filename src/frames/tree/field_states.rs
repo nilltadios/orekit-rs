@@ -10,7 +10,7 @@ use crate::time::FieldEpoch;
 impl<T: Scalar> FieldTree<'_, T> {
     /// Whether Orekit's change of frame leaves what it gets as it is, even the signs of zeros: from a frame to itself, but not at a date without derivatives, where
     /// the change is that of [`super::Tree::transform`].
-    fn leaves(&self, from: Frame, to: Frame, date: &FieldEpoch<T>) -> bool { from == to && (!date.has_zero_field() || self.plain().peer(from) == Some(to)) }
+    pub(crate) fn leaves(&self, from: Frame, to: Frame, date: &FieldEpoch<T>) -> bool { from == to && (!date.has_zero_field() || self.plain().peer(from) == Some(to)) }
 
     /// A position, by the [`FieldStaticTransform`].
     pub fn position(&self, from: Frame, to: Frame, date: &FieldEpoch<T>, p: Triple<T>) -> Result<Triple<T>, FrameError> {

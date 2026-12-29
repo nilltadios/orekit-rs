@@ -8,7 +8,7 @@ use crate::frames::{Chain, Frame, FullTransform, StaticTransform, Tree};
 use crate::coordinates::Triple;
 use crate::math::hermite::Hermite;
 use crate::math::second::Second;
-use crate::math::{Rotation, Vector3};
+use crate::math::{Convention, Rotation, Vector3};
 use crate::time::Epoch;
 
 /// Where a law looks and how it turns about this direction (`GroundPointing`). The frame `body` turns with the ground.
@@ -44,7 +44,7 @@ impl Ground {
         }
     }
 
-    fn inertial(&self) -> Frame { let (Self::Looking { inertial, .. } | Self::Sight { inertial, .. } | Self::Compensated { inertial, .. } | Self::Steered { inertial, .. }) = self; *inertial }
+    pub(super) fn inertial(&self) -> Frame { let (Self::Looking { inertial, .. } | Self::Sight { inertial, .. } | Self::Compensated { inertial, .. } | Self::Steered { inertial, .. }) = self; *inertial }
 
     pub(super) fn check(&self, tree: &Tree<'_>) -> Result<(), Refused> {
         match self {
@@ -100,6 +100,13 @@ impl Ground {
             }
             Self::Compensated { base, .. } | Self::Steered { base, .. } => base.target_place(sky, satellite, date, to),
         }
+    }
+
+    /// How far a law turns about Z from the one that it compensates (`getYawAngle`), in radians. None for other laws.
+    pub fn yaw(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<f64> {
+        let Self::Compensated { base, .. } = self else { return None };
+        let from = base.motion(sky, satellite, date, to)?.rotation;
+        Some(-self.motion(sky, satellite, date, to)?.rotation.compose(from.revert(), Convention::VectorOperator).apply(Vector3::PLUS_I).alpha())
     }
 
     pub(super) fn motion(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<Motion> {

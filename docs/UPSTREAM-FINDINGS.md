@@ -1910,6 +1910,14 @@ and 7188977.561 m by `getCurrentState`. The port gives the same.
 **NEW-4. Several satellites never come to the date where they are.** `PropagatorsParallelizer.propagate` waits for the first step of each propagator. From a date to the same one a numerical propagator has none, and the call does not return. One propagator alone
 gives its state. In the port this is an error.
 
+**NEW-5. `TorqueFree` with derivatives never ends for a body that turns exactly about one of its axes.** The size of the other rates is the root of zero, whose derivatives are not numbers, so `o1Scale.isZero()` is false and the date of
+reference becomes no number either. `DormandPrince853FieldIntegrator` then accepts every step, since an error that is not a number is not above 1, and keeps them all until the memory is used up. Without derivatives the same body has an attitude, unless F125 stops it.
+In the port there is none with derivatives (`FieldTorqueFree`).
+
+**NEW-6. The target of `LofOffsetPointing` moves twice as fast in its derivatives.** `getTargetPV` with a date with derivatives finds the target at three dates and interpolates. These samples have positions with the derivatives by the date, but dates without them
+(`scToBody.getDate()` is an `AbsoluteDate`), so the interpolation adds the same derivatives again. For a satellite at 7500 m/s the target moves at 6834 m/s, and the derivative of its position by the date is 13667 m/s. `NadirPointing`, which does the same with its
+own dates, gives 6834 m/s for both. Yaw compensation takes its attitude from this target. The port gives the same.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

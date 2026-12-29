@@ -16,7 +16,7 @@ mod kepler;
 mod laws;
 mod measures;
 mod numerical;
-mod ode;
+pub(crate) mod ode;
 mod state;
 mod steps;
 mod stored;

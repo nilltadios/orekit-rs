@@ -9,21 +9,21 @@ use std::sync::Arc;
 /// Laws of which one holds at each date, with transitions between them. Whoever finds the events tells them to [`Switching::change`] and [`Switching::turn`], in the order in which
 /// a propagation meets them.
 #[derive(Clone)]
-pub struct Switching { laws: Vec<Framed>, forward: bool, line: Timeline<Phase> }
+pub struct Switching { laws: Vec<Framed>, pub(super) forward: bool, line: Timeline<Phase> }
 
 /// What holds between two dates.
 #[derive(Clone)]
-enum Phase { Law(usize), Slew(Arc<Slew>) }
+pub(super) enum Phase { Law(usize), Slew(Arc<Slew>) }
 
 /// A transition that has begun.
-struct Slew {
-    laws: [usize; 2],
+pub(super) struct Slew {
+    pub(super) laws: [usize; 2],
     /// The attitude at the event, in the frame of the state then.
-    frame: Frame, anchor: Dated,
+    pub(super) frame: Frame, pub(super) anchor: Dated,
     /// The date on the other side, and the attitude there if it is seen from another path.
-    date: Epoch, seen: Option<Motion>,
+    pub(super) date: Epoch, pub(super) seen: Option<Motion>,
     range: [Epoch; 2],
-    blend: Blending,
+    pub(super) blend: Blending,
 }
 
 /// How long it takes from one law to the next (s), and the attitudes on the way. `path` is where the law on the other side is seen from, once, at the event
@@ -53,7 +53,7 @@ impl Switching {
 
     pub fn laws(&self) -> &[Framed] { &self.laws }
 
-    fn phase(&self, date: Epoch) -> &Phase { let spans = self.line.spans(); &spans[spans.iter().rposition(|s| s.0 <= date).unwrap_or(0)].1 }
+    pub(super) fn phase(&self, date: Epoch) -> &Phase { let spans = self.line.spans(); &spans[spans.iter().rposition(|s| s.0 <= date).unwrap_or(0)].1 }
 
     /// The law that follows at an event at which `past` gives way to `future`, if the first of them in the direction of the propagation holds then.
     fn next(&self, date: Epoch, past: usize, future: usize) -> Option<usize> {
@@ -89,7 +89,7 @@ impl Switching {
     }
 
     /// The law that decides at a date, if it is one.
-    fn law(&self, date: Epoch) -> Result<&Framed, &Slew> {
+    pub(super) fn law(&self, date: Epoch) -> Result<&Framed, &Slew> {
         Ok(&self.laws[match self.phase(date) {
             Phase::Law(k) => *k,
             Phase::Slew(s) if date < s.range[0] => s.laws[0],

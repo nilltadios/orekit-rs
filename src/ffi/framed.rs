@@ -2,17 +2,23 @@
 use super::attitudes::lof;
 use super::bodies::center;
 use super::events::Reader;
-use super::field_tree::given;
+use super::field_tree::{field_tree, given};
 use super::gnss_attitudes::block;
-use super::interpolation::Row;
+use super::fields::{for_kind, Numbers, Results, Row};
+use super::interpolation::Row as State;
 use super::tree::Growing;
-use crate::attitude::{Aligned, Blending, Direction, Event, Framed, Ground, Look, Mark, Motion, Moving, Refused, Relative, Sky, Switching, Table, Target, TorqueFree, Transition};
+use crate::attitude::{Aligned, Blending, Direction, Event, FieldSky, Framed, Ground, Look, Mark, Motion, Moving, Refused, Relative, Sky, Switching, Table, Target, TorqueFree, Transition};
 use crate::bodies::Ephemeris;
 use crate::ellipsoid::Ellipsoid;
 use crate::gnss::attitude::Steering;
 use crate::frames::{on_orbit, Frame, Mover, Tree};
 use crate::math::{Convention, Rotation, Vector3};
-use crate::time::Epoch;
+use crate::coordinates::{FieldAbsolute, FieldPlace};
+use crate::orbits::field::FieldOrbit;
+use crate::orbits::Orbit;
+use crate::propagation::field::{AtOrigin, FieldPath, Whereabouts};
+use crate::propagation::Variables;
+use crate::time::{Epoch, FieldEpoch};
 use std::slice;
 use std::sync::{Arc, Mutex};
 
@@ -177,7 +183,7 @@ impl Happening {
 }
 
 /// What `n` questions to a law give: each asks with `wants` 0 for the attitude with its rates, 1 for its rotation alone, and for laws that look at the ground 2 for
-/// what they look at as it moves and 3 for its position alone, then with the number of a frame. The answers have ten numbers after one that is 0 where there is
+/// what they look at as it moves, 3 for its position alone and 4 for the yaw angle of a compensation, then with the number of a frame. The answers have ten numbers after one that is 0 where there is
 /// none; `dated` gets the dates of the attitudes. The satellite is on `orbit` from the date `start` on, or with constant acceleration `coast` if that is not null, in the
 /// frame `source`; with neither it is at the origin of the latter. Returns 1 if the law cannot be made, with the text of the error unless that was only
 /// understood here, 2 if a question cannot be put, and 3 if a transition fails.
@@ -185,7 +191,7 @@ impl Happening {
 /// `code` must point to `len` numbers, `asked`, `dates`, `out` and `dated` to `n` items each.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_framed_attitudes(growing: &mut Growing, ephemeris: Option<&'static Ephemeris>, code: *const i64, len: usize, source: i32, start: &Epoch, orbit: *const Row,
+pub unsafe extern "C" fn orekit_rs_framed_attitudes(growing: &mut Growing, ephemeris: Option<&'static Ephemeris>, code: *const i64, len: usize, source: i32, start: &Epoch, orbit: *const State,
         coast: *const [Vector3; 3], n: usize, asked: *const [i32; 2], dates: *const Epoch, out: *mut [f64; 11], dated: *mut Epoch) -> i32 {
     let (asked, dates, out, dated) = unsafe { (slice::from_raw_parts(asked, n), slice::from_raw_parts(dates, n), slice::from_raw_parts_mut(out, n), slice::from_raw_parts_mut(dated, n)) };
     let mut code = Reader::new(unsafe { slice::from_raw_parts(code, len) }, Ellipsoid::WGS84);
@@ -200,7 +206,7 @@ pub unsafe extern "C" fn orekit_rs_framed_attitudes(growing: &mut Growing, ephem
     let Some((mut law, happenings)) = law.filter(|_| code.at_end()) else { growing.fail("no such law"); return 1 };
     if let Err(e) = law.check(&growing.tree) { growing.fail(e); return 1; }
     let frame = growing.frames[source as usize];
-    let (orbit, coast) = (unsafe { orbit.as_ref() }.map(Row::orbit), unsafe { coast.as_ref() });
+    let (orbit, coast) = (unsafe { orbit.as_ref() }.map(State::orbit), unsafe { coast.as_ref() });
     let satellite: Box<Moving<'_>> = match (&orbit, coast) {
         (Some(Some(orbit)), _) => Box::new(on_orbit(frame, *orbit, *start)),
         (Some(None), _) => { growing.fail("no such orbit"); return 1 }
@@ -231,9 +237,80 @@ pub unsafe extern "C" fn orekit_rs_framed_attitudes(growing: &mut Growing, ephem
             (0, law) => put(law.motion(&sky, &satellite, date, to).map(Motion::to_array).as_ref().map(|a| &a[..])),
             (1, law) => put(law.rotation(&sky, &satellite, date, to).map(|q| [q.q0, q.q1, q.q2, q.q3]).as_ref().map(|a| &a[..])),
             (2, Framed::Ground(law)) => put(law.target(&sky, &satellite, date, to).map(|s| vectors(&[s.position, s.velocity, s.acceleration])).as_deref()),
+            (4, Framed::Ground(law)) => put(law.yaw(&sky, &satellite, date, to).as_ref().map(slice::from_ref)),
             (_, Framed::Ground(law)) => put(law.target_place(&sky, &satellite, date, to).map(|p| vectors(&[p])).as_deref()),
             _ => return 2,
         }
     }
     0
+}
+
+/// Numbers of an answer with derivatives: a quaternion, a rate and an acceleration, or position, velocity and acceleration, or only the first of these, then how far the date of an attitude is
+/// from the one that was asked for (s); what is not given is not a number.
+const FIELD_ANSWER: usize = 11;
+
+/// What [`orekit_rs_framed_attitudes`] gives, at dates with derivatives and for a satellite that starts at `start` with a `place` with derivatives: on an orbit in the frame `source` (`moves` 1), with
+/// constant acceleration (2), or always at the origin of this frame (0). The dates are shifted by numbers with derivatives. Returns 1 if the law cannot be made, 3 if a transition fails.
+/// # Safety
+/// `code` must point to `len` numbers, `asked` and `dates` to `n` items, `place` to 9 numbers of the kind, `shifts` to one and `out` to 11 for each item. The satellite without derivatives, for the
+/// transitions, is that of [`orekit_rs_framed_attitudes`].
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_framed_field_attitudes(growing: &mut Growing, ephemeris: Option<&'static Ephemeris>, kind: i32, code: *const i64, len: usize, source: i32, start: &Epoch, moves: i32,
+        mu: f64, place: *const f64, n: usize, asked: *const [i32; 2], dates: *const Epoch, shifts: *const f64, out: *mut f64) -> i32 {
+    let mut code = Reader::new(unsafe { slice::from_raw_parts(code, len) }, Ellipsoid::WGS84);
+    let mut laws = Laws::new(growing, ephemeris);
+    let law = laws.all(&mut code);
+    let refused = laws.refused.is_some();
+    let Some((law, happenings)) = law.filter(|l| !refused && code.at_end() && l.0.check(&growing.tree).is_ok()) else { growing.fail("no such law"); return 1 };
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn all<T: Row>(growing: &Growing, ephemeris: Option<&'static Ephemeris>, mut law: Framed, happenings: &[Happening], source: i32, start: Epoch, moves: i32, mu: f64, place: *const f64,
+            n: usize, asked: *const [i32; 2], dates: *const Epoch, shifts: *const f64, out: *mut f64) -> i32 {
+        let (asked, dates) = unsafe { (slice::from_raw_parts(asked, n), slice::from_raw_parts(dates, n)) };
+        let (shifts, out) = unsafe { (slice::from_raw_parts(shifts, n * T::SIZE), slice::from_raw_parts_mut(out, n * FIELD_ANSWER * T::SIZE)) };
+        let place: FieldPlace<T> = Numbers(unsafe { slice::from_raw_parts(place, 9 * T::SIZE) }).place();
+        let frame = growing.frames[source as usize];
+        let path: Box<dyn Whereabouts<T>> = match moves {
+            0 => Box::new(AtOrigin(frame)),
+            1 => match FieldOrbit::from_place(Variables::Cartesian, FieldPlace::new(place.position, place.velocity), start.into(), T::from(mu)) { Some(orbit) => Box::new(FieldPath::Orbit(orbit, frame)), None => return 1 },
+            _ => Box::new(FieldPath::Free(FieldAbsolute { frame, stamped: place.at(start.into()) })),
+        };
+        let [p, v, a] = place.plain();
+        let coast = coasting(start, [p, v, a]);
+        let at = |date: Epoch| -> Option<Box<Moving<'static>>> {
+            Some(match moves {
+                0 => Box::new(Mover::origin(frame)),
+                1 => Box::new(on_orbit(frame, Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, mu)?.shifted(date.since(start))?, date)),
+                _ => Box::new(Mover { frame, path: coasting(date, coast(date)) }),
+            })
+        };
+        if !happenings.is_empty() {
+            let mut sky = Sky::new(&growing.tree);
+            if let Some(ephemeris) = ephemeris { sky = sky.with(ephemeris); }
+            for (frame, provider) in given(growing) { sky.give(frame, provider); }
+            let Some(satellite) = at(start) else { return 3 };
+            for happening in happenings { let Some(next) = happening.tell(law, &sky, &satellite, &at) else { return 3 }; law = next; }
+        }
+        let tree = field_tree::<T>(growing);
+        let mut sky = FieldSky::new(&growing.tree);
+        if let Some(ephemeris) = ephemeris { sky = sky.with(ephemeris); }
+        for (frame, provider) in given(growing) { sky.give(frame, provider); }
+        for (i, out) in out.chunks_exact_mut(FIELD_ANSWER * T::SIZE).enumerate() {
+            let ([wants, to], at) = (asked[i], FieldEpoch::from(dates[i]).shifted_by(T::read(&shifts[i * T::SIZE..])));
+            let to = growing.frames[to as usize];
+            let mut r = Results(out);
+            let missing = match (wants, &law) {
+                (0, law) => law.field_attitude(&tree, &sky, &*path, &at, to).map(|a| { let s = a.stamped; r.all(s.turn.rotation.0); r.vector(s.turn.rate); r.vector(s.turn.acceleration); r.put(s.at.since(&at)); 0 }),
+                (1, law) => law.field_rotation(&tree, &sky, &*path, &at, to).map(|q| { r.all(q.0); 7 }),
+                (2, Framed::Ground(law)) => law.field_target(&tree, &sky, &*path, &at, to).map(|p| { r.vector(p.position); r.vector(p.velocity); r.vector(p.acceleration); 2 }),
+                (4, Framed::Ground(law)) => law.field_yaw(&tree, &sky, &*path, &at, to).map(|yaw| { r.put(yaw); 10 }),
+                (_, Framed::Ground(law)) => law.field_target_place(&tree, &sky, &*path, &at, to).map(|p| { r.vector(p); 8 }),
+                _ => Ok(FIELD_ANSWER),
+            };
+            r.nothing::<T>(missing.unwrap_or(FIELD_ANSWER));
+            r.end();
+        }
+        0
+    }
+    unsafe { for_kind!(kind, all(growing, ephemeris, law, &happenings, source, *start, moves, mu, place, n, asked, dates, shifts, out)) }
 }

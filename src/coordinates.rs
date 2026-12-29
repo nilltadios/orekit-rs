@@ -58,7 +58,7 @@ impl<T: Scalar> FieldPlace<T> {
         Self { position, velocity, acceleration }
     }
 
-    fn parts(&self) -> [Triple<T>; 3] { [self.position, self.velocity, self.acceleration] }
+    pub(crate) fn parts(&self) -> [Triple<T>; 3] { [self.position, self.velocity, self.acceleration] }
 
     /// a times this place.
     pub fn by(self, a: T) -> Self { self.map(|v| v.by(a)) }

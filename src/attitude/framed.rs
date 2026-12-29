@@ -21,10 +21,12 @@
 //! law.check(&tree).unwrap();
 //! let attitude = law.motion(&Sky::new(&tree), &satellite, Epoch::J2000.shifted(60.0), teme).unwrap();
 //! ```
+mod field;
 mod ground;
 mod looks;
 mod sky;
 mod switching;
+pub use field::{FieldSky, Seen};
 pub use ground::Ground;
 pub use looks::{Aligned, Look};
 pub use sky::{Mark, Sky};

@@ -101,6 +101,35 @@ public final class AttitudeFramesParity {
         }
     }
 
+    /** Whether laws are left out that Orekit or the test knows only without derivatives. */
+    private boolean derivatives;
+
+    /** A law with a satellite; the first is null where Orekit fails. The orbits are made from coordinates. */
+    record Flight(String kind, AttitudeProvider orekit, Law rust, PVCoordinatesProvider satellite, int source, List<AbsoluteDate> moments) { boolean ground() { return rust.code()[0] == 5; } }
+
+    /** Laws for dates with derivatives in a new tree, which {@code each} takes with some frames to ask for. */
+    static void flights(World world, SplittableRandom r, AbsoluteDate near, int n, java.util.function.BiConsumer<RustFrameTree, AttitudeFramesParity> each) throws Exception {
+        List<Known> known = world.earth();
+        known.addAll(world.bodies());
+        try (RustFrameTree grown = new RustFrameTree(world.context(IERSConventions.IERS_2010, false))) { each.accept(grown, new AttitudeFramesParity(world, known, grown, r, near, false)); }
+    }
+
+    Flight flight() {
+        derivatives = true;
+        moments.clear();
+        Moving satellite = satellite();
+        if (satellite.orekit instanceof Orbit o) {
+            var orbit = new org.orekit.orbits.CartesianOrbit(new PVCoordinates(o.getPosition(), o.getVelocity()), o.getFrame(), o.getDate(), o.getMu());
+            satellite = new Moving(orbit, new Satellite(satellite.rust.source(), orbit, null), satellite.in);
+        }
+        Both law = r.nextInt(6) == 0 ? following(satellite) : law(2);
+        AttitudeProvider made = null;
+        try { made = law.orekit.call(); } catch (Exception e) { if (!(e instanceof RuntimeException x && expected(x))) throw new IllegalStateException(e); }
+        return new Flight(law.kind, made, law.rust, satellite.orekit, satellite.rust.source(), List.copyOf(moments));
+    }
+
+    Pair frame() { return r.nextInt(3) == 0 ? any(still) : r.nextInt(3) == 0 ? any(earth) : any(frames); }
+
     private <T> T any(List<T> all) { return all.get(r.nextInt(all.size())); }
     @SafeVarargs private <T> T any(T... all) { return all[r.nextInt(all.length)]; }
     private double uniform(double a, double b) { return r.nextDouble(a, b); }
@@ -181,7 +210,7 @@ public final class AttitudeFramesParity {
     }
 
     private BothMark mark() {
-        if (r.nextInt(4) != 0) { Center c = any(BODIES); return new BothMark(BodyFramesParity.body(c), Mark.of(c)); }
+        if (r.nextInt(4) != 0 || derivatives) { Center c = any(BODIES); return new BothMark(BodyFramesParity.body(c), Mark.of(c)); }
         return passing();
     }
 
@@ -286,7 +315,7 @@ public final class AttitudeFramesParity {
     }
 
     private Both law(int depth) {
-        if (r.nextInt(16) == 0) return navigation();
+        if (r.nextInt(16) == 0 && !derivatives) return navigation();
         Pair own = own(false), inertial = own(true);
         switch (r.nextInt(depth > 0 ? 16 : 11)) {
             case 0: return new Both("the axes of a frame", () -> new FrameAlignedProvider(own.orekit()), Law.along(own.rust()));
@@ -315,7 +344,7 @@ public final class AttitudeFramesParity {
                 int samples = r.nextInt(1, 7);
                 var filter = any(AngularDerivativesFilter.values());
                 var rows = AttitudeParity.table(r, near.shiftedBy(uniform(-1500, -300)), samples + r.nextInt(30, 80));
-                if (depth > 0 && r.nextInt(3) == 0) {
+                if (depth > 0 && r.nextInt(3) == 0 && !derivatives) {
                     Both base = law(depth - 1);
                     return new Both("a table with a builder", () -> { var builder = new Added(base.orekit.call()); return new TabulatedProvider(rows, samples, filter, rows.getFirst().getDate(), rows.getLast().getDate(), builder); },
                         Law.table(base.rust, rows, samples, filter));
@@ -328,7 +357,9 @@ public final class AttitudeFramesParity {
                 Rotation axes = rotation();
                 var inertia = new Inertia(new InertiaAxis(uniform(1, 10), axes.applyTo(Vector3D.PLUS_I)), new InertiaAxis(uniform(1, 10), axes.applyTo(Vector3D.PLUS_J)), new InertiaAxis(uniform(1, 10), axes.applyTo(Vector3D.PLUS_K)));
                 AbsoluteDate start = close(1e3);
-                var motion = new AngularCoordinates(rotation(), new Vector3D(uniform(0.001, 0.1), axis()), Vector3D.ZERO);
+                // exactly about one axis Orekit never ends with derivatives (NEW-5)
+                Vector3D about = derivatives ? axis().add(new Vector3D(0.3, 0.2, 0.1)) : axis();
+                var motion = new AngularCoordinates(rotation(), new Vector3D(uniform(0.001, 0.1), about), Vector3D.ZERO);
                 return new Both("without torque", () -> new TorqueFree(new Attitude(start, own.orekit(), motion), inertia), Law.torqueFree(own.rust(), start, motion, inertia));
             }
             case 10, 11, 12: { BothGround g = ground(depth); return new Both(g.kind, g.orekit::call, Law.of(g.rust)); }
@@ -418,7 +449,7 @@ public final class AttitudeFramesParity {
             int past = r.nextInt(8) == 0 ? r.nextInt(laws.size()) : now, future = r.nextInt(laws.size());
             double duration = Math.pow(10, uniform(0, 3)), threshold = r.nextInt(40) == 0 ? 100 : 1e-6;
             BothMark path = r.nextInt(4) == 0 ? passing() : null;
-            var filter = r.nextInt(5) == 0 ? null : any(AngularDerivativesFilter.values());
+            var filter = r.nextInt(5) == 0 && !derivatives ? null : any(AngularDerivativesFilter.values());
             PVCoordinatesProvider seen = path == null ? null : path.orekit;
             AttitudeTransitionModel model = atOnce ? null : filter == null ? new GoingOn(duration, seen) : new TanyginTransitionModel(duration, filter).withPVCoordinatesProvider(seen);
             told.add(forward ? new Told(state, frame, past, future, threshold, model, atOnce ? null : new Turning(duration, filter, path == null ? null : path.rust))
@@ -525,6 +556,7 @@ public final class AttitudeFramesParity {
         for (int i = 0; i < n; i++) {
             Pair to = r.nextInt(3) == 0 ? any(still) : r.nextInt(3) == 0 ? any(earth) : any(frames);
             Wanted wanted = Wanted.values()[r.nextInt(ground && r.nextBoolean() ? 4 : 2)];
+            if (ground && law.rust.code()[1] == 4 && i == n - 1) wanted = Wanted.YAW;
             boolean again = i > 0 && r.nextInt(4) == 0;
             // also exactly where a transition starts or ends
             questions.add(new Question(wanted, !moments.isEmpty() && r.nextInt(4) == 0 ? any(moments) : again ? questions.get(r.nextInt(i)).date() : close(r.nextInt(4) == 0 ? 1e5 : 1000), to.rust()));
@@ -559,6 +591,7 @@ public final class AttitudeFramesParity {
                     case ATTITUDE -> { Attitude it = orekit.getAttitude(seen, q.date(), to); want = AttitudeParity.values(it.getOrientation()); date = it.getDate(); }
                     case ROTATION -> { Rotation it = orekit.getAttitudeRotation(seen, q.date(), to); want = new double[] {it.getQ0(), it.getQ1(), it.getQ2(), it.getQ3(), 0, 0, 0, 0, 0, 0}; }
                     case TARGET -> want = target((GroundPointing) orekit, "getTargetPV", seen, q.date(), to);
+                    case YAW -> want = new double[] {((YawCompensation) orekit).getYawAngle(seen, q.date(), to), 0, 0, 0, 0, 0, 0, 0, 0, 0};
                     case TARGET_POSITION -> want = target((GroundPointing) orekit, "getTargetPosition", seen, q.date(), to);
                 }
             } catch (TooFar e) { far++; return !remembers; }

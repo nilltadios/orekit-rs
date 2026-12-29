@@ -6534,6 +6534,32 @@ public final class UpstreamFindings {
         System.out.println("NEW-4  PropagatorsParallelizer from a date to the same one: " + (waits.isAlive() ? "still waits after 3 s" : "ends") + "; one propagator alone: " + (numerical.get().propagate(start, start) == null ? "nothing" : "gives its state"));
     }
 
+    /** Laws at dates with derivatives: a body that turns about one of its axes, and where the ground is that an axis of the satellite meets. */
+    private static void attitudesWithDerivatives() throws Exception {
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 0), new Vector3D(0, 7500, 0)), gcrf, date, Constants.EIGEN5C_EARTH_MU);
+        var inertia = new Inertia(new InertiaAxis(1, Vector3D.PLUS_I), new InertiaAxis(2, Vector3D.PLUS_J), new InertiaAxis(3, Vector3D.PLUS_K));
+        var body = new TorqueFree(new Attitude(date, gcrf, new AngularCoordinates(Rotation.IDENTITY, new Vector3D(0, 0, 0.1), Vector3D.ZERO)), inertia);
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        var satellite = new org.orekit.orbits.FieldCartesianOrbit<>(field, orbit);
+        var later = new FieldAbsoluteDate<>(field, date).shiftedBy(org.hipparchus.analysis.differentiation.Gradient.variable(1, 0, 10));
+        String[] found = {"still running after 2 s"};
+        Thread run = new Thread(() -> { try { found[0] = "q3 = " + body.getAttitude(satellite, later, gcrf).getRotation().getQ3().getReal(); } catch (Throwable e) { found[0] = e.toString(); } });
+        run.setDaemon(true);
+        run.start();
+        run.join(2000);
+        System.out.println("NEW-5  a body about its third axis after 10 s: q3 = " + body.getAttitude(orbit, date.shiftedBy(10), gcrf).getRotation().getQ3() + ", with derivatives: " + found[0]);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, 0, gcrf);
+        var target = GroundPointing.class.getDeclaredMethod("getTargetPV", FieldPVCoordinatesProvider.class, FieldAbsoluteDate.class, Frame.class);
+        target.setAccessible(true);
+        for (GroundPointing law : new GroundPointing[] {new LofOffsetPointing(gcrf, earth, new LofOffset(gcrf, LOFType.VVLH), Vector3D.PLUS_K), new NadirPointing(gcrf, earth)}) {
+            @SuppressWarnings("unchecked")
+            var pv = (FieldPVCoordinates<org.hipparchus.analysis.differentiation.Gradient>) target.invoke(law, satellite, new FieldAbsoluteDate<>(field, date).shiftedBy(org.hipparchus.analysis.differentiation.Gradient.variable(1, 0, 0)), gcrf);
+            System.out.printf("NEW-6  target of %s: velocity %.3f m/s, derivative of the position by the date %.3f m/s%n", law.getClass().getSimpleName(), pv.getVelocity().getY().getReal(), pv.getPosition().getY().getPartialDerivative(0));
+        }
+    }
+
     /** The date at which a signal is received, by the guess that the search for it starts with. */
     private static void receptionOfSignal() {
         Frame gcrf = FramesFactory.getGCRF();
@@ -6723,6 +6749,7 @@ public final class UpstreamFindings {
         separately("earthAtNoDate");
         galileoAtNoon();
         // last, because they can leave threads running
+        attitudesWithDerivatives();
         movingFrames();
         freeMotion();
         freeMotionWithDetectorsAndForces();
