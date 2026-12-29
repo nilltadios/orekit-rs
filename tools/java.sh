@@ -10,9 +10,9 @@ main=$1; shift
 seed=() rest=()
 for a in "$@"; do if [[ $a == seed=* ]]; then seed=(-Dorekit.seed="${a#seed=}"); else rest+=("$a"); fi; done
 # -Xmx does not limit what the Rust code takes, and a mistake there once used up all memory of the machine: so 4 GB for both, or as many as
-# JAVA_GB says, and more ends the run with exit 137. macOS has no such limit for a process, so there something looks every second.
+# JAVA_GB says, and more ends the run with exit 137. macOS has no such limit for a process, and a container may not either, so there something looks every second.
 cap=() gb=${JAVA_GB:-4}
-if command -v systemd-run >/dev/null; then cap=(systemd-run --user --scope --quiet -p "MemoryMax=${gb}G" -p MemorySwapMax=0 -p OOMPolicy=kill)
+if systemd-run --user --scope --quiet true >/dev/null 2>&1; then cap=(systemd-run --user --scope --quiet -p "MemoryMax=${gb}G" -p MemorySwapMax=0 -p OOMPolicy=kill)
 else (while sleep 1 && size=$(ps -o rss= -p $$); do if [ "$size" -gt $((gb * 1048576)) ]; then kill -9 $$; fi; done) >/dev/null 2>&1 8>&- 9>&- & fi
 # With JAVA_LIMIT, a run that takes longer than so many seconds, not counting the wait for its turn, ends with exit 137 too.
 if [ -n "${JAVA_LIMIT:-}" ]; then (for ((i = 0; i < JAVA_LIMIT; i++)); do sleep 1; kill -0 $$ || exit; done; kill -9 $$) >/dev/null 2>&1 8>&- 9>&- & fi

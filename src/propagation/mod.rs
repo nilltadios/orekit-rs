@@ -286,6 +286,8 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, /// Takes the place of the force
     left_range: bool,
     /// Set where Orekit loses the derivatives, which it then goes on without.
     underivable: bool,
+    /// Whether it goes on there all the same, with derivatives that are no numbers.
+    blind: bool,
     /// The least and the largest margin of the elements in the current step.
     margins: [f64; 2],
     /// The square of the shortest distance from the center among the points of a step.
@@ -327,7 +329,7 @@ impl<'a, 'w> Motion<'a, 'w> {
         if let Some(why) = forces.seen.filter(|_| orbits).and_then(|seen| seen.refuses(forces)) { return Err(Failure::Frame(why)); }
         if forces.from_earth.is_some() && forces.seen.is_none() { return Err(Failure::Frame("the Earth attracts itself")); }
         let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-        let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, underivable: false, margins: NO_MARGINS, lowest: f64::INFINITY, ends: None, cut: false,
+        let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, underivable: false, blind: false, margins: NO_MARGINS, lowest: f64::INFINITY, ends: None, cut: false,
             guide: None, scene: laws.map(|l| l.1), guided_from: usize::MAX, aside: None, unasked: None, tried: false, fault: None, foreseen: false, slope: [0.0; 7], met: Rotation::IDENTITY };
         if let Some(more) = forces.more {
             motion.more = more.events();

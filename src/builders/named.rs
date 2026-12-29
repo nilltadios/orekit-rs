@@ -7,7 +7,8 @@ use crate::events::{Driven, Limit};
 use crate::forces::{Force, More, COEFFICIENT};
 use crate::parameters::Driver;
 use crate::propagation::{Forces, Gravity, Maneuvers, Scheme, Sunlight, Variables};
-use crate::propagator::{Arrived, Dynamics, Error as Failure, Leg, State};
+use crate::math::matrix::Matrix6;
+use crate::propagator::{Arrived, Dynamics, Error as Failure, Harvester, Leg, Numerical, State, Wanted};
 use crate::tides::{OceanTides, SolidTides, Tides};
 
 pub(super) const CENTRE: &str = "central attraction coefficient";
@@ -114,14 +115,13 @@ impl<'a> Settled<'a> {
     }
 }
 
-// Orekit multiplies by the factor first in both
 fn lit(light: &mut Sunlight, ask: &mut impl Ask) {
-    light.area *= ask.ask(factor("global radiation factor"));
+    light.factor = ask.ask(factor("global radiation factor").with(light.factor));
     light.reflection = ask.ask(coefficient("reflection coefficient", light.reflection));
 }
 fn dragged(drag: &mut Drag, ask: &mut impl Ask) {
-    let factor = ask.ask(factor("global drag factor"));
-    drag.coefficient = factor * ask.ask(coefficient("drag coefficient", drag.coefficient));
+    drag.factor = ask.ask(factor("global drag factor").with(drag.factor));
+    drag.coefficient = ask.ask(coefficient("drag coefficient", drag.coefficient));
 }
 
 /// Asks for the parameters of averaged forces: gives the forces with their other values, all but the attraction of the centre and those of the bodies, which come after them.
@@ -142,5 +142,9 @@ impl<'a> Dynamics<'a> for Own<'a> {
     const NUMERICAL: bool = true;
 
     fn accepts(&self, state: &State) -> Result<(), Failure> { state.orbit().map(|_| ()).ok_or(Failure::Path) }
+    fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Failure> { Numerical::harvester_of(self.variables, wanted) }
+    fn first_matrix(&self, from: &State, first: &Matrix6) -> Result<Matrix6, Failure> { Numerical::first_matrix_of(self.variables, from, first) }
+    fn first_column(&self, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Failure> { Numerical::first_column_of(self.variables, from, first) }
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Failure> { leg.by(&self.forces.forces(), self.variables, &self.steps) }
 }
+

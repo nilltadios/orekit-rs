@@ -9167,8 +9167,8 @@ try PropagatorBuilder src/dsst.rs " || !argument::solvable(state[1], state[2], s
 CASES="200 0 MEAN"
 try PropagatorBuilder src/dsst/observed.rs ".through(given.variables, given.mu)" ".through(given.variables, equations.forces.mu)"
 CASES="200 0 NUMERICAL"
-try PropagatorBuilder $m "drag.coefficient = factor * ask" "drag.coefficient = ask"
-try PropagatorBuilder $m "light.area *= ask.ask(factor(\"global radiation factor\"));" "ask.ask(factor(\"global radiation factor\"));"
+try PropagatorBuilder $m "drag.factor = ask.ask(factor(\"global drag factor\").with(drag.factor));" "ask.ask(factor(\"global drag factor\"));"
+try PropagatorBuilder $m "light.factor = ask.ask(factor(\"global radiation factor\").with(light.factor));" "ask.ask(factor(\"global radiation factor\"));"
 try PropagatorBuilder src/forces/partials/mod.rs "a.driver.selected = true;" ""
 try PropagatorBuilder $m "e.move_to(dated(dates, name.as_deref().unwrap_or(prefix), ask));" "dated(dates, name.as_deref().unwrap_or(prefix), ask);"
 try PropagatorBuilder $m "self.solid = other(s.mu()).map(|mu| s.attracting(mu));" "other(s.mu());"
@@ -9427,5 +9427,21 @@ one 6756 PropagatorMatrices src/dsst/osculating.rs "else { return (sum, false) }
 CASES="10000 604 MEAN"
 # a shifted detector at a state with fewer numbers than rates
 one 9119 PropagatorEquations src/events/lookout.rs "self.detectors[k].measure.shifts() && !s.numbers_shift()" "false"
+# matrices of propagators from builders, also where Orekit loses the derivatives of an engine and goes on
+CASES="500 7 NUMERICAL MATRICES"
+one 172 PropagatorBuilder src/propagation/partials/beside.rs "motion.blind = true;" ""
+one 172 PropagatorBuilder src/propagation/ode/methods.rs "slope[..controlled].iter()" "slope.iter()"
+one 209 PropagatorBuilder src/propagation/ode/methods.rs "run.step.y1.iter().any(|x| x.is_nan())" "run.step.y1[..P::CONTROLLED].iter().any(|x| x.is_nan())"
+one 185 PropagatorBuilder src/propagation/observed/flow.rs "[0.0, 0.0, 0.0, x, y, z].iter().enumerate()" "[0.0, 0.0, 0.0, x, y, z].iter().enumerate().skip(3)"
+CASES="60 7 NUMERICAL MATRICES"
+try PropagatorBuilder src/builders/named.rs "Numerical::first_matrix_of(self.variables, from, first)" "Ok(*first)"
+try PropagatorBuilder src/builders/named.rs "Numerical::first_column_of(self.variables, from, first)" "Ok(*first)"
+try PropagatorBuilder src/builders/named.rs "Numerical::harvester_of(self.variables, wanted)" "Numerical::harvester_of(Variables::Cartesian, wanted)"
+CASES="100 3 MEAN MATRICES"
+one 79 PropagatorBuilder src/builders/named.rs "drag.factor = ask.ask(factor(\"global drag factor\").with(drag.factor));
+    drag.coefficient = ask.ask(" "let factor = ask.ask(factor(\"global drag factor\").with(drag.factor));
+    drag.coefficient = factor * ask.ask("
+CASES="100 3 TLE MATRICES"
+one 14 PropagatorBuilder src/propagator/impelled.rs "{ self.flight.matrices(wanted) }" "{ self.flight.matrices(Wanted { first: None, ..wanted }) }"
 unset CASES
 exit $missed

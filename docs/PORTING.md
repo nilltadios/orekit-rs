@@ -657,6 +657,8 @@ below the lowest altitude of a model, a satellite inside a body that hides the S
 is no number, after the first trial of a step size also at a date that is none, and then the law decides (`Common::fails_nowhere`). Orekit makes the state, and with it the attitude, before it asks any force, so a law that has no answer comes before a force that has none (`Motion::fault_at`), and it is asked with the elements as they are, also where some are no numbers (`Orbit::unseen`). An attitude that is no number is no failure by itself; the next state fails only where Kepler's equation is solved, by the elements or by the law. A table of attitudes gives no numbers for a date that is none.
 For Keplerian elements with a mean anomaly the equation is that of a hyperbola only with an eccentricity above one, so one that is no number fails nowhere. Axes along finite vectors whose products are infinite are refused like axes along vectors without a length (`span` in `attitude/moving.rs`). So are axes along a velocity of zero, which an orbit has whose size is infinite.
 With a mean angle that is no number, Orekit looks for the solution of Kepler's equation after the law has turned the satellite and before it asks any force, so that is a failure after the state. The search for events ends as soon as one function has failed, also if no sign has changed (`propagation/events.rs`).
+Some detectors of engines have no derivatives in Orekit. At the start or stop that they find, it divides by a rate of zero, and the matrices are no numbers from there on, while the orbit goes on. Behind the interface the port does the same (`Motion::blind`), with integrators
+of fixed steps failing as in Orekit; the functions of `propagation::partials` alone refuse such a propagation.
 What is beside the motion is still asked at the last state before one that must fail (`Motion::foreseen`), because an equation or a number that fails there fails first.
 A law that looks at the satellite then moves the orbit to that date first, which fails for all variables but Keplerian elements (`Orbit::moves_to`).
 With mean elements a new state keeps the short-period terms of all steps before it, and Orekit chooses among them by the date. A new state can lie before the start, so all are kept as soon as anything can change the orbit (`Terms::keep`).
@@ -756,6 +758,8 @@ that only keep global state are left out.
 
 The fits (`src/conversion`) and orbit determination (`src/estimation`) keep their own lists of unknowns: they work on arrays of a fixed size that never allocate and compute derivatives with the states, while a builder makes a whole
 propagator with named parameters for each set of numbers. Use a builder where the numbers of any propagator are searched for, and the fits where they have what is needed.
+
+Propagators from builders have the same matrices as others (`PropagatorBuilderParity` with MATRICES as its fourth argument). Impulses of a builder do not count in them, as in Orekit.
 
 `PropagatorBuilderParity` cannot compare, and counts:
 

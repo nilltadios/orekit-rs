@@ -10,7 +10,10 @@ pub(crate) struct Varied<'a, 'w> { pub motion: Motion<'a, 'w>, pub(in crate::pro
     edge: Option<Crossing> }
 
 impl<'a, 'w> Varied<'a, 'w> {
-    pub fn new(motion: Motion<'a, 'w>, parameters: &'a [Parameter]) -> Self { Self { partials: Partials::new(parameters, motion.free.is_some()), motion, edge: None } }
+    pub fn new(mut motion: Motion<'a, 'w>, parameters: &'a [Parameter]) -> Self {
+        motion.blind = true;
+        Self { partials: Partials::new(parameters, motion.free.is_some()), motion, edge: None }
+    }
 
     /// Whether Orekit's derivatives of these forces are known, and all of these parameters have one.
     pub fn knows(forces: &Forces, free: Option<&Free>, parameters: &[Parameter]) -> bool {
