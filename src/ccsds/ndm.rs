@@ -87,9 +87,10 @@ impl Ndm {
                 Some(Event::Start { name: "COMMENT", .. }) => {
                     closed = false;
                     let comment = inside(&mut xml)?.ok_or_else(|| format!("line {line}: a comment with elements"))?;
-                    if comment.is_empty() || !ndm.messages.is_empty() { return Err(format!("line {line}: empty comment or comment after a message")); }
                     let mut add = |t: &Token| {
                         if t.name != "COMMENT" { return if t.content.is_empty() { Ok(()) } else { Err(format!("line {line}: unexpected {}", t.name)) }; }
+                        // one that was emptied by the filter is no error
+                        if comment.is_empty() && t.content.as_ptr() == comment.as_ptr() || !ndm.messages.is_empty() { return Err(format!("line {line}: empty comment or comment after a message")); }
                         ndm.comments.push(normalized(t.content));
                         Ok(())
                     };

@@ -9540,6 +9540,7 @@ try Calendar src/time/field.rs "linear_combination([BESSELIAN_YEAR, JULIAN_DAY, 
 try Calendar src/time/offset.rs "x.wrapping_mul(10).wrapping_add((b - b'0') as i32)" "x.saturating_mul(10).saturating_add((b - b'0') as i32)"
 try Ccsds src/ccsds/tdm.rs "Some(\"s\") => raw * SPEED_OF_LIGHT, _ => units(raw)" "_ => units(raw)"
 try MessageSettings src/ccsds/ndm.rs "Some(filter) => filter(&token, &mut add), None" "Some(_) => add(&token), None"
+try MessageSettings src/ccsds/ndm.rs "comment.is_empty() && t.content.as_ptr() == comment.as_ptr() || !ndm" "comment.is_empty() || !ndm"
 try MessageSettings src/ccsds/ndm.rs "one.as_bytes(), of_messages, defaults" "one.as_bytes(), times, defaults"
 # nothing is evaluated after a detector has failed
 CASES="15000 601 NUMERICAL"
