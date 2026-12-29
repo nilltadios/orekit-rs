@@ -66,6 +66,13 @@ impl<T: Scalar> FieldTree<'_, T> {
         self.moved(orbit.place_at(date).ok_or(FrameError::NoOrbit)?, from, to)
     }
 
+    /// The velocity alone at another date. As in Orekit the change of frame is that at the date of the orbit (NEW-8).
+    pub fn orbit_velocity_at(&self, orbit: &FieldOrbit<T>, from: Frame, date: &FieldEpoch<T>, to: Frame) -> Result<Triple<T>, FrameError> {
+        let place = self.orbit_place_at(orbit, from, date, from)?.place;
+        if from == to { return Ok(place.velocity); }
+        Ok(self.position_velocity(from, to, &orbit.at, place.position, place.velocity)?.1)
+    }
+
     /// The position at another date, or at that of the orbit; it can have other last digits than the place.
     pub fn orbit_position_at(&self, orbit: &FieldOrbit<T>, from: Frame, date: &FieldEpoch<T>, to: Frame) -> Result<Triple<T>, FrameError> {
         self.position(from, to, date, orbit.ahead_at(date).ok_or(FrameError::NoOrbit)?)

@@ -22,7 +22,7 @@ import static java.lang.foreign.ValueLayout.*;
 /**
  * Compares how long signals travel with the package org.orekit.signal bit for bit, for plain numbers and for the value and every derivative of all types of numbers: from and to points, motions with constant
  * acceleration and orbits in frames of random trees, by a relay and to two receivers, with guesses and without, and with a model that starts warm. The things that move are the position providers
- * ConstantPositionProvider, TaylorExtendedPositionProvider and KeplerianExtendedPositionProvider. Argument: items for each type of number.
+ * ConstantPositionProvider, TaylorExtendedPositionProvider and KeplerianExtendedPositionProvider. Also where these and the origins of frames are at other dates and how fast they move, in any frame, and what ExtendedPositionProvider makes of positions alone. Argument: items for each type of number.
  */
 public final class SignalParity {
     private static final MethodHandle COUNT = Native.bind("orekit_rs_signal_count", FunctionDescriptor.of(JAVA_LONG, JAVA_INT));
@@ -170,6 +170,83 @@ public final class SignalParity {
         c.compare("signals, " + (kind == null ? "without derivatives" : kind.name), items.size(), out, i -> kind == null ? plain(items.get(i)) : field(kind, items.get(i)));
     }
 
+    private static final MethodHandle MOTIONS = Native.bind("orekit_rs_motions", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final int MOTION = 24;
+
+    /** Something of which only positions are known: velocity and acceleration are what the interface makes of these. */
+    private static ExtendedPositionProvider onlyPositions(ExtendedPositionProvider p) {
+        return new ExtendedPositionProvider() {
+            @Override public Vector3D getPosition(AbsoluteDate date, Frame frame) { return p.getPosition(date, frame); }
+            @Override public <T extends CalculusFieldElement<T>> FieldVector3D<T> getPosition(FieldAbsoluteDate<T> date, Frame frame) { return p.getPosition(date, frame); }
+        };
+    }
+
+    private static double[] row(PVCoordinates pv, Vector3D v) {
+        double[] out = new double[12];
+        int k = 0;
+        for (Vector3D u : List.of(v, pv.getPosition(), pv.getVelocity(), pv.getAcceleration())) for (double x : u.toArray()) out[k++] = x;
+        return out;
+    }
+
+    private <T extends CalculusFieldElement<T>> double[] motion(FieldKind<T> kind, Item a) {
+        ExtendedPositionProvider p = orNull(() -> a.choices[3] == 3 ? new FrameAdapter(a.frames.get(a.choices[4]).orekit()) : provider(a, 0));
+        Frame to = a.frames.get(a.choices[7]).orekit();
+        boolean both = kind == null || kind.code == 0 || kind.code == 3;
+        if (kind == null) {
+            AbsoluteDate at = a.date.shiftedBy(a.x[0]);
+            double[] out = new double[MOTION], none = new double[12];
+            Arrays.fill(none, Double.NaN);
+            for (int k = 0; k < 2; k++) {
+                var who = p == null ? null : k == 0 ? p : onlyPositions(p);
+                double[] row = who == null ? null : orNull(() -> row(who.getPVCoordinates(at, to), who.getVelocity(at, to)));
+                System.arraycopy(row == null ? none : row, 0, out, 12 * k, 12);
+            }
+            return out;
+        }
+        Results<T> out = new Results<>(kind);
+        FieldAbsoluteDate<T> at = FieldCoordinateCases.at(kind, a.date, new Numbers<>(kind, a.x).next());
+        for (int k = 0; k < 2; k++) {
+            var who = p == null || k == 1 && !both ? null : k == 0 ? p : onlyPositions(p);
+            FieldOrbitCases.orNothing(out, 12, () -> {
+                if (who == null) throw new OrekitException(org.hipparchus.exception.LocalizedCoreFormats.INTERNAL_ERROR);
+                out.vector(who.getVelocity(at, to));
+                out.place(who.getPVCoordinates(at, to));
+            });
+        }
+        return out.row(MOTION);
+    }
+
+    /** Where things are and how fast they move, in other frames. */
+    private void motions(RustContext context, FieldKind<?> kind, int n) {
+        int size = kind == null ? 1 : kind.size;
+        List<Item> items = new ArrayList<>();
+        MemorySegment out = c.allocate((long) TREES * n * MOTION * size);
+        for (int t = 0; t < TREES; t++) try (RustFrameTree tree = new RustFrameTree(context)) {
+            AbsoluteDate near = AbsoluteDate.J2000_EPOCH.shiftedBy(c.uniform(-1e8, 7e8));
+            List<Pair> frames = new ArrayList<>(List.of(new Pair(FramesFactory.getGCRF(), RustFrameTree.GCRF)));
+            for (int k = 0; k < 4; k++) frames.add(FrameTreeParity.hang(r, tree, frames.get(r.nextInt(frames.size())), near, "frame " + k));
+            List<Item> own = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                Item a = item(size, frames, near);
+                if (i % 4 == 3) a.choices[3] = 3;
+                // FieldAbsolutePVCoordinates.getPosition stays in its frame
+                if (a.choices[3] == 1) a.choices[7] = a.choices[4];
+                own.add(a);
+            }
+            MemorySegment choices = c.arena.allocate(4L * CHOICES * n, 8), dates = c.allocate(2L * n), movers = c.allocate(2L * MOVER * n);
+            for (int i = 0; i < n; i++) {
+                Item a = own.get(i);
+                for (int j = 0; j < CHOICES; j++) choices.setAtIndex(JAVA_INT, (long) CHOICES * i + j, j == 4 || j == 6 || j == 7 ? frames.get(a.choices[j]).rust() : a.choices[j]);
+                FieldCoordinateCases.write(dates, 2L * i, a.date);
+                for (int k = 0; k < 2; k++) MemorySegment.copy(a.movers[k], 0, movers, JAVA_DOUBLE, 8L * MOVER * (2L * i + k), MOVER);
+            }
+            MemorySegment x = c.rows(n, i -> own.get(i).x);
+            try { MOTIONS.invokeExact(tree.handle, kind == null ? -1 : kind.code, (long) n, choices, dates, movers, x, out.asSlice(8L * t * n * MOTION * size)); } catch (Throwable e) { throw RustTroposphere.wrap(e); }
+            items.addAll(own);
+        }
+        c.compare("motions, " + (kind == null ? "without derivatives" : kind.name), items.size(), out, i -> motion(kind, items.get(i)));
+    }
+
     public static void main(String[] args) throws Exception {
         int n = Math.max(1, (args.length > 0 ? Integer.parseInt(args[0]) : 6000) / TREES);
         var data = Setup.orekitData();
@@ -177,6 +254,8 @@ public final class SignalParity {
         try (RustContext context = new RustContext(data)) {
             p.compare(context, null, 5 * n);
             for (FieldKind<?> kind : FieldOrbitParity.kinds()) p.compare(context, kind, n);
+            p.motions(context, null, 5 * n);
+            for (FieldKind<?> kind : FieldOrbitParity.kinds()) p.motions(context, kind, n);
         }
         System.out.println("  " + p.met);
         p.c.expect("all kinds of ways occur", p.met.size() >= 4);

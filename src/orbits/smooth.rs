@@ -39,6 +39,7 @@ impl Smooth for Dual {
 }
 
 impl Settling for Dual {
+    fn plus(self, b: f64) -> Self { Self { v: self.v + b, ..self } }
     fn size(self) -> f64 { self.v.abs() + self.d.abs() }
     fn is_small(self, base: Self, threshold: f64) -> bool {
         let small = |x: f64, y: f64| x.abs() <= (y * threshold).abs();

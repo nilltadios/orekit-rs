@@ -44,11 +44,16 @@ pub(super) fn describe<T: Row>(orbit: Option<FieldOrbit<T>>, date: Epoch, r: &mu
 
 fn one<T: Row>(x: Option<T>, r: &mut Results) { match x { Some(x) => r.put(x), None => r.nothing::<T>(1) } }
 
-fn get_all<T: Row>(orbit: Option<&FieldOrbit<T>>, r: &mut Results) {
+/// Whatever has elements of all kinds.
+trait Described { type Number: Row; fn both(&self, element: Element) -> [Option<Self::Number>; 2]; }
+
+impl<T: Row> Described for FieldOrbit<T> { type Number = T; fn both(&self, element: Element) -> [Option<T>; 2] { [self.get(element), self.rate(element)] } }
+impl Described for Orbit { type Number = f64; fn both(&self, element: Element) -> [Option<f64>; 2] { [self.get(element), self.rate(element)] } }
+
+fn all_elements<O: Described>(orbit: Option<&O>, r: &mut Results) {
     use Element::*;
     for element in [SemiMajorAxis, Eccentricity, Inclination, Ex, Ey, Hx, Hy, Longitude(Anomaly::Mean), Longitude(Anomaly::Eccentric), Longitude(Anomaly::True)] {
-        one(orbit.and_then(|orbit| orbit.get(element)), r);
-        one(orbit.and_then(|orbit| orbit.rate(element)), r);
+        for x in orbit.map_or([None; 2], |orbit| orbit.both(element)) { one(x, r); }
     }
 }
 
@@ -73,7 +78,7 @@ fn orbits<T: Row>(x: &mut Numbers, [date, other_date]: [Epoch; 2], exact: TimeOf
     describe(made.clone(), date, r);
     match FieldElements::from_place(variables, &place, mu) { Some(e) => r.all(e.values), None => r.nothing::<T>(6) }
     let Some(orbit) = made else { return r.nothing::<T>(RESULTS - ORBIT - 6) };
-    get_all(Some(&orbit), r);
+    all_elements(Some(&orbit), r);
     for kind in KINDS { one(orbit.angle(kind), r); one(orbit.angle_rate(kind), r); }
     r.all([orbit.mean_motion(), orbit.mean_motion_slope(), orbit.period()]);
     one(orbit.periapsis_radius(), r);
@@ -83,7 +88,7 @@ fn orbits<T: Row>(x: &mut Numbers, [date, other_date]: [Epoch; 2], exact: TimeOf
     }
     for set in 0..4 { describe(orbit.convert(Variables::from_ids(set, 0).expect("kind of elements")), date, r); }
     let cartesian = orbit.convert(Variables::Cartesian);
-    get_all(cartesian.as_ref(), r);
+    all_elements(cartesian.as_ref(), r);
     describe(cartesian.and_then(|orbit| orbit.convert(other_variables)), date, r);
     for later in [orbit.shifted(seconds), orbit.shifted_by(dt), orbit.shifted_exact(exact)] { describe(later, date, r); }
     let then = FieldEpoch::from(other_date).shifted_by(other_shift);
@@ -125,4 +130,33 @@ pub unsafe extern "C" fn orekit_rs_field_orbits(kind: i32, n: usize, x: *const f
         }
     }
     unsafe { for_kind!(kind, all(n, x, dates, choices, seconds, out)) }
+}
+
+/// Numbers that say all about an orbit without derivatives, as for [`describe`] without the date, then its elements and rates, and those of the same orbit in Cartesian coordinates.
+const PLAIN: usize = 23 + 2 * 20;
+
+/// Elements of all kinds and their rates, for `n` orbits given by a set, the angle of the given elements and that which they get, the elements, their rates and the attraction of the central body.
+/// # Safety
+/// `choices` must point to 3 numbers for each, `x` to 13 and `out` to 63.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_orbit_elements(n: usize, choices: *const [i32; 3], x: *const [f64; 13], out: *mut f64) {
+    let (choices, x) = unsafe { (slice::from_raw_parts(choices, n), slice::from_raw_parts(x, n)) };
+    for ((&[set, angle, kept], x), out) in choices.iter().zip(x).zip(unsafe { slice::from_raw_parts_mut(out, n * PLAIN) }.chunks_exact_mut(PLAIN)) {
+        let mut r = Results(out);
+        let variables = Variables::from_ids(set, angle).expect("kind of elements");
+        let part = |i: usize| std::array::from_fn(|k| x[i + k]);
+        match Orbit::with_rates_as(variables, part(0), part(6), KINDS[kept as usize], x[12]) {
+            None => r.nothing::<f64>(PLAIN),
+            Some(orbit) => {
+                r.all(orbit.values);
+                r.all(orbit.rates);
+                r.put(f64::from(u8::from(orbit.forced)));
+                r.put(orbit.mu);
+                match orbit.acceleration() { Some(a) => for v in [orbit.position, orbit.velocity, a] { r.all([v.x, v.y, v.z]); }, None => r.nothing::<f64>(9) }
+                all_elements(Some(&orbit), &mut r);
+                all_elements(orbit.convert(Variables::Cartesian).as_ref(), &mut r);
+            }
+        }
+        r.end();
+    }
 }

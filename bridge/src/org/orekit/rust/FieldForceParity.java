@@ -88,12 +88,12 @@ public final class FieldForceParity {
                 : new FieldSpacecraftState<>(new FieldAbsolutePVCoordinates<>(a.frame, date, pv), attitude);
             state = state.withMass(mass);
             out.vector(a.force.java.acceleration(state, a.force.java.getParameters(kind.field)));
-        } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { return nothing(kind, 3, e); }
+        } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { return nothing(kind, 3); }
         return out.row(3);
     }
 
     /** What the Rust side writes where it gives an error. */
-    private static double[] nothing(FieldKind<?> kind, int count, RuntimeException e) {
+    private static double[] nothing(FieldKind<?> kind, int count) {
         double[] none = new double[count * kind.size];
         for (int k = 0; k < count; k++) none[k * kind.size] = Double.NaN;
         return none;
@@ -115,9 +115,11 @@ public final class FieldForceParity {
             p.setInitialState(state);
             p.addForceModel(a.force.java);
             var end = p.propagate(date.shiftedBy(f.span)).getPVCoordinates();
+            // the integrators of Orekit go on when nothing is a number any more, the port ends with an error
+            if (end.getPosition().toVector3D().isNaN()) return nothing(kind, 6);
             out.vector(end.getPosition());
             out.vector(end.getVelocity());
-        } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { return nothing(kind, 6, e); }
+        } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { return nothing(kind, 6); }
         return out.row(6);
     }
 

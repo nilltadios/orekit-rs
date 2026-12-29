@@ -1918,6 +1918,12 @@ In the port there is none with derivatives (`FieldTorqueFree`).
 (`scToBody.getDate()` is an `AbsoluteDate`), so the interpolation adds the same derivatives again. For a satellite at 7500 m/s the target moves at 6834 m/s, and the derivative of its position by the date is 13667 m/s. `NadirPointing`, which does the same with its
 own dates, gives 6834 m/s for both. Yaw compensation takes its attitude from this target. The port gives the same.
 
+**NEW-7. The driver of the drag term does nothing for a `TLEPropagator`.** Another value of it makes new elements (`resetBStar`), but `propagateOrbit` compares them with those that are kept for the date, finds others and goes back to these. Only `getPVCoordinates(date)` uses the new ones, until
+something is propagated. For a satellite of 15.7 turns per day and a new term of 1e-3 the two are 58 km apart after a day. The port gives the same: a `Tle` with another drag term is another satellite.
+
+**NEW-8. `Orbit.getVelocity(date, frame)` turns the velocity by the change of frame at the date of the orbit.** It moves the satellite to the date that is asked for, but calls `getKinematicTransformTo(outputFrame, getDate())`. `FieldOrbit` does the same. In an Earth-fixed frame six hours after the date of the orbit
+the velocity of a low satellite is wrong by 10113 m/s, compared with `getPVCoordinates(date, frame).getVelocity()`. The port gives the same (`orbit_velocity_at`).
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

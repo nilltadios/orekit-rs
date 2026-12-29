@@ -6534,6 +6534,27 @@ public final class UpstreamFindings {
         System.out.println("NEW-4  PropagatorsParallelizer from a date to the same one: " + (waits.isAlive() ? "still waits after 3 s" : "ends") + "; one propagator alone: " + (numerical.get().propagate(start, start) == null ? "nothing" : "gives its state"));
     }
 
+    /** The velocity on an orbit at another date in a frame that turns. */
+    private static void velocityLater() {
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH, later = date.shiftedBy(6 * 3600);
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 0), new Vector3D(0, 5300, 5300)), FramesFactory.getGCRF(), date, Constants.EIGEN5C_EARTH_MU);
+        Frame itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        System.out.println("NEW-8  Orbit.getVelocity(date, ITRF) six hours later is " + orbit.getVelocity(later, itrf).distance(orbit.getPVCoordinates(later, itrf).getVelocity()) + " m/s from the velocity of getPVCoordinates");
+    }
+
+    /** The driver of the drag term of two-line elements. */
+    private static void dragOfElements() {
+        var tle = new org.orekit.propagation.analytical.tle.TLE("1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927", "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537");
+        AbsoluteDate later = tle.getDate().shiftedBy(86400);
+        Vector3D[] p = new Vector3D[3];
+        for (int k = 0; k < 3; k++) {
+            var propagator = org.orekit.propagation.analytical.tle.TLEPropagator.selectExtrapolator(tle);
+            if (k > 0) propagator.getParametersDrivers().getFirst().setValue(1e-3);
+            p[k] = k == 2 ? propagator.getPVCoordinates(later).getPosition() : propagator.propagate(later).getPosition();
+        }
+        System.out.println("NEW-7  another drag term by its driver moves a satellite after a day by " + p[1].distance(p[0]) + " m when it is propagated, and by " + p[2].distance(p[0]) + " m for getPVCoordinates");
+    }
+
     /** Laws at dates with derivatives: a body that turns about one of its axes, and where the ground is that an axis of the satellite meets. */
     private static void attitudesWithDerivatives() throws Exception {
         Frame gcrf = FramesFactory.getGCRF();
@@ -6750,6 +6771,8 @@ public final class UpstreamFindings {
         galileoAtNoon();
         // last, because they can leave threads running
         attitudesWithDerivatives();
+        dragOfElements();
+        velocityLater();
         movingFrames();
         freeMotion();
         freeMotionWithDetectorsAndForces();

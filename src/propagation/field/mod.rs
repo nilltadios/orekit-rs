@@ -34,7 +34,7 @@ pub use events::{Along, Answer, Detector, Event, EventHandler, Events, EventsLog
 pub use formula::{Analytical, Between, Formula};
 pub use interpolation::{Interpolator, Part};
 pub use kepler::Kepler;
-pub use laws::{AlongFrame, AlongPath, FieldLaw, Whereabouts};
+pub use laws::{place_by_date, velocity_by_date, AlongFrame, AlongPath, AtRest, FieldLaw, Whereabouts};
 pub use measures::{AtOrigin, Celestial, Checks, FieldDates, Ground, Interval, Measure, Occultation, Predicate, Rates};
 pub(crate) use measures::Live;
 pub use forces::{Air, Assumed, Attraction, Carried, Cast, Dragging, Engine, Flattening, Glow, Harmonics, Impulse, Inertia, Looks, Radiation, Raised, Schwarzschild, Seen, Sunshine};

@@ -4,11 +4,13 @@ use super::field_tree::field_tree;
 use super::fields::{for_kind, Numbers, Results, Row};
 use super::tree::Growing;
 use crate::attitude::State;
-use crate::coordinates::{FieldAbsolute, FieldPlace};
+use crate::coordinates::{FieldAbsolute, FieldPlace, Triple};
 use crate::frames::{on_orbit, Frame, FieldTree, Tree};
 use crate::math::Vector3;
 use crate::orbits::field::FieldOrbit;
 use crate::orbits::{Anomaly, Orbit};
+use crate::math::scalar::{Derivative1, Derivative2};
+use crate::propagation::field::{place_by_date, velocity_by_date, AtOrigin, AtRest, Error, FieldPath, Whereabouts};
 use crate::propagation::Variables;
 use crate::signal::{Close, Digits, FieldPoint, Point, Travel, Warm};
 use crate::time::{Epoch, FieldEpoch};
@@ -55,18 +57,53 @@ impl Moves {
         };
         Some(if self.frame == to { p } else { tree.position(self.frame, to, date, p) }).filter(|p| !p.x.is_nan())
     }
-    fn field_position<T: Row>(&self, tree: &FieldTree<'_, T>, to: Frame, date: &FieldEpoch<T>) -> Option<crate::coordinates::Triple<T>> {
+    fn field_position<T: Row>(&self, tree: &FieldTree<'_, T>, to: Frame, date: &FieldEpoch<T>) -> Option<Triple<T>> {
         match self.what {
-            0 if self.frame == to => Some(crate::coordinates::Triple::fixed(self.state.position)),
-            0 => Some(tree.transform::<crate::frames::FieldStaticTransform<T>>(self.frame, to, date).ok()?.position_fixed(self.state.position)),
+            0 => AtRest { frame: self.frame, position: self.state.position }.position_at(tree, date, to).ok(),
             1 => {
                 let State { position, velocity, acceleration } = self.state;
-                let [position, velocity, acceleration] = [position, velocity, acceleration].map(crate::coordinates::Triple::fixed);
+                let [position, velocity, acceleration] = [position, velocity, acceleration].map(Triple::fixed);
                 // Orekit does not change the frame here
                 Some(FieldAbsolute { frame: self.frame, stamped: FieldPlace { position, velocity, acceleration }.at(self.date.into()) }.position_at(date))
             }
             _ => tree.orbit_position_at(&FieldOrbit::fixed(&self.orbit?, self.date.into())?, self.frame, date, to).ok(),
         }
+    }
+
+    fn somewhere<T: Row>(&self, tree: &FieldTree<'_, T>, to: Frame, date: &FieldEpoch<T>) -> Option<Triple<T>> { if self.what == 3 { AtOrigin(self.frame).position_at(tree, date, to).ok() } else { self.field_position(tree, to, date) } }
+
+    fn field_motion<T: Row>(&self, tree: &FieldTree<'_, T>, to: Frame, at: &FieldEpoch<T>) -> Option<(Triple<T>, FieldPlace<T>)> {
+        let State { position, velocity, acceleration } = self.state;
+        let who: Box<dyn Whereabouts<T>> = match self.what {
+            0 => Box::new(AtRest { frame: self.frame, position }),
+            1 => Box::new(FieldPath::Free(FieldAbsolute { frame: self.frame, stamped: FieldPlace::fixed([position, velocity, acceleration]).at(self.date.into()) })),
+            2 => Box::new(FieldPath::Orbit(FieldOrbit::fixed(&self.orbit?, self.date)?, self.frame)),
+            _ => Box::new(AtOrigin(self.frame)),
+        };
+        Some((who.velocity_at(tree, at, to).ok()?, who.stamped_at(tree, at, to).ok()?.place))
+    }
+
+    /// The velocity alone, then position, velocity and acceleration.
+    fn motion(&self, tree: &Tree, to: Frame, at: Epoch) -> Option<[Vector3; 4]> {
+        let State { position: p, velocity: v, acceleration: a } = self.state;
+        let zero = Vector3::ZERO;
+        let (velocity, place) = match self.what {
+            0 => (tree.position_velocity(self.frame, to, at, p, zero).1, [p, zero, zero]),
+            1 => {
+                let dt = at.since(self.date);
+                let place = [Vector3::combine([1.0, dt, 0.5 * dt * dt], [p, v, a]), Vector3::combine([1.0, dt], [v, a]), a];
+                (tree.state(self.frame, to, at, place)[1], place)
+            }
+            2 => {
+                // Orekit cannot make a Cartesian orbit again that begins at the centre
+                let orbit = self.orbit.filter(|o| o.variables != Variables::Cartesian || o.position != zero)?;
+                let now = orbit.shifted(at.since(self.date))?;
+                (tree.orbit_velocity_at(&orbit, self.date, self.frame, at, to)?, [now.position, now.velocity, now.acceleration()?])
+            }
+            _ => (tree.transform::<crate::frames::Transform>(self.frame, to, at).position_velocity(zero, zero).1, [zero; 3]),
+        };
+        let [p, v, a] = tree.state(self.frame, to, at, place);
+        Some([velocity, p, v, a])
     }
 }
 
@@ -132,4 +169,48 @@ pub unsafe extern "C" fn orekit_rs_signals(tree: &Growing, kind: i32, n: usize, 
         }
     }
     unsafe { for_kind!(kind.max(0), all(tree, kind < 0, n, choices, dates, movers, x, out)) }
+}
+
+/// Numbers for each mover: its velocity and its place, then the same found from positions alone.
+const MOTION: usize = 2 * (3 + 9);
+
+/// Where the first mover of each item is at its date shifted by a number, and how fast it moves, in the frame that is asked for: a point at rest (0), a motion with constant acceleration (1), an orbit (2) or the origin of
+/// its frame (3). What comes from positions alone is given for the first four kinds of numbers. `kind` is -1 for plain numbers as Orekit has them without derivatives.
+/// # Safety
+/// As for [`orekit_rs_signals`], with 24 numbers of the kind for each item in `out`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_motions(tree: &Growing, kind: i32, n: usize, choices: *const [i32; CHOICES], dates: *const [i64; 2], movers: *const [[f64; MOVER]; 2], x: *const f64, out: *mut f64) {
+    type ByDate<T> = fn(&Growing, &Moves, Frame, &FieldEpoch<T>, &mut Results);
+    fn by_date<T: Row>(growing: &Growing, m: &Moves, to: Frame, at: &FieldEpoch<T>, r: &mut Results) where Derivative1<T>: Row, Derivative2<T>: Row {
+        let (first, second) = (field_tree(growing), field_tree(growing));
+        match velocity_by_date(|at| m.somewhere(&first, to, at).ok_or(Error::Path), at) { Ok(v) => r.vector(v), Err(_) => r.nothing::<T>(3) }
+        match place_by_date(|at| m.somewhere(&second, to, at).ok_or(Error::Path), at) { Ok(p) => r.place(p.place), Err(_) => r.nothing::<T>(9) }
+    }
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn all<T: Row>(growing: &Growing, by_date: Option<ByDate<T>>, bare: bool, n: usize, choices: *const [i32; CHOICES], dates: *const [i64; 2], movers: *const [[f64; MOVER]; 2], x: *const f64, out: *mut f64) {
+        let (choices, dates, movers, x) = unsafe { (slice::from_raw_parts(choices, n), slice::from_raw_parts(dates, n), slice::from_raw_parts(movers, n), slice::from_raw_parts(x, n * GIVEN * T::SIZE)) };
+        let tree = field_tree::<T>(growing);
+        for (i, out) in unsafe { slice::from_raw_parts_mut(out, n * MOTION * T::SIZE) }.chunks_exact_mut(MOTION * T::SIZE).enumerate() {
+            let ([_, _, _, what, frame, _, _, to, set, angle], date) = (choices[i], epoch(dates[i]));
+            let to = growing.frames[to as usize];
+            let m = Moves::new(what, growing.frames[frame as usize], &movers[i][0], [set, angle], date);
+            let mut r = Results(out);
+            let shift: T = Numbers(&x[i * GIVEN * T::SIZE..]).next();
+            if bare {
+                match m.motion(&growing.tree, to, date.shifted(shift.value())) { Some(v) => for v in v { r.all([v.x, v.y, v.z]); }, None => r.nothing::<T>(12) }
+            } else {
+                let at = FieldEpoch::from(date).shifted_by(shift);
+                match m.field_motion(&tree, to, &at) { Some((v, place)) => { r.vector(v); r.place(place); } None => r.nothing::<T>(12) }
+            }
+            let at = FieldEpoch::from(date).shifted_by(shift);
+            match by_date { Some(f) => f(growing, &m, to, &at, &mut r), None => r.nothing::<T>(12) }
+            r.end();
+        }
+    }
+    macro_rules! run { ($t:ty, $f:expr) => { unsafe { all::<$t>(tree, $f, kind < 0, n, choices, dates, movers, x, out) } } }
+    match kind {
+        -1 | 0 => run!(f64, Some(by_date::<f64>)),
+        3 => run!(crate::math::gradient::Gradient<6>, Some(by_date::<crate::math::gradient::Gradient<6>>)),
+        _ => unsafe { for_kind!(kind, all(tree, None, false, n, choices, dates, movers, x, out)) },
+    }
 }

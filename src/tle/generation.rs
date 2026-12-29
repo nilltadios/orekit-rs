@@ -2,7 +2,7 @@
 use super::{Sgp4, Tle, MU};
 use crate::analytical::brouwer_lyddane::{equinoctial, state};
 use crate::analytical::{mean_elements, Rejected, Search};
-use crate::math::fast::{log10, normalize_angle, pow, rint, to_degrees};
+use crate::math::fast::{cbrt, log10, normalize_angle, pow, rint, to_degrees};
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Elements, Equinoctial, Keplerian};
 use crate::time::{Date, Epoch, Scale, TimeOffset, Utc};
@@ -42,6 +42,9 @@ impl Tle {
         })
     }
 
+    /// Semi-major axis (m) that goes with the mean motion.
+    pub fn semi_major_axis(&self) -> f64 { cbrt(MU / (self.mean_motion * self.mean_motion)) }
+
     /// The same satellite with other mean elements.
     fn with_elements(&self, k: &Keplerian, epoch: Epoch, utc: &Utc) -> Self {
         let n = (MU / k.a.abs()).sqrt() / k.a.abs();
@@ -52,20 +55,23 @@ impl Tle {
     }
 
     /// Both lines, with the satellite's designations and the type of ephemeris from another first line. `None` if something does not fit.
-    pub fn lines(&self, first: &str) -> Option<[String; 2]> {
+    pub fn lines(&self, first: &str) -> Option<[String; 2]> { self.written(first, |x, unit| x * unit / PI) }
+
+    /// `half_turns` gives an angle that is multiplied by a number of seconds in units of half a turn.
+    pub(super) fn written(&self, first: &str, half_turns: impl Fn(f64, f64) -> f64) -> Option<[String; 2]> {
         let t = self.epoch_utc;
         let seconds = TimeOffset { seconds: (t.hour * 3600 + t.minute * 60) as i64 + t.second.seconds, attos: t.second.attos }.to_f64();
         let (mut day, mut fraction) = (t.date.j2000_day(), rint(31250.0 * seconds / 27.0) as i64);
         if fraction >= 100_000_000 { (day, fraction) = (day + 1, fraction - 100_000_000); }
         let date = Date::from_j2000_day(day);
         let of_year = day - Date { year: date.year - 1, month: 12, day: 31 }.j2000_day();
-        let slope = format!("{:.8}", self.mean_motion_dot * 1.86624e9 / PI);
+        let slope = format!("{:.8}", half_turns(self.mean_motion_dot, 1.86624e9));
         // no zero before the point
         let slope = if let Some(rest) = slope.strip_prefix("-0.") { format!("-.{rest}") } else if slope.starts_with("0.") { slope[1..].to_string() } else { slope };
-        let one = format!("{}{:02}{:03}.{:08} {slope:>10} {} {} {} {:>4}", first.get(..18)?, date.year % 100, of_year, fraction, exponential(self.mean_motion_ddot * 5.3747712e13 / PI),
+        let one = format!("{}{:02}{:03}.{:08} {slope:>10} {} {} {} {:>4}", first.get(..18)?, date.year % 100, of_year, fraction, exponential(half_turns(self.mean_motion_ddot, 5.3747712e13)),
             exponential(self.bstar), first.get(62..63)?, self.element_number);
         let two = format!("2 {} {:>8.4} {:>8.4} {:07} {:>8.4} {:>8.4} {:>11.8}{:>5}", first.get(2..7)?, to_degrees(self.i), to_degrees(self.raan), rint(self.e * 1.0e7) as i64,
-            to_degrees(self.pa), to_degrees(self.mean_anomaly), self.mean_motion * 43200.0 / PI, self.revolution);
+            to_degrees(self.pa), to_degrees(self.mean_anomaly), half_turns(self.mean_motion, 43200.0), self.revolution);
         let finish = |line: String| (line.len() == 68).then(|| format!("{line}{}", super::elements::checksum(&line)));
         Some([finish(one)?, finish(two)?])
     }

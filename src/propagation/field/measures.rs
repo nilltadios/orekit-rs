@@ -8,7 +8,7 @@ use crate::ellipsoid::{Ellipsoid, Triaxial};
 use crate::events::live::{History, Shape};
 use crate::events::{Apside, Driven, Mask, Refraction};
 use crate::frames::dual::Timed;
-use crate::frames::{FieldStaticTransform, FieldTransform, FieldTree, Frame, FullTransform};
+use crate::frames::{FieldKinematicTransform, FieldStaticTransform, FieldTransform, FieldTree, Frame, FullTransform};
 use crate::math::fast;
 use crate::math::scalar::{Derivative1, Scalar};
 use crate::math::Vector3;
@@ -107,6 +107,7 @@ impl<T: Scalar> Whereabouts<T> for AtOrigin {
         Ok(tree.transform::<FieldTransform<T>>(self.0, frame, at)?.apply_fixed([Vector3::ZERO; 3]).at(*at))
     }
     fn position_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> { Ok(tree.transform::<FieldStaticTransform<T>>(self.0, frame, at)?.position_fixed(Vector3::ZERO)) }
+    fn velocity_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> { Ok(tree.transform::<FieldKinematicTransform<T>>(self.0, frame, at)?.position_velocity(Triple::ZERO, Triple::ZERO).1) }
 }
 
 /// The Sun, the Moon or another body of an ephemeris.
@@ -127,6 +128,10 @@ impl<T: Scalar> Whereabouts<T> for Celestial<'_> {
     fn position_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> {
         let (place, _) = self.ephemeris.field_place(self.center, at).ok_or(Error::Outside(at.date))?;
         Ok(tree.position(self.frame, frame, at, place.position)?)
+    }
+    fn velocity_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> {
+        let (place, _) = self.ephemeris.field_place(self.center, at).ok_or(Error::Outside(at.date))?;
+        Ok(tree.position_velocity(self.frame, frame, at, place.position, place.velocity)?.1)
     }
 }
 

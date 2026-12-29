@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of the one interface of all propagators, of sizes of impulses, of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of the names and values of all parameters of forces, of air density with derivatives, of clock models, of clocks and ambiguities as parameters, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, also in any frames and with derivatives, of poles by any formula, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of how long signals travel, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of all forces with derivatives, of attitude laws with derivatives, of attitude laws in propagations with forces, of attitudes in any frame, of orbits, integrators and propagators from settings and numbers, of intervals between checks, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), of files that are damaged, of tables, and of names and places of files with data and of sets of them, notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of the one interface of all propagators, of sizes of impulses, of changes of frame and frames of the Earth with derivatives, of two-line elements with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of the names and values of all parameters of forces, of air density with derivatives, of clock models, of clocks and ambiguities as parameters, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, also in any frames and with derivatives, of poles by any formula, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of how long signals travel, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of all forces with derivatives, of attitude laws with derivatives, of attitude laws in propagations with forces, of attitudes in any frame, of orbits, integrators and propagators from settings and numbers, of intervals between checks, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), of files that are damaged, of tables, and of names and places of files with data and of sets of them, notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text or that exact file name. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -9455,6 +9455,17 @@ try Signal $m "Some(guesses.map_or(date, |g| g[1]))" "Some(guesses.map_or(receiv
 try Signal $m "guesses.map(|g| g[0]))?])" "guesses.map(|g| g[1]))?])"
 try Signal $m "(received.position - emitter(&received.date)?).norm() * -PER_METRE" "-(received.position - emitter(&received.date)?).norm() * PER_METRE * 0.5"
 try Signal $m "mover(&guess.shifted_by(shift(delay)))?.distance(there)" "there.distance(mover(&guess.shifted_by(shift(delay)))?)"
+CASES=1000
+try Signal src/propagation/field/laws.rs "Triple::fixed(self.position), Triple::ZERO)?.1)" "Triple::fixed(self.position), Triple::ZERO)?.1.scale(T::ONE + f64::EPSILON))"
+try Signal src/frames/tree/field_states.rs "Ok(self.position_velocity(from, to, &orbit.at, place.position, place.velocity)?.1)
+    }
+
+    /// The position at another" "Ok(self.position_velocity(from, to, date, place.position, place.velocity)?.1)
+    }
+
+    /// The position at another"
+try Signal src/frames/tree/states.rs "Some(self.position_velocity(from, to, given," "Some(self.position_velocity(from, to, date,"
+try Signal src/propagation/field/laws.rs "position(&at.accelerating())?.0;" "position(&crate::time::FieldEpoch::from(at.date).accelerating())?.0;"
 m=src/propagation/gravity/field.rs
 CASES="3 gravity"
 try FieldForce $m "let over = r.inverse() * n as f64;" "let over = (r / n as f64).inverse();"
@@ -9543,10 +9554,27 @@ try Together $m "if i != first && !track.ended { track.next()?; }" ""
 try Together $m "self.last = starts.to_vec();" "self.last = starts.iter().map(|s| State { mass: s.mass + 1.0, ..s.clone() }).collect();"
 try Together $m "fn interpolated(&self) -> [bool; 2] { [self.integrated; 2] }" ""
 try Together src/propagator/integrated.rs "slope[5] = orbit.angle(kind)?.1;" ""
-try Together src/propagator/integrated.rs "for e in &integrated { slope.extend(state.rates.get(e.name())?); }" ""
 try Together src/propagator/mean.rs "fn variables(&self) -> Option<Variables> { Some(ELEMENTS) }" "fn variables(&self) -> Option<Variables> { Some(Variables::Cartesian) }"
 try Together src/dsst/osculating.rs "_ if self.forward == (date >= self.from) => &self.now," "_ if !self.forward || date >= self.from || true => &self.now,"
 CASES="200 9"
 one 172 Together $m "step.of_numbers(inside.date," "step.of_numbers(date,"
+unset CASES
+# two-line elements with derivatives and their text, and all elements of orbits without derivatives
+CASES=100
+m=src/tle/field.rs
+try FieldTle $m "T::from(PI) * Tle::turns(line2)? / 43200.0" "T::from(tle.mean_motion)"
+try FieldTle $m "(self.mean_motion.square().inverse() * MU).cbrt()" "(T::from(MU) / self.mean_motion.square()).cbrt()"
+try FieldTle $m "turns.value().floor()" "turns.value().trunc()"
+m=src/tle/elements.rs
+try FieldTle $m "c.is_ascii_uppercase() && c != b'I' && c != b'O'" "c.is_ascii_uppercase()"
+try FieldTle $m "99999.99999999  +.9999999 +99999-9" "99999.99999999 0.99999999 +99999-9"
+CASES="300 plain"
+m=src/orbits/any.rs
+try FieldOrbit $m "(values[5], rates[5]) = (angle.v, angle.d);" "(values[5], rates[5]) = given.angle(kind)?;"
+try FieldOrbit $m "let w = w.normalize();" "let w = w.scale(1.0 / w.norm_sq().sqrt());"
+try FieldOrbit $m "return former.get(element); }" "}"
+try FieldOrbit $m "d[3] + d[4] + self.turned(kind)?.d" "d[3] + (d[4] + self.turned(kind)?.d)"
+try FieldOrbit $m "let (se, ce) = (p.dot(v) / (a * self.mu).sqrt(), share - 1.0);" "let (se, ce) = (p.dot(v) / (a.sqrt() * self.mu.sqrt()), share - 1.0);"
+try FieldOrbit $m "2.0 * (y[3] * d[3] + y[4] * d[4]) / (h2.sqrt() * (1.0 + h2))" "(y[3] * d[3] + y[4] * d[4]) / (h2.sqrt() * (1.0 + h2)) * 2.0"
 unset CASES
 exit $missed

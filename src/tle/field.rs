@@ -1,7 +1,7 @@
 //! SGP4 and SDP4 with derivatives at any date, as `FieldTLEPropagator` with `FieldSGP4` and `FieldDeepSDP4`. They round in another order than the models without derivatives.
 use super::deep::{cubics, sky, Sky, STEP, THDT, ZEL, ZES, ZNL, ZNS};
 use super::model::{A3OVK2, CK2, CK4, EARTH_RADIUS, MAX_E, XKE};
-use super::TooEccentric;
+use super::{Tle, TooEccentric, MU};
 use crate::coordinates::{FieldPlace, Triple};
 use crate::math::gradient::Real;
 use crate::math::scalar::Scalar;
@@ -19,6 +19,32 @@ impl<T: Scalar> FieldTle<T> {
         let [pa, raan, mean_anomaly] = [self.pa, self.raan, self.mean_anomaly].map(|x| normalize_angle(x, T::from(PI)));
         Self { pa, raan, mean_anomaly, ..self }
     }
+
+    /// Reads both lines. Nothing has derivatives, but the mean motion can have another last digit than that of [`Tle::parse`].
+    pub fn parse(line1: &str, line2: &str, utc: &Utc) -> Result<Self, String> {
+        let tle = Tle::parse(line1, line2, utc)?;
+        let mean_motion = T::from(PI) * Tle::turns(line2)? / 43200.0;
+        let [e, i, pa, raan, mean_anomaly, bstar] = [tle.e, tle.i, tle.pa, tle.raan, tle.mean_anomaly, tle.bstar].map(T::from);
+        Ok(Self { at: tle.epoch.into(), mean_motion, e, i, pa, raan, mean_anomaly, bstar })
+    }
+
+    /// Semi-major axis (m) that goes with the mean motion.
+    pub fn semi_major_axis(&self) -> T { (self.mean_motion.square().inverse() * MU).cbrt() }
+
+    /// How many turns the satellite has made at the epoch if it had made those of `former` at the epoch of that.
+    pub fn revolution(&self, former: &Tle) -> i32 {
+        let turns = (normalize_angle(self.mean_anomaly, T::from(PI)) + self.at.since(&former.epoch.into()) * self.mean_motion) / TAU;
+        (f64::from(former.revolution) + turns.value().floor()) as i32
+    }
+
+    /// The values alone, with all that has no derivatives from another set of elements.
+    pub fn plain(&self, other: &Tle, revolution: i32, utc: &Utc) -> Tle {
+        let [mean_motion, e, i, pa, raan, mean_anomaly, bstar] = [self.mean_motion, self.e, self.i, self.pa, self.raan, self.mean_anomaly, self.bstar].map(T::value);
+        Tle { epoch: self.at.date, epoch_utc: Scale::Utc(utc).to_date_time(self.at.date), mean_motion, e, i, pa, raan, mean_anomaly, bstar, revolution, ..other.clone() }
+    }
+
+    /// Both lines, as [`Tle::lines`] writes them. Only the values can be in them.
+    pub fn lines(&self, other: &Tle, revolution: i32, first: &str, utc: &Utc) -> Option<[String; 2]> { self.plain(other, revolution, utc).written(first, |x, unit| x / PI * unit) }
 }
 
 /// What both models need.

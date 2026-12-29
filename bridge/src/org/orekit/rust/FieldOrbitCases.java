@@ -36,7 +36,7 @@ final class FieldOrbitCases {
     /** What an item is about besides its numbers: how the orbit is made, its elements and angle, others, two dates and times. */
     private record Item(double[] x, int[] choices, AbsoluteDate date, AbsoluteDate other, TimeOffset exact, double seconds) { }
 
-    private static <T extends CalculusFieldElement<T>> void orNothing(Results<T> r, int n, Runnable run) {
+    static <T extends CalculusFieldElement<T>> void orNothing(Results<T> r, int n, Runnable run) {
         r.orNothing(n, () -> { try { run.run(); } catch (OrekitIllegalArgumentException e) { throw new org.orekit.errors.OrekitException(e.getSpecifier(), e.getParts()); } });
     }
 
@@ -294,6 +294,59 @@ final class FieldOrbitCases {
         return z;
     }
 
+    private static final MethodHandle ELEMENTS = Native.bind("orekit_rs_orbit_elements", FunctionDescriptor.ofVoid(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final int PLAIN = 63;
+
+    private static Orbit make(int[] k, double[] x) {
+        PositionAngleType angle = ANGLES[k[1]], kept = ANGLES[k[2]];
+        AbsoluteDate at = AbsoluteDate.J2000_EPOCH;
+        return switch (k[0]) {
+            case 1 -> new KeplerianOrbit(new KeplerianParameters(x[0], x[1], x[2], x[3], x[4], x[5], angle), x[6], x[7], x[8], x[9], x[10], x[11], kept, FRAME, at, x[12]);
+            case 2 -> new CircularOrbit(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10], x[11], angle, kept, FRAME, at, x[12]);
+            case 3 -> new EquinoctialOrbit(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10], x[11], angle, kept, FRAME, at, x[12]);
+            default -> new CartesianOrbit(new PVCoordinates(new Vector3D(x[0], x[1], x[2]), new Vector3D(x[3], x[4], x[5]), new Vector3D(x[9], x[10], x[11])), FRAME, at, x[12]);
+        };
+    }
+
+    private static void all(List<Double> r, Supplier<Double> s) { Double x = orNull(s); r.add(x == null ? Double.NaN : x); }
+
+    private static void getAll(List<Double> r, Orbit o) {
+        if (o == null) { for (int i = 0; i < 20; i++) r.add(Double.NaN); return; }
+        for (Supplier<Double> s : List.<Supplier<Double>>of(o::getA, o::getADot, o::getE, o::getEDot, o::getI, o::getIDot, o::getEquinoctialEx, o::getEquinoctialExDot, o::getEquinoctialEy, o::getEquinoctialEyDot,
+            o::getHx, o::getHxDot, o::getHy, o::getHyDot, o::getLM, o::getLMDot, o::getLE, o::getLEDot, o::getLv, o::getLvDot)) all(r, s);
+    }
+
+    /** Orbits without derivatives, whose elements and rates of all kinds Orekit gives too. */
+    void plain(int n) {
+        int[][] choices = new int[n][];
+        double[][] x = new double[n][];
+        MemorySegment k = c.arena.allocate(12L * n, 8), out = c.allocate((long) PLAIN * n);
+        for (int i = 0; i < n; i++) {
+            choices[i] = new int[] {c.random.nextInt(4), c.random.nextInt(3), c.random.nextInt(3)};
+            MemorySegment.copy(choices[i], 0, k, JAVA_INT, 12L * i, 3);
+            double mu = c.random.nextInt(12) == 0 ? pick(1.32712440018e20, 4.9e12, 1) : EARTH;
+            double[] y = elements(choices[i][0], ANGLES[choices[i][1]], mu);
+            x[i] = Arrays.copyOf(y, 13);
+            System.arraycopy(rates(choices[i][0], ANGLES[choices[i][1]], y, mu), 0, x[i], 6, 6);
+            x[i][12] = mu;
+        }
+        try { ELEMENTS.invokeExact((long) n, k, c.rows(n, i -> x[i]), out); } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+        c.compare("orbits without derivatives, elements of all kinds", n, out, i -> {
+            List<Double> r = new ArrayList<>();
+            Orbit o = orNull(() -> make(choices[i], x[i]));
+            if (o == null) { double[] none = new double[PLAIN]; Arrays.fill(none, Double.NaN); return none; }
+            double[] y = new double[6], d = new double[6];
+            o.getType().mapOrbitToArray(o, angle(o), y, d);
+            for (double[] v : new double[][] {y, d}) for (double number : v) r.add(number);
+            r.add(o.hasNonKeplerianAcceleration() ? 1.0 : 0.0);
+            r.add(o.getMu());
+            PVCoordinates pv = orNull(o::getPVCoordinates);
+            for (int j = 0; j < 3; j++) for (int m = 0; m < 3; m++) r.add(pv == null ? Double.NaN : (j == 0 ? pv.getPosition() : j == 1 ? pv.getVelocity() : pv.getAcceleration()).toArray()[m]);
+            getAll(r, o);
+            getAll(r, orNull(() -> OrbitParamsType.CARTESIAN.convertType(o)));
+            return r.stream().mapToDouble(Double::doubleValue).toArray();
+        });
+    }
     private double[] numbers(FieldKind<?> kind, int i, int[] k) {
         double mu = c.random.nextInt(12) == 0 ? pick(1.32712440018e20, 4.9e12, 1) : EARTH;
         double[] y = elements(k[1], ANGLES[k[2]], mu), v = new double[GIVEN];
