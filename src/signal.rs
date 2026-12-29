@@ -53,8 +53,11 @@ impl<S: Close> Close for Warm<S> {
 }
 
 /// Finds delays in seconds (`SignalTravelTimeModel` with its timers).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct Travel<S = Digits>(pub S);
+
+/// Until so many digits agree, as usual in Orekit.
+impl Default for Travel { fn default() -> Self { Self(Digits::default()) } }
 
 impl<S: Close> Travel<S> {
     /// `shift` gives the time since the guess from the delay.
