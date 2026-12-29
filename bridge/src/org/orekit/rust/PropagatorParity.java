@@ -981,6 +981,7 @@ public final class PropagatorParity {
                 }
             }
             if (focus == Focus.EVENTS && kind.integrates()) hearing.recall();
+            if (focus == Focus.DATA && kind.ordinal() <= Kind.TLE.ordinal() && (s.f == 0 || s.f == 2) && i % 50 == 49) hearing.before(last);
             if (focus == Focus.CALLS && (kind == Kind.KEPLER || kind == Kind.NUMERICAL || kind == Kind.MEAN || kind == Kind.BROUWER_LYDDANE || kind == Kind.ECKSTEIN_HECHLER) && s.f == 0 && i % 50 == 49) overPole(s, last);
             String differs;
             try { differs = s.compare(n); } catch (ManeuverParity.Endless e) { synchronized (n) { n.long_++; } if (EventParity.VERBOSE) System.out.println("case " + i + " is long: " + s.story); return; }

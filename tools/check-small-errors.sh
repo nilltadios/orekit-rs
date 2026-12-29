@@ -5808,7 +5808,7 @@ unset CASES
 m=src/propagator/formula.rs
 CASES="12 3 NAVIGATION"
 try PropagatorEvent src/events/flying.rs "o.acceleration()?; Some(Place::from(&o))" "Some(Place::from(&o))"
-CASES="273 0 NAVIGATION"
+CASES="400 0 KEPLER,TLE"
 try PropagatorData $m "            self.changed.push((after, state.clone(), before));" ""
 try PropagatorData $m "            self.changed.push((after, state.clone(), before));
             return Ok(());" "            self.changed.push((after, state.clone(), before.clone()));"
