@@ -7354,7 +7354,7 @@ m=src/attitude/law.rs
 try Propagator $m "axes.rate = axes.rate + none;" ""
 KEPT=$CASES CASES="333 2 ADAPTED"
 CASES=$KEPT
-try Propagator $m "(!motion.rotation.q0.is_nan() || ![" "(true || !["
+try Propagator $m "if [s.position, s.velocity].iter().all(|v| [v.x, v.y, v.z].iter().all(|x| x.is_finite())) { return None; }" ""
 try Propagator src/analytical/brouwer_lyddane.rs "+ 2.0 * dt_m2.0[0]" "+ dt_m2.0[0]"
 try Propagator src/analytical/brouwer_lyddane.rs "self.rates[2] * self.n0" "self.rates[1] * self.n0"
 # satellites that stand still above the Earth, next to the longitude of 180 degrees
@@ -9327,6 +9327,9 @@ try PropagatorMatrices src/dsst.rs " || self.zonal.as_ref().is_some_and(|z| z.po
 CASES="1000 61 MEAN"
 # a propagation that ends where it begins
 try PropagatorMatrices $i "self.dynamics.looks(&first)?;" ""
+CASES="200 0 NUMERICAL"
+# the law sees first what is integrated
+try Propagator $i "self.dynamics.first(&from)" "from.path.without_rates()"
 CASES="600 264 NUMERICAL"
 # the attitude at an impulse, which comes with its rate
 try PropagatorMatrices src/propagation/maneuvers.rs ".filter(|_| !(impulse.own && known))" ""
@@ -9401,7 +9404,7 @@ one 1031 PropagatorEquations src/attitude/guidance.rs "if self.date.0.is_nan() {
 CASES="12000 5021 NUMERICAL"
 one 7164 PropagatorEquations $e "Some(Fault::Force) => self.variables != Variables::Cartesian, _ => false" "_ => false"
 one 3297 PropagatorEquations $e "None if self.left_range && !self.work.inside => Failure::Singular," ""
-one 2472 PropagatorEquations src/attitude/law.rs "![s.position, s.velocity].iter().all(|v| [v.x, v.y, v.z].iter().all(|x| x.is_finite()))" "s.position.x.is_nan() || s.velocity.x.is_nan()"
+one 2472 PropagatorEquations src/attitude/law.rs "if [s.position, s.velocity].iter().all(|v| [v.x, v.y, v.z].iter().all(|x| x.is_finite())) {" "if !s.position.x.is_nan() && !s.velocity.x.is_nan() {"
 one 3687 PropagatorEquations src/propagation/sunlight.rs " && !satellite.norm().value().is_nan()" ""
 CASES="12000 5023 NUMERICAL"
 one 5566 PropagatorEquations $e "if slope[3..6].iter().any(|a| !a.is_finite()) { slope[..6].fill(f64::NAN); }" ""

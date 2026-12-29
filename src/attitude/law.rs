@@ -97,7 +97,7 @@ impl Law {
             Self::Turning(start, motion) => motion.shifted(date.since(*start)),
             Self::Local(axes, offset) => {
                 let mut axes = turning(*axes, along(*axes, around)?)?;
-                // Orekit puts the turn together with that from a frame to itself, so nothing stays zero without a rotation, and a negative zero becomes a positive one
+                // Orekit puts the turn together with that from a frame to itself, so a negative zero becomes a positive one
                 let none = axes.rotation.apply(Vector3::ZERO);
                 axes.acceleration = Vector3::combine([1.0, 1.0, -1.0], [axes.acceleration, none, axes.rate.cross(none)]);
                 axes.rate = axes.rate + none;
@@ -171,8 +171,14 @@ fn along(axes: Lof, around: &mut dyn Around) -> Option<State> { around.satellite
 
 /// The motion of the axes. Right above a pole Orekit fails for a satellite that moves on, with axes that point to the East, but not where something is infinite or no number.
 fn turning(axes: Lof, s: State) -> Option<Motion> {
-    let motion = axes.motion(s.position, s.velocity, s.acceleration);
-    (!motion.rotation.q0.is_nan() || ![s.position, s.velocity].iter().all(|v| [v.x, v.y, v.z].iter().all(|x| x.is_finite()))).then_some(motion)
+    let mut motion = axes.motion(s.position, s.velocity, s.acceleration);
+    if motion.rotation.q0.is_nan() {
+        if [s.position, s.velocity].iter().all(|v| [v.x, v.y, v.z].iter().all(|x| x.is_finite())) { return None; }
+        // Orekit puts the turn together with others, so nothing stays zero without a rotation
+        motion.rate = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+        motion.acceleration = motion.rate;
+    }
+    Some(motion)
 }
 
 fn joined(laws: &[(Epoch, Law)], date: Epoch) -> Option<&Law> { laws.iter().rev().find(|l| l.0 <= date).or(laws.first()).map(|l| &l.1) }

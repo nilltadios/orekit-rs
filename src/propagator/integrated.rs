@@ -34,6 +34,8 @@ pub trait Dynamics<'a>: Send {
     /// What the forces decide about the first state from which a motion is tried, even if the law of the propagator then fails.
     /// `whole` if that state has all numbers that are integrated.
     fn begins(&mut self, _from: &State, _whole: bool) {}
+    /// Where the satellite is at first, as the law sees it.
+    fn first(&self, from: &State) -> Option<Path> { from.path.without_rates() }
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error>;
     /// What is told of the state after a propagation to a date from wherever the satellite is.
     fn told(&self, _world: World<'a>, state: State) -> Result<State, Error> { Ok(state) }
@@ -114,7 +116,7 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
         self.dynamics.begins(&from, numbers.is_ok());
         numbers?;
         // the law must turn the satellite from the first moment on, even if nothing else asks how
-        let path = from.path.without_rates().ok_or(Error::Model(from.date))?;
+        let path = self.dynamics.first(&from).ok_or(Error::Model(from.date))?;
         if self.common.still.get() { self.common.rotation_alone(from.date, path)?; } else { self.common.attitude_alone(from.date, path)?; }
         let gone = self.dynamics.go(Leg { common: &self.common, from, target, steps, watch: watch.as_mut(), keep, ahead });
         if let (true, Err(Error::Integration(why @ (Failure::Singular | Failure::NoAttitude | Failure::NoForce)))) = (D::NUMERICAL, &gone) { self.common.still.set(*why != Failure::NoForce); }
@@ -267,6 +269,11 @@ impl<'a> Dynamics<'a> for Numerical<'a> {
     fn variables(&self) -> Option<Variables> { Some(self.variables) }
     fn first_matrix(&self, from: &State, first: &Matrix6) -> Result<Matrix6, Error> { Self::first_matrix_of(self.variables, from, first) }
     fn first_column(&self, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Error> { Self::first_column_of(self.variables, from, first) }
+
+    /// By the elements that are integrated: only Cartesian ones keep a satellite exactly above a pole.
+    fn first(&self, from: &State) -> Option<Path> {
+        numbers(from, Some(self.variables)).and_then(|y| path(Some((self.variables, self.forces.mu)), &y, None)).or_else(|| from.path.without_rates())
+    }
 
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> { leg.by(&self.forces, self.variables, &self.steps) }
 }
