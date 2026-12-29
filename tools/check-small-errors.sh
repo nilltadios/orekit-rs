@@ -6007,6 +6007,8 @@ try PropagatorMatrices $i "self.dynamics.looks(&first)?;" ""
 CASES="200 0 NUMERICAL"
 # the law sees first what is integrated
 try Propagator $i "self.dynamics.first(&from)" "from.path.without_rates()"
+CASES="200 0 MEAN"
+try Propagator src/propagator/mean.rs "from.orbit().and_then(Orbit::of).and_then(|o| path(" "from.orbit().filter(|_| false).and_then(Orbit::of).and_then(|o| path("
 CASES="600 264 NUMERICAL"
 # the attitude at an impulse, which comes with its rate
 try PropagatorMatrices src/propagation/maneuvers.rs ".filter(|_| !(impulse.own && known))" ""

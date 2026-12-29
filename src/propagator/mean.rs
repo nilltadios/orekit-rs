@@ -1,8 +1,8 @@
 //! Propagation of mean elements (`DSSTPropagator`).
 use super::integrated::{state, with_equations, Arrived, Dynamics, Integrated, Leg};
 use super::matrices::{self, Harvester, Wanted};
-use super::kept::Kept;
-use super::{Error, State, World};
+use super::kept::{path, Kept};
+use super::{Error, Path, State, World};
 use crate::attitude::Law;
 use crate::dsst::{self, averaged, made, travel, Averaged, ChangingTerms, Kind, Orbit, Partials, Way};
 use crate::frames::Tree;
@@ -61,6 +61,11 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
     fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> {
         let parameters = wanted.forces()?;
         Ok(Box::new(Averagely { name: wanted.name.as_str().into(), names: wanted.names(), parameters, osculating: self.wanted == Kind::Osculating, forces: self.forces, equations: self.equations.clone(), terms: None, reference: Reference::None }))
+    }
+
+    /// By equinoctial elements, which never keep a satellite exactly above a pole. Mean ones that are still to be found are not far from the osculating ones.
+    fn first(&self, from: &State) -> Option<Path> {
+        from.orbit().and_then(Orbit::of).and_then(|o| path(Some((ELEMENTS, self.forces.mu)), &o.state(from.mass), None)).or_else(|| from.path.without_rates())
     }
 
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {
