@@ -178,7 +178,7 @@ the place and date of a station, or the date alone, are constants. The last colu
 | `HarrisPriester`, `SimpleExponentialAtmosphere`, `JB2006`, `JB2008`, `DTM2000`, `NRLMSISE00` | for drag, by position and date | `Atmosphere::field_density`, `field_density_in_gcrf`; with coordinates and indices of one's own `gradient::jb2008`, `gradient::dtm2000` |
 | Velocity of the air (`Atmosphere.getVelocity`) | for drag | `gradient::field_wind` |
 | **Others** | | |
-| `Geoid`: intersection with a line, `transform` both ways | plain undulation | `Geoid::field_geodetic`, `field_position`, `field_intersection` |
+| `Geoid`: intersection with a line, `transform` both ways | undulation, `Geoid::geodetic`, `position`, `below`, `intersection` | `Geoid::field_geodetic`, `field_position`, `field_intersection` |
 | `GeoMagneticField`, `displacement` | plain | Orekit has none |
 
 Orekit writes each of these models twice, for `double` and for `T`, and rounds differently in the two. So plain numbers keep their functions, and those named `field_...` are for any `T: Scalar`, also `f64`, where they have the bits of `Binary64`.
@@ -747,6 +747,7 @@ that only keep global state are left out.
 | `PropagatorBuilder`, `AbstractPropagatorBuilder`, `AbstractAnalyticalPropagatorBuilder`, `AbstractIntegratedPropagatorBuilder` | nothing public; fits have lists of unknowns of their own | `PropagatorBuilder` |
 | Kepler, Brouwer-Lyddane, Eckstein-Hechler, TLE, ephemeris, numerical, DSST | the propagators | one function of `PropagatorBuilder` for each |
 | `TleGenerationAlgorithm` with its drivers | the search for mean elements | `TleFactory` |
+| `BatchLSEstimator`, `KalmanEstimator`, `UnscentedKalmanEstimator` with builders of propagators by formula | nothing | `estimation::fit_built` and `estimation::BuiltFilter`, which take a `PropagatorBuilder`; with a numerical one or one for mean elements `estimation::fit`, `Filter`, `fit_mean` and `MeanModel` do that |
 | Impulses of `AbstractAnalyticalPropagatorBuilder` | detectors for each propagation | `Impelled`, whose impulses stay |
 | `GNSSPropagatorBuilder` | `gnss::Factory`, the propagator | the same |
 | `SBASPropagatorBuilder`, `GLONASSAnalyticalPropagatorBuilder`, `GLONASSNumericalPropagatorBuilder` | the propagators, made from plain data | `SbasBuilder`, `GlonassBuilder`, `IntegratedGlonassBuilder` with the usual settings |
@@ -782,6 +783,8 @@ propagator with named parameters for each set of numbers. Use a builder where th
 - `DateTime` has no zone. Functions whose result depends on it take the minutes ahead of UTC, as `DateTime::parse` gives them. Zones of a country, with their summer time, are left to the caller.
 - `Observation::covariance` is for errors that go together. As in Orekit the filters divide it by the standard deviations and a fit ignores it; only the unscented filter over mean elements takes it as it is.
   `Filter::matrices` and `MeanFiltered::matrices` are what `KalmanEstimation` calls physical: there are none after an outlier, and an unscented filter has neither a transition nor derivatives of the measurement.
+- `fit_built` and `BuiltFilter` follow signals for satellites with two-body motion in Cartesian or equinoctial elements and with Eckstein-Hechler, in GCRF. The orbits of Brouwer-Lyddane and of navigation satellites have Keplerian elements in Orekit, by which it also moves them while a signal travels,
+  and two-line elements are in TEME: these take positions and velocities only.
 - First orbits take directions and positions; `Tree::line_of_sight` makes a direction from the angles of a measurement, and `Tree::state` gives where a station is.
 - `ShortSeries` gives velocities and accelerations with Orekit's bits only in frames that do not turn against EME2000, because Orekit differentiates the change of frame together with the series.
 - Dates of Java are durations since 1970 (`Epoch::from_unix`, `unix_milliseconds`, `unix_nanoseconds`), refused where Orekit refuses them (finding NEW-5), and with days before 1582-10-15 as Orekit counts them (finding NEW-9).

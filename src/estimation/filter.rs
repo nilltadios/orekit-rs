@@ -205,12 +205,12 @@ impl Observation<'_> {
 }
 
 /// How much the scaled unknowns change, the covariance of the difference between measurement and prediction, and the gain.
-type Correction = (Vec<f64>, Matrix, Matrix);
+pub(super) type Correction = (Vec<f64>, Matrix, Matrix);
 
 impl Numbers {
     /// How much the scaled unknowns change by measurement number `count`, given how it depends on them, `sight`, and the covariance of the prediction, which becomes that after the correction.
     /// `None` if it is an outlier.
-    fn correct(&self, predicted: &[f64], sight: &Matrix, covariance: &mut Matrix, count: usize) -> Result<Option<Correction>, Unfit> {
+    pub(super) fn correct(&self, predicted: &[f64], sight: &Matrix, covariance: &mut Matrix, count: usize) -> Result<Option<Correction>, Unfit> {
         let mut difference = product(sight, &by_transposed(covariance, sight, dot));
         add(&mut difference, &self.noise);
         let expected: Vec<f64> = difference.iter().enumerate().map(|(j, row)| row[j].sqrt()).collect();

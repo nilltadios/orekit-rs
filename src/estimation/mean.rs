@@ -102,7 +102,7 @@ fn kept(mut elements: Elements) -> Elements {
 
 fn identity6() -> Matrix6 { std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 })) }
 
-fn scaled(m: &[Vec<f64>], scales: &[f64]) -> Matrix { m.iter().zip(scales).map(|(row, a)| row.iter().zip(scales).map(|(c, b)| c / (a * b)).collect()).collect() }
+pub(super) fn scaled(m: &[Vec<f64>], scales: &[f64]) -> Matrix { m.iter().zip(scales).map(|(row, a)| row.iter().zip(scales).map(|(c, b)| c / (a * b)).collect()).collect() }
 
 impl MeanFilter<'_> {
     /// With `N` numbers for the mean orbit, as for `Mean`.

@@ -66,7 +66,8 @@ public final class MsisSettingsParity {
                 MemorySegment out = c.allocate(6L * n);
                 try (Arena arena = Arena.ofConfined()) {
                     var p = b.places();
-                    RustTroposphere.status((int) DENSITY.invokeExact(context.handle, apparent ? bodies.handle : MemorySegment.NULL, weather.handle, predicted ? forecast.handle : MemorySegment.NULL, (long) count + 1, arena.allocateFrom(JAVA_INT, switches),
+                    MemorySegment sun = apparent ? bodies.handle : MemorySegment.NULL, future = predicted ? forecast.handle : MemorySegment.NULL;
+                    RustTroposphere.status((int) DENSITY.invokeExact(context.handle, sun, weather.handle, future, (long) count + 1, arena.allocateFrom(JAVA_INT, switches),
                         p.radius(), p.flattening(), p.n(), p.epochs(), p.slopes(), p.positions(), out, 2));
                 } catch (Throwable t) { throw RustTroposphere.wrap(t); }
                 NRLMSISE00 java = model;

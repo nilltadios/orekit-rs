@@ -3,6 +3,7 @@
 //!
 //! The orbits of several satellites can be found together ([`Sought`]), also by what they measure of each other. What is looked for besides are numbers ([`Model::others`]); [`Numbers`] gives them for parameters with names.
 mod batch;
+mod built;
 mod filter;
 pub mod initial;
 mod mean;
@@ -14,6 +15,7 @@ mod smoother;
 mod timings;
 mod unscented;
 pub use batch::{fit, Fit, Known, Limits, Method, Threshold};
+pub use built::{fit_built, Built, BuiltFilter};
 pub use filter::{Errors, Filter, Filtered, Matrices};
 pub use mean::{MeanFiltered, MeanModel};
 pub use mean_batch::{fit_mean, MeanOrbits};

@@ -11,11 +11,12 @@ use crate::events::{Fleet, Scene, Watch};
 use crate::frames::{Frame, FullTransform, Transform, Tree};
 use crate::gnss::factory::{self as gnss, TIME};
 use crate::gnss::partials::Inertial;
+use crate::math::matrix::Matrix6;
 use crate::math::Rotation;
 use crate::orbits::{Anomaly, Orbit};
 use crate::parameters::{Driver, Drivers, List};
 use crate::propagation::{Forces, Variables};
-use crate::propagator::{placed, Analytical, Averaging, Impelled, Integrated, Propagator, World};
+use crate::propagator::{placed, Analytical, Averaging, By, Column, Impelled, Integrated, Propagator, World};
 use crate::stored::Stored;
 use crate::time::Epoch;
 use crate::tle::{Sgp4, Tle};
@@ -338,6 +339,11 @@ impl<'a> PropagatorBuilder<'a> {
         if let Recipe::Stored { table, law, .. } = &self.recipe { return Ok(Box::new(Analytical::stored(self.world, self.frame(), table.clone(), law.clone())?)); }
         // Orekit sets the values to what they are, too, which can change their last bits
         match numbers { Some(numbers) => self.set_numbers(numbers)?, None => self.set_numbers(&self.numbers())? }
+        self.make()
+    }
+
+    /// The same for the values just as they are.
+    pub(crate) fn make(&mut self) -> Result<Box<dyn Propagator<'a> + 'a>, Error> {
         let (world, frame, law, mass) = (self.world, self.frame(), self.law.clone(), self.mass);
         Ok(match (&self.start, &self.recipe) {
             (Start::Message(f, ..), _) => Box::new(Analytical::navigation(world, frame, f.message().ok_or(Error::NoOrbit)?, law, mass)?.sure()?),
@@ -351,6 +357,31 @@ impl<'a> PropagatorBuilder<'a> {
                 };
                 self.impelled(Analytical::new(world, frame, theory, f.date, &f.orbit()?, law, mass)?.sure()?)
             }
+        })
+    }
+
+    /// The angle among the numbers of the orbit.
+    pub(crate) fn angle(&self) -> Anomaly { if let Start::Orbit(f) = &self.start { f.variables().angle().unwrap_or(Anomaly::Eccentric) } else { Anomaly::Mean } }
+
+    /// A column of the matrices for each selected parameter of a propagator by formula; `None` if it cannot give one.
+    pub(crate) fn columns(&self) -> Option<Vec<Column>> {
+        self.others().filter(|d| d.selected).map(|d| {
+            let k = match (&self.recipe, &self.start) {
+                (Recipe::BrouwerLyddane(_), _) if d.name != *CENTRE => 0,
+                (Recipe::Tle, _) => 0,
+                // the propagator of a message does not hear in Orekit that one is selected (F302 in docs/UPSTREAM-FINDINGS.md)
+                _ => return None,
+            };
+            Some(Column { name: d.name.to_string(), by: By::Model(k), first: None })
+        }).collect()
+    }
+
+    /// Derivatives of position and velocity by the numbers of the orbit, if these are no elements of the orbit that the propagator follows (`getStateJacobianVsBuilderParameters`).
+    pub(crate) fn by_numbers(&self) -> Option<Option<Matrix6>> {
+        Some(match &self.start {
+            Start::Orbit(_) => None,
+            Start::Tle(f) => Some(f.tle(&self.world.earth.utc).by_elements(&self.world.earth.utc)?),
+            Start::Message(f, ..) => Some(f.jacobians(self.world.earth)?.0),
         })
     }
 

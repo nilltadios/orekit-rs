@@ -101,7 +101,7 @@ impl Observations {
     }
 
     /// The measurements that these observations are parts of. `None` if some do not follow one another.
-    unsafe fn together<'a>(&self, all: &'a [Observation<'a>]) -> Option<Vec<Measured<'a>>> {
+    pub(super) unsafe fn together<'a>(&self, all: &'a [Observation<'a>]) -> Option<Vec<Measured<'a>>> {
         let mut measurements = Vec::with_capacity(all.len());
         let mut next = 0;
         for t in if self.groups == 0 { &[] } else { unsafe { slice::from_raw_parts(self.together, self.groups) } } {
@@ -163,10 +163,10 @@ fn code(e: Unfit) -> i32 {
 }
 
 /// The same for what follows the derivatives of an orbit: -8 if Orekit loses them on the way.
-fn code_with_derivatives(e: Unfit) -> i32 { if let Unfit::Propagation(Failure::NoDerivatives) = e { -8 } else { code(e) } }
+pub(super) fn code_with_derivatives(e: Unfit) -> i32 { if let Unfit::Propagation(Failure::NoDerivatives) = e { -8 } else { code(e) } }
 
 /// Writes numbers one after the other; those missing are not a number.
-fn write(out: &mut [f64], numbers: impl IntoIterator<Item = f64>) {
+pub(super) fn write(out: &mut [f64], numbers: impl IntoIterator<Item = f64>) {
     let mut numbers = numbers.into_iter();
     out.fill_with(|| numbers.next().unwrap_or(f64::NAN));
 }
@@ -177,7 +177,7 @@ fn write(out: &mut [f64], numbers: impl IntoIterator<Item = f64>) {
 pub struct Search<'a> { method: i32, rms: i32, threshold: f64, iterations: i32, evaluations: i32, known: Option<&'a Known>, learned: *mut *mut Known }
 
 impl Search<'_> {
-    fn read(&self) -> (Method<'_>, Limits) {
+    pub(super) fn read(&self) -> (Method<'_>, Limits) {
         (match self.known { _ if self.method != 0 => Method::LevenbergMarquardt, Some(known) => Method::Sequential(known), None => Method::GaussNewton },
             Limits { threshold: if self.rms != 0 { Threshold::Rms(self.threshold) } else { Threshold::Unknowns(self.threshold) }, iterations: self.iterations.max(0) as usize, evaluations: self.evaluations.max(0) as usize })
     }
@@ -234,7 +234,7 @@ unsafe fn report(f: Fit, coordinates: usize, estimates: *mut [f64; 12], summary:
 }
 
 /// Writes how a measurement of so many numbers has corrected so many unknowns: the matrices one after the other, by rows. Those missing are not numbers.
-fn write_matrices(out: &mut [f64], m: Option<Matrices>, unknowns: usize, numbers: usize) {
+pub(super) fn write_matrices(out: &mut [f64], m: Option<Matrices>, unknowns: usize, numbers: usize) {
     let (transition, sight, difference, gain) = m.map_or((None, None, None, None), |m| (m.transition, m.sight, Some(m.difference), Some(m.gain)));
     let mut rest = out;
     for (matrix, size) in [(transition, unknowns * unknowns), (sight, numbers * unknowns), (difference, numbers * numbers), (gain, unknowns * numbers)] {
@@ -245,7 +245,7 @@ fn write_matrices(out: &mut [f64], m: Option<Matrices>, unknowns: usize, numbers
 }
 
 /// How many numbers [`write_matrices`] writes.
-fn size_of_matrices(unknowns: usize, numbers: usize) -> usize { unknowns * unknowns + 2 * unknowns * numbers + numbers * numbers }
+pub(super) fn size_of_matrices(unknowns: usize, numbers: usize) -> usize { unknowns * unknowns + 2 * unknowns * numbers + numbers * numbers }
 
 /// The mean or osculating elements that fit measurements best, as `orekit_rs_fit`; of `wanted`, the tolerance and the manoeuvres are not used. The settings say of which kind the elements of the job are, and with which ones
 /// the measurements are compared.
@@ -279,20 +279,20 @@ pub unsafe extern "C" fn orekit_rs_fit_mean_orbit(ctx: &Context, set: &dsst::Set
 /// `matrices` has for each satellite the covariance by rows and then what is added, and at the end the same about the numbers of the observations only if `separate` is not 0. `growing` is null, or has an item for
 /// each of these, with no coefficients where the noise is that of `matrices`.
 #[repr(C)]
-pub struct Uncertain<'a> { matrices: *const f64, growing: *const Growing, separate: i64, spread: Option<&'a [f64; 3]> }
+pub struct Uncertain<'a> { matrices: *const f64, growing: *const Growing, separate: i64, pub(super) spread: Option<&'a [f64; 3]> }
 
 /// What the matrices of an [`Uncertain`] are about, as Rust has them.
-struct Uncertainty { covariance: Vec<Vec<f64>>, noise: Vec<Vec<f64>>, growing: Option<(Option<Lof>, Vec<Polynomial>)> }
+pub(super) struct Uncertainty { covariance: Vec<Vec<f64>>, noise: Vec<Vec<f64>>, growing: Option<(Option<Lof>, Vec<Polynomial>)> }
 
 impl Uncertainty {
-    fn errors(&self) -> Errors<'_> {
+    pub(super) fn errors(&self) -> Errors<'_> {
         Errors { covariance: &self.covariance, noise: match &self.growing { None => Noise::Constant(&self.noise), Some((Some(axes), all)) => Noise::Growing(*axes, all), Some((None, all)) => Noise::Drifting(all) } }
     }
 }
 
 impl Uncertain<'_> {
     /// For matrices of these sizes. `None` for an unknown local orbital frame.
-    unsafe fn read(&self, sizes: &[usize]) -> Option<Vec<Uncertainty>> {
+    pub(super) unsafe fn read(&self, sizes: &[usize]) -> Option<Vec<Uncertainty>> {
         let mut next = self.matrices;
         sizes.iter().enumerate().map(|(i, &n)| unsafe {
             let mut all: Vec<Vec<f64>> = if n == 0 { Vec::new() } else { slice::from_raw_parts(next, 2 * n * n).chunks(n).map(<[f64]>::to_vec).collect() };
@@ -306,7 +306,7 @@ impl Uncertain<'_> {
 }
 
 /// As in `orekit_rs_filter`.
-fn spread(&[alpha, beta, kappa]: &[f64; 3], n: usize) -> Spread { if alpha == 0.0 { Spread::julier(n, kappa) } else { Spread::merwe(n, alpha, beta, kappa) } }
+pub(super) fn spread(&[alpha, beta, kappa]: &[f64; 3], n: usize) -> Spread { if alpha == 0.0 { Spread::julier(n, kappa) } else { Spread::merwe(n, alpha, beta, kappa) } }
 
 /// A Kalman filter over the measurements in the order given: an extended one if the `spread` of its errors is null, otherwise an unscented one by Merwe with these alpha, beta and kappa, or by Julier
 /// if alpha is 0. With k coordinates to be found and p parameters and numbers of the observations as for `orekit_rs_fit`, `out` gets for each measurement position, velocity and mass of each satellite, these p

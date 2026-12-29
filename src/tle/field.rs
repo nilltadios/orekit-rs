@@ -3,7 +3,8 @@ use super::deep::{cubics, sky, Sky, STEP, THDT, ZEL, ZES, ZNL, ZNS};
 use super::model::{A3OVK2, CK2, CK4, EARTH_RADIUS, MAX_E, XKE};
 use super::TooEccentric;
 use crate::coordinates::{FieldPlace, Triple};
-use crate::math::gradient::Real;
+use crate::math::gradient::{Gradient, Real};
+use crate::math::matrix::Matrix6;
 use crate::math::scalar::Scalar;
 use crate::orbits::field::normalize_angle;
 use crate::time::{FieldEpoch, Scale, Utc};
@@ -18,6 +19,17 @@ impl<T: Scalar> FieldTle<T> {
     pub fn normalized(self) -> Self {
         let [pa, raan, mean_anomaly] = [self.pa, self.raan, self.mean_anomaly].map(|x| normalize_angle(x, T::from(PI)));
         Self { pa, raan, mean_anomaly, ..self }
+    }
+}
+
+impl super::Tle {
+    /// Derivatives of position and velocity in TEME at the epoch by the mean motion, the eccentricity, the inclination, the argument of the perigee, the node and the mean anomaly (`getJacobianWrtParameters`).
+    pub fn by_elements(&self, utc: &Utc) -> Option<Matrix6> {
+        let of = |i, x| Gradient::<6>::variable(i, x);
+        let tle = FieldTle { at: self.epoch.into(), mean_motion: of(0, self.mean_motion), e: of(1, self.e), i: of(2, self.i), pa: of(3, self.pa), raan: of(4, self.raan), mean_anomaly: of(5, self.mean_anomaly), bstar: self.bstar.into() };
+        let (at, bstar) = (tle.at, tle.bstar);
+        let there = FieldSgp4::new(tle.normalized(), utc).at(&at, bstar).ok()?;
+        Some(std::array::from_fn(|i| if i < 3 { there.position.0[i].d } else { there.velocity.0[i - 3].d }))
     }
 }
 

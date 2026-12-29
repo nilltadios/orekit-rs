@@ -81,7 +81,7 @@ F290 is about steps of an integration that are much too long: the port goes on w
 It also stops as Hipparchus does if a law of the propagator turns the satellite, if engines burn while elements are integrated, or if numbers are integrated or given beside the motion.
 F291 to F293 are about frames of the user: the port copies F291, interpolates the frames of F292, and has no function as in F293.
 F294 to F298 are about dates with derivatives: the port copies F294, F295 and F297, has no date where F296 ends in an exception, and minus infinity for F298.
-F299 to F303 are about messages of navigation satellites as parameters: the port copies F299 (but gives the derivatives for all), F300 and F303, and has no impulses (F301) and no orbit determination (F302) there.
+F299 to F303 are about messages of navigation satellites as parameters: the port copies F299 (but gives the derivatives for all), F300 and F303, has no impulses (F301) there, and refuses the parameters of F302.
 F306 to F309 are about NeQuick: the port copies F306, F308 and F309, and gives NaN for F307.
 F310 to F319 are about orbit determination of several satellites, and with several measurements as one: the port copies F310, F313, F316 and F317, of F311 the zeros and of F312 the exchange, takes for F319 one of the two, finds the clock of F314, and has nothing like F315 and F318.
 F320 is about attitude laws in propagations with forces: the port copies it.
@@ -109,7 +109,7 @@ in the case of F395 nothing is left over from a propagation that failed, and lat
 F442 to F445 are about covariances: the port copies F443 to F445 and is not concerned by F442.
 F462 to F467 are about numbers and matrices that are integrated beside a motion: the port copies F462, F463, F465, F466 and the truncation of F467, whose missing coefficients it refuses, and cannot clear matrices as in F464.
 
-NEW-1 to NEW-4 are about casters and navigation messages, NEW-5, NEW-6, NEW-9, NEW-10 and NEW-12 about calendars, NEW-7, NEW-8 and NEW-11 about files, NEW-13 about orbit determination: the port copies all but NEW-7 and NEW-8.
+NEW-1 to NEW-4 are about casters and navigation messages, NEW-5, NEW-6, NEW-9, NEW-10 and NEW-12 about calendars, NEW-7, NEW-8 and NEW-11 about files, NEW-13 to NEW-15 about orbit determination: the port copies all but NEW-7 and NEW-8.
 
 ## Affects results
 
@@ -1479,7 +1479,7 @@ burnt. There is no error.
 
 **F302. `BatchLSEstimator` with a `GNSSPropagatorBuilder` has wrong derivatives or stops.** For positions and velocities on the orbit of an almanac, the Jacobian matrix that the optimizer gets differs from differences by up to 4e7 times the size of the columns.
 `fetchEvaluatedMeasurement` multiplies the derivatives of the coordinates by the Keplerian elements of the current orbit with a transition matrix for position and velocity. If a parameter such as `GnssClock0` is selected too, or if the builder comes from a message instead of an almanac (F299),
-`estimate` ends in a `NullPointerException`. The port has no such orbit determination.
+`estimate` ends in a `NullPointerException`. The port copies these derivatives and refuses such parameters.
 
 **F303. With an eccentricity of 1, `GNSSPropagator` gives a velocity that is not a number.** `GNSSOrbitalElementsFactory` allows eccentricities from 0 to 1 and takes 1 for anything larger, which fits that start far away do try. The position is then a usual one, and the
 velocity NaN, without an error. The port copies this.
@@ -1938,6 +1938,16 @@ its own filter made. With a filter that gives every COMMENT twice, a comment of 
 that each step is zero within the covariance, not that the orbit is the known one. So a known orbit slows the search down and changes nothing else. With an orbit that is 100 m off and known to 1 m, and 20 perfect positions with a standard deviation
 of 1 m, the search needs 26 iterations instead of 4 and ends 1e-6 m from the orbit of the positions; if the orbit is known to 0.1 m, 1,000 iterations are not enough. An earlier fit given by `withEvaluation` works the same way, as its residuals are
 those of its own orbit. The covariance afterwards contains both. The port copies this.
+
+**NEW-14. Estimators with builders of analytical propagators have right derivatives for Cartesian coordinates only.** The matrices of `AbstractAnalyticalMatricesHarvester` are about position and velocity. `AbstractBatchLSModel` and `KalmanModel` multiply them by the derivatives of the
+current orbit for its own elements, and `getStateJacobianVsBuilderParameters` corrects that only for two-line elements and navigation satellites. For a `KeplerianPropagatorBuilder` with Keplerian, circular or equinoctial elements and 20 perfect
+positions, `LevenbergMarquardtOptimizer` returns the first guess, 98 m off, after 1 iteration and without an error, and `GaussNewtonOptimizer` finds nothing in 50 iterations. With Cartesian coordinates they end 1e-9 m from the true orbit after 7 and 4 iterations.
+Eckstein-Hechler builders fail in the same way.
+The orbits of a `BrouwerLyddanePropagator` have Keplerian elements whatever it was given, and so even with Cartesian coordinates both methods stop near the first guess, 98 m off, after 2 iterations and 1. If the central attraction is selected, which these propagators have no column for, `estimate` ends in a `NullPointerException`. The port copies the derivatives and refuses that parameter.
+
+**NEW-15. In a fit of several satellites, all get the drag of the first one.** `ParameterEstimator.getPropagationParametersDrivers` joins parameters of the same name, also those that are not selected, and puts the joined one in the list of each builder. `TleGenerationAlgorithm`
+and `BrouwerLyddanePropagatorBuilder` read B* and M2 from these lists, where the later satellites then find the value of the first. In a fit of the orbits of 25544 with B* = -1.16e-5 and 27421 with B* = -8.99e-3 to exact
+positions, both have B* = -1.16e-5 afterwards, and the root mean square of the residuals is 6 m. The port copies this.
 
 ## Wasted work (seen in the source, not timed separately)
 

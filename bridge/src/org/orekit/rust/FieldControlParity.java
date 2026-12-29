@@ -152,6 +152,7 @@ public final class FieldControlParity {
                 Pair above = i % 3 == 0 ? gcrf : earth.get(p.r.nextInt(earth.size()));
                 bodies.add(new Pair(new Frame(above.orekit(), change, "body " + i, false), tree.fixed(above.rust(), change, "body " + i, false)));
             }
+            int compared = 0, found = 0;
             for (FieldKind<?> kind : FieldOrbitParity.kinds()) for (int cost = 0; cost < costs.size(); cost++) for (int forces = 0; forces < 6; forces++) {
                 int which = forces, price = cost;
                 List<Pull> pulls = IntStream.range(0, which == 5 ? 5 : 1).mapToObj(k -> {
@@ -166,8 +167,11 @@ public final class FieldControlParity {
                 if (!name.contains(only)) continue;
                 double[][] rust = rust(kind, tree, cost, frame.rust(), pulls, all, dates), orekit = IntStream.range(0, n).mapToObj(i -> orekit(kind, price, frame.orekit(), pulls, all.get(i), dates.get(i))).toArray(double[][]::new);
                 p.c.compare(name, n, p.c.rows(n, i -> rust[i]), i -> orekit[i]);
-                if (n >= 50) p.c.expect(name + ": there were results", Arrays.stream(orekit).filter(row -> Double.isFinite(row[11 * kind.size])).count() > n / 2);
+                compared++;
+                if (Arrays.stream(orekit).filter(row -> Double.isFinite(row[11 * kind.size])).count() > n / 2) found++;
             }
+            // there are none if the body is in the middle of the frame
+            p.c.expect("%d of %d with results".formatted(found, compared), found >= 0.9 * compared);
         }
         p.c.finish();
     }

@@ -12,6 +12,7 @@ use crate::gnss::sinex::{Axis, PostSeismic};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::Spin;
 use crate::geoid::{Geoid, Reference};
+use crate::math::line::Line;
 use crate::ionosphere::{Day, Interpolation, Ionex, Klobuchar, NeQuick, Path, ToEarth, Version};
 use crate::magnetic::{Elements, Field, FieldWork, MagneticModels};
 use crate::math::gradient::Gradient;
@@ -405,6 +406,22 @@ pub unsafe extern "C" fn orekit_rs_geoid_free(geoid: *mut Geoid) { drop(unsafe {
 pub unsafe extern "C" fn orekit_rs_undulation(geoid: &Geoid, n: usize, points: *const Geodetic, out: *mut f64, threads: i32) {
     let p = unsafe { slice::from_raw_parts(points, n) };
     fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, GravityWork::default, |work, i| geoid.undulation(p[i].latitude, p[i].longitude, work));
+}
+
+/// Points and lines over the geoid. An item has an Earth-fixed point, a place with its height above the geoid, two points of a line and one close to it; for it come the geodetic coordinates of the point, the place as a point, the point of the geoid at the
+/// first one, and where the line meets the geoid, not a number if it does not.
+/// # Safety
+/// `items` and `out` must point to `n` items.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_geoid_points(geoid: &Geoid, n: usize, items: *const [[f64; 3]; 5], out: *mut [[f64; 3]; 4], threads: i32) {
+    let items = unsafe { slice::from_raw_parts(items, n) };
+    fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, GravityWork::default, |work, i| {
+        let [p, place, a, b, close] = items[i];
+        let [p, a, b, close] = [p, a, b, close].map(|[x, y, z]| Vector3::new(x, y, z));
+        let (three, of) = (|p: Vector3| [p.x, p.y, p.z], |g: Geodetic| [g.latitude, g.longitude, g.altitude]);
+        let place = Geodetic { latitude: place[0], longitude: place[1], altitude: place[2] };
+        [of(geoid.geodetic(p, work)), three(geoid.position(&place, work)), three(geoid.below(p, work)), geoid.intersection(&Line::through(a, b), close, work).map_or([f64::NAN; 3], of)]
+    });
 }
 
 /// Reads the solar indices of JB2008 from SOLFSMY.TXT and DTCFILE.TXT; null if they cannot be read.

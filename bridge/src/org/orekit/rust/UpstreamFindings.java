@@ -2961,6 +2961,52 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Orbits from perfect positions with a builder for two-body motion, by its different kinds of elements. */
+    static void builtElements() {
+        var truth = new KeplerianOrbit(7e6, 0.01, 1.0, 0.5, 0.7, 0.2, PositionAngleType.MEAN, FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, 3.986004415e14);
+        var model = new BrouwerLyddanePropagator(truth, 1000, 6378137, truth.getMu(), -1.08e-3, 2.5e-6, 1.6e-6, 0, 0);
+        var guess = new CartesianOrbit(new PVCoordinates(truth.getPosition().add(new Vector3D(60, -50, 60)), truth.getVelocity().add(new Vector3D(0.05, 0.05, -0.05))), truth.getFrame(), truth.getDate(), truth.getMu());
+        for (java.util.function.Supplier<OrbitalStateFactory<? extends Orbit>> make : List.<java.util.function.Supplier<OrbitalStateFactory<? extends Orbit>>>of(() -> new CartesianOrbitFactory(guess, 10), () -> new KeplerianOrbitFactory(new KeplerianOrbit(guess), 10, PositionAngleType.MEAN),
+            () -> new CircularOrbitFactory(new CircularOrbit(guess), 10, PositionAngleType.MEAN), () -> new EquinoctialOrbitFactory(new EquinoctialOrbit(guess), 10, PositionAngleType.MEAN)))
+            for (boolean lyddane : new boolean[] {false, true}) for (var optimizer : List.of(new org.hipparchus.optim.nonlinear.vector.leastsquares.GaussNewtonOptimizer(), new org.hipparchus.optim.nonlinear.vector.leastsquares.LevenbergMarquardtOptimizer())) {
+                var factory = make.get();
+                var estimator = new org.orekit.estimation.leastsquares.BatchLSEstimator(optimizer, lyddane ? new org.orekit.propagation.conversion.BrouwerLyddanePropagatorBuilder((AbstractOrbitFactory<? extends Orbit>) factory, 6378137, truth.getMu(), org.orekit.forces.gravity.potential.TideSystem.UNKNOWN, -1.08e-3, 2.5e-6, 1.6e-6, 0, 0) : new KeplerianPropagatorBuilder(factory));
+                estimator.setParametersConvergenceThreshold(1e-3);
+                estimator.setMaxIterations(50);
+                estimator.setMaxEvaluations(60);
+                for (int i = 0; i < 20; i++) estimator.addMeasurement(new org.orekit.estimation.measurements.PositionMeasurement(truth.getDate().shiftedBy(300 * i), (lyddane ? model.propagate(truth.getDate().shiftedBy(300 * i)) : new SpacecraftState(truth.shiftedBy(300 * i))).getPosition(), 1, 1, new org.orekit.estimation.measurements.ObservableSatellite(0)));
+                String what;
+                try { what = String.format("%.1e m from the true one after %d iterations", estimator.estimate()[0].getInitialState().getPosition().distance(truth.getPosition()), estimator.getIterationsCount()); } catch (RuntimeException e) { what = e.getMessage(); }
+                System.out.printf("NEW-14 %s from 20 perfect positions with %s elements, first guess %.0f m off, %s: %s%n", lyddane ? "Brouwer-Lyddane" : "two-body motion", factory.getOrbitParamsType(), guess.getPosition().distance(truth.getPosition()), optimizer.getClass().getSimpleName(), what);
+            }
+    }
+
+    /** Two satellites with two-line elements in one fit, of which only the orbits are looked for. */
+    static void sharedDrag() {
+        var builders = new org.orekit.propagation.conversion.TLEPropagatorBuilder[2];
+        var truth = new org.orekit.propagation.analytical.tle.TLEPropagator[2];
+        String[][] lines = {{"1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927", "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537"},
+            {"1 27421U 02021A   02124.48976499 -.00021470  00000-0 -89879-2 0    20", "2 27421  98.7490 199.5121 0001333 133.9522 226.1918 14.26113993    62"}};
+        for (int k = 0; k < 2; k++) {
+            var tle = new org.orekit.propagation.analytical.tle.TLE(lines[k][0], lines[k][1]);
+            builders[k] = new org.orekit.propagation.conversion.TLEPropagatorBuilder(new org.orekit.propagation.analytical.tle.generation.FixedPointTleGenerationAlgorithm(tle));
+            truth[k] = org.orekit.propagation.analytical.tle.TLEPropagator.selectExtrapolator(tle);
+        }
+        var estimator = new org.orekit.estimation.leastsquares.BatchLSEstimator(new org.hipparchus.optim.nonlinear.vector.leastsquares.GaussNewtonOptimizer(), builders);
+        estimator.setParametersConvergenceThreshold(1e-3);
+        estimator.setMaxIterations(20);
+        estimator.setMaxEvaluations(20);
+        for (int k = 0; k < 2; k++) for (int i = 0; i < 20; i++) {
+            AbsoluteDate date = truth[k].getTLE().getDate().shiftedBy(600 * i);
+            estimator.addMeasurement(new org.orekit.estimation.measurements.PositionMeasurement(date, truth[k].propagate(date).getPosition(), 1, 1, new org.orekit.estimation.measurements.ObservableSatellite(k)));
+        }
+        try {
+            var found = estimator.estimate();
+            for (int k = 0; k < 2; k++) System.out.printf("NEW-15 satellite %d with B* = %.4e, which nobody looks for, has B* = %.4e after a fit for both; rms of the fit to exact positions %.1f m%n", k, truth[k].getTLE().getBStar(),
+                ((org.orekit.propagation.analytical.tle.TLEPropagator) found[k]).getTLE().getBStar(), estimator.getOptimum().getRMS());
+        } catch (RuntimeException e) { System.out.println("NEW-15 " + e.getMessage()); }
+    }
+
     static void calendars() {
         TimeScale utc = TimeScalesFactory.getUTC();
         for (long ms : new long[] {-86400000L, -1L}) {
@@ -6780,6 +6826,9 @@ public final class UpstreamFindings {
         casters();
         navigationClocks();
         calendars();
+        knownOrbit();
+        builtElements();
+        sharedDrag();
         galileoAtNoon();
         // last, because they can leave threads running
         movingFrames();

@@ -94,7 +94,7 @@ impl Atmosphere<'_> {
                 let Self::Nrlmsise00By(_, settings) = self else { return msis::density(&place, &activity, seasons) };
                 if let Some(ephemeris) = settings.sun {
                     let (Triple([x, y, _]), Triple([sx, sy, _])) = (at.position, sun(ephemeris)?);
-                    place.solar_time = ((y * sx - x * sy).atan2(x * sx + y * sy) + PI) / PI * 12.0;
+                    place.solar_time = ((y * sx - x * sy).atan2(x * sx + y * sy) + PI) / T::from(PI) * 12.0;
                 }
                 let history = if settings.by_history() { activities.history(utc, date)? } else { [0.0; 7] };
                 msis::density_by(&place, &activity, settings, &history, seasons)

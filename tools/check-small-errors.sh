@@ -1590,6 +1590,10 @@ try Geometry $m "if offset.abs() < closest.offset {" "if true {"
 try Geometry src/math/sphere/arcs.rs "(x - y).abs() <= tolerance" "x == *y"
 m=src/geoid.rs
 try Geometry $m "let b = a * (1.0 - self.shape.flattening);" "let b = self.polar_radius();"
+try Magnetic $m "p.altitude - self.undulation(p.latitude, p.longitude, work)" "p.altitude - self.undulation(p.latitude + 1e-9, p.longitude, work)"
+try Magnetic $m "Line::along(line.origin, line.direction)" "Line::through(line.at(0.0), line.at(1.0e6))"
+try Magnetic $m "let square = |radius: f64| radius * radius - d2;" "let square = |radius: f64| radius * radius - line.origin.norm_sq() * (1.0 + 4e-16);"
+try Magnetic $m "high.sqrt(), 1.0e-6, 100)?" "high.sqrt(), 1.0e-3, 100)?"
 m=src/tessellation/aiming.rs
 try Tessellation $m "Self::Own(own) => own.singular.iter()" "Self::Own(_) => POLES.iter()"
 try Tessellation $m "zone.cap()?.center.opposite()" "zone.cap()?.center"
@@ -9493,6 +9497,7 @@ try Estimation $m "(1.0 - rms(now) / rms(before)).abs()" "(1.0 - rms(before) / r
 try Estimation $m "< most.abs()" "< most"
 try Estimation $m "(a - b).abs() > symmetry * a.abs().max(b.abs())" "a != b"
 try Estimation $m "columns[i][i] <= least" "columns[i][i] <= 0.0"
+try Estimation $m "let mut columns = transposed(&inverse);" "let mut columns = inverse;"
 try Estimation $m "Some(known) => known.and(&columns, &residuals)," "Some(_) => Known { columns, residuals },"
 try Estimation $m "let known = match before { Some(known) => known.and(&e.columns, &e.residuals), None =>" "let known = match before { Some(_) | None =>"
 try MeanEstimation src/estimation/mean.rs "for (x, c) in row.iter_mut().zip(c[j]) { *x += c; }" "row[j] += c[j][j]"
@@ -9545,9 +9550,9 @@ CASES=20 m=src/control/field.rs
 try FieldControl $m "(gain.square() + twice.square()).sqrt()" "(twice.square() + gain.square()).sqrt() * (1.0 + f64::EPSILON)"
 try FieldControl $m "Cost::Fuel { .. } => self.mass.inverse() * force," "Cost::Fuel { .. } => force / self.mass,"
 try FieldControl $m "xz * lx + yz * ly + own(z2) * lz" "own(z2) * lz + yz * ly + xz * lx"
-try FieldControl $m "Triple::sum_of([2.0, 1.0, 1.0], parts)" "Triple::sum_of([1.0, 2.0, 1.0], [parts[1], parts[0], parts[2]])"
+try FieldControl $m "[2.0, 1.0, 1.0], [rate.cross(v), rate.cross(rate.cross(p))," "[1.0, 2.0, 1.0], [rate.cross(rate.cross(p)), rate.cross(v),"
 try FieldControl $m "Triple(from_fn(|i| pull(i + 3)))" "Triple(from_fn(|_| T::ZERO))"
-try FieldControl $m "turn([-q[0], q[1], q[2], q[3]].map(still), local)" "turn(q.map(still), local)"
+try FieldControl $m "FieldEpoch { date: date.date, shift: FieldGradient::fixed(date.shift) }" "FieldEpoch { date: date.date, shift: FieldGradient::fixed(T::ZERO) }"
 try FieldControl $m "!self.flow.is_zero()" "self.flow.value() != 0.0"
 try FieldControl $m "let f = self.gain(0.0); if f.value() < 0.0 { T::ZERO } else { f }" "self.gain(0.0)"
 unset CASES
@@ -9564,6 +9569,21 @@ try MsisSettings $g "p[132] + 1.0) * row(1, [2, 4, 6], [52, 98, 67])" "p[132] + 
 try MsisSettings src/atmosphere/weather.rs "if date < self.last_observed.shifted(DAY)" "if date < self.last_observed"
 try MsisSettings src/atmosphere/weather.rs "mean(ago(36.0))?])" "mean(ago(33.0))?])"
 try MsisSettings src/atmosphere/mod.rs "solar_time = (PI + fast::atan2(sun.x * p.y - sun.y * p.x" "solar_time = (PI + fast::atan2(sun.y * p.x - sun.x * p.y"
+try MsisSettings src/atmosphere/gradient/mod.rs "+ PI) / T::from(PI) * 12.0" "+ PI) / PI * 12.0"
+unset CASES
+CASES=100 m=src/estimation/built.rs
+try BuiltEstimation $m "steps.into_iter().filter(|dt| *dt != 0.0).try_fold(state.clone(), |s, dt| s.shifted(dt))?" "Some(state.clone())?"
+try BuiltEstimation $m "if state.date == tle.epoch { return self.at_start(); }" "return self.at_start();"
+try BuiltEstimation $m "made.at_start()?.map_or(by, |first| multiply(&by, &first))" "made.at_start()?.map_or(by, |_| by)"
+try BuiltEstimation $m "if step.forward() { date > end } else { date <= end }" "if step.forward() { date > end } else { date < end.shifted(-0.5) }"
+try BuiltEstimation $m "filter(|(_, s)| s.0 < self.six.len())" "filter(|_| true)"
+try BuiltEstimation $m "self.builder.mass = state.mass;" ""
+try BuiltEstimation $m "if !back(&mut columns) { return Err(Unfit::Singular); }" ""
+try BuiltEstimation $m "if i > 0 { self.builder.reset(first.orbit()" "if i > 1 { self.builder.reset(first.orbit()"
+try BuiltEstimation $m "self.builder.set_numbers(&self.builder.numbers()).map_err(|_| Unfit::Stuck)?;" ""
+try BuiltEstimation $m "let orbit = Orbit::from_motion(Variables::Cartesian, orbit.position" "let orbit = Orbit::from_motion(orbit.variables, orbit.position"
+try BuiltEstimation $m "if kind != Variables::Cartesian { change = Some" "if false { change = Some"
+unset CASES
 unset CASES
 CASES="10000 604 MEAN"
 # a shifted detector at a state with fewer numbers than rates

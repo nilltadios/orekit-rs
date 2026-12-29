@@ -1,13 +1,11 @@
 //! The adjoint equations at one date for any numbers with derivatives, in any frame of a tree (`FieldCartesianAdjointDerivativesProvider`).
 use super::jet::Jet;
 use super::Cost;
-use crate::coordinates::Triple;
+use crate::coordinates::{FieldTurn, Triple};
 use crate::frames::{FieldStaticTransform, FieldTransform, FieldTree, Frame};
 use crate::math::field_gradient::FieldGradient;
 use crate::math::scalar::Scalar;
-use crate::math::Vector3;
 use crate::propagation::field::{Error, Whereabouts};
-use crate::propagation::inertial_partials;
 use crate::time::FieldEpoch;
 use std::array::from_fn;
 
@@ -68,6 +66,12 @@ fn flattening<S: Jet>([x, y, z]: [S; 3], gm: f64, radius: f64, j2: f64) -> [S; 3
     [x * side, y * side, z * (five - S::constant(3.0))].map(|c| c * factor)
 }
 
+/// What the turning and the motion of a frame seem to pull with.
+fn inertial<T: Scalar>(change: &FieldTransform<T>, p: Triple<T>, v: Triple<T>) -> Triple<T> {
+    let (rate, faster) = (change.turn.rate, change.turn.acceleration);
+    change.turn.rotation.apply(change.place.acceleration) - Triple::sum_of([2.0, 1.0, 1.0], [rate.cross(v), rate.cross(rate.cross(p)), faster.cross(p)])
+}
+
 impl<T: Scalar> FieldEquations<'_, T> {
     /// The control for a position, velocity, mass and their adjoint variables. An error if a frame is not defined, or there is no direction for a thrust.
     pub fn control(&self, date: &FieldEpoch<T>, [p, v]: [Triple<T>; 2], mass: T, [by_position, along]: [Triple<T>; 2], by_mass: T) -> Result<FieldControl<T>, Error> {
@@ -119,14 +123,13 @@ impl<T: Scalar> FieldEquations<'_, T> {
             }
             FieldTerm::Inertial(from) => {
                 let change: FieldTransform<T> = self.tree.transform(from, self.frame, date)?;
-                let (rate, faster) = (change.turn.rate, change.turn.acceleration);
-                let parts = [rate.cross(v), rate.cross(rate.cross(p)), faster.cross(p)];
-                let acceleration = change.turn.rotation.apply(change.place.acceleration) - Triple::sum_of([2.0, 1.0, 1.0], parts);
                 // what the adjoint variables get has no derivatives by the date in Orekit
-                let Triple([x, y, z]) = inertial_partials(&change.plain(), Vector3::ZERO, Vector3::ZERO);
+                let still = FieldTransform::from(FieldTurn::fixed(&change.plain().turn));
+                let of = |first: usize, x: Triple<T>| Triple(from_fn(|i| FieldGradient::<T, 6>::variable(first + i, x.0[i])));
+                let Triple([x, y, z]) = inertial(&still, of(0, p), of(3, v));
                 let [lx, ly, lz] = along.0;
-                let pull = |i: usize| -(T::from(x.d[i]) * lx + T::from(y.d[i]) * ly + T::from(z.d[i]) * lz);
-                (acceleration, (Triple(from_fn(pull)), Triple(from_fn(|i| pull(i + 3)))))
+                let pull = |i: usize| -(x.d[i] * lx + y.d[i] * ly + z.d[i] * lz);
+                (inertial(&change, p, v), (Triple(from_fn(pull)), Triple(from_fn(|i| pull(i + 3)))))
             }
         })
     }

@@ -1,4 +1,4 @@
-//! Height of the geoid above a reference ellipsoid, and points and lines with derivatives over it. The height itself counts as constant there, as in Orekit's `Geoid`: its slope is not
+//! Height of the geoid above a reference ellipsoid, and points and lines over it, also with derivatives. The height itself counts as constant there, as in Orekit's `Geoid`: its slope is not
 //! in the derivatives.
 use crate::coordinates::Triple;
 use crate::ellipsoid::field::FieldGeodetic;
@@ -7,10 +7,16 @@ use crate::frames::FieldStaticTransform;
 use crate::math::fast::{pow, powi, sin};
 use crate::math::field_line::FieldLine;
 use crate::math::field_roots::solve;
-use crate::math::roots::Accuracy;
+use crate::math::line::Line;
+use crate::math::roots::{self, Accuracy};
 use crate::math::scalar::Scalar;
+use crate::math::Vector3;
 use crate::propagation::{Gravity, GravityWork};
 use std::cell::RefCell;
+
+/// The geoid is nowhere lower or higher than this (m).
+const LOWEST: f64 = -150.0;
+const HIGHEST: f64 = 100.0;
 
 /// A rotating ellipsoid whose surface has the same potential everywhere.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,12 +94,42 @@ impl Geoid {
     fn under<T: Scalar>(&self, p: &FieldGeodetic<T>, work: &mut GravityWork) -> f64 { self.undulation(p.latitude.value(), p.longitude.value(), work) }
 
     /// Geodetic coordinates of an Earth-fixed point, with the altitude above the geoid.
+    pub fn geodetic(&self, p: Vector3, work: &mut GravityWork) -> Geodetic {
+        let p = self.reference.shape.geodetic(p);
+        Geodetic::normalized(p.latitude, p.longitude, p.altitude - self.undulation(p.latitude, p.longitude, work))
+    }
+
+    /// The Earth-fixed point at geodetic coordinates whose altitude is that above the geoid.
+    pub fn position(&self, p: &Geodetic, work: &mut GravityWork) -> Vector3 {
+        self.reference.shape.position(&Geodetic::normalized(p.latitude, p.longitude, p.altitude + self.undulation(p.latitude, p.longitude, work)))
+    }
+
+    /// The point of the geoid below an Earth-fixed one or above it.
+    pub fn below(&self, p: Vector3, work: &mut GravityWork) -> Vector3 {
+        let over = self.geodetic(p, work);
+        self.position(&Geodetic::normalized(over.latitude, over.longitude, 0.0), work)
+    }
+
+    /// Where a line meets the geoid on the side of `close`, both Earth-fixed. None if it passes by or if the search fails.
+    pub fn intersection(&self, line: &Line, close: Vector3, work: &mut GravityWork) -> Option<Geodetic> {
+        // as in Orekit, which makes the line anew
+        let line = Line::along(line.origin, line.direction);
+        let line = if line.abscissa(close) < 0.0 { Line { direction: -line.direction, ..line } } else { line };
+        let d2 = line.at(0.0).norm_sq();
+        let square = |radius: f64| radius * radius - d2;
+        let (low, high) = (square(self.reference.polar_radius() + LOWEST), square(self.reference.shape.radius + HIGHEST));
+        if high < 0.0 { return None; }
+        let abscissa = roots::solve(|x| self.geodetic(line.at(x), work).altitude, if low > 0.0 { low.sqrt() } else { 0.0 }, high.sqrt(), 1.0e-6, 100)?;
+        Some(self.geodetic(line.at(abscissa), work))
+    }
+
+    /// [`Self::geodetic`] with derivatives.
     pub fn field_geodetic<T: Scalar>(&self, p: Triple<T>, work: &mut GravityWork) -> FieldGeodetic<T> {
         let p = self.reference.shape.field_geodetic(p);
         FieldGeodetic::normalized(p.latitude, p.longitude, p.altitude - self.under(&p, work))
     }
 
-    /// The Earth-fixed point at geodetic coordinates whose altitude is that above the geoid.
+    /// [`Self::position`] with derivatives.
     pub fn field_position<T: Scalar>(&self, p: &FieldGeodetic<T>, work: &mut GravityWork) -> Triple<T> {
         self.reference.shape.field_position(&FieldGeodetic::normalized(p.latitude, p.longitude, p.altitude + self.under(p, work)))
     }
@@ -101,9 +137,6 @@ impl Geoid {
     /// Where a line meets the geoid on the side of `close`; both are given in another frame if there is a change `to_body` to the Earth-fixed one. None if the line passes by or if the search
     /// fails.
     pub fn field_intersection<T: Scalar>(&self, line: &FieldLine<T>, close: Triple<T>, to_body: Option<&FieldStaticTransform<T>>, work: &mut GravityWork) -> Option<FieldGeodetic<T>> {
-        /// The geoid is nowhere lower or higher than this (m).
-        const LOWEST: f64 = -150.0;
-        const HIGHEST: f64 = 100.0;
         // Orekit makes the line anew also in the same frame
         let line = match to_body { Some(change) => change.line(line), None => FieldLine::through(line.origin, line.at_fixed(1.0e6)) }?;
         let close = to_body.map_or(close, |t| t.position(close));

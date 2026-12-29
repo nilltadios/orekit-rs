@@ -118,7 +118,7 @@ public final class RustEstimation {
      * @param known or null
      */
     public record Search(Method method, boolean rms, double threshold, int iterations, int evaluations, Earlier known) {
-        private MemorySegment write(Arena arena, MemorySegment learned) {
+        MemorySegment write(Arena arena, MemorySegment learned) {
             MemorySegment s = arena.allocate(40, 8);
             s.set(JAVA_INT, 0, method.ordinal());
             s.set(JAVA_INT, 4, rms ? 1 : 0);
@@ -289,12 +289,7 @@ public final class RustEstimation {
             int[] sizes = widths(all, together).map(w -> (k + w) * (k + w)).toArray();
             MemorySegment matrices = arena.allocate(8L * IntStream.of(sizes).sum(), 8);
             List<Errors> about = others == null ? errors : Stream.concat(errors.stream(), Stream.of(others)).toList();
-            MemorySegment uncertain = arena.allocate(32, 8), growing = arena.allocate(32L * about.size(), 8);
-            for (int i = 0; i < about.size(); i++) if (about.get(i).growing != null) MemorySegment.copy(about.get(i).growing.write(arena), 0, growing, 32L * i, 32);
-            uncertain.set(ADDRESS, 0, arena.allocateFrom(JAVA_DOUBLE, about.stream().flatMap(e -> Stream.of(e.covariance, e.noise == null ? e.covariance : e.noise)).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray()));
-            uncertain.set(ADDRESS, 8, growing);
-            uncertain.set(JAVA_LONG, 16, others == null ? 0 : 1);
-            uncertain.set(ADDRESS, 24, spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa));
+            MemorySegment uncertain = uncertain(arena, about, others == null ? 0 : 1, spread);
             MemorySegment jobs = arena.allocate((long) RustPropagation.JOB * satellites.size(), 8);
             int bad = (int) FILTER.invokeExact(c.handle, (long) satellites.size(), write(arena, satellites, jobs), observations(arena, all, together), uncertain, out, estimates, matrices, better);
             if (bad == -8) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
@@ -398,12 +393,31 @@ public final class RustEstimation {
         return IntStream.range(0, n).mapToObj(i -> out.asSlice(8L * width * i, 8L * width).toArray(JAVA_DOUBLE)).toArray(double[][]::new);
     }
 
-    private static MemorySegment write(Arena arena, Model model) {
-        MemorySegment wanted = arena.allocate(64, 8), others = arena.allocate(40L * model.others.length + 8, 8);
-        for (int i = 0; i < model.others.length; i++) {
-            double[] x = model.others[i], row = {x[0], x[1], x.length > 2 ? x[2] : Double.NEGATIVE_INFINITY, x.length > 2 ? x[3] : Double.POSITIVE_INFINITY, x.length > 4 ? x[4] : 0};
+    /** Numbers of the observations that are looked for, see {@link Model}. */
+    static MemorySegment others(Arena arena, double[][] all) {
+        MemorySegment others = arena.allocate(40L * all.length + 8, 8);
+        for (int i = 0; i < all.length; i++) {
+            double[] x = all[i], row = {x[0], x[1], x.length > 2 ? x[2] : Double.NEGATIVE_INFINITY, x.length > 2 ? x[3] : Double.POSITIVE_INFINITY, x.length > 4 ? x[4] : 0};
             MemorySegment.copy(row, 0, others, JAVA_DOUBLE, 40L * i, 5);
         }
+        return others;
+    }
+
+    /** How large the errors of one satellite are. */
+    static MemorySegment uncertain(Arena arena, Errors e, Spread spread) { return uncertain(arena, List.of(e), 0, spread); }
+
+    private static MemorySegment uncertain(Arena arena, List<Errors> about, int separate, Spread spread) {
+        MemorySegment uncertain = arena.allocate(32, 8), growing = arena.allocate(32L * about.size(), 8);
+        for (int i = 0; i < about.size(); i++) if (about.get(i).growing != null) MemorySegment.copy(about.get(i).growing.write(arena), 0, growing, 32L * i, 32);
+        uncertain.set(ADDRESS, 0, arena.allocateFrom(JAVA_DOUBLE, about.stream().flatMap(e -> Stream.of(e.covariance, e.noise == null ? e.covariance : e.noise)).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray()));
+        uncertain.set(ADDRESS, 8, growing);
+        uncertain.set(JAVA_LONG, 16, separate);
+        uncertain.set(ADDRESS, 24, spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa));
+        return uncertain;
+    }
+
+    private static MemorySegment write(Arena arena, Model model) {
+        MemorySegment wanted = arena.allocate(64, 8), others = others(arena, model.others);
         wanted.set(JAVA_DOUBLE, 0, model.scale);
         wanted.set(JAVA_DOUBLE, 8, model.tolerance);
         wanted.set(JAVA_LONG, 16, model.parameters.size());

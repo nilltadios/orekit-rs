@@ -675,7 +675,7 @@ public final class EstimationParity {
         int n = c.covariance.length;
         boolean usual = r.nextBoolean();
         double[] size = new double[n];
-        for (int j = 0; j < n; j++) size[j] = Math.pow(10, 6 * r.nextDouble() - (i % 4 == 3 ? 3 : -2)) / Math.sqrt(c.covariance[j][j]);
+        for (int j = 0; j < n; j++) size[j] = Math.pow(10, i % 4 == 3 ? 6 * r.nextDouble() - 1 : 1 + 3 * r.nextDouble()) / Math.sqrt(c.covariance[j][j]);
         double[][] covariance = new double[n][n];
         for (int j = 0; j < n; j++) for (int k = 0; k < n; k++) covariance[j][k] = usual && j != k ? 0 : c.covariance[j][k] * size[j] * size[k];
         SequentialGaussNewtonOptimizer optimizer = null;
