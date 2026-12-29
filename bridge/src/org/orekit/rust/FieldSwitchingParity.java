@@ -155,7 +155,7 @@ public final class FieldSwitchingParity {
                     int next = r.nextInt(count), what = r.nextInt(3);
                     double threshold = Math.pow(10, c.uniform(-9, -4));
                     // now and then right where the first leg ends and the second one begins
-                    double after = r.nextInt(3) == 0 ? legs[0] + c.uniform(-2, 2) * threshold : direction * c.uniform(0, 9000);
+                    double after = r.nextInt(3) == 0 ? legs[0] + r.nextInt(2) * c.uniform(-2, 2) * threshold : direction * c.uniform(0, 9000);
                     changes.add(new Change(direction > 0 ? now : next, direction > 0 ? next : now, 1 + r.nextInt(3), what, atOnce ? 0 : 1 + r.nextInt(3), r.nextInt(6) == 0 ? 1 : r.nextInt(2) * 2, Math.pow(10, c.uniform(0.5, 3)),
                         threshold, c.uniform(60, 900), after));
                     if (r.nextInt(4) > 0) now = next;
