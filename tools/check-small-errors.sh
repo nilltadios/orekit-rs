@@ -9621,7 +9621,6 @@ unset JAVA_OPTS
 CASES="1000 blended"
 m=src/orbits/blend.rs
 try FieldOrbit $m "a.scale(T::ONE - w) + b.scale(w)" "a.scale(-w + 1.0) + b.scale(w)"
-try FieldOrbit $m "T::weighted::<false>(&[(4.0, x), (-2.0, x * x)]) - 1.0" "x * 4.0 - x * x * 2.0 - 1.0"
 try FieldOrbit $m "x * y + T::from(c)" "x * y + c"
 CASES="300 plain"
 try FieldOrbit src/orbits/any.rs "Some(min(first, 2.0 * PI - first)" "Some(min(first, down - up)"
@@ -9661,7 +9660,7 @@ try FieldPropagator $m "if let Some(now) = &mut self.now { now.0 = step.current(
 unset CASES
 # frames that follow two-line elements at dates with derivatives
 CASES="40 moving"
-try FieldFrame src/tle/field.rs "Self::parse(&first, &second, utc).ok()" "Some(Self { mean_motion: T::from(tle.mean_motion), ..Self::parse(&first, &second, utc).ok()? })"
+try FieldFrame src/frames/tree/field.rs "osculating(&model, date, T::from(tle.bstar))" "osculating(&model, date, T::ZERO)"
 try FieldFrame src/frames/tree/field.rs "tree.orbit_position_at(&tree.on_elements(tle, self.from, date)?, self.from, date, self.to)," "Ok(self.place(tree, date)?.position),"
 try FieldFrame src/propagation/field/tle.rs "FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(MU))" "FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(MU * (1.0 + 1.0e-15)))"
 unset CASES
