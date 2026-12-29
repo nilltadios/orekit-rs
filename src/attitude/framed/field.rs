@@ -168,13 +168,13 @@ impl Switching {
     fn field_attitude<T: Scalar>(&self, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<FieldAttitude<T>, Error> {
         let slew: &Slew = match self.law(at.date) { Ok(law) => return law.field_attitude(tree, sky, path, at, to), Err(slew) => slew };
         let Blending::Conditions(conditions) = slew.blend else { return Err(own("a transition")) };
-        let other = &self.laws()[slew.laws[usize::from(self.forward)]];
+        let other = &self.laws()[slew.laws[usize::from(slew.forward)]];
         let anchor = FieldAttitude::fixed(slew.anchor.0, slew.frame, &slew.anchor.1);
         let there = match &slew.seen {
             Some(motion) => FieldAttitude::fixed(other.date(slew.date), slew.frame, motion),
             None => other.field_attitude(tree, sky, path, &slew.date.into(), slew.frame)?,
         };
-        let ends = if self.forward { [anchor, there] } else { [there, anchor] };
+        let ends = if slew.forward { [anchor, there] } else { [there, anchor] };
         let samples = [ends[0].in_frame(tree, to)?.stamped, ends[1].in_frame(tree, to)?.stamped];
         Ok(FieldAttitude { frame: to, stamped: field_between(&samples, conditions, at).ok_or(Error::Attitude)?.at(*at) })
     }

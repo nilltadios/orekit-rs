@@ -62,7 +62,7 @@ impl<T: Scalar> Force<T> for Air<'_> {
         let (hull, numbers) = self.hulls.taken(at.date).ok_or(Error::Outside(at.date))?;
         Ok(Some(blown(hull, numbers, &self.looks, tree, state, density, wind)?.into()))
     }
-    fn switches(&self) -> Vec<Detector<'_, T>> { measures::corners(&self.hulls.borders()).into_iter().collect() }
+    fn switches(&self) -> Vec<Detector<'_, T>> { measures::corners(self.hulls.borders()).into_iter().collect() }
 }
 
 /// An acceleration that stands for what no model explains (`ParametricAcceleration`, `TimeSpanParametricAcceleration`), along a direction in the inertial frame of the motion or in the axes of the

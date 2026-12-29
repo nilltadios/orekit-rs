@@ -23,6 +23,8 @@ pub(super) struct Slew {
     /// The date on the other side, and the attitude there if it is seen from another path.
     pub(super) date: Epoch, pub(super) seen: Option<Motion>,
     range: [Epoch; 2],
+    /// Whether the event is at its beginning, since the propagation went forward.
+    pub(super) forward: bool,
     pub(super) blend: Blending,
 }
 
@@ -55,6 +57,24 @@ impl Switching {
 
     pub(super) fn phase(&self, date: Epoch) -> &Phase { let spans = self.line.spans(); &spans[spans.iter().rposition(|s| s.0 <= date).unwrap_or(0)].1 }
 
+    /// Before another propagation from a date: forgets what would change after that, or before it if this goes backward. A transition there stays whole. With a `margin` (s) all stays up to so much further on
+    /// (`AttitudesSwitcher`).
+    pub(super) fn go(&mut self, start: Epoch, forward: bool, margin: Option<f64>) {
+        self.forward = forward;
+        let spans = self.line.spans();
+        if spans.len() == 1 { return; }
+        let here = spans.iter().rposition(|s| s.0 <= start).unwrap_or(0);
+        let limit = match (margin, forward) {
+            (Some(margin), _) => start.shifted(if forward { margin } else { -margin }),
+            (None, true) => if let Phase::Slew(slew) = &spans[here].1 { slew.range[1] } else { start },
+            (None, false) => {
+                let k = if here > 0 && spans[here].0 == start && matches!(spans[here].1, Phase::Law(_)) { here - 1 } else { here };
+                if k > 0 && matches!(spans[k].1, Phase::Slew(_)) { spans[k - 1].0 } else { start }
+            }
+        };
+        self.line = if forward { self.line.range(Epoch::PAST_INFINITY, limit) } else { self.line.range(limit, Epoch::FUTURE_INFINITY) };
+    }
+
     /// The law that follows at an event at which `past` gives way to `future`, if the first of them in the direction of the propagation holds then.
     fn next(&self, date: Epoch, past: usize, future: usize) -> Option<usize> {
         let (now, next) = if self.forward { (past, future) } else { (future, past) };
@@ -82,7 +102,7 @@ impl Switching {
         let there = self.laws[next].motion(sky, path.as_deref().map_or(satellite, |path| path), date, event.frame)?;
         let range = if self.forward { [event.attitude.0, date] } else { [date, event.attitude.0] };
         if range[1].since(range[0]) < event.threshold { return None; }
-        let slew = Slew { laws: [past, future], frame: event.frame, anchor: event.attitude, date, seen: path.is_some().then_some(there), range, blend: blend.clone() };
+        let slew = Slew { laws: [past, future], frame: event.frame, anchor: event.attitude, date, seen: path.is_some().then_some(there), range, forward: self.forward, blend: blend.clone() };
         self.put(event.date, Phase::Slew(Arc::new(slew)));
         self.put(date, Phase::Law(next));
         Some(true)
@@ -102,10 +122,10 @@ impl Switching {
 
     pub(super) fn motion(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<Motion> {
         let slew = match self.law(date) { Ok(law) => return law.motion(sky, satellite, date, to), Err(slew) => slew };
-        let other = &self.laws[slew.laws[usize::from(self.forward)]];
+        let other = &self.laws[slew.laws[usize::from(slew.forward)]];
         let there = match slew.seen { Some(motion) => motion, None => other.motion(sky, satellite, slew.date, slew.frame)? };
         let there = (other.date(slew.date), there);
-        let ends = if self.forward { [slew.anchor, there] } else { [there, slew.anchor] };
+        let ends = if slew.forward { [slew.anchor, there] } else { [there, slew.anchor] };
         match &slew.blend {
             Blending::Own(blend) => blend(sky, satellite, ends, slew.frame, date, to),
             Blending::Conditions(n) => {

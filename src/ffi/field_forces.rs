@@ -60,10 +60,11 @@ fn sunshine<'a>(at: &Places, light: &Light<'a>, looks: Looks, sun: Celestial<'a>
 
 fn air<'a>(ctx: &'a Context, at: &Places, force: &Plain<'a>, looks: Looks, differences: bool) -> Option<Air<'a>> {
     let Plain::Air { atmosphere, ellipsoid, hull } = force else { return None };
-    Some(Air { atmosphere: atmosphere.clone(), earth: &ctx.earth, ellipsoid: *ellipsoid, ground: at.ground, hulls: hull.clone(), looks, differences, seasons: RefCell::default() })
+    Some(Air { atmosphere: *atmosphere, earth: &ctx.earth, ellipsoid: *ellipsoid, ground: at.ground, hulls: hull.clone(), looks, differences, seasons: RefCell::default() })
 }
 
 /// Drag or sunlight for averaged motion, which must be the only one of the less common forces of the settings, with the frame that turns with the Earth.
+#[expect(clippy::arc_with_non_send_sync)] // as all forces of a propagation with derivatives
 pub(super) fn averaged<'a>(ctx: &'a Context, set: &'a Settings<'static>, growing: &mut Growing, ephemeris: &'static crate::bodies::Ephemeris, ground: i32) -> Option<impl Fn() -> MeanForce<'a> + use<'a>> {
     let own = unsafe { forces::read(ctx, set, 1) }?.into_iter().next()?;
     let force = own.more.forces.first()?.clone();

@@ -144,7 +144,9 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
         let forward = !target.is_before(&start);
         let Along { mut steps, events } = along;
         let mut from = Rc::new(self.state(&start)?);
-        let mut watch = events.map(|events| Watch::new(events, forward));
+        let law = self.common.law.clone();
+        let own = law.switches();
+        let mut watch = (events.is_some() || !own.is_empty()).then(|| Watch::with((!own.is_empty()).then_some((&*law, own.as_slice())), events, forward));
         if let Some(watch) = &mut watch { watch.begin(&from, target)?; }
         if let Some(steps) = &mut steps { steps.begin(&from, target)?; }
         let mut states: Vec<_> = watch.iter().flat_map(Watch::events).map(|(event, threshold)| EventState::with(event, threshold, forward, from.at())).collect();
@@ -265,7 +267,7 @@ impl<T: Scalar, F: Formula<T>> Track for Course<'_, '_, '_, '_, '_, T, F> {
         self.failed = self.show(&state).err();
         if self.failed.is_some() { return Action::Stop; }
         self.from = state.clone();
-        match self.with(Some(&state), |watch, state, _| watch.occurred(event, state, increasing)) { Some((action, new)) => { self.new = new.map(Rc::new); action } None => Action::Stop }
+        match self.with(Some(&state), |watch, state, tree| watch.occurred(tree, event, state, increasing)) { Some((action, new)) => { self.new = new.map(Rc::new); action } None => Action::Stop }
     }
 }
 

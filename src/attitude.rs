@@ -8,7 +8,7 @@ mod moving;
 mod sequence;
 mod table;
 pub use crate::ccsds::Motion;
-pub use framed::{Aligned, Blender, Blending, Builder, Event, FieldSky, Framed, Ground, Look, Mark, Moving, Refused, Relative, Seen, Sky, Switching, Transition};
+pub use framed::{Aligned, Blender, Blending, Builder, Event, FieldSky, Following, Framed, Ground, Look, Mark, Moving, Refused, Relative, Relay, Seen, Sky, Switching, Transition};
 pub use free::{FieldTorqueFree, Inertia, TorqueFree};
 pub use guidance::{Blend, Change, Dated, Duration, Guidance, Listener, Path, Turning};
 pub(crate) use guidance::{Course, Guide, World};

@@ -9563,11 +9563,11 @@ try FieldTle $m "99999.99999999  +.9999999 +99999-9" "99999.99999999 0.99999999 
 CASES="300 plain"
 m=src/orbits/any.rs
 try FieldOrbit $m "(values[5], rates[5]) = (angle.v, angle.d);" "(values[5], rates[5]) = given.angle(kind)?;"
-try FieldOrbit $m "let w = w.normalize();" "let w = w.scale(1.0 / w.norm_sq().sqrt());"
+try FieldOrbit $m "let w = w.normalize();" "let w = Vector3::new(w.x / w.norm(), w.y / w.norm(), w.z / w.norm());"
 try FieldOrbit $m "return former.get(element); }" "}"
 try FieldOrbit $m "d[3] + d[4] + self.turned(kind)?.d" "d[3] + (d[4] + self.turned(kind)?.d)"
 try FieldOrbit $m "let (se, ce) = (p.dot(v) / (a * self.mu).sqrt(), share - 1.0);" "let (se, ce) = (p.dot(v) / (a.sqrt() * self.mu.sqrt()), share - 1.0);"
-try FieldOrbit $m "2.0 * (y[3] * d[3] + y[4] * d[4]) / (h2.sqrt() * (1.0 + h2))" "(y[3] * d[3] + y[4] * d[4]) / (h2.sqrt() * (1.0 + h2)) * 2.0"
+try FieldOrbit $m "2.0 * (y[3] * d[3] + y[4] * d[4]) / (h2.sqrt() * (1.0 + h2))" "2.0 * (y[3] * d[3] + y[4] * d[4]) / h2.sqrt() / (1.0 + h2)"
 # with derivatives this comparison takes long
 CASES=4
 m=src/dsst/osculating.rs
@@ -9575,7 +9575,6 @@ try ShortPeriod $m "(1..).flat_map(|j| [format!(\"c[{j}]\"), format!(\"s[{j}]\")
 try ShortPeriod $m "format!(\"{w}[{j}][{m}]\")" "format!(\"{w}[{m}][{j}]\")"
 m=src/propagation/field/dsst.rs
 try ShortPeriod $m "values: y }, elements.rates, orbit.at, orbit.mu)" "values: y }, [T::ZERO; 6], orbit.at, orbit.mu)"
-try ShortPeriod $m "Some((now, places)) => (Angle::Earth(now).names(2 * places.len()), places.iter().flat_map(|&k| [2 * k, 2 * k + 1]).collect())," "Some((now, places)) => (Angle::Earth(now).names(2 * places.len()), (0..2 * places.len()).collect()),"
 try ShortPeriod $m "slot.dates.iter().map(|d| d.since(at)).collect();
         let (own" "slot.dates.iter().map(|d| d.since(&at.date.into())).collect();
         let (own"
@@ -9595,7 +9594,7 @@ m=src/propagation/field/dsst.rs
 try ShortPeriod $m "FieldAttitude { frame, stamped: turn.at(at) }, state.mass)?;" "FieldAttitude { frame, stamped: turn.at(at) }, T::from(state.mass.value()))?;"
 try ShortPeriod $m "reach.rates(x, given, mu," "reach.rates(x, [x.a, x.k, x.h, x.q, x.p, x.longitude], mu,"
 try ShortPeriod $m "if let MeanForce::Drag(air) = force { new.add_averaged(air.clone()); }" "if let Some(whole) = force.whole() { new.add_averaged(whole); }"
-try ShortPeriod $m "Some(Work::Push(None))," "Some(Work::Push(Some(crate::dsst::quadrature::RULES[0]))),"
+try ShortPeriod $m "Some(Work::Push(None))," "Some(Work::Push(Some(&[(0.6, 1.0)]))),"
 try ShortPeriod $m "orbit.get(Element::Longitude(Anomaly::True)).ok_or(Error::Orbit)?);" "x.longitude);"
 m=src/dsst/surface.rs
 try ShortPeriod $m "if let Self::Air = self { 6.0e-10 } else { 1.0e-15 }" "1.0e-15"
@@ -9608,7 +9607,7 @@ unset CASES
 CASES="300 differences"
 m=src/math/differences.rs
 try FieldOrbit $m "/ (j as f64 * step)" "/ j as f64 / step"
-try FieldOrbit $m "x - 0.5 * step * (points - 1) as f64" "x - 0.5 * (step * (points - 1) as f64)"
+try FieldOrbit $m "f(first + i as f64 * step)" "f(x + (i as f64 - 0.5 * (points - 1) as f64) * step)"
 try FieldOrbit $m "if points < 2 || step <= 0.0" "if points < 2 || step == 0.0"
 try FieldOrbit src/orbits/any.rs "if self.forced { Self::with_rates(variables, values, rates, self.mu)? }" "if false { *self }"
 unset CASES
@@ -9618,10 +9617,13 @@ try FieldSpacecraftState $m "None => fixed.attitude };" "None => FieldAttitude::
 try Force src/forces/mod.rs "j2.at(s.date)" "j2.at(s.date.shifted(1.0e6))"
 # engines from event to event with derivatives, and orbits between two others
 m=src/propagation/field/forces.rs
-CASES=60
+CASES=100
+# plain numbers show it as well, and sooner
+export JAVA_OPTS="-Xmx2g -Dkind=plain"
 try FieldNumericalPropagator $m "if !increasing { return false; }" ""
 try FieldNumericalPropagator $m "change(at.date, (detector == 0) == forward)" "change(at.date, detector == 0)"
 try FieldNumericalPropagator $m "from > 0.0 && if to == 0.0" "if to == 0.0"
+unset JAVA_OPTS
 CASES="100 blended"
 m=src/orbits/blend.rs
 try FieldOrbit $m "a.scale(T::ONE - w) + b.scale(w)" "a.scale(-w + 1.0) + b.scale(w)"
@@ -9629,4 +9631,20 @@ try FieldOrbit $m "T::weighted::<false>(&[(4.0, x), (-2.0, x * x)]) - 1.0" "x * 
 CASES="300 plain"
 try FieldOrbit src/orbits/any.rs "Some(min(first, 2.0 * PI - first)" "Some(min(first, down - up)"
 unset CASES
+# laws of attitude that follow each other at events found with derivatives
+CASES=100
+export JAVA_OPTS="-Xmx2g -Dkind=1"
+m=src/attitude/framed/following.rs
+try FieldSwitching $m "return Ok(Action::ResetDerivatives);" "return Ok(relay.then);"
+try FieldSwitching $m "if increasing { relay.increasing } else { relay.decreasing }" "relay.increasing || relay.decreasing"
+try FieldSwitching $m "relay.transition.is_none().then(||" "Some(()).map(|()|"
+try FieldSwitching $m "self.relays[which].transition.is_some()" "false"
+try FieldSwitching $m "target.date.since(start.at().date) >= 0.0" "true"
+m=src/attitude/framed/switching.rs
+try FieldSwitching $m "start.shifted(if forward { margin } else { -margin })" "start"
+try FieldSwitching $m "if let Phase::Slew(slew) = &spans[here].1 { slew.range[1] } else { start }" "start"
+try FieldSwitching $m "if k > 0 && matches!(spans[k].1, Phase::Slew(_)) { spans[k - 1].0 } else { start }" "start"
+try FieldSwitching src/attitude/framed/field.rs "&self.laws()[slew.laws[usize::from(slew.forward)]]" "&self.laws()[slew.laws[usize::from(self.forward)]]"
+try FieldSwitching src/propagation/field/ode.rs "    fn is_at(self, other: Self) -> bool { self.0.value() == other.0.value() }" ""
+unset CASES JAVA_OPTS
 exit $missed

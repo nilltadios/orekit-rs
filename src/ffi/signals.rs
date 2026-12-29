@@ -66,7 +66,7 @@ impl Moves {
                 // Orekit does not change the frame here
                 Some(FieldAbsolute { frame: self.frame, stamped: FieldPlace { position, velocity, acceleration }.at(self.date.into()) }.position_at(date))
             }
-            _ => tree.orbit_position_at(&FieldOrbit::fixed(&self.orbit?, self.date.into())?, self.frame, date, to).ok(),
+            _ => tree.orbit_position_at(&FieldOrbit::fixed(&self.orbit?, self.date)?, self.frame, date, to).ok(),
         }
     }
 
@@ -107,6 +107,7 @@ impl Moves {
     }
 }
 
+#[expect(clippy::too_many_arguments)]
 fn plain<S: Close>(travel: Travel<S>, tree: &Tree, to: Frame, movers: [Moves; 2], [what, guessed]: [i32; 2], x: &[f64; GIVEN], date: Epoch, r: &mut Results) {
     let at = date.shifted(x[0]);
     let point = Point { date: at, position: Vector3::new(x[1], x[2], x[3]) };
@@ -123,6 +124,7 @@ fn plain<S: Close>(travel: Travel<S>, tree: &Tree, to: Frame, movers: [Moves; 2]
     match end { Some(p) => { r.put(p.date.since(at)); r.all([p.position.x, p.position.y, p.position.z]); } None => r.nothing::<f64>(4) }
 }
 
+#[expect(clippy::too_many_arguments)]
 fn field<T: Row, S: Close>(travel: Travel<S>, tree: &FieldTree<'_, T>, to: Frame, movers: [Moves; 2], [what, guessed]: [i32; 2], x: &[f64], date: Epoch, r: &mut Results) {
     let mut x = Numbers(x);
     let at = FieldEpoch::from(date).shifted_by(x.next::<T>());

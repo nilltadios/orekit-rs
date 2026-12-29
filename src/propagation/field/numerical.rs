@@ -369,9 +369,13 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
             }
         };
         let end = target.since(&reference);
+        let law = self.common.law.clone();
         let state = {
             let model = &self.model;
-            let (owners, switches): (Vec<_>, Vec<_>) = model.all().enumerate().flat_map(|(i, f)| f.switches().into_iter().enumerate().map(move |(k, d)| ((i, k), d))).unzip();
+            let of_law = law.switches().into_iter().enumerate().map(|(k, d)| (Owner::Law(k), d));
+            let of_forces = model.all().enumerate().flat_map(|(i, f)| f.switches().into_iter().enumerate().map(move |(k, d)| (Owner::Force(i, k), d)));
+            // those of the forces come first unless the elements are mean ones
+            let (owners, switches): (Vec<_>, Vec<_>) = if model.averaging.is_some() { of_law.chain(of_forces).unzip() } else { of_forces.chain(of_law).unzip() };
             let forward = end.value() >= 0.0;
             let live = switches.iter().map(|d| Live::new(&d.measure, forward)).collect();
             let mut flight = Flight { tree: self.tree, model, common: &mut self.common, frame: initial.frame(), reference, initial: &initial, watch, switches: &switches, owners, forward, live, seen: Vec::new(), steps, spin: false, frozen: &self.frozen, stored: stores.then_some(&mut self.stored) };
@@ -385,6 +389,10 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
     }
 }
 
+/// Who gave a detector: a force or the law of attitude, with its number there.
+#[derive(Clone, Copy)]
+enum Owner { Force(usize, usize), Law(usize) }
+
 /// An integration under way.
 struct Flight<'x, 'l, 'c, 's, T: Scalar> {
     tree: &'x FieldTree<'x, T>, model: &'x Model<'l, T>, common: &'x mut Common<'l, T>, frame: Frame,
@@ -392,10 +400,10 @@ struct Flight<'x, 'l, 'c, 's, T: Scalar> {
     reference: FieldEpoch<T>,
     initial: &'x FieldState<T>,
     watch: &'x mut Option<Watch<'c, T>>,
-    /// Detectors of forces.
+    /// Detectors of forces and of the law of attitude.
     switches: &'s [Detector<'s, T>],
-    /// The force of each, and its number there.
-    owners: Vec<(usize, usize)>,
+    /// Whose each is.
+    owners: Vec<Owner>,
     /// Whether the propagation went forward at first.
     forward: bool,
     live: Vec<Live<'s, 's, T>>,
@@ -431,6 +439,7 @@ impl<T: Scalar> Flight<'_, '_, '_, '_, T> {
         if self.seen.is_empty() && self.steps.is_none() { return Ok(()); }
         let (state, target) = (self.here(start)?, self.reference.shifted_by(end));
         if let Some(watch) = self.watch { watch.begin(&state, &target)?; }
+        if self.owners.iter().any(|o| matches!(o, Owner::Law(_))) { self.common.law.begin(&state, &target); }
         if let Some(steps) = self.steps { steps.begin(&state, &target)?; }
         Ok(())
     }
@@ -438,7 +447,8 @@ impl<T: Scalar> Flight<'_, '_, '_, '_, T> {
     /// The state for a detector: without data and without a rate of the attitude if it needs only the motion.
     fn seen_by(&self, event: usize, point: &Point<T>) -> Result<FieldState<T>, Error> {
         let measure = match &*self.watch { Some(watch) if event < watch.count() => watch.measure(event), _ => &self.switches[event - self.watched()].measure };
-        if measure.needs_all() { return self.here(point); }
+        let shown = event >= self.watched() && matches!(self.owners[event - self.watched()], Owner::Law(k) if self.common.law.sees_all(k));
+        if shown || measure.needs_all() { return self.here(point); }
         self.bare(false, true, (point.t, &point.y, Some(&point.slope)))
     }
 }
@@ -542,11 +552,17 @@ impl<T: Scalar> Problem<T> for Flight<'_, '_, '_, '_, T> {
         let users = self.watched();
         let state = self.here(at)?;
         let Some(watch) = self.watch.as_mut().filter(|_| event < users) else {
-            let (force, number) = self.owners[event - users];
+            let (force, number) = match self.owners[event - users] {
+                Owner::Force(force, number) => (force, number),
+                Owner::Law(k) => {
+                    let (told, increasing) = self.live[event - users].told(&state, increasing)?;
+                    return Ok((self.common.law.switched(self.tree, k, told.as_ref().unwrap_or(&state), increasing)?, None));
+                }
+            };
             let anew = self.model.all().nth(force).expect("one of them").switched(number, &state.at(), increasing, self.forward);
             return Ok((if anew { Action::ResetDerivatives } else { Action::Continue }, None));
         };
-        let (action, new) = watch.occurred(event, &state, increasing)?;
+        let (action, new) = watch.occurred(self.tree, event, &state, increasing)?;
         let Some(mut new) = new else { return Ok((action, None)) };
         if let Some(averaging) = self.model.averaging.as_ref().filter(|_| self.model.short) { new = averaging.mean_of(self.tree, &*self.common.law, &new)?; }
         self.common.changed(&new);

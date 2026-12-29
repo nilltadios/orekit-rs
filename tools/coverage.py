@@ -2,6 +2,7 @@
 
 Counts Java code lines (no comments, blanks or imports) of the classes whose results the port reproduces. A number after
 a class is an estimate, by hand, of the share of it that is ported; the rest counts in full. Update when merging a piece.
+For the packages in "Java code without results" of docs/PORTING.md it is the share of lines that the comparisons run there.
 """
 import collections, pathlib, re, sys
 
@@ -280,4 +281,13 @@ for kind, n in sorted(total.items(), key=lambda x: -ported[x[0]]):
 field = sum(n for k, n in size.items() if k.split("/")[-1].startswith("Field"))
 everything, have = sum(size.values()), sum(done.values())
 print(f"\n{have:.0f} of {everything} lines of Orekit: {have / everything:.1%}")
+# "- `package`: Class lines, Class lines" in the lists of code without results
+listed = 0
+for title, text in re.findall(r"^## (Java code without results.*)\n((?:.|\n(?!## ))*)", (pathlib.Path(__file__).parent.parent / "docs/PORTING.md").read_text(), flags=re.M):
+    for package, classes in re.findall(r"^- `([\w/]+)`: (.*)$", text, flags=re.M):
+        for item in classes.split(", "):
+            name, lines = item.split()
+            if f"{package}/{name}" not in size: sys.exit(f"no such class: {package}/{name}")
+            listed += int(lines)
+print(f"{listed} more are listed in docs/PORTING.md as code without results, with reasons: together {(have + listed) / everything:.1%}")
 print(f"without the {field} lines of Field* classes, which repeat the others with derivatives: {have / (everything - field):.1%}")

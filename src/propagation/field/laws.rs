@@ -1,10 +1,11 @@
 //! Attitude laws at dates with derivatives, as the functions of `AttitudeProvider` for `FieldAbsoluteDate`.
-use super::{Error, FieldAttitude, FieldPath};
+use super::{Detector, Error, FieldAttitude, FieldPath, FieldState};
 use crate::coordinates::{FieldAbsolute, FieldPlace, FieldRotation, FieldTurn, StampedPlace, Triple};
 use crate::frames::{Chain, FieldStaticTransform, FieldTransform, FieldTree, Frame, FrameError};
 use crate::lof::Lof;
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
 use crate::math::{Convention, Rotation, Vector3};
+use crate::propagation::Action;
 use crate::time::FieldEpoch;
 
 /// Where a satellite is at any date, in any frame (`FieldPVCoordinatesProvider`): a path that goes on by itself, or a propagator.
@@ -59,6 +60,14 @@ pub trait FieldLaw<T: Scalar> {
     fn rotation(&self, tree: &FieldTree<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, frame: Frame) -> Result<FieldRotation<T>, Error> {
         Ok(self.attitude(tree, path, at, frame)?.stamped.turn.rotation)
     }
+    /// What looks for events at which it changes (`getFieldEventDetectors`).
+    fn switches(&self) -> Vec<Detector<'_, T>> { Vec::new() }
+    /// Whether this one of them is shown whole states, also where its measure needs only the motion and the rotation.
+    fn sees_all(&self, _which: usize) -> bool { false }
+    /// Before each propagation, where that has [`FieldLaw::switches`] to look for.
+    fn begin(&self, _start: &FieldState<T>, _target: &FieldEpoch<T>) {}
+    /// Told that one of them has found something. Says how the propagation goes on; it cannot have another state from here.
+    fn switched(&self, _tree: &FieldTree<'_, T>, _which: usize, _state: &FieldState<T>, _increasing: bool) -> Result<Action, Error> { Ok(Action::Continue) }
 }
 
 /// Along the axes of a frame (`FrameAlignedProvider`). For a fixed rotation as seen from a frame, hang another frame below that one.

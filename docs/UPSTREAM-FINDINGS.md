@@ -1930,6 +1930,9 @@ the velocity of a low satellite is wrong by 10113 m/s, compared with `getPVCoord
 **NEW-10. `buildSpacecraftStateTransitionGradient` drops coordinates if the matrix has fewer columns than six.** Run `tools/java.sh UpstreamFindings narrowTransition`. The rows of a matrix with one column, thus derivatives by one parameter,
 are used for x alone; y, z and the velocity become constants, because the number of the row is compared with the number of columns. The mass has its derivative again. In the port the caller of `FieldState::varied` chooses.
 
+**NEW-11. Backward and with derivatives, a transition of an `AttitudesSequence` lies one duration too early.** Run `tools/java.sh UpstreamFindings transitionBackward`. Backward the event has to be found one duration after it, so that the transition ends in time where it would end forward. `Switch.g` shifts the
+state for that, but the detectors with derivatives ask `getEventFunction()`, which does not. The transition then ends at the event instead of beginning there. Models of transitions without a fixed duration, which are refused backward without derivatives, are used too. The port gives the same (`Following`).
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

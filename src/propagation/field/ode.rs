@@ -95,6 +95,7 @@ impl<T: Scalar> Clock for Seconds<T> {
     fn number(g: T) -> f64 { g.value() }
     fn is_zero(g: T) -> bool { g.same(T::ZERO) }
     fn is_before(self, other: Self) -> bool { self.0.value() < other.0.value() }
+    fn is_at(self, other: Self) -> bool { self.0.value() == other.0.value() }
     fn since(self, other: Self) -> T { self.0 - other.0 }
     fn shifted(self, dt: T) -> Self { Self(self.0 + dt) }
     fn next(self, forward: bool) -> Self { let t = self.0.value().abs(); let ulp = t.next_up() - t; Self(self.0 + if forward { ulp } else { -ulp }) }

@@ -469,6 +469,7 @@ impl<'a, const N: usize> Mean<'a, N> {
     pub fn state(&self) -> &[f64; N] { &self.state }
 
     /// Goes to the end, or to where an event stops it; its state is of the given kind and comes with the mean one, as do those that `output` gets.
+    #[expect(clippy::too_many_arguments)]
     fn follow(&mut self, kind: Kind, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], watched: Option<Watched<'_, 'a>>, equations: Option<&mut Equations<N>>,
         mut output: impl FnMut(usize, &State, &[f64; N])) -> Result<(Epoch, State, [f64; N]), Failure> {
         if watched.is_some() && self.motion.averaged.forces.seen.is_some() { return Err(Failure::Frame("detectors watch mean elements in GCRF only")); }

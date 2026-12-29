@@ -6557,6 +6557,29 @@ public final class UpstreamFindings {
         System.out.println("NEW-10 a state with the column 1 to 7 of derivatives: x " + p.getX().getGradient()[0] + ", y " + p.getY().getGradient()[0] + ", z " + p.getZ().getGradient()[0] + ", mass " + s.getMass().getGradient()[0]);
     }
 
+    /** Where a transition between two laws of attitude begins if the propagation goes backward. */
+    private static void transitionBackward() {
+        var orbit = new KeplerianOrbit(7e6, 0.01, 1, 0, 0, 0, PositionAngleType.MEAN, FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU);
+        AbsoluteDate event = orbit.getDate().shiftedBy(-1000), end = orbit.getDate().shiftedBy(-3000);
+        double[] begin = new double[2];
+        for (int k = 0; k < 2; k++) {
+            int which = k;
+            var laws = new org.orekit.attitudes.AttitudesSequence();
+            var past = new org.orekit.attitudes.LofOffset(orbit.getFrame(), org.orekit.frames.LOFType.QSW);
+            var future = new org.orekit.attitudes.LofOffset(orbit.getFrame(), org.orekit.frames.LOFType.TNW);
+            laws.resetActiveProvider(future);
+            laws.addSwitchingCondition(past, future, new org.orekit.propagation.events.SingleDateDetector(event).withHandler(new org.orekit.propagation.events.handlers.ContinueOnEvent()), true, true,
+                new org.orekit.attitudes.transitions.models.TanyginTransitionModel(100, org.orekit.utils.AngularDerivativesFilter.USE_RR), (a, b, s) -> begin[which] = s.getDate().durationFrom(event));
+            if (k == 0) new org.orekit.propagation.analytical.KeplerianPropagator(orbit, laws).propagate(end);
+            else {
+                var field = org.hipparchus.util.Binary64Field.getInstance();
+                var same = new org.orekit.orbits.FieldKeplerianOrbit<>(field, orbit);
+                new org.orekit.propagation.analytical.FieldKeplerianPropagator<>(same, laws).propagate(new FieldAbsoluteDate<>(field, end));
+            }
+        }
+        System.out.println("NEW-11 a transition backward begins " + begin[0] + " s after the event, with derivatives " + begin[1] + " s");
+    }
+
     /** The velocity on an orbit at another date in a frame that turns. */
     private static void velocityLater() {
         AbsoluteDate date = AbsoluteDate.J2000_EPOCH, later = date.shiftedBy(6 * 3600);
@@ -6798,6 +6821,7 @@ public final class UpstreamFindings {
         velocityLater();
         filteredTriggers();
         narrowTransition();
+        transitionBackward();
         movingFrames();
         freeMotion();
         freeMotionWithDetectorsAndForces();

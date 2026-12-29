@@ -7,8 +7,9 @@ use super::gnss_attitudes::block;
 use super::fields::{for_kind, Numbers, Results, Row};
 use super::interpolation::Row as State;
 use super::tree::Growing;
-use crate::attitude::{Aligned, Blending, Direction, Event, FieldSky, Framed, Ground, Look, Mark, Motion, Moving, Refused, Relative, Sky, Switching, Table, Target, TorqueFree, Transition};
+use crate::attitude::{Aligned, Blending, Direction, Event, FieldSky, Following, Framed, Ground, Look, Mark, Motion, Moving, Refused, Relative, Relay, Sky, Switching, Table, Target, TorqueFree, Transition};
 use crate::bodies::Ephemeris;
+use crate::dsst::{Kind, Term};
 use crate::ellipsoid::Ellipsoid;
 use crate::gnss::attitude::Steering;
 use crate::frames::{on_orbit, Frame, Mover, Tree};
@@ -16,9 +17,10 @@ use crate::math::{Convention, Rotation, Vector3};
 use crate::coordinates::{FieldAbsolute, FieldPlace};
 use crate::orbits::field::FieldOrbit;
 use crate::orbits::Orbit;
-use crate::propagation::field::{AtOrigin, FieldPath, Whereabouts};
-use crate::propagation::Variables;
-use crate::time::{Epoch, FieldEpoch};
+use crate::orbits::Anomaly;
+use crate::propagation::field::{Along, Analytical, AtOrigin, Control, Detector, Error, FieldLaw, FieldPath, FieldState, Interval, Measure, Method, Numerical, Step, StepHandler, Whereabouts};
+use crate::propagation::{Action, Variables};
+use crate::time::{Dated, Epoch, FieldEpoch};
 use std::slice;
 use std::sync::{Arc, Mutex};
 
@@ -313,4 +315,96 @@ pub unsafe extern "C" fn orekit_rs_framed_field_attitudes(growing: &mut Growing,
         0
     }
     unsafe { for_kind!(kind, all(growing, ephemeris, law, &happenings, source, *start, moves, mu, place, n, asked, dates, shifts, out)) }
+}
+
+/// An event at which one law gives way to another: the numbers of both; whether it counts where the function increases (1), decreases (2) or either (3); what looks for it: a date (0), a node in GCRF (1) or an apsis (2);
+/// what a transition matches at its ends, or 0 if there is none; and what comes after it: nothing (0), the end (1) or a new start (2). Then the length of the transition (s), the accuracy (s), the interval between checks (s),
+/// and how long after the start the date is (s).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Change { laws: [i32; 2], when: i32, what: i32, conditions: i32, then: i32, duration: f64, threshold: f64, interval: f64, after: f64 }
+
+/// Attitudes on propagations with derivatives, one after the other from a `place` (position and velocity) in the frame `source`, by laws that follow each other when something is found. `code` has the laws as a sequence to
+/// which nothing has happened. `how` is 0 for two-body motion by formula, for its integration 1 with coordinates and 2 with elements, and 3 for that of mean elements (DSST). Each of `legs` goes to so long after the start (s); of the `m` times asked for in
+/// it (s after the start) those that it passes give a row with position, rotation, rate and acceleration, and its end gives one more, unless the leg fails. Returns 1 if the laws cannot be made.
+/// # Safety
+/// `code` must point to `len` numbers, `changes` to `n`, `place` to 6 of the kind, `legs` to `k`, `times` to `m` for each and `out` to 13 of the kind for each time and each end.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_relayed_attitudes(growing: &mut Growing, ephemeris: Option<&'static Ephemeris>, kind: i32, code: *const i64, len: usize, source: i32, start: &Epoch, mu: f64, how: i32, place: *const f64,
+        n: usize, changes: *const Change, k: usize, legs: *const f64, m: usize, times: *const f64, out: *mut f64) -> i32 {
+    let mut code = Reader::new(unsafe { slice::from_raw_parts(code, len) }, Ellipsoid::WGS84);
+    let mut laws = Laws::new(growing, ephemeris);
+    let law = laws.all(&mut code);
+    let refused = laws.refused.is_some();
+    let Some((Framed::Switching(line), _)) = law.filter(|l| !refused && code.at_end() && l.0.check(&growing.tree).is_ok()) else { growing.fail("no such law"); return 1 };
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn all<T: Row + Term>(growing: &Growing, ephemeris: Option<&'static Ephemeris>, laws: &[Framed], source: i32, start: Epoch, mu: f64, how: i32, place: *const f64, changes: &[Change], legs: &[f64], m: usize, times: *const f64, out: *mut f64) -> i32 {
+        const ROW: usize = 13;
+        let out = unsafe { slice::from_raw_parts_mut(out, legs.len() * (m + 1) * ROW * T::SIZE) };
+        out.fill(f64::NAN);
+        let times = unsafe { slice::from_raw_parts(times, legs.len() * m) };
+        let (mut sky, mut plain) = (FieldSky::new(&growing.tree), Sky::new(&growing.tree));
+        if let Some(e) = ephemeris { (sky, plain) = (sky.with(e), plain.with(e)); }
+        for (frame, provider) in given(growing) { sky.give(frame, provider); }
+        for (frame, provider) in given(growing) { plain.give(frame, provider); }
+        let relays = changes.iter().map(|&c| Relay {
+            detector: Box::new(move || Detector { interval: Interval::Constant(c.interval), threshold: T::from(c.threshold), ..Detector::new(match c.what { 0 => Measure::date(start.shifted(c.after)), 1 => Measure::node(Tree::GCRF), _ => Measure::apside() }) }),
+            laws: c.laws.map(|k| k as usize), increasing: c.when & 1 != 0, decreasing: c.when & 2 != 0,
+            transition: (c.conditions > 0).then(|| Transition { duration: c.duration, blend: Blending::Conditions(c.conditions as usize), path: None }),
+            then: [Action::Continue, Action::Stop, Action::ResetDerivatives][c.then as usize],
+        }).collect();
+        let Some(law) = Following::new(laws.to_vec(), 0, relays, sky, plain) else { return 1 };
+        let tree = field_tree::<T>(growing);
+        let mut x = Numbers(unsafe { slice::from_raw_parts(place, 6 * T::SIZE) });
+        let (place, frame) = (FieldPlace::new(x.vector::<T>(), x.vector()), growing.frames[source as usize]);
+        let variables = if how >= 2 { Variables::Equinoctial(Anomaly::Mean) } else { Variables::Cartesian };
+        let orbit = FieldOrbit::from_place(Variables::Cartesian, place, start.into(), T::from(mu));
+        let Some(orbit) = (if how >= 2 { orbit.and_then(|o| o.convert(variables)) } else { orbit }) else { return 0 };
+        let put = |s: &FieldState<T>, row: &mut [f64]| {
+            let (mut r, turn) = (Results(row), s.attitude.stamped.turn);
+            match s.path.position() { Some(p) => r.vector(p), None => r.nothing::<T>(3) }
+            r.all(turn.rotation.0); r.vector(turn.rate); r.vector(turn.acceleration);
+        };
+        let mut follow = |go: &mut dyn FnMut(&FieldEpoch<T>, Along<'_, T>) -> Result<FieldState<T>, Error>| for (i, (&leg, part)) in legs.iter().zip(out.chunks_exact_mut((m + 1) * ROW * T::SIZE)).enumerate() {
+            let (rows, end) = part.split_at_mut(m * ROW * T::SIZE);
+            let mut seer = Passing { wanted: &times[i * m..][..m], start, put: &put, rows };
+            match go(&start.shifted(leg).into(), Along { steps: Some(&mut seer), events: None }) { Ok(s) => put(&s, end), Err(_) => { part.fill(f64::NAN); break } }
+        };
+        if how == 0 {
+            let Ok(mut p) = Analytical::kepler_with(&tree, orbit, frame, law, T::from(mu), T::from(1000.0)) else { return 0 };
+            follow(&mut |to, along| p.go(to, along));
+        } else {
+            let path = FieldPath::Orbit(orbit, frame);
+            let Ok(first) = law.attitude(&tree, &path, &start.into(), frame).and_then(|a| FieldState::new(&growing.tree, path, a, T::from(1000.0))) else { return 0 };
+            let absolute = if how >= 2 { vec![1e-2, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-3] } else { vec![1e-2, 1e-2, 1e-2, 1e-5, 1e-5, 1e-5, 1e-3] };
+            let control = Control { min: 0.01, max: 300.0, first: None, absolute, relative: vec![0.0; 7] };
+            let mut p = if how == 3 {
+                let Ok(p) = Numerical::averaged(&tree, Method::DormandPrince853(control), law, first, Vec::new(), [Kind::Mean; 2]) else { return 0 };
+                p
+            } else {
+                let mut p = Numerical::new(&tree, Method::DormandPrince853(control), law, first);
+                p.set_variables(Some(variables));
+                p
+            };
+            follow(&mut |to, along| p.go(to, along));
+        }
+        0
+    }
+    let (changes, legs) = unsafe { (slice::from_raw_parts(changes, n), slice::from_raw_parts(legs, k)) };
+    unsafe { for_kind!(kind, all(growing, ephemeris, line.laws(), source, *start, mu, how, place, changes, legs, m, times, out)) }
+}
+
+/// Writes down the states at some times that a step passes.
+struct Passing<'a, T> { wanted: &'a [f64], start: Epoch, put: &'a dyn Fn(&FieldState<T>, &mut [f64]), rows: &'a mut [f64] }
+
+impl<T: Row> StepHandler<T> for Passing<'_, T> {
+    fn step(&mut self, step: &dyn Step<T>) -> Result<(), Error> {
+        let (a, b) = (step.previous()?.at().date, step.current()?.at().date);
+        for (&t, row) in self.wanted.iter().zip(self.rows.chunks_exact_mut(13 * T::SIZE)) {
+            let date = self.start.shifted(t);
+            if a.min(b) <= date && date <= a.max(b) { (self.put)(&step.at(&date.into())?, row); }
+        }
+        Ok(())
+    }
 }

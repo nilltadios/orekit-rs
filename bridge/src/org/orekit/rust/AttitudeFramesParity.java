@@ -103,6 +103,8 @@ public final class AttitudeFramesParity {
 
     /** Whether laws are left out that Orekit or the test knows only without derivatives. */
     private boolean derivatives;
+    /** Leaves those out. */
+    void withDerivatives() { derivatives = true; }
 
     /** A law with a satellite; the first is null where Orekit fails. The orbits are made from coordinates. */
     record Flight(String kind, AttitudeProvider orekit, Law rust, PVCoordinatesProvider satellite, int source, List<AbsoluteDate> moments) { boolean ground() { return rust.code()[0] == 5; } }

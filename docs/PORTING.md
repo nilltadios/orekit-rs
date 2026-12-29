@@ -217,13 +217,13 @@ satellite and whoever asks each have a frame of a `Tree`. Orekit's laws differ i
 | `SpinStabilized`, `AttitudeProviderModifier`, `AggregateBoundedAttitudeProvider` | the frame asked for | `Law::Spinning`, `Joined` | `Spinning`, `Frozen`, `Modified`, `Joined` |
 | `YawCompensation`, `YawSteering` | the frame asked for; the rotation alone an inertial one, without the turn (F320) | `Yaw`, `compensated`, `steered` | `Ground` |
 | `AlignedAndConstrained`, `GroundPointTarget` | an inertial one and that of the ground | `Law::Aligned` without points on the ground | `Aligned` |
-| `AttitudesSequence`, `AttitudesSwitcher`, `TransitionProvider` | the frame asked for; a transition begins and ends in the frame of the state at the event | `Sequence`, `Guidance` | `Switching`, told of events; `Guidance` finds them itself |
+| `AttitudesSequence`, `AttitudesSwitcher`, `TransitionProvider` | the frame asked for; a transition begins and ends in the frame of the state at the event | `Sequence`, `Guidance` | `Switching`, told of events; `Guidance` finds them itself, and with derivatives `Following` |
 | events, impulses, thrust, drag and light | the frame of the propagation | `Guidance` | `Law::Framed` in `Guidance` with `More::seen_in`; `events::fly_facing` |
 | `gnss.attitude` | an inertial one | `Steering` | `Navigation` |
 
 Orekit computes the rotation alone (`getAttitudeRotation`) in another way than the attitude with its rates: `rotation` and `motion` of a law are not the same bits, and for some laws not the same rotation.
 
-At dates with derivatives the laws are `Framed::field_attitude`, `field_rotation` and `Ground::field_target` (`src/attitude/framed/field.rs`), and `Seen` makes one of them a law for the propagators with derivatives. They are written from Orekit's `Field` methods, not
+At dates with derivatives the laws are `Framed::field_attitude`, `field_rotation` and `Ground::field_target` (`src/attitude/framed/field.rs`), and `Seen` makes one of them a law for the propagators with derivatives. `Following` does so for laws that follow each other: its detectors come before those of the user, and it says itself what follows from an event (`FieldLaw::switches`, `switched`). After a propagation backward a transition lies elsewhere than without derivatives (NEW-11). They are written from Orekit's `Field` methods, not
 from the plain laws, since these compute some things in another way: `GroundPointing` allows a larger tolerance, yaw compensation always goes by the frame of the body and back, and `LofOffsetPointing` gives its samples dates without derivatives (NEW-6). `FieldSky` has
 what the laws need beside the tree: frames for the numbers with two more derivatives by the time, in which directions and the point below are followed, bodies, and motions without torque, whose integral is computed once for each type of number. What code of the user
 gives for plain dates (builders of attitudes, transitions, things that move) and navigation satellites have no derivatives here: a clear error says so.
