@@ -9558,7 +9558,7 @@ try FieldControl $m "Cost::Fuel { .. } => self.mass.inverse() * force," "Cost::F
 try FieldControl $m "xz * lx + yz * ly + own(z2) * lz" "own(z2) * lz + yz * ly + xz * lx"
 try FieldControl $m "rate.cross(rate.cross(p)), faster.cross(p)]" "faster.cross(p), rate.cross(rate.cross(p))]"
 try FieldControl $m "Triple(from_fn(|i| pull(i + 3)))" "Triple(from_fn(|_| T::ZERO))"
-try FieldControl $m "FieldEpoch { date: date.date, shift: FieldGradient::fixed(date.shift) }" "FieldEpoch { date: date.date, shift: FieldGradient::fixed(T::ZERO) }"
+try FieldControl $m "&FieldEpoch::from(date.date)" "&FieldEpoch { date: date.date, shift: FieldGradient::fixed(date.shift) }"
 try FieldControl $m "!self.flow.is_zero()" "self.flow.value() != 0.0"
 try FieldControl $m "let f = self.gain(0.0); if f.value() < 0.0 { T::ZERO } else { f }" "self.gain(0.0)"
 unset CASES

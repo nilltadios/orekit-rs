@@ -113,9 +113,9 @@ impl<T: Scalar> FieldEquations<'_, T> {
             FieldTerm::J2 { axes, gm, radius, j2 } => {
                 let change: FieldStaticTransform<T> = self.tree.transform(self.frame, axes, date)?;
                 let acceleration = change.static_inverse().vector(Triple(flattening(change.position(p).0, gm, radius, j2)));
-                // Orekit finds the change a second time with the derivatives by the position, which rounds in another way
+                // Orekit finds the change a second time with the derivatives by the position, which rounds in another way and loses those of the date
                 let tree = FieldTree::<FieldGradient<T, 3>>::new(self.tree.plain());
-                let change: FieldStaticTransform<FieldGradient<T, 3>> = tree.transform(self.frame, axes, &FieldEpoch { date: date.date, shift: FieldGradient::fixed(date.shift) })?;
+                let change: FieldStaticTransform<FieldGradient<T, 3>> = tree.transform(self.frame, axes, &FieldEpoch::from(date.date))?;
                 let local = change.position(Triple(from_fn(|i| FieldGradient::variable(i, p.0[i]))));
                 let Triple([x, y, z]) = change.static_inverse().vector(Triple(flattening(local.0, gm, radius, j2)));
                 let [lx, ly, lz] = along.0;

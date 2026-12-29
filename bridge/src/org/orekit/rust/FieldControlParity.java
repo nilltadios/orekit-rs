@@ -149,18 +149,25 @@ public final class FieldControlParity {
             for (int i = 0; i < 12; i++) {
                 Transform change = new Transform(AbsoluteDate.J2000_EPOCH, new Transform(AbsoluteDate.J2000_EPOCH, new Vector3D(Math.pow(10, p.c.uniform(5, 9)), new Vector3D(p.c.uniform(-3, 3), p.c.uniform(-1.5, 1.5)))),
                     new Transform(AbsoluteDate.J2000_EPOCH, new Rotation(new Vector3D(p.c.uniform(-3, 3), p.c.uniform(-1.5, 1.5)), p.c.uniform(-3, 3), RotationConvention.FRAME_TRANSFORM)));
+                // some that move and turn faster and faster
+                if (i % 2 == 1) change = new Transform(change.getDate(), new PVCoordinates(change.getTranslation(), ManeuverParity.vector(p.r).scalarMultiply(1e3), ManeuverParity.vector(p.r)),
+                    new AngularCoordinates(change.getRotation(), ManeuverParity.vector(p.r).scalarMultiply(1e-4), ManeuverParity.vector(p.r).scalarMultiply(1e-7)));
                 Pair above = i % 3 == 0 ? gcrf : earth.get(p.r.nextInt(earth.size()));
                 bodies.add(new Pair(new Frame(above.orekit(), change, "body " + i, false), tree.fixed(above.rust(), change, "body " + i, false)));
             }
+            // only changes to a peer tell whether the derivatives by the date are lost where the oblate body is derived by the position
+            Pair oblate = earth.stream().filter(k -> !k.orekit().isPseudoInertial()).findFirst().orElseThrow();
+            bodies.getFirst().orekit().setPeerCaching(oblate.orekit(), 10);
+            tree.peer(bodies.getFirst().rust(), oblate.rust(), 10);
             int compared = 0, found = 0;
             for (FieldKind<?> kind : FieldOrbitParity.kinds()) for (int cost = 0; cost < costs.size(); cost++) for (int forces = 0; forces < 6; forces++) {
                 int which = forces, price = cost;
                 List<Pull> pulls = IntStream.range(0, which == 5 ? 5 : 1).mapToObj(k -> {
                     int sort = which == 5 ? p.r.nextInt(5) : which;
-                    Pair at = sort == 4 ? inertial.get(p.r.nextInt(inertial.size())) : sort == 3 ? earth.get(p.r.nextInt(earth.size())) : bodies.get(p.r.nextInt(bodies.size()));
+                    Pair at = sort == 4 ? inertial.get(p.r.nextInt(inertial.size())) : sort == 3 ? which == 3 && price % 2 == 0 ? oblate : earth.get(p.r.nextInt(earth.size())) : bodies.get(p.r.nextInt(bodies.size()));
                     return new Pull(sort, at, MU * Math.pow(10, p.c.uniform(-3, 0)), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, 1.0826e-3);
                 }).toList();
-                Pair frame = p.r.nextInt(3) == 0 ? gcrf : p.r.nextBoolean() ? bodies.get(p.r.nextInt(bodies.size())) : earth.get(p.r.nextInt(earth.size()));
+                Pair frame = which == 3 && price % 2 == 0 ? bodies.getFirst() : p.r.nextInt(3) == 0 ? gcrf : p.r.nextBoolean() ? bodies.get(p.r.nextInt(bodies.size())) : earth.get(p.r.nextInt(earth.size()));
                 List<double[]> all = IntStream.range(0, n).mapToObj(i -> p.item(kind, price, i)).toList();
                 List<AbsoluteDate> dates = IntStream.range(0, n).mapToObj(i -> start.shiftedBy(p.c.uniform(0, 3e8))).toList();
                 String name = costs.get(cost) + ", " + List.of("attraction of the origin", "of a body alone", "of a body", "of an oblate body", "frame that turns", "five forces").get(which) + ", " + kind.name;

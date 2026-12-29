@@ -924,7 +924,7 @@ the last day in a line of `UTC-TAI.history` may be missing or be several numbers
 
 **F294. `FieldAbsoluteDate.toFUD1Field` and `toFUD2Field` lose the derivatives of the date by parameters.** For a date that comes later by a parameter, the derivative of `durationFrom` by this parameter is 1. After either method
 it is 0, and only the derivative by the time that the method adds is left: `shiftedBy` takes `getAddendum()` of the shift, which for a `FieldUnivariateDerivative1` or `2` sets the first part, where the derivatives by parameters are, to zero.
-Attitudes towards the ground, local orbital frames, transforms with rates and detectors of extrema call these methods. The port copies this.
+Attitudes towards the ground, local orbital frames, transforms with rates and detectors of extrema call these methods. `CartesianAdjointJ2Term` shifts a date by a constant `FieldGradient`, which loses the derivatives of the date in the same way. The port copies this.
 
 **F308. NeQuick gives wrong contents for satellites almost right above the receiver.** If the line of sight passes the centre of the Earth at less than 1 m, but by more than 1e-10 of the distance of the receiver (0.6 mm), `Ray` takes the
 direction of the point closest to the centre, which is about a quarter turn away, and `Segment` then has all points along the ray at the latitude and longitude of that point. A satellite 0.01 arc seconds (5e-8 rad) north of the zenith, at an

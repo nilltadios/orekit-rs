@@ -56,7 +56,7 @@ fn transition<T: Scalar>(orbit: &FieldOrbit<T>, variables: Variables, dt: T) -> 
     let known = FieldGradient::<T::Part, 6>::fixed;
     let values = array(orbit, variables)?;
     let varied = FieldElements { variables, values: from_fn(|i| FieldGradient::variable(i, values[i].part())) };
-    let at = FieldEpoch { date: orbit.at.date, shift: known(orbit.at.shift.part()) };
+    let at = FieldEpoch::from(orbit.at.date);
     let later = array(&FieldOrbit::new(varied, at, known(orbit.mu.part()))?.shifted_by(known(dt.part()))?, variables)?;
     Some(later.map(|x| x.d.map(T::whole)))
 }
