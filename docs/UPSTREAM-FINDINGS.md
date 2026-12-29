@@ -1895,6 +1895,10 @@ powers of the eccentricity count. They make their Hansen coefficients for the el
 0.5, with zonal harmonics up to degree 20: without matrices the propagation goes on, and with them it ends with "Index 5 out of bounds for length 5". Where nothing is out of bounds, the tesseral derivatives keep the truncation of the
 first orbit. The port copies the truncation, and refuses the orbits for which coefficients are missing.
 
+**NEW-1. A signal is received later than it should be if the search for that starts with a guess.** `AdjustableReceiverSignalTimer.computeReceptionCondition` adds the delay to `approxReceptionDate` instead of the date of the
+emission, and `FieldAdjustableReceiverSignalTimer.computeReceptionCondition` does the same. A signal over 20000 km takes 0.066713 s; with a guess 0.1 s after the emission it is received 0.166713 s after it. The delay itself
+is right. Only the date of the emission as the guess gives the right point.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

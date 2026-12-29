@@ -6496,6 +6496,16 @@ public final class UpstreamFindings {
         System.out.printf("F465 spin at the same start, as init of an AdditionalDerivativesProvider sees it: %.3g rad/s in a propagation that ends with an exception of the attitude law (%b), %.3g rad/s in the next one%n", spins.get(0), failed, spins.get(1));
     }
 
+    /** The date at which a signal is received, by the guess that the search for it starts with. */
+    private static void receptionOfSignal() {
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate sent = AbsoluteDate.J2000_EPOCH;
+        var timer = new org.orekit.signal.AdjustableReceiverSignalTimer(new ConstantPositionProvider(new Vector3D(2.0e7, 0, 0), gcrf));
+        var emission = new org.orekit.signal.SignalEmissionCondition(sent, Vector3D.ZERO, gcrf);
+        for (double guess : new double[] {0, 0.05, 0.1}) System.out.printf("NEW-1  a signal over 20000 km, guess %.2f s after the emission: delay %.6f s, received %.6f s after the emission%n", guess,
+            timer.computeDelay(emission, sent.shiftedBy(guess)), timer.computeReceptionCondition(emission, sent.shiftedBy(guess)).receptionDate().durationFrom(sent));
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -6647,6 +6657,7 @@ public final class UpstreamFindings {
         frozenAfterFailure();
         forgottenMassRate();
         derivativesAfterEvent();
+        receptionOfSignal();
         propagators();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));

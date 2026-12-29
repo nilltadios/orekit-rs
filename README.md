@@ -145,6 +145,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Orbits, clocks and attitudes of ORBEX files | `src/orbex.rs` | `OrbexParity` |
 | Gravity files in the formats ICGEM, SHM, GRGS, EGM and SHA | `src/propagation/icgem.rs` | `GravityFileParity` |
 | Array files of SPICE (DAF, such as SPK and binary PCK), read and written: the numbers, not the ephemerides in them | `src/daf.rs` | `DafParity` |
+| How long signals travel from or to anything that moves in any frame, by a relay or to two receivers, plain or with derivatives (package `signal`) | `src/signal.rs` | `SignalParity` |
 | Units as text, their products, quotients and powers, and conversions | `src/units.rs` | `UnitsParity` |
 | Leap seconds from `UTC-TAI.history`, `LeapSecond.dat` and Bulletins A; binary time codes of CCSDS (CUC, CDS, CCS); `.Z` files | `src/time`, `src/compress.rs` | `TimeFilesParity` |
 | Files by name in data folders, ZIP archives and `.gz`, `.Z` and Hatanaka files; leap seconds and Earth orientation from all files of a data folder | `src/data.rs`, `src/inflate.rs` | `DataParity` |

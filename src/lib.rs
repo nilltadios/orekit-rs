@@ -52,6 +52,7 @@ pub mod random;
 pub mod reading;
 pub mod refraction;
 pub mod relative;
+pub mod signal;
 pub mod sp3;
 pub mod tessellation;
 pub mod three_body;
