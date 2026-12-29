@@ -21,7 +21,7 @@ pub use interpolation::{time_parameter, Dated, Interpolation, Paired, Stamped};
 pub use offset::TimeOffset;
 pub use scales::{Leap, Scale, Utc};
 pub use spans::FieldSpans;
-pub use timeline::Timeline;
+pub use timeline::{GiveUp, Limits, Timeline};
 pub use unit::Unit;
 
 pub const JULIAN_DAY: f64 = 86400.0;

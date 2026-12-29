@@ -1,5 +1,5 @@
 //! Positions, motions and orbits with derivatives that are given in one frame of a tree and wanted in another.
-use super::field::FieldTree;
+use super::field::{FieldLevel, FieldTree};
 use super::{Frame, FrameError};
 use crate::coordinates::{FieldAbsolute, FieldPlace, StampedPlace, Triple};
 use crate::frames::{FieldKinematicTransform, FieldStaticTransform, FieldTransform};
@@ -11,6 +11,9 @@ impl<T: Scalar> FieldTree<'_, T> {
     /// Whether Orekit's change of frame leaves what it gets as it is, even the signs of zeros: from a frame to itself, but not at a date without derivatives, where
     /// the change is that of [`super::Tree::transform`].
     pub(crate) fn leaves(&self, from: Frame, to: Frame, date: &FieldEpoch<T>) -> bool { from == to && (!date.has_zero_field() || self.plain().peer(from) == Some(to)) }
+
+    /// A change of frame, or none if Orekit leaves everything as it is.
+    pub(crate) fn change<L: FieldLevel<T>>(&self, from: Frame, to: Frame, date: &FieldEpoch<T>) -> Result<Option<L>, FrameError> { if self.leaves(from, to, date) { Ok(None) } else { self.transform(from, to, date).map(Some) } }
 
     /// A position, by the [`FieldStaticTransform`].
     pub fn position(&self, from: Frame, to: Frame, date: &FieldEpoch<T>, p: Triple<T>) -> Result<Triple<T>, FrameError> {

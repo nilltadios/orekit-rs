@@ -11,7 +11,7 @@ use crate::bodies::Ephemeris;
 use crate::coordinates::{FieldPlace, FieldRotation, FieldTurn, StampedPlace, Triple};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Ellipsoid;
-use crate::frames::{Chain, FieldLevel, FieldProvider, FieldStaticTransform, FieldTransform, FieldTree, Frame, Tree};
+use crate::frames::{Chain, FieldProvider, FieldStaticTransform, FieldTransform, FieldTree, Frame, Tree};
 use crate::math::field_line::FieldLine;
 use crate::math::scalar::{Derivative2, Scalar};
 use crate::math::{Convention, Vector3};
@@ -62,11 +62,6 @@ pub struct Seen<'s, T: Scalar> { pub law: Framed, pub sky: FieldSky<'s, T> }
 impl<T: Scalar> FieldLaw<T> for Seen<'_, T> {
     fn attitude(&self, tree: &FieldTree<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, frame: Frame) -> Result<FieldAttitude<T>, Error> { self.law.field_attitude(tree, &self.sky, path, at, frame) }
     fn rotation(&self, tree: &FieldTree<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, frame: Frame) -> Result<FieldRotation<T>, Error> { self.law.field_rotation(tree, &self.sky, path, at, frame) }
-}
-
-/// A change of frame, or none if Orekit leaves everything as it is.
-fn change<T: Scalar, L: FieldLevel<T>>(tree: &FieldTree<'_, T>, from: Frame, to: Frame, at: &FieldEpoch<T>) -> Result<Option<L>, Error> {
-    Ok(if tree.leaves(from, to, at) { None } else { Some(tree.transform(from, to, at)?) })
 }
 
 /// The turn from one frame to another.
@@ -194,7 +189,7 @@ impl Ground {
             Self::Looking { body, target: Target::Nadir(e), .. } => {
                 let place = path.stamped_at(tree, at, to)?.place;
                 if place.acceleration.0.iter().all(|a| a.is_zero()) { return below_nearby(e, tree, path, at, to, *body); }
-                let change = change::<_, FieldStaticTransform<_>>(&sky.moving, to, *body, &moving(at))?;
+                let change = sky.moving.change::<FieldStaticTransform<_>>(to, *body, &moving(at))?;
                 let Triple(p) = foot(e, parts(&place).second(), change.as_ref());
                 let part = |f: fn(&Second<T>) -> T::Part| whole(Triple(p.each_ref().map(f)));
                 Ok(FieldPlace { position: part(|c| c.v), velocity: part(|c| c.d), acceleration: part(|c| c.dd) })
@@ -225,7 +220,7 @@ impl Ground {
                 let k = Triple(over(e, p)).norm().inverse();
                 Ok(tree.position(*body, to, at, p.by(k))?)
             }
-            Self::Looking { body, target: Target::Nadir(e), .. } => Ok(foot(e, path.position_at(tree, at, to)?, change::<_, FieldStaticTransform<T>>(tree, to, *body, at)?.as_ref())),
+            Self::Looking { body, target: Target::Nadir(e), .. } => Ok(foot(e, path.position_at(tree, at, to)?, tree.change::<FieldStaticTransform<T>>(to, *body, at)?.as_ref())),
             Self::Sight { body, ellipsoid, by, axis, .. } => {
                 let to_satellite = FieldStaticTransform { translation: -path.position_at(tree, at, to)?, rotation: by.field_rotation(tree, sky, path, at, to)? };
                 let to_body = tree.transform::<FieldStaticTransform<T>>(to, *body, at)?;
@@ -294,7 +289,7 @@ impl Ground {
 }
 
 fn fixed_position<T: Scalar>(tree: &FieldTree<'_, T>, p: Vector3, from: Frame, to: Frame, at: &FieldEpoch<T>) -> Result<Triple<T>, Error> {
-    Ok(change::<_, FieldStaticTransform<T>>(tree, from, to, at)?.map_or_else(|| Triple::fixed(p), |t| t.position_fixed(p)))
+    Ok(tree.change::<FieldStaticTransform<T>>(from, to, at)?.map_or_else(|| Triple::fixed(p), |t| t.position_fixed(p)))
 }
 
 /// Coordinates in units of the axes of an ellipsoid.
@@ -327,7 +322,7 @@ fn foot<T: Scalar>(e: &Ellipsoid, p: Triple<T>, to_body: Option<&FieldStaticTran
 /// The same as it moves, from positions at five dates, for a satellite whose acceleration is not known.
 fn below_nearby<T: Scalar>(e: &Ellipsoid, tree: &FieldTree<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame, body: Frame) -> Result<FieldPlace<T>, Error> {
     const STEP: f64 = 0.01;
-    let change = change::<_, FieldTransform<T>>(tree, to, body, at)?;
+    let change = tree.change::<FieldTransform<T>>(to, body, at)?;
     let samples = [-2.0 * STEP, -STEP, 0.0, STEP, 2.0 * STEP].map(|dt| {
         let seen = path.stamped_at(tree, &if dt == 0.0 { *at } else { at.shifted(dt) }, to)?;
         let change = change.map(|t| if dt == 0.0 { t.at_rest() } else { t.static_shifted_by(T::from(dt)) });
@@ -382,7 +377,7 @@ impl Aligned {
     fn field_now<T: Scalar>(&self, look: Look, tree: &FieldTree<'_, T>, ephemeris: Option<&Ephemeris>, s: &StampedPlace<T>) -> Result<Triple<T>, Error> {
         let FieldPlace { position: p, velocity, .. } = s.place;
         let ground = |axis: fn(&FieldGeodetic<T>) -> Triple<T>| {
-            let change = change::<_, FieldStaticTransform<T>>(tree, self.inertial, self.ground, &s.at)?;
+            let change = tree.change::<FieldStaticTransform<T>>(self.inertial, self.ground, &s.at)?;
             let seen = axis(&self.ellipsoid.field_geodetic(change.map_or(p, |t| t.position(p))));
             Ok::<_, Error>(change.map_or(seen, |t| t.static_inverse().vector(seen)))
         };

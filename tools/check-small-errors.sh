@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of the one interface of all propagators, of sizes of impulses, of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of the names and values of all parameters of forces, of air density with derivatives, of clock models, of clocks and ambiguities as parameters, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, also in any frames and with derivatives, of poles by any formula, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of how long signals travel, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws with derivatives, of attitude laws in propagations with forces, of attitudes in any frame, of orbits, integrators and propagators from settings and numbers, of intervals between checks, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), of files that are damaged, of tables, and of names and places of files with data and of sets of them, notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of the one interface of all propagators, of sizes of impulses, of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of the names and values of all parameters of forces, of air density with derivatives, of clock models, of clocks and ambiguities as parameters, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, also in any frames and with derivatives, of poles by any formula, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of how long signals travel, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of all forces with derivatives, of attitude laws with derivatives, of attitude laws in propagations with forces, of attitudes in any frame, of orbits, integrators and propagators from settings and numbers, of intervals between checks, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), of files that are damaged, of tables, and of names and places of files with data and of sets of them, notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text or that exact file name. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -9455,9 +9455,63 @@ try Signal $m "Some(guesses.map_or(date, |g| g[1]))" "Some(guesses.map_or(receiv
 try Signal $m "guesses.map(|g| g[0]))?])" "guesses.map(|g| g[1]))?])"
 try Signal $m "(received.position - emitter(&received.date)?).norm() * -PER_METRE" "-(received.position - emitter(&received.date)?).norm() * PER_METRE * 0.5"
 try Signal $m "mover(&guess.shifted_by(shift(delay)))?.distance(there)" "there.distance(mover(&guess.shifted_by(shift(delay)))?)"
+m=src/propagation/gravity/field.rs
+CASES="3 gravity"
+try FieldForce $m "let over = r.inverse() * n as f64;" "let over = (r / n as f64).inverse();"
+try FieldForce $m "(0, Some(s)) => { p0[n] = T::from(s); d[n] = t_u * m * p0[n]; }" "(0, Some(s)) => { p0[n] = T::from(s); d[n] = t_u * (m * s); }"
+try FieldForce $m "- u2 * p2[n] * row.h[k];" "- u2 * row.h[k] * p2[n];"
+m=src/propagation/field/forces/gravity.rs
+try FieldForce $m "if at.has_zero_field() && are_variables(&p.0) {" "if false {"
+try FieldForce $m "all(|(i, x)| (1..T::COUNT).all(|k| x.nth(k) == f64::from(u8::from(k == i + 1))))" "all(|(i, x)| x.nth(i + 1) == 1.0)"
+CASES="6 body"
+try FieldForce $m "sight.unit().ok_or(Error::Path)?.by(gm / sight.norm_sq()) + body.acceleration" "sight.by(gm / (sight.norm_sq() * sight.norm())) + body.acceleration"
+try FieldForce $m "Seen::Alone => {" "Seen::Alone if false => unreachable!(), Seen::Alone => { let at = crate::time::FieldEpoch::from(at.date);"
+CASES="6 relativity"
+try FieldForce $m "r.inverse() * 4.0 * gm - v.norm_sq()" "r.inverse() * gm * 4.0 - v.norm_sq()"
+CASES="6 Lense"
+try FieldForce $m "let j = pole.times(9.8e8);" "let j = Triple::fixed(pole.plain()).times(9.8e8);"
+CASES="6 de Sitter"
+try FieldForce $m "self.earth.stamped_at(tree, &state.at(), self.sun)?.place" "self.earth.stamped_at(tree, &state.at(), state.frame())?.place"
+CASES="6 inertial"
+try FieldForce $m "turn.rotation.apply(origin.acceleration) - own" "turn.rotation.apply(origin.acceleration)"
+CASES="6 tides"
+try FieldForce $m "sum = Some(sum.map_or(a, |sum| sum + a));" "sum = Some(sum.unwrap_or(Triple::ZERO) + a);"
+m=src/propagation/field/forces/craft.rs
+CASES="6 panels"
+try FieldForce $m "if panel.two_sided || along.value() < 0.0 { add" "if along.value() < 0.0 || along.value() > 0.0 { add"
+try FieldForce $m "let f = k * (panel.drag * panel.area) * along;" "let f = k * panel.drag * panel.area * along;"
+CASES="8 sunlight"
+try FieldForce $m "let across = along * (-2.0 * panel.area)" "let across = along * -2.0 * panel.area"
+try FieldForce $m "push((-ones(*absorption) + 1.0) * (-ones(*specular) + 1.0) * (4.0 / 9.0) + 1.0)" "push((-ones(*absorption) + 1.0) * (4.0 / 9.0) * (-ones(*specular) + 1.0) + 1.0)"
+m=src/propagation/field/forces/air.rs
+CASES="12 drag"
+try FieldForce $m "if by_state && self.differences {" "if false {"
+try FieldForce $m "if by_state || matches!(self.atmosphere, Atmosphere::HarrisPriester { .. }) {" "if by_state {"
+try FieldForce $m "for k in 4..T::COUNT { rho.set_nth(k, 0.0); }" ""
+CASES="6 empirical"
+try FieldForce $m "(Direction::Satellite(u), None) => state.attitude.stamped.turn.rotation.apply_inverse_fixed(*u)," "(Direction::Satellite(u), None) => state.attitude.stamped.turn.rotation.apply_inverse(Triple::fixed(*u)),"
+m=src/propagation/field/forces/light.rs
+CASES="8 sunlight"
+try FieldForce $m "for j in i + 1..hiding.len() {" "for j in 0..0 {"
+try FieldForce $m "from_sun.by(share * self.reference / r2 / r2.sqrt())" "from_sun.by(share * self.reference / (r2 * r2.sqrt()))"
+try FieldForce $m "let wide = if umbra { T::abs((along * sine - radius) / cosine) }" "let wide = if umbra { T::abs((along * sine + radius) / cosine) }"
+try FieldForce $m "Some((date, frame)) if last.sun.is_none() && date == at.date =>" "Some((date, frame)) if false && date == at.date =>"
+CASES="6 Earth"
+try FieldForce $m "d2 * PI * d2 * (seen(outer)" "d2 * d2 * PI * (seen(outer)"
+CASES="6 ECOM2"
+try FieldForce $m "(u * (2 * i + first) as f64).sin_cos()" "(u * 2.0 * i as f64 + u * first as f64).sin_cos()"
+m=src/time/timeline.rs
+CASES="300 spans"
+try FieldOrbit $m "self.known[0] = self.known[0].max(self.spans[1].0);" ""
+try FieldOrbit $m "GiveUp::Farthest => at.since(first) >= last.since(at)" "GiveUp::Farthest => at.since(first) > last.since(at)"
+try FieldOrbit $m "let met = self.spans[k + 1..].iter().take_while(|s| s.0 <= to).count();" "let met = self.spans[k + 1..].iter().take_while(|s| s.0 < to).count();"
+try FieldOrbit $m "if to == Epoch::PAST_INFINITY { self.spans.drain(..self.at); self.at = 0; }" ""
+m=src/time/spans.rs
+try FieldOrbit $m "if to.date == Epoch::FUTURE_INFINITY { self.later.truncate(k); }" ""
+try FieldOrbit $m "self.known[1] = self.known[1].min(date.date); }" "}"
+unset CASES
 m=src/attitude/framed/field.rs
 CASES=250
-try FieldAttitude $m "[z, y], 1.0e-6))?.in_frame(tree, to)" "[z, y], 1.0e-9))?.in_frame(tree, to)"
 try FieldAttitude $m "samples.push(StampedPlace { at: at.date.into()," "samples.push(StampedPlace { at,"
 try FieldAttitude $m "if place.acceleration.0.iter().all(|a| a.is_zero()) { return" "if false { return"
 try FieldAttitude $m "Ok(StampedPlace { at: seen.at," "Ok(StampedPlace { at: seen.at.date.into(),"

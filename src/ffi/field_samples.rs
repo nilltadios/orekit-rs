@@ -5,7 +5,7 @@ use crate::coordinates::{FieldAbsolute, StampedPlace, StampedTurn};
 use crate::ephemeris::Frame;
 use crate::orbits::field::{FieldElements, FieldOrbit};
 use crate::propagation::Variables;
-use crate::time::{Epoch, FieldEpoch, FieldSpans, Interpolation, TimeOffset};
+use crate::time::{Epoch, FieldEpoch, FieldSpans, GiveUp, Limits, Timeline, Interpolation, TimeOffset};
 use std::slice;
 
 /// Numbers of a sample: what its date is shifted by, and a place, a turn, or elements, their rates and the attraction of the central body.
@@ -132,46 +132,86 @@ pub unsafe extern "C" fn orekit_rs_field_absolute_places(kind: i32, n: usize, x:
     unsafe { for_kind!(kind, all(n, x, dates, seconds, out)) }
 }
 
-/// Changes a value that is 0 at first to 1, 2 and so on. A change is made after its first date (0), before it (1) or between both (2), or takes all later (3) or
-/// earlier (4) changes away.
-fn spans<T: Row>(x: &mut Numbers, dates: &[[[i64; 2]; 2]; CHANGES], changes: &[i32; CHANGES], r: &mut Results) {
-    let all = dates.map(|dates| dates.map(|date| FieldEpoch::from(epoch(date)).shifted_by(x.next::<T>())));
-    let origin = epoch(dates[0][0]);
-    let put = |r: &mut Results, x: usize| r.put(T::from(x as f64));
-    let mut spans = FieldSpans::always(0);
-    for (i, (&[from, to], change)) in all.iter().zip(changes).enumerate() {
-        match change {
-            0 | 3 => spans.change_after(from, i + 1, *change == 3),
-            1 | 4 => spans.change_before(from, i + 1, *change == 4),
-            _ => spans.change_between(from, to, i + 1),
-        }
-        put(r, spans.count());
-        match spans.changes().next_back() { Some(at) => r.put(at.since_epoch(origin)), None => r.nothing::<T>(1) }
-        for at in all.as_flattened() { put(r, *spans.at(at)); }
-    }
-    let range = spans.range(&all[0][0], &all[0][1]);
-    put(r, range.count());
-    let mut changes = range.changes();
-    let mut values = range.values();
-    for _ in 0..RANGE {
-        match values.next() { Some(&x) => put(r, x), None => r.nothing::<T>(1) }
-        match changes.next() { Some(at) => r.put(at.since_epoch(origin)), None => r.nothing::<T>(1) }
-    }
+/// What [`spans`] does with the values for dates with derivatives and for plain ones.
+trait Holds<T: Row> {
+    fn after(&mut self, at: FieldEpoch<T>, value: usize, erase: bool);
+    fn before(&mut self, at: FieldEpoch<T>, value: usize, erase: bool);
+    fn between(&mut self, from: FieldEpoch<T>, to: FieldEpoch<T>, value: usize);
+    fn moved(&mut self, k: usize, to: FieldEpoch<T>, erase: bool) -> bool;
+    fn limited(&mut self, limits: Limits);
+    fn there(&mut self, at: &FieldEpoch<T>) -> Option<usize>;
+    /// The values, and the dates at which they change.
+    fn all(&self) -> (Vec<usize>, Vec<FieldEpoch<T>>);
+    fn part(&mut self, from: &FieldEpoch<T>, to: &FieldEpoch<T>) -> Self;
 }
 
-/// What holds when, for `n` items with changes that each have two dates with what they are shifted by.
+impl<T: Row> Holds<T> for FieldSpans<usize, T> {
+    fn after(&mut self, at: FieldEpoch<T>, value: usize, erase: bool) { self.change_after(at, value, erase); }
+    fn before(&mut self, at: FieldEpoch<T>, value: usize, erase: bool) { self.change_before(at, value, erase); }
+    fn between(&mut self, from: FieldEpoch<T>, to: FieldEpoch<T>, value: usize) { self.change_between(from, to, value); }
+    fn moved(&mut self, k: usize, to: FieldEpoch<T>, erase: bool) -> bool { self.move_change(k, to, erase) }
+    fn limited(&mut self, limits: Limits) { self.limit(limits); }
+    fn there(&mut self, at: &FieldEpoch<T>) -> Option<usize> { self.find(at).copied() }
+    fn all(&self) -> (Vec<usize>, Vec<FieldEpoch<T>>) { (self.values().copied().collect(), self.changes().copied().collect()) }
+    fn part(&mut self, from: &FieldEpoch<T>, to: &FieldEpoch<T>) -> Self { self.range(from, to) }
+}
+
+impl<T: Row> Holds<T> for Timeline<usize> {
+    fn after(&mut self, at: FieldEpoch<T>, value: usize, erase: bool) { self.after(at.date, value, erase); }
+    fn before(&mut self, at: FieldEpoch<T>, value: usize, erase: bool) { self.before(at.date, value, erase); }
+    fn between(&mut self, from: FieldEpoch<T>, to: FieldEpoch<T>, value: usize) { self.between(from.date, to.date, value); }
+    fn moved(&mut self, k: usize, to: FieldEpoch<T>, erase: bool) -> bool { self.move_change(k, to.date, erase) }
+    fn limited(&mut self, limits: Limits) { self.limit(limits); }
+    fn there(&mut self, at: &FieldEpoch<T>) -> Option<usize> { self.find(at.date).copied() }
+    fn all(&self) -> (Vec<usize>, Vec<FieldEpoch<T>>) { (self.spans().iter().map(|s| s.1).collect(), self.spans()[1..].iter().map(|s| s.0.into()).collect()) }
+    fn part(&mut self, from: &FieldEpoch<T>, to: &FieldEpoch<T>) -> Self { self.range(from.date, to.date) }
+}
+
+/// Changes a value that is 0 at first to 1, 2 and so on. A change is made after its first date (0), before it (1) or between both (2), or takes all later (3) or
+/// earlier (4) changes away; or one of the changes before moves to the first date (5), sometimes taking others away (6), and then its number is in the higher bits. The last three integers are how many values are kept
+/// at most, or 0 without a limit, which are given up first, and for how many seconds, or -1.
+fn spans<T: Row, S: Holds<T>>(mut spans: S, x: &mut Numbers, dates: &[[[i64; 2]; 2]; CHANGES], changes: &[i32; CHANGES + 3], r: &mut Results) {
+    let all = dates.map(|dates| dates.map(|date| FieldEpoch::from(epoch(date)).shifted_by(x.next::<T>())));
+    let origin = epoch(dates[0][0]);
+    let put = |r: &mut Results, x: Option<usize>| r.put(T::from(x.map_or(f64::NAN, |x| x as f64)));
+    let date = |r: &mut Results, at: Option<&FieldEpoch<T>>| match at { Some(at) => r.put(at.since_epoch(origin)), None => r.nothing::<T>(1) };
+    let [count, give_up, range] = [CHANGES, CHANGES + 1, CHANGES + 2].map(|k| changes[k]);
+    if count > 0 {
+        let give_up = [GiveUp::Earliest, GiveUp::Latest, GiveUp::Farthest][give_up as usize];
+        spans.limited(Limits { count: count as usize, range: if range < 0 { f64::INFINITY } else { f64::from(range) }, give_up });
+    }
+    for (i, (&[from, to], change)) in all.iter().zip(changes).enumerate() {
+        match change & 15 {
+            kind @ (0 | 3) => spans.after(from, i + 1, kind == 3),
+            kind @ (1 | 4) => spans.before(from, i + 1, kind == 4),
+            2 => spans.between(from, to, i + 1),
+            kind => { let n = spans.all().1.len(); if n > 0 { spans.moved((change >> 4) as usize % n, from, kind == 6); } }
+        }
+        let (values, changes) = spans.all();
+        put(r, Some(values.len()));
+        date(r, changes.last());
+        for at in all.as_flattened() { put(r, spans.there(at)); }
+    }
+    if spans.there(&all[0][0]).is_none() { return r.nothing::<T>(1 + 2 * RANGE); }
+    let (values, changes) = spans.part(&all[0][0], &all[0][1]).all();
+    put(r, Some(values.len()));
+    for i in 0..RANGE { put(r, values.get(i).copied()); date(r, changes.get(i)); }
+}
+
+/// What holds when, for `n` items with changes that each have two dates with what they are shifted by; for a `kind` of -1 as `TimeSpanMap`, for plain dates.
 /// # Safety
 /// The arrays must have as many items as said, with as many numbers in each as [`orekit_rs_field_sample_count`] says.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_field_spans(kind: i32, n: usize, x: *const f64, dates: *const [[[i64; 2]; 2]; CHANGES], changes: *const [i32; CHANGES], out: *mut f64) {
-    unsafe fn all<T: Row>(n: usize, x: *const f64, dates: *const [[[i64; 2]; 2]; CHANGES], changes: *const [i32; CHANGES], out: *mut f64) {
+pub unsafe extern "C" fn orekit_rs_field_spans(kind: i32, n: usize, x: *const f64, dates: *const [[[i64; 2]; 2]; CHANGES], changes: *const [i32; CHANGES + 3], out: *mut f64) {
+    unsafe fn all<T: Row>(bare: bool, n: usize, x: *const f64, dates: *const [[[i64; 2]; 2]; CHANGES], changes: *const [i32; CHANGES + 3], out: *mut f64) {
         let (given, results) = (2 * CHANGES * T::SIZE, SPAN_RESULTS * T::SIZE);
         let (x, dates, changes) = unsafe { (slice::from_raw_parts(x, n * given), slice::from_raw_parts(dates, n), slice::from_raw_parts(changes, n)) };
         for (i, out) in unsafe { slice::from_raw_parts_mut(out, n * results) }.chunks_exact_mut(results).enumerate() {
             let mut r = Results(out);
-            spans::<T>(&mut Numbers(&x[i * given..][..given]), &dates[i], &changes[i], &mut r);
+            let mut x = Numbers(&x[i * given..][..given]);
+            if bare { spans::<T, _>(Timeline::always(0), &mut x, &dates[i], &changes[i], &mut r); } else { spans::<T, _>(FieldSpans::always(0), &mut x, &dates[i], &changes[i], &mut r); }
             r.end();
         }
     }
-    unsafe { for_kind!(kind, all(n, x, dates, changes, out)) }
+    unsafe { for_kind!(kind.max(0), all(kind < 0, n, x, dates, changes, out)) }
 }

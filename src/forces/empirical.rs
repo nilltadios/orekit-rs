@@ -3,7 +3,8 @@ use super::{tabled, Adjustable, Satellite, Spans};
 use crate::attitude::Attitude;
 use crate::math::{fast, Rotation, Vector3};
 use crate::parameters::{Driver, Models, Shared};
-use crate::time::Epoch;
+use crate::math::scalar::Scalar;
+use crate::time::{Epoch, FieldEpoch};
 use std::f64::consts::TAU;
 
 /// `ParametricAcceleration` and `TimeSpanParametricAcceleration`: a size along a direction. As in Orekit, the integration does not
@@ -75,6 +76,16 @@ impl Empirical {
 
     /// The size at a date, and which parameters it takes.
     pub(super) fn size(&self, date: Epoch) -> &(Size, Vec<usize>) { self.sizes.at(date) }
+
+    /// The size at a date with derivatives.
+    pub(crate) fn field_size<T: Scalar>(&self, at: &FieldEpoch<T>) -> T {
+        let (size, takes) = self.size(at.date);
+        let parameter = |k: usize| T::from(self.parameters[k].driver.value());
+        match size {
+            Size::Polynomial { reference } => { let dt = at.since_epoch(*reference); takes.iter().rev().fold(T::ZERO, |sum, &k| sum + (sum * dt + parameter(k))) }
+            Size::Harmonic { reference, omega } => parameter(takes[0]) * Scalar::sin(at.since_epoch(*reference) * *omega + parameter(takes[1])),
+        }
+    }
 
     pub(super) fn acceleration(&self, s: &Satellite, earth: Rotation) -> Vector3 {
         let direction = match &self.direction {

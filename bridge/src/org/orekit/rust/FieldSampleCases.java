@@ -7,6 +7,7 @@ import java.util.function.Supplier;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.util.FastMath;
+import org.orekit.errors.OrekitException;
 import org.orekit.frames.*;
 import org.orekit.orbits.*;
 import org.orekit.rust.FieldCoordinateCases.*;
@@ -248,13 +249,19 @@ final class FieldSampleCases {
         FieldTimeSpanMap<Integer, T> map = new FieldTimeSpanMap<>(0, kind.field);
         Results<T> r = new Results<>(kind);
         boolean replaced = false;
-        for (int i = 0; i < changes.length; i++) {
+        if (changes[CHANGES] > 0) map.configureExpunge(changes[CHANGES], changes[CHANGES + 2] < 0 ? Double.POSITIVE_INFINITY : changes[CHANGES + 2], ExpungePolicy.values()[changes[CHANGES + 1]]);
+        for (int i = 0; i < CHANGES; i++) {
             FieldAbsoluteDate<T> from = all.get(2 * i), to = all.get(2 * i + 1);
-            int value = i + 1;
-            switch (changes[i]) {
-                case 0, 3 -> map.addValidAfter(value, from, changes[i] == 3);
-                case 1, 4 -> map.addValidBefore(value, from, changes[i] == 4);
-                default -> { map.addValidBetween(value, from, to); replaced |= from.toAbsoluteDate().equals(AbsoluteDate.PAST_INFINITY) && to.toAbsoluteDate().equals(AbsoluteDate.FUTURE_INFINITY); }
+            int value = i + 1, change = changes[i] & 15;
+            switch (change) {
+                case 0, 3 -> map.addValidAfter(value, from, change == 3);
+                case 1, 4 -> map.addValidBefore(value, from, change == 4);
+                case 2 -> { map.addValidBetween(value, from, to); replaced |= from.toAbsoluteDate().equals(AbsoluteDate.PAST_INFINITY) && to.toAbsoluteDate().equals(AbsoluteDate.FUTURE_INFINITY); }
+                default -> {
+                    List<FieldTimeSpanMap.Transition<Integer, T>> there = new ArrayList<>();
+                    for (var t = map.getFirstTransition(); t != null; t = t.next()) there.add(t);
+                    if (!there.isEmpty()) try { there.get((changes[i] >> 4) % there.size()).resetDate(from, change == 6); } catch (OrekitException e) { there.clear(); }
+                }
             }
             int count = 0;
             // after a change between two dates, getLastSpan can be another span than the last one
@@ -264,41 +271,97 @@ final class FieldSampleCases {
             if (!replaced && count != map.getSpansNumber()) throw new IllegalStateException(count + " spans, but Orekit says " + map.getSpansNumber());
             r.put(count);
             if (last.getStartTransition() == null) r.put(Double.NaN); else r.put(last.getStart().durationFrom(origin));
-            for (FieldAbsoluteDate<T> at : all) r.put(map.get(at));
+            for (FieldAbsoluteDate<T> at : all) r.put(there(() -> map.get(at)));
         }
-        FieldTimeSpanMap<Integer, T> range = map.extractRange(all.get(0), all.get(1));
-        r.put(range.getSpansNumber());
-        var span = range.getFirstSpan();
-        for (int i = 0; i < 2 * CHANGES + 1; i++) {
-            r.put(span == null ? Double.NaN : span.getData());
-            if (span == null || span.getEndTransition() == null) r.put(Double.NaN); else r.put(span.getEnd().durationFrom(origin));
-            if (span != null) span = span.next();
-        }
+        r.orNothing(2 + 4 * CHANGES + 1, () -> {
+            FieldTimeSpanMap<Integer, T> range = map.extractRange(all.get(0), all.get(1));
+            r.put(range.getSpansNumber());
+            var span = range.getFirstSpan();
+            for (int i = 0; i < 2 * CHANGES + 1; i++) {
+                r.put(span == null ? Double.NaN : span.getData());
+                if (span == null || span.getEndTransition() == null) r.put(Double.NaN); else r.put(span.getEnd().durationFrom(origin));
+                if (span != null) span = span.next();
+            }
+        });
         return r.row(SPAN_RESULTS);
     }
 
+    /** Not a number for a date whose value was given up. */
+    private static double there(Supplier<Integer> value) { try { return value.get(); } catch (OrekitException e) { return Double.NaN; } }
+
+    /** The same for TimeSpanMap. */
+    private double[] plainSpans(List<AbsoluteDate> dates, int[] changes) {
+        AbsoluteDate origin = dates.getFirst();
+        TimeSpanMap<Integer> map = new TimeSpanMap<>(0);
+        List<Double> r = new ArrayList<>();
+        if (changes[CHANGES] > 0) map.configureExpunge(changes[CHANGES], changes[CHANGES + 2] < 0 ? Double.POSITIVE_INFINITY : changes[CHANGES + 2], ExpungePolicy.values()[changes[CHANGES + 1]]);
+        for (int i = 0; i < CHANGES; i++) {
+            AbsoluteDate from = dates.get(2 * i), to = dates.get(2 * i + 1);
+            int value = i + 1, change = changes[i] & 15;
+            switch (change) {
+                case 0, 3 -> map.addValidAfter(value, from, change == 3);
+                case 1, 4 -> map.addValidBefore(value, from, change == 4);
+                case 2 -> map.addValidBetween(value, from, to);
+                default -> {
+                    List<TimeSpanMap.Transition<Integer>> there = new ArrayList<>();
+                    for (var t = map.getFirstTransition(); t != null; t = t.next()) there.add(t);
+                    if (!there.isEmpty()) try { there.get((changes[i] >> 4) % there.size()).resetDate(from, change == 6); } catch (OrekitException e) { there.clear(); }
+                }
+            }
+            int count = 0;
+            for (var span = map.getFirstSpan(); span != null; span = span.next()) count++;
+            if (count != map.getSpansNumber()) throw new IllegalStateException(count + " spans, but Orekit says " + map.getSpansNumber());
+            r.add((double) count);
+            r.add(map.getLastTransition() == null ? Double.NaN : map.getLastTransition().getDate().durationFrom(origin));
+            for (AbsoluteDate at : dates) r.add(there(() -> map.get(at)));
+        }
+        int before = r.size();
+        try {
+            TimeSpanMap<Integer> range = map.extractRange(dates.get(0), dates.get(1));
+            r.add((double) range.getSpansNumber());
+            var span = range.getFirstSpan();
+            for (int i = 0; i < 2 * CHANGES + 1; i++) {
+                r.add(span == null ? Double.NaN : span.getData());
+                r.add(span == null || span.getEndTransition() == null ? Double.NaN : span.getEnd().durationFrom(origin));
+                if (span != null) span = span.next();
+            }
+        } catch (OrekitException e) { while (r.size() > before) r.removeLast(); for (int i = 0; i < 3 + 4 * CHANGES; i++) r.add(Double.NaN); }
+        return r.stream().mapToDouble(d -> d).toArray();
+    }
+
+    /** Without a kind for plain dates. */
     <T extends CalculusFieldElement<T>> void spans(FieldKind<T> kind, int n) {
+        int size = kind == null ? 1 : kind.size;
         double[][] x = new double[n][];
         List<List<AbsoluteDate>> dates = new ArrayList<>();
-        int[][] changes = new int[n][CHANGES];
-        MemorySegment ks = c.arena.allocate(4L * CHANGES * n, 8), out = c.allocate((long) n * SPAN_RESULTS * kind.size);
+        int[][] changes = new int[n][CHANGES + 3];
+        MemorySegment ks = c.arena.allocate(4L * (CHANGES + 3) * n, 8), out = c.allocate((long) n * SPAN_RESULTS * size);
         for (int i = 0; i < n; i++) {
-            x[i] = new double[2 * CHANGES * kind.size];
+            x[i] = new double[2 * CHANGES * size];
             List<AbsoluteDate> row = new ArrayList<>();
             // few different dates and derivatives, so that some are the same
             for (int k = 0; k < CHANGES; k++) {
                 changes[i][k] = c.random.nextInt(9) < 8 ? c.random.nextInt(3) : c.random.nextInt(3, 5);
+                if (i % 2 == 0 && c.random.nextInt(4) == 0) changes[i][k] = c.random.nextInt(5, 7) + 16 * c.random.nextInt(8);
                 AbsoluteDate a = date(k, i), b = date(k, i);
                 boolean turned = b.compareTo(a) < 0;
                 row.add(turned ? b : a); row.add(turned ? a : b);
-                for (int j = 0; j < 2; j++) for (int q = 1; q < kind.size; q++) x[i][(2 * k + j) * kind.size + q] = i % 3 == 0 ? 0 : q == 1 ? c.random.nextInt(2) : 0.5;
+                for (int j = 0; j < 2; j++) for (int q = 1; q < size; q++) x[i][(2 * k + j) * size + q] = i % 3 == 0 ? 0 : q == 1 ? c.random.nextInt(2) : 0.5;
             }
             dates.add(row);
-            for (int k = 0; k < CHANGES; k++) ks.setAtIndex(JAVA_INT, (long) CHANGES * i + k, changes[i][k]);
+            changes[i][CHANGES + 2] = -1;
+            if (i % 5 == 1) {
+                changes[i][CHANGES] = c.random.nextInt(1, 7);
+                changes[i][CHANGES + 1] = c.random.nextInt(3);
+                if (c.random.nextInt(3) == 0) changes[i][CHANGES + 2] = c.random.nextInt(40);
+                // after a change between two dates Orekit does not know the last value of dates with derivatives
+                if (kind != null) for (int k = 0; k < CHANGES; k++) if (changes[i][k] == 2) changes[i][k] = 0;
+            }
+            for (int k = 0; k < CHANGES + 3; k++) ks.setAtIndex(JAVA_INT, (long) (CHANGES + 3) * i + k, changes[i][k]);
         }
         MemorySegment xs = c.rows(n, i -> x[i]), ds = RustTles.epochs(c.arena, dates.stream().flatMap(List::stream).toList());
-        try { SPANS.invokeExact(kind.code, (long) n, xs, ds, ks, out); } catch (Throwable t) { throw RustTroposphere.wrap(t); }
-        c.compare("values that change, " + kind.name, n, out, i -> spans(kind, x[i], dates.get(i), changes[i]));
+        try { SPANS.invokeExact(kind == null ? -1 : kind.code, (long) n, xs, ds, ks, out); } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+        c.compare("values that change, " + (kind == null ? "plain dates" : kind.name), n, out, i -> kind == null ? plainSpans(dates.get(i), changes[i]) : spans(kind, x[i], dates.get(i), changes[i]));
     }
 
     private AbsoluteDate date(int k, int i) {

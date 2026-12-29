@@ -1,5 +1,6 @@
 //! What holds from one date to the next, for dates with derivatives.
-use super::FieldEpoch;
+use super::timeline::{Limits, ALWAYS};
+use super::{Epoch, FieldEpoch};
 use crate::math::scalar::Scalar;
 
 /// A value for each date, which changes at some dates, as Orekit's `FieldTimeSpanMap`. At the date of a change the later value holds.
@@ -7,10 +8,10 @@ use crate::math::scalar::Scalar;
 /// Only the dates without their derivatives say which value holds. A change replaces another one only if their dates also have the same derivatives, though: as in
 /// Orekit, `value` is never found after [`FieldSpans::change_before`] at a date that has other derivatives than that of the last change before it.
 #[derive(Clone, Debug)]
-pub struct FieldSpans<V, T> { first: V, later: Vec<(FieldEpoch<T>, V)> }
+pub struct FieldSpans<V, T> { first: V, later: Vec<(FieldEpoch<T>, V)>, limits: Limits, known: [Epoch; 2] }
 
 impl<V, T: Scalar> FieldSpans<V, T> {
-    pub fn always(value: V) -> Self { Self { first: value, later: Vec::new() } }
+    pub fn always(value: V) -> Self { Self { first: value, later: Vec::new(), limits: Limits::default(), known: ALWAYS } }
 
     /// How many values there are.
     pub fn count(&self) -> usize { self.later.len() + 1 }
@@ -20,6 +21,40 @@ impl<V, T: Scalar> FieldSpans<V, T> {
     pub fn get(&self, number: usize) -> Option<&V> { if number == 0 { Some(&self.first) } else { self.later.get(number - 1).map(|l| &l.1) } }
     fn get_mut(&mut self, number: usize) -> &mut V { if number == 0 { &mut self.first } else { &mut self.later[number - 1].1 } }
     pub fn at(&self, at: &FieldEpoch<T>) -> &V { let k = self.number(at); if k == 0 { &self.first } else { &self.later[k - 1].1 } }
+
+    /// The same, or none if a value for that date has been given up.
+    pub fn find(&self, at: &FieldEpoch<T>) -> Option<&V> { if at.date < self.known[0] || at.date > self.known[1] { None } else { Some(self.at(at)) } }
+
+    /// Gives up values from now on when there are too many, see [`super::Timeline::limit`].
+    pub fn limit(&mut self, limits: Limits) { (self.limits, self.known) = (limits, ALWAYS); }
+
+    fn give_up(&mut self, at: Epoch) {
+        while let (Some(first), Some(last)) = (self.later.first(), self.later.last()) && let Some(earliest) = self.limits.exceeded(self.count(), [first.0.date, last.0.date], at) {
+            if earliest {
+                let (date, value) = self.later.remove(0);
+                self.known[0] = self.known[0].max(date.date);
+                self.first = value;
+            } else if let Some((date, _)) = self.later.pop() { self.known[1] = self.known[1].min(date.date); }
+        }
+    }
+
+    /// Moves the change number `k`, counted from 0, to another date, see [`super::Timeline::move_change`].
+    pub fn move_change(&mut self, k: usize, to: FieldEpoch<T>, erase: bool) -> bool {
+        if to.date > self.later[k].0.date {
+            let met = self.later[k + 1..].iter().take_while(|l| l.0.date <= to.date).count();
+            if met > 0 && !erase { return false; }
+            self.later.drain(k..k + met);
+            self.later[k].0 = to;
+            if to.date == Epoch::FUTURE_INFINITY { self.later.truncate(k); }
+        } else {
+            let met = self.later[..k].iter().rev().take_while(|l| l.0.date >= to.date).count();
+            if met > 0 && !erase { return false; }
+            self.later.drain(k - met..k);
+            self.later[k - met].0 = to;
+            if to.date == Epoch::PAST_INFINITY && let Some((_, value)) = self.later.drain(..=k - met).next_back() { self.first = value; }
+        }
+        true
+    }
 
     /// All values in the order of time.
     pub fn values(&self) -> impl DoubleEndedIterator<Item = &V> { std::iter::once(&self.first).chain(self.later.iter().map(|l| &l.1)) }
@@ -34,6 +69,7 @@ impl<V, T: Scalar> FieldSpans<V, T> {
         let (k, there) = self.locate(&at);
         if erase { self.later.truncate(k); }
         if there { self.later[k - 1].1 = value; } else { self.later.insert(k, (at, value)); }
+        self.give_up(at.date);
     }
 }
 
@@ -50,12 +86,13 @@ impl<V: Clone, T: Scalar> FieldSpans<V, T> {
             let after = std::mem::replace(self.get_mut(k), value);
             self.later.insert(k, (at, after));
         }
+        self.give_up(at.date);
     }
 
     /// Another value between two dates, the first of which is not after the second. The infinite past and future stand for no date.
     pub fn change_between(&mut self, from: FieldEpoch<T>, to: FieldEpoch<T>, value: V) {
         match (from.date == FieldEpoch::<T>::PAST_INFINITY.date, to.date == FieldEpoch::<T>::FUTURE_INFINITY.date) {
-            (true, true) => *self = Self::always(value),
+            (true, true) => { self.first = value; self.later.clear(); }
             (true, false) => self.change_before(to, value, true),
             (false, true) => self.change_after(from, value, true),
             _ => {
@@ -63,6 +100,7 @@ impl<V: Clone, T: Scalar> FieldSpans<V, T> {
                 let after = (to, self.at(&to).clone());
                 if last > k { self.later.drain(k..last); }
                 if there { self.later[k - 1].1 = value; self.later.insert(k, after); } else { self.later.splice(k..k, [(from, value), after]); }
+                self.give_up(from.date.shifted(0.5 * to.date.since(from.date)));
             }
         }
     }

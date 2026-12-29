@@ -92,6 +92,8 @@ pub trait Scalar: Real + Timed + Add<f64, Output = Self> + Sub<f64, Output = Sel
     fn part(self) -> Self::Part;
     fn whole(part: Self::Part) -> Self;
 
+    /// Whether it is a [`Gradient`].
+    const GRADIENT: bool = false;
     /// How many plain numbers it has: the value, then all derivatives.
     const COUNT: usize;
     fn nth(&self, i: usize) -> f64;
@@ -181,6 +183,7 @@ macro_rules! own_part { () => {
 }; }
 
 impl<const N: usize> Scalar for Gradient<N> {
+    const GRADIENT: bool = true;
     own_part!();
     const COUNT: usize = 1 + N;
     #[inline(always)] fn nth(&self, i: usize) -> f64 { if i == 0 { self.v } else { self.d[i - 1] } }

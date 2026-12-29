@@ -29,6 +29,7 @@ public final class FieldOrbitParity {
         if (parts.contains("interpolation")) for (FieldKind<?> kind : kinds()) samples.interpolate(kind, n / 2);
         if (parts.contains("frames")) for (FieldKind<?> kind : kinds()) samples.absolute(kind, n);
         if (parts.contains("spans")) for (FieldKind<?> kind : kinds()) samples.spans(kind, n);
+        if (parts.contains("spans")) samples.spans(null, 10 * n);
         if (args.length == 0) for (FieldKind<?> kind : kinds()) { coordinates.speed(kind); orbits.speed(kind); samples.speed(kind); }
         p.c.finish();
     }
