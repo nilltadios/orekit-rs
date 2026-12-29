@@ -22,9 +22,10 @@ use crate::analytical::Zonal;
 use crate::tle::FieldTle;
 use crate::forces::{Segment, Spans, Thrust};
 use crate::propagation::{Cost, Variables};
+use crate::propagator::Ticket;
 use crate::propagation::field::{
-    AlongFrame, AlongPath, Along, Analytical, Answer, Between, BrouwerLyddane, Celestial, Control, Detector, EcksteinHechler, Elements, Engine, Equations, Error, Event, EventHandler, Events, Every, Extra, FieldBroadcast, FieldEleven, FieldAttitude, FieldLaw, FieldPath, FieldState,
-    FixedStepHandler, Flattening, Force, Handlers, Impulse, Integrated, Intelsat, Interpolator, Navigation, Kepler, MeanForce, Measure, Method, Numerical, Provided, Provider, Push, Recorder, Step, StepHandler, Stored, Whereabouts,
+    AlongFrame, AlongPath, Along, Analytical, Answer, Between, BrouwerLyddane, Celestial, Control, Detector, EcksteinHechler, Elements, Engine, Equations, Error, Event, EventHandler, Events, Extra, FieldBroadcast, FieldEleven, FieldAttitude, FieldLaw, FieldPath, FieldState,
+    FixedStepHandler, Flattening, Force, Handlers, Impulse, Integrated, Intelsat, Interpolator, Interval, Navigation, Kepler, MeanForce, Measure, Method, Numerical, Provided, Provider, Push, Recorder, Step, StepHandler, Stored, Whereabouts,
 };
 use crate::time::{Dated, Epoch, FieldEpoch, Interpolation};
 use std::cell::{Cell, RefCell};
@@ -173,6 +174,34 @@ impl<T: Row> FixedStepHandler<T> for Seer<'_, T> {
     fn finish(&mut self, end: &FieldState<T>) -> Result<(), Error> { self.log.note(self.code + 4.0, end)?; Ok(()) }
 }
 
+/// Handlers of which another one comes or goes at each of its first calls.
+struct Company<'a, T: Scalar> { log: &'a Log<'a, T>, seconds: T, all: Handlers<'a, T>, tickets: Vec<Ticket>, calls: i32 }
+
+impl<T: Row> Company<'_, T> {
+    fn first(&mut self) -> Result<(), Error> { self.tickets = vec![self.all.add(Seer { code: 140.0, log: self.log, middle: false, last: 0 })?]; Ok(()) }
+    fn called(&mut self) -> Result<(), Error> {
+        let seer = |code, middle| Seer { code, log: self.log, middle, last: 0 };
+        self.calls += 1;
+        match self.calls {
+            1 => { let ticket = self.all.every(self.seconds, seer(150.0, false))?; self.tickets.push(ticket); }
+            2 => drop(self.all.add(seer(160.0, true))?),
+            3 => self.all.remove(self.tickets[0])?,
+            4 => self.all.remove(self.tickets[1])?,
+            5 => drop(self.all.add(seer(170.0, false))?),
+            6 => self.all.clear()?,
+            7 => drop(self.all.add(seer(180.0, false))?),
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+impl<T: Row> StepHandler<T> for Company<'_, T> {
+    fn begin(&mut self, start: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { self.all.begin(start, target)?; self.called() }
+    fn step(&mut self, step: &dyn Step<T>) -> Result<(), Error> { self.all.step(step)?; self.called() }
+    fn finish(&mut self, end: &FieldState<T>) -> Result<(), Error> { self.all.finish(end)?; self.log.mark(self.all.len() as f64); Ok(()) }
+}
+
 /// What to do after one event of a detector, by its number.
 pub(super) struct Watcher<'a, T> { pub log: &'a Log<'a, T>, pub plans: Vec<[i32; 5]>, pub amounts: Vec<T>, pub seen: Vec<i32>, pub states: &'a [Option<FieldState<T>>],
     /// For impulses.
@@ -212,7 +241,7 @@ impl<T: Row> EventHandler<T> for Watcher<'_, T> {
         self.seen[event.detector] += 1;
         let [_, _, number, what, which] = self.plans[event.detector];
         if self.seen[event.detector] != number { return Ok(Answer::Continue); }
-        Ok(match what { 0 => Answer::Continue, 1 => Answer::Stop, 2 => Answer::Restart, 8 => return Err(Error::Told("enough".into())), 9 => self.impulse(event, which, self.amounts[event.detector])?, _ => Answer::Reset(self.other(event.state, what, which, self.amounts[event.detector])?) })
+        Ok(match what { 0 => Answer::Continue, 1 => Answer::Stop, 2 => Answer::Restart, 8 => return Err(Error::Told("enough".into())), 9 => self.impulse(event, which, self.amounts[event.detector])?, 10 => Answer::LookAgain, _ => Answer::Reset(self.other(event.state, what, which, self.amounts[event.detector])?) })
     }
     fn finish(&mut self, detector: usize, end: &FieldState<T>) -> Result<(), Error> { self.log.note(130.0 + detector as f64, end)?; Ok(()) }
 }
@@ -230,8 +259,8 @@ fn act<'l, T: Row>(model: &mut Numerical<'_, 'l, T>, force: &Shove<T>, frames: &
     let (isp, direction, cost) = (200.0 + 10.0 * v, Vector3::new(1.0, -0.3, 0.2 * v), Cost::ALL[(what >> 4 & 3) as usize]);
     let thrust = match what & 15 {
         0..=6 => return model.add_force(force.clone()),
-        7 => return model.add_force(Flattening { gm: 3.986004415e14, radius: 6378136.3, j2: 1.0826e-3, frame: frames[(what >> 8 & 255) as usize] }),
-        8 => Thrust::basic(v, isp, direction, cost),
+        7 => return model.add_force(Flattening { gm: 3.986004415e14, radius: 6378136.3, j2: 1.0826e-3.into(), frame: frames[(what >> 8 & 255) as usize] }),
+        8 | 12 => Thrust::basic(v, isp, direction, cost),
         9 => Thrust::scaled(v, isp, direction, Vector3::new(1.0, 0.5, -0.25)),
         10 => Thrust::spherical(isp, v, 0.7, -0.4),
         _ => {
@@ -241,6 +270,17 @@ fn act<'l, T: Row>(model: &mut Numerical<'_, 'l, T>, force: &Shove<T>, frames: &
             Thrust::Profile { segments: Spans::new(None, vec![(from, Some(one)), (middle, Some(two)), (to, None)]).expect("dates in order"), isp, cost }
         }
     };
+    if what & 15 == 12 {
+        // from a node to an apside or the other way round, now and then only the events that increase, or later ones
+        let (frame, swapped, slope, moved) = (frames[(what >> 8 & 255) as usize], on(17), on(18), on(19));
+        let engine = Engine::by_events(move || {
+            let mut both = if swapped { [Measure::apside(), Measure::node(frame)] } else { [Measure::node(frame), Measure::apside()] };
+            if slope { let [a, b] = both; both = [a.slope(true), b]; }
+            if moved { let [a, b] = both; both = [a, b.shifted(T::from(30.0), T::from(-20.0), false)]; }
+            both.map(|measure| Detector { measure, interval: Interval::Constant(400.0), threshold: T::from(1e-7), max_calls: 100 })
+        }, thrust);
+        return model.add_force(if on(6) { engine.turned(law.clone()) } else { engine });
+    }
     let engine = if on(7) { Engine::new(to, from.since(to), thrust) } else { Engine::new(from, to.since(from), thrust) };
     model.add_force(if on(6) { engine.turned(law.clone()) } else { engine });
 }
@@ -447,12 +487,14 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
             0 | 1 => {
                 let mut recorder = Recorder { goes_on: which == 1, ..Recorder::default() };
                 let seer = |code: f64, middle, last| Seer { code, log: &log, middle, last };
-                let mut steps = Handlers(Vec::new());
-                if handlers & 1 != 0 { steps.0.push(Box::new(seer(10.0, false, 0))); }
-                if handlers & 2 != 0 { steps.0.push(Box::new(Every::new(seconds, seer(20.0, false, 0)))); }
-                if handlers & 4 != 0 { steps.0.push(Box::new(seer(30.0, true, 0))); }
-                if handlers & 8 != 0 { steps.0.push(Box::new(seer(40.0, false, 3))); }
-                if handlers & 16 != 0 { steps.0.push(Box::new(&mut recorder)); }
+                let mut company = Company { log: &log, seconds, all: Handlers::new(), tickets: Vec::new(), calls: 0 };
+                let mut steps = Handlers::new();
+                if handlers & 1 != 0 { let _ = steps.add(seer(10.0, false, 0)); }
+                if handlers & 2 != 0 { let _ = steps.every(seconds, seer(20.0, false, 0)); }
+                if handlers & 4 != 0 { let _ = steps.add(seer(30.0, true, 0)); }
+                if handlers & 8 != 0 { let _ = steps.add(seer(40.0, false, 3)); }
+                if handlers & 16 != 0 { let _ = steps.add(&mut recorder); }
+                if handlers & 32 != 0 { let _ = company.first().and_then(|()| steps.add(&mut company)); }
                 let asked = Cell::new(0);
                 let used: Vec<usize> = (0..plans.len()).filter(|d| watched >> d & 1 != 0).collect();
                 let detectors: Vec<Detector<T>> = used.iter().map(|&d| Detector { measure: Measure::Of(Box::new(function(plans[d][0], amounts[d][0], log.from, &asked))), interval: intervals[d].into(), threshold: amounts[d][1], max_calls: plans[d][1] as u32 }).collect();

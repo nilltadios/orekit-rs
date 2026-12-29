@@ -111,7 +111,7 @@ impl Force<'_> {
                 Triple::from(turning).cross(x.v).scale(gm * -3.0 / Gradient::constant(r3 * C2))
             }
             Self::OnlyJ2 { gm, radius, j2 } => {
-                let a = only_j2(turned(x.p, |u| earth.apply(u)), *gm, *radius, *j2);
+                let a = only_j2(turned(x.p, |u| earth.apply(u)), *gm, *radius, j2.at(x.at.date));
                 turned(a, |u| earth.apply_inverse(u))
             }
             Self::Falling(_) => return None,

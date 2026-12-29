@@ -2897,7 +2897,7 @@ public final class UpstreamFindings {
         for (String format : List.of("CMR", "CMR +", "CMR  ")) {
             String found;
             try { found = new org.orekit.gnss.metric.ntrip.DataStreamRecord("STR;MOUNT;Place;" + format + ";0(1);2;GPS;NET;FRA;48.0;2.0;0;0;gen;none;B;N;9600;misc").getFormat().toString(); } catch (org.orekit.errors.OrekitException e) { found = e.getMessage(); }
-            System.out.println("NEW-1 record of a stream with the format \"" + format + "\": " + found);
+            System.out.println("F468 record of a stream with the format \"" + format + "\": " + found);
         }
         // two messages of the same type, then one of another type, and an observer for the latter that is added as soon as the first message is there
         byte[] first = GnssMessageParity.frame(encoded(1077, 1, 2, 1)), other = GnssMessageParity.frame(encoded(1097, 1, 2, 1));
@@ -2909,7 +2909,7 @@ public final class UpstreamFindings {
             monitor.addObserver(1077, (mount, message) -> { if (n[0]++ == 0 && !before) monitor.addObserver(1097, (m, x) -> n[1]++); });
             if (before) monitor.addObserver(1097, (m, x) -> n[1]++);
             monitor.run();
-            System.out.println("NEW-2 stream of two messages 1077 and two messages 1097, observer for the latter added " + (before ? "before the start" : "at the first message") + ": it hears " + n[1] + " messages; that for 1077 hears " + n[0]);
+            System.out.println("F469 stream of two messages 1077 and two messages 1097, observer for the latter added " + (before ? "before the start" : "at the first message") + ": it hears " + n[1] + " messages; that for 1077 hears " + n[0]);
         }
     }
 
@@ -2920,7 +2920,7 @@ public final class UpstreamFindings {
         List<String> lines = java.nio.file.Files.readAllLines(file.toPath());
         int at = 0;
         while (!lines.get(at).endsWith("CNV3")) at++;
-        System.out.println("NEW-4 seventh line of the orbit in a message CNV3: \"" + lines.get(at + 8).strip() + "\"; read: getIODC() = " + cnv3.getIODC() + ", getTgdB2bI() = " + cnv3.getTgdB2bI());
+        System.out.println("F471 seventh line of the orbit in a message CNV3: \"" + lines.get(at + 8).strip() + "\"; read: getIODC() = " + cnv3.getIODC() + ", getTgdB2bI() = " + cnv3.getTgdB2bI());
         // a message whose clock has another reference date than its orbit
         var t = DataContext.getDefault().getTimeScales();
         var system = org.orekit.gnss.SatelliteSystem.GPS;
@@ -2931,7 +2931,7 @@ public final class UpstreamFindings {
         var message = new org.orekit.propagation.analytical.gnss.data.GPSAlmanac(t, 1, toe, orbit, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1e-4, 1e-11, 0, 0, toc, "", 1, 0, 0, 0);
         var state = new SpacecraftState(orbit);
         var field = org.hipparchus.util.Binary64Field.getInstance();
-        System.out.println("NEW-3 clock of a satellite with an offset of 1e-4 s and a rate of 1e-11 at 1 h after the reference date of its orbit, asked for at the latter: ClockCorrectionsProvider "
+        System.out.println("F470 clock of a satellite with an offset of 1e-4 s and a rate of 1e-11 at 1 h after the reference date of its orbit, asked for at the latter: ClockCorrectionsProvider "
             + new org.orekit.propagation.analytical.gnss.ClockCorrectionsProvider(message, message.getCycleDuration()).getAdditionalData(state)[0] + " s, FieldClockCorrectionsProvider "
             + new org.orekit.propagation.analytical.gnss.FieldClockCorrectionsProvider<>(message.toField(field), message.getCycleDuration()).getAdditionalData(new FieldSpacecraftState<>(field, state))[0].getReal() + " s");
     }
@@ -2957,7 +2957,7 @@ public final class UpstreamFindings {
                 var found = estimator.estimate()[0].getInitialState();
                 what = String.format("%.6f m from the known one, %.6f m from the true one", found.getPosition().distance(known.getPosition()), found.getPosition().distance(truth.getPosition()));
             } catch (RuntimeException e) { what = e.getMessage(); }
-            System.out.printf("NEW-13 an orbit known to %.0e m that is 100 m off, then 20 perfect positions with 1 m: found %s after %d iterations%n", sigma, what, estimator.getIterationsCount());
+            System.out.printf("F480 an orbit known to %.0e m that is 100 m off, then 20 perfect positions with 1 m: found %s after %d iterations%n", sigma, what, estimator.getIterationsCount());
         }
     }
 
@@ -2977,7 +2977,7 @@ public final class UpstreamFindings {
                 for (int i = 0; i < 20; i++) estimator.addMeasurement(new org.orekit.estimation.measurements.PositionMeasurement(truth.getDate().shiftedBy(300 * i), (lyddane ? model.propagate(truth.getDate().shiftedBy(300 * i)) : new SpacecraftState(truth.shiftedBy(300 * i))).getPosition(), 1, 1, new org.orekit.estimation.measurements.ObservableSatellite(0)));
                 String what;
                 try { what = String.format("%.1e m from the true one after %d iterations", estimator.estimate()[0].getInitialState().getPosition().distance(truth.getPosition()), estimator.getIterationsCount()); } catch (RuntimeException e) { what = e.getMessage(); }
-                System.out.printf("NEW-14 %s from 20 perfect positions with %s elements, first guess %.0f m off, %s: %s%n", lyddane ? "Brouwer-Lyddane" : "two-body motion", factory.getOrbitParamsType(), guess.getPosition().distance(truth.getPosition()), optimizer.getClass().getSimpleName(), what);
+                System.out.printf("F481 %s from 20 perfect positions with %s elements, first guess %.0f m off, %s: %s%n", lyddane ? "Brouwer-Lyddane" : "two-body motion", factory.getOrbitParamsType(), guess.getPosition().distance(truth.getPosition()), optimizer.getClass().getSimpleName(), what);
             }
     }
 
@@ -3002,9 +3002,9 @@ public final class UpstreamFindings {
         }
         try {
             var found = estimator.estimate();
-            for (int k = 0; k < 2; k++) System.out.printf("NEW-15 satellite %d with B* = %.4e, which nobody looks for, has B* = %.4e after a fit for both; rms of the fit to exact positions %.1f m%n", k, truth[k].getTLE().getBStar(),
+            for (int k = 0; k < 2; k++) System.out.printf("F482 satellite %d with B* = %.4e, which nobody looks for, has B* = %.4e after a fit for both; rms of the fit to exact positions %.1f m%n", k, truth[k].getTLE().getBStar(),
                 ((org.orekit.propagation.analytical.tle.TLEPropagator) found[k]).getTLE().getBStar(), estimator.getOptimum().getRMS());
-        } catch (RuntimeException e) { System.out.println("NEW-15 " + e.getMessage()); }
+        } catch (RuntimeException e) { System.out.println("F482 " + e.getMessage()); }
     }
 
     static void calendars() {
@@ -3012,35 +3012,35 @@ public final class UpstreamFindings {
         for (long ms : new long[] {-86400000L, -1L}) {
             String date;
             try { date = new AbsoluteDate(new java.util.Date(ms), utc).toString(); } catch (org.orekit.errors.OrekitIllegalArgumentException e) { date = e.getMessage(); }
-            System.out.println("NEW-5 new AbsoluteDate(new Date(" + ms + "), utc): " + date);
+            System.out.println("F472 new AbsoluteDate(new Date(" + ms + "), utc): " + date);
         }
         var noon = new DateTimeComponents(2024, 5, 10, 0, 0, 0.0);
-        System.out.println("NEW-6 one day before " + noon + ": with -86400.0 s " + new DateTimeComponents(noon, -86400.0) + ", with -1 TimeUnit.DAYS " + new DateTimeComponents(noon, -1, java.util.concurrent.TimeUnit.DAYS));
+        System.out.println("F473 one day before " + noon + ": with -86400.0 s " + new DateTimeComponents(noon, -86400.0) + ", with -1 TimeUnit.DAYS " + new DateTimeComponents(noon, -1, java.util.concurrent.TimeUnit.DAYS));
         var made = new org.orekit.files.general.OrekitEphemerisFile();
         var itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
         var states = java.util.stream.IntStream.range(0, 3).mapToObj(i -> new SpacecraftState(new AbsolutePVCoordinates(itrf, new TimeStampedPVCoordinates(AbsoluteDate.J2000_EPOCH.shiftedBy(60 * i), new Vector3D(7e6 - i, 0, 0), Vector3D.PLUS_J)))).toList();
         String propagator;
         try { propagator = "a propagator"; made.addSatellite("one").addNewSegment(states).getPropagator(); } catch (RuntimeException e) { propagator = e.getMessage(); }
-        System.out.println("NEW-7 OrekitEphemerisSegment.getPropagator() for states in " + itrf + ": " + propagator);
+        System.out.println("F474 OrekitEphemerisSegment.getPropagator() for states in " + itrf + ": " + propagator);
         var file = new org.orekit.files.rinex.observation.RinexObservation();
         file.getHeader().setTFirstObs(AbsoluteDate.J2000_EPOCH);
         file.getHeader().setTLastObs(AbsoluteDate.J2000_EPOCH.shiftedBy(60));
         file.addObservationDataSet(new org.orekit.files.rinex.observation.ObservationDataSet(new org.orekit.gnss.SatInSystem(org.orekit.gnss.SatelliteSystem.GPS, 1), AbsoluteDate.J2000_EPOCH, 0, 0, List.of()));
         int bundles = 0, sets = 0;
         for (var bundle : file.bundleByDates()) { sets += bundle.size(); if (++bundles == 1000) break; }
-        System.out.println("NEW-8 bundles of a file with one set of observations and without INTERVAL: at least " + bundles + ", with " + sets + " sets");
+        System.out.println("F475 bundles of a file with one set of observations and without INTERVAL: at least " + bundles + ", with " + sets + " sets");
         var before = new AbsoluteDate(1582, 10, 4, 12, 0, 0.0, utc);
         var after = new AbsoluteDate(1582, 10, 15, 12, 0, 0.0, utc);
-        System.out.println("NEW-9 toInstant of " + before + ": " + before.toInstant() + ", and of the day after: " + after.toInstant() + "; toDate: " + (after.toDate(utc).getTime() - before.toDate(utc).getTime()) / 86400000.0 + " days between them");
+        System.out.println("F476 toInstant of " + before + ": " + before.toInstant() + ", and of the day after: " + after.toInstant() + "; toDate: " + (after.toDate(utc).getTime() - before.toDate(utc).getTime()) / 86400000.0 + " days between them");
         var never = new DateTimeComponents(2024, 5, 10, 0, 0, Double.NaN);
-        System.out.println("NEW-12 TimeOffset.parse(\"1e4294967297\"): " + TimeOffset.parse("1e4294967297"));
-        System.out.println("NEW-10 " + never + " with three decimals: " + never.toStringWithoutUtcOffset(60, 3));
+        System.out.println("F479 TimeOffset.parse(\"1e4294967297\"): " + TimeOffset.parse("1e4294967297"));
+        System.out.println("F477 " + never + " with three decimals: " + never.toStringWithoutUtcOffset(60, 3));
         try {
             String whole = Files.readString(Path.of(System.getProperty("orekit.repo"), "src/test/resources/ccsds/ndm/NDM-ocm-apm.xml"));
             String alone = "<?xml version=\"1.0\"?>" + whole.substring(whole.indexOf("<ocm"), whole.indexOf("</ocm>") + 6);
             var twice = parsers().withFilter(t -> t.getName().equals("COMMENT") ? List.of(t, t) : List.of(t));
             var within = (org.orekit.files.ccsds.ndm.odm.ocm.Ocm) twice.buildNdmParser().parseMessage(text(whole)).getConstituents().getFirst();
-            System.out.println("NEW-11 comments of a trajectory with one, if a filter gives each of them twice: " + twice.buildOcmParser().parse(text(alone)).getData().getTrajectoryBlocks().getFirst().getMetadata().getComments().size()
+            System.out.println("F478 comments of a trajectory with one, if a filter gives each of them twice: " + twice.buildOcmParser().parse(text(alone)).getData().getTrajectoryBlocks().getFirst().getMetadata().getComments().size()
                 + " in an OCM alone, " + within.getData().getTrajectoryBlocks().getFirst().getMetadata().getComments().size() + " in an NDM");
         } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
     }
@@ -6648,6 +6648,160 @@ public final class UpstreamFindings {
         System.out.printf("F465 spin at the same start, as init of an AdditionalDerivativesProvider sees it: %.3g rad/s in a propagation that ends with an exception of the attitude law (%b), %.3g rad/s in the next one%n", spins.get(0), failed, spins.get(1));
     }
 
+    /** Several propagators with the same handler: what they show of the attitude, and of an orbit whose states are osculating. */
+    private static void propagatorsTogether() {
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        var orbit = new EquinoctialOrbit(new KeplerianOrbit(7.2e6, 0.01, 1.2, 0.3, 0.4, 0.5, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU));
+        java.util.function.Supplier<Propagator> numerical = () -> {
+            var p = new org.orekit.propagation.numerical.NumericalPropagator(new org.hipparchus.ode.nonstiff.ClassicalRungeKuttaIntegrator(10));
+            p.setInitialState(new SpacecraftState(orbit));
+            p.setAttitudeProvider(new org.orekit.attitudes.LofOffset(gcrf, LOFType.LVLH_CCSDS));
+            return p;
+        };
+        long[] seen = new long[2];
+        new org.orekit.propagation.PropagatorsParallelizer(List.of(numerical.get(), numerical.get()), steps -> {
+            for (var step : steps) for (int k = 0; k <= 50; k++) {
+                seen[0]++;
+                if (step.getInterpolatedState(step.getPreviousState().getDate().shiftedBy(0.2 * k)).getAttitude().getSpin().getNorm() == 0) seen[1]++;
+            }
+        }).propagate(start, start.shiftedBy(20000));
+        System.out.printf("F485  two satellites along local axes in PropagatorsParallelizer: %s of %d states in their steps do not turn (another number in each run)%n", seen[1] > 0 ? "some" : "none", seen[0]);
+        java.util.function.Supplier<Propagator> mean = () -> {
+            var p = new org.orekit.propagation.semianalytical.dsst.DSSTPropagator(new org.hipparchus.ode.nonstiff.ClassicalRungeKuttaIntegrator(3600), PropagationType.OSCULATING);
+            p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal(org.orekit.forces.gravity.potential.GravityFieldFactory.getUnnormalizedProvider(2, 0)));
+            p.setInitialState(new SpacecraftState(orbit), PropagationType.MEAN);
+            return p;
+        };
+        double[] a = new double[2];
+        new org.orekit.propagation.PropagatorsParallelizer(List.of(mean.get(), mean.get()), steps -> {
+            var end = steps.getFirst().getCurrentState();
+            a[0] = steps.getFirst().getInterpolatedState(end.getDate()).getOrbit().getA(); a[1] = end.getOrbit().getA();
+        }).propagate(start, start.shiftedBy(7200));
+        System.out.printf("F486  semi-major axis of mean elements shown as osculating ones at the end of a common step: %.3f m by getInterpolatedState, %.3f m by getCurrentState%n", a[0], a[1]);
+        Thread waits = new Thread(() -> new org.orekit.propagation.PropagatorsParallelizer(List.of(numerical.get(), numerical.get()), steps -> { }).propagate(start, start));
+        waits.setDaemon(true);
+        waits.start();
+        try { waits.join(3000); } catch (InterruptedException e) { throw new IllegalStateException(e); }
+        System.out.println("F487  PropagatorsParallelizer from a date to the same one: " + (waits.isAlive() ? "still waits after 3 s" : "ends") + "; one propagator alone: " + (numerical.get().propagate(start, start) == null ? "nothing" : "gives its state"));
+    }
+
+    /** An engine that starts and stops with events of filtered detectors. */
+    private static void filteredTriggers() {
+        var how = new org.orekit.propagation.events.EventDetectionSettings(600, 1e-6, 100);
+        var node = new org.orekit.propagation.events.NodeDetector(how, new org.orekit.propagation.events.handlers.ContinueOnEvent(), FramesFactory.getGCRF());
+        var up = new org.orekit.propagation.events.EventSlopeFilter<>(node, org.orekit.propagation.events.FilterType.TRIGGER_ONLY_INCREASING_EVENTS);
+        var trigger = new org.orekit.forces.maneuvers.trigger.StartStopEventsTrigger<>(up, new org.orekit.propagation.events.ApsideDetector(how, new org.orekit.propagation.events.handlers.ContinueOnEvent()));
+        var state = new SpacecraftState(new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 1e5), new Vector3D(0, 5300, 5300)), FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU));
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        String with;
+        try { trigger.init(new org.orekit.propagation.FieldSpacecraftState<>(field, state), new FieldAbsoluteDate<>(field, state.getDate().shiftedBy(100))); with = "works"; } catch (NullPointerException e) { with = "NullPointerException"; }
+        trigger.init(state, state.getDate().shiftedBy(100));
+        System.out.println("F491  StartStopEventsTrigger with a filter, with derivatives: " + with + ", without: works");
+    }
+
+    /** A state with the derivatives by one parameter alone. */
+    private static void narrowTransition() {
+        var state = new SpacecraftState(new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 1e5), new Vector3D(0, 5300, 5300)), FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU));
+        var column = org.hipparchus.linear.MatrixUtils.createRealMatrix(new double[][] {{1}, {2}, {3}, {4}, {5}, {6}, {7}});
+        var s = org.orekit.utils.DerivativeStateUtils.buildSpacecraftStateTransitionGradient(state, column, null);
+        var p = s.getPosition();
+        System.out.println("F492 a state with the column 1 to 7 of derivatives: x " + p.getX().getGradient()[0] + ", y " + p.getY().getGradient()[0] + ", z " + p.getZ().getGradient()[0] + ", mass " + s.getMass().getGradient()[0]);
+    }
+
+    /** Nodes on three orbits by formula, whose handler makes the detectors look again. */
+    private static void lookAgain() {
+        var orbit = new KeplerianOrbit(7e6, 0.01, 1, 0, 0, 0, PositionAngleType.MEAN, FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU);
+        var dates = new java.util.ArrayList<String>();
+        var propagator = new org.orekit.propagation.analytical.KeplerianPropagator(orbit);
+        propagator.addEventDetector(new org.orekit.propagation.events.NodeDetector(orbit, orbit.getFrame()).withHandler((s, d, increasing) -> {
+            dates.add(String.format(java.util.Locale.US, "%.0f", s.getDate().durationFrom(orbit.getDate())));
+            return dates.size() < 12 ? org.hipparchus.ode.events.Action.RESET_EVENTS : org.hipparchus.ode.events.Action.STOP;
+        }));
+        propagator.propagate(orbit.getDate().shiftedBy(3 * orbit.getKeplerianPeriod()));
+        System.out.println("F494 RESET_EVENTS at every node of a motion by formula: events after " + dates + " s, and so on without an end");
+    }
+
+    /** Where a transition between two laws of attitude begins if the propagation goes backward. */
+    private static void transitionBackward() {
+        var orbit = new KeplerianOrbit(7e6, 0.01, 1, 0, 0, 0, PositionAngleType.MEAN, FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU);
+        AbsoluteDate event = orbit.getDate().shiftedBy(-1000), end = orbit.getDate().shiftedBy(-3000);
+        double[] begin = new double[2];
+        for (int k = 0; k < 2; k++) {
+            int which = k;
+            var laws = new org.orekit.attitudes.AttitudesSequence();
+            var past = new org.orekit.attitudes.LofOffset(orbit.getFrame(), org.orekit.frames.LOFType.QSW);
+            var future = new org.orekit.attitudes.LofOffset(orbit.getFrame(), org.orekit.frames.LOFType.TNW);
+            laws.resetActiveProvider(future);
+            laws.addSwitchingCondition(past, future, new org.orekit.propagation.events.SingleDateDetector(event).withHandler(new org.orekit.propagation.events.handlers.ContinueOnEvent()), true, true,
+                new org.orekit.attitudes.transitions.models.TanyginTransitionModel(100, org.orekit.utils.AngularDerivativesFilter.USE_RR), (a, b, s) -> begin[which] = s.getDate().durationFrom(event));
+            if (k == 0) new org.orekit.propagation.analytical.KeplerianPropagator(orbit, laws).propagate(end);
+            else {
+                var field = org.hipparchus.util.Binary64Field.getInstance();
+                var same = new org.orekit.orbits.FieldKeplerianOrbit<>(field, orbit);
+                new org.orekit.propagation.analytical.FieldKeplerianPropagator<>(same, laws).propagate(new FieldAbsoluteDate<>(field, end));
+            }
+        }
+        System.out.println("F493 a transition backward begins " + begin[0] + " s after the event, with derivatives " + begin[1] + " s");
+    }
+
+    /** The velocity on an orbit at another date in a frame that turns. */
+    private static void velocityLater() {
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH, later = date.shiftedBy(6 * 3600);
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 0), new Vector3D(0, 5300, 5300)), FramesFactory.getGCRF(), date, Constants.EIGEN5C_EARTH_MU);
+        Frame itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        System.out.println("F293  Orbit.getVelocity(date, ITRF) six hours later is " + orbit.getVelocity(later, itrf).distance(orbit.getPVCoordinates(later, itrf).getVelocity()) + " m/s from the velocity of getPVCoordinates");
+    }
+
+    /** The driver of the drag term of two-line elements. */
+    private static void dragOfElements() {
+        var tle = new org.orekit.propagation.analytical.tle.TLE("1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927", "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537");
+        AbsoluteDate later = tle.getDate().shiftedBy(86400);
+        Vector3D[] p = new Vector3D[3];
+        for (int k = 0; k < 3; k++) {
+            var propagator = org.orekit.propagation.analytical.tle.TLEPropagator.selectExtrapolator(tle);
+            if (k > 0) propagator.getParametersDrivers().getFirst().setValue(1e-3);
+            p[k] = k == 2 ? propagator.getPVCoordinates(later).getPosition() : propagator.propagate(later).getPosition();
+        }
+        System.out.println("F490  another drag term by its driver moves a satellite after a day by " + p[1].distance(p[0]) + " m when it is propagated, and by " + p[2].distance(p[0]) + " m for getPVCoordinates");
+    }
+
+    /** Laws at dates with derivatives: a body that turns about one of its axes, and where the ground is that an axis of the satellite meets. */
+    private static void attitudesWithDerivatives() throws Exception {
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 0), new Vector3D(0, 7500, 0)), gcrf, date, Constants.EIGEN5C_EARTH_MU);
+        var inertia = new Inertia(new InertiaAxis(1, Vector3D.PLUS_I), new InertiaAxis(2, Vector3D.PLUS_J), new InertiaAxis(3, Vector3D.PLUS_K));
+        var body = new TorqueFree(new Attitude(date, gcrf, new AngularCoordinates(Rotation.IDENTITY, new Vector3D(0, 0, 0.1), Vector3D.ZERO)), inertia);
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        var satellite = new org.orekit.orbits.FieldCartesianOrbit<>(field, orbit);
+        var later = new FieldAbsoluteDate<>(field, date).shiftedBy(org.hipparchus.analysis.differentiation.Gradient.variable(1, 0, 10));
+        String[] found = {"still running after 2 s"};
+        Thread run = new Thread(() -> { try { found[0] = "q3 = " + body.getAttitude(satellite, later, gcrf).getRotation().getQ3().getReal(); } catch (Throwable e) { found[0] = e.toString(); } });
+        run.setDaemon(true);
+        run.start();
+        run.join(2000);
+        System.out.println("F488  a body about its third axis after 10 s: q3 = " + body.getAttitude(orbit, date.shiftedBy(10), gcrf).getRotation().getQ3() + ", with derivatives: " + found[0]);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, 0, gcrf);
+        var target = GroundPointing.class.getDeclaredMethod("getTargetPV", FieldPVCoordinatesProvider.class, FieldAbsoluteDate.class, Frame.class);
+        target.setAccessible(true);
+        for (GroundPointing law : new GroundPointing[] {new LofOffsetPointing(gcrf, earth, new LofOffset(gcrf, LOFType.VVLH), Vector3D.PLUS_K), new NadirPointing(gcrf, earth)}) {
+            @SuppressWarnings("unchecked")
+            var pv = (FieldPVCoordinates<org.hipparchus.analysis.differentiation.Gradient>) target.invoke(law, satellite, new FieldAbsoluteDate<>(field, date).shiftedBy(org.hipparchus.analysis.differentiation.Gradient.variable(1, 0, 0)), gcrf);
+            System.out.printf("F489  target of %s: velocity %.3f m/s, derivative of the position by the date %.3f m/s%n", law.getClass().getSimpleName(), pv.getVelocity().getY().getReal(), pv.getPosition().getY().getPartialDerivative(0));
+        }
+    }
+
+    /** The date at which a signal is received, by the guess that the search for it starts with. */
+    private static void receptionOfSignal() {
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate sent = AbsoluteDate.J2000_EPOCH;
+        var timer = new org.orekit.signal.AdjustableReceiverSignalTimer(new ConstantPositionProvider(new Vector3D(2.0e7, 0, 0), gcrf));
+        var emission = new org.orekit.signal.SignalEmissionCondition(sent, Vector3D.ZERO, gcrf);
+        for (double guess : new double[] {0, 0.05, 0.1}) System.out.printf("F484  a signal over 20000 km, guess %.2f s after the emission: delay %.6f s, received %.6f s after the emission%n", guess,
+            timer.computeDelay(emission, sent.shiftedBy(guess)), timer.computeReceptionCondition(emission, sent.shiftedBy(guess)).receptionDate().durationFrom(sent));
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -6799,6 +6953,8 @@ public final class UpstreamFindings {
         frozenAfterFailure();
         forgottenMassRate();
         derivativesAfterEvent();
+        receptionOfSignal();
+        propagatorsTogether();
         propagators();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
@@ -6831,6 +6987,13 @@ public final class UpstreamFindings {
         sharedDrag();
         galileoAtNoon();
         // last, because they can leave threads running
+        attitudesWithDerivatives();
+        dragOfElements();
+        velocityLater();
+        filteredTriggers();
+        narrowTransition();
+        transitionBackward();
+        lookAgain();
         movingFrames();
         freeMotion();
         freeMotionWithDetectorsAndForces();

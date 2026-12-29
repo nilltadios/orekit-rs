@@ -1,18 +1,21 @@
 //! Parameters of the same name, which always have the same value.
-use super::{by_name, check_scale, Driver, Error, Side};
+use super::{by_name, check_scale, Dates, Driver, Error, Side};
 use crate::events::Limit;
+use crate::lof::Number as _;
 use crate::time::Epoch;
 
 /// Parameters by their numbers, some of which are joined, as those in Orekit's `ParameterDriversList`s.
 ///
 /// Joined parameters have a common one, which is another parameter and has a number like the others. A change of any of them goes to the common one, and from there to all others. Each of them keeps to its own
 /// limits, though: where these differ, so can the values.
-#[derive(Clone, Debug, Default)]
-pub struct Drivers { all: Vec<Joined>, groups: Vec<Group> }
+#[derive(Clone, Debug)]
+pub struct Drivers<D: Dates = Epoch> { all: Vec<Joined<D>>, groups: Vec<Group> }
+
+impl<D: Dates> Default for Drivers<D> { fn default() -> Self { Self { all: Vec::new(), groups: Vec::new() } } }
 
 /// A parameter, and the group that it belongs to.
 #[derive(Clone, Debug)]
-struct Joined { driver: Driver, group: Option<usize>,
+struct Joined<D: Dates> { driver: Driver<D>, group: Option<usize>,
     /// For a date or the duration of a burn: the numbers of its start, stop, middle and duration, and which of them it is.
     burn: Option<([usize; 4], Limit)> }
 
@@ -23,16 +26,19 @@ struct Group { common: usize, members: Vec<usize> }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct List(Vec<usize>);
 
-impl std::ops::Index<usize> for Drivers {
-    type Output = Driver;
-    fn index(&self, id: usize) -> &Driver { &self.all[self.current(id)].driver }
+impl<D: Dates> std::ops::Index<usize> for Drivers<D> {
+    type Output = Driver<D>;
+    fn index(&self, id: usize) -> &Driver<D> { &self.all[self.current(id)].driver }
 }
 
 impl Drivers {
+    /// None yet. For numbers with derivatives take the default.
     pub fn new() -> Self { Self::default() }
+}
 
+impl<D: Dates> Drivers<D> {
     /// Takes a parameter and returns its number.
-    pub fn insert(&mut self, driver: Driver) -> usize {
+    pub fn insert(&mut self, driver: Driver<D>) -> usize {
         self.all.push(Joined { driver, group: None, burn: None });
         self.all.len() - 1
     }
@@ -47,24 +53,24 @@ impl Drivers {
     pub fn members(&self, id: usize) -> &[usize] { self.group(id).map_or(&[], |g| &g.members) }
 
     /// Tells a change of `id` to all that are joined with it: `tell` gets the parameter to change and the one that has changed.
-    fn spread(&mut self, id: usize, tell: impl Fn(&mut Driver, &Driver)) {
+    fn spread(&mut self, id: usize, tell: impl Fn(&mut Driver<D>, &Driver<D>)) {
         let Some(g) = self.all[id].group else { return };
         let common = self.groups[g].common;
         if id != common { self.tell(common, id, &tell); }
         self.tell_members(g, id, &tell);
     }
-    fn tell_members(&mut self, g: usize, but: usize, tell: impl Fn(&mut Driver, &Driver)) {
+    fn tell_members(&mut self, g: usize, but: usize, tell: impl Fn(&mut Driver<D>, &Driver<D>)) {
         let common = self.groups[g].common;
         for k in 0..self.groups[g].members.len() {
             let member = self.groups[g].members[k];
             if member != but { self.tell(member, common, &tell); }
         }
     }
-    fn tell(&mut self, to: usize, from: usize, tell: impl Fn(&mut Driver, &Driver)) {
+    fn tell(&mut self, to: usize, from: usize, tell: impl Fn(&mut Driver<D>, &Driver<D>)) {
         if let Ok([to, from]) = self.all.get_disjoint_mut([to, from]) { tell(&mut to.driver, &from.driver); }
     }
 
-    fn change(&mut self, id: usize, first: impl FnOnce(&mut Driver), tell: impl Fn(&mut Driver, &Driver)) {
+    fn change(&mut self, id: usize, first: impl FnOnce(&mut Driver<D>), tell: impl Fn(&mut Driver<D>, &Driver<D>)) {
         let id = self.current(id);
         first(&mut self.all[id].driver);
         self.spread(id, tell);
@@ -73,7 +79,7 @@ impl Drivers {
     /// Says that these are the start, the stop, the middle and the duration of one burn: a change of one that is selected moves two others, before those that are joined with it hear of it.
     pub(crate) fn bind(&mut self, burn: [usize; 4]) { for (id, limit) in burn.into_iter().zip(Limit::ALL) { self.all[id].burn = Some((burn, limit)); } }
 
-    pub fn set(&mut self, id: usize, value: f64) {
+    pub fn set(&mut self, id: usize, value: D::Number) {
         let id = self.current(id);
         self.place(id, value);
         let Some(g) = self.all[id].group else { return };
@@ -86,19 +92,19 @@ impl Drivers {
     }
 
     /// Changes one alone, and what depends on it.
-    fn place(&mut self, id: usize, value: f64) {
+    fn place(&mut self, id: usize, value: D::Number) {
         let Joined { driver, burn, .. } = &mut self.all[id];
         let old = driver.value;
         driver.set(value);
         let (Some((burn, limit)), true) = (*burn, driver.selected) else { return };
-        for (other, share) in limit.moves(self.all[id].driver.value - old) {
+        for (other, share) in limit.moves((self.all[id].driver.value - old).value()) {
             let other = burn[other as usize];
             self.set(other, self.all[other].driver.value + share);
         }
     }
-    pub fn set_normalized(&mut self, id: usize, normalized: f64) { self.set(id, self[id].physical(normalized)); }
-    pub fn set_reference(&mut self, id: usize, reference: f64) { self.change(id, |d| d.reference = reference, |to, from| to.reference = from.reference); }
-    pub fn set_reference_date(&mut self, id: usize, date: Option<Epoch>) { self.change(id, |d| d.reference_date = date, |to, from| to.reference_date = from.reference_date); }
+    pub fn set_normalized(&mut self, id: usize, normalized: D::Number) { self.set(id, self[id].physical(normalized)); }
+    pub fn set_reference(&mut self, id: usize, reference: D::Number) { self.change(id, |d| d.reference = reference, |to, from| to.reference = from.reference); }
+    pub fn set_reference_date(&mut self, id: usize, date: Option<D>) { self.change(id, |d| d.reference_date = date, |to, from| to.reference_date.clone_from(&from.reference_date)); }
     pub fn set_scale(&mut self, id: usize, scale: f64) { self.change(id, |d| d.scale = scale, |to, from| to.scale = from.scale); }
     pub fn select(&mut self, id: usize, selected: bool) { self.change(id, |d| d.selected = selected, |to, from| to.selected = from.selected); }
     pub fn rename(&mut self, id: usize, name: &str) { self.change(id, |d| d.name = name.into(), |to, from| to.name.clone_from(&from.name)); }
@@ -117,18 +123,18 @@ impl Drivers {
             for &k in g.members.iter().chain([&g.common]) { side.check(&self.all[k].driver, limit)?; }
         }
         // all have the new limit before the first value moves, and that of the parameter itself moves last
-        let tell = |d: &mut Driver| { d.limits[side as usize] = limit; if side.excludes(d) { d.set(limit); } };
+        let tell = |d: &mut Driver<D>| { d.limits[side as usize] = limit; if side.excludes(d) { d.set(limit.into()); } };
         self.all[id].driver.limits[side as usize] = limit;
         if let Some(g) = self.all[id].group {
             let common = self.groups[g].common;
             self.all[common].driver.limits[side as usize] = limit;
             self.tell_members(g, id, |to, _| tell(to));
             if id != common && side.excludes(&self.all[common].driver) {
-                self.all[common].driver.set(limit);
+                self.all[common].driver.set(limit.into());
                 self.tell_members(g, id, |to, from| to.set(from.value));
             }
         }
-        if side.excludes(&self.all[id].driver) { self.set(id, limit); }
+        if side.excludes(&self.all[id].driver) { self.set(id, limit.into()); }
         Ok(())
     }
 
@@ -162,7 +168,7 @@ impl Drivers {
     }
 
     fn join(&mut self, common: usize, id: usize) {
-        let Driver { value, reference_date, .. } = self.all[id].driver;
+        let Driver { value, reference_date, .. } = self.all[id].driver.clone();
         self.set(common, value);
         self.set_reference_date(common, reference_date);
         self.select_both(common, id);
@@ -180,7 +186,7 @@ impl Drivers {
     /// Makes one group of two. That of `other` is empty then, and `other` stands for `common`.
     fn merge(&mut self, common: usize, other: usize) {
         if common == other { return; }
-        self.set_reference_date(common, self.all[other].driver.reference_date);
+        self.set_reference_date(common, self.all[other].driver.reference_date.clone());
         self.select_both(common, other);
         let moved = std::mem::take(self.members_of(other));
         let (g, old) = (self.all[common].group, self.all[other].group);

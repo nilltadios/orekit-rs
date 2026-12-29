@@ -32,6 +32,8 @@ pub struct Event<'s> { pub detector: usize, pub state: &'s State, pub increasing
 pub enum Answer {
     Continue,
     Stop,
+    /// Looks for all events once more from here, since the detectors change, while the motion goes on as it was (`RESET_EVENTS`).
+    LookAgain,
     /// Goes on from this state.
     Reset(State),
     /// Goes on from the state with a change, such as an impulse, or anew from the same state.
@@ -83,6 +85,7 @@ impl<'c> Watch<'c> {
         let new = match self.handler.occurred(&Event { detector: k, state: &told, increasing, forward: self.forward })? {
             Answer::Continue => return Ok((Action::Continue, None)),
             Answer::Stop => return Ok((Action::Stop, None)),
+            Answer::LookAgain => return Ok((Action::LookAgain, None)),
             Answer::Change(Effect::Restart) => None,
             Answer::Reset(new) => Some(new),
             Answer::Change(Effect::Impulse { attitude: Some(law), .. }) if !self.look.fits(&law) => return Err(Error::Detector("the law of an impulse can look at the Earth only in GCRF or TEME")),

@@ -13,7 +13,9 @@ use crate::math::scalar::Scalar;
 use crate::math::Vector3;
 use crate::orbits::field::FieldOrbit;
 use crate::orbits::Orbit;
+use crate::propagation::field::osculating;
 use crate::time::{Epoch, FieldEpoch};
+use crate::tle::{FieldSgp4, FieldTle, Tle};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -98,6 +100,8 @@ pub enum Route<'p> {
     Origin,
     /// On an orbit from a date on.
     Orbit(&'p Orbit, Epoch),
+    /// By two-line elements in TEME.
+    Elements(&'p Tle),
 }
 
 /// Something that moves in one frame, as seen from another.
@@ -108,6 +112,7 @@ impl Seen<'_> {
         match self.way {
             Route::Origin => Ok(tree.transform::<FieldTransform<T>>(self.from, self.to, date)?.apply_fixed([Vector3::ZERO; 3])),
             Route::Orbit(orbit, start) => Ok(tree.orbit_place_at(&*tree.field_orbit(orbit, start)?, self.from, date, self.to)?.place),
+            Route::Elements(tle) => Ok(tree.orbit_place(&tree.on_elements(tle, self.from, date)?, self.from, self.to)?.place),
             Route::Plain => Err(tree.unknown(self.from)),
         }
     }
@@ -115,6 +120,7 @@ impl Seen<'_> {
         match self.way {
             Route::Origin => Ok(tree.transform::<FieldStaticTransform<T>>(self.from, self.to, date)?.position_fixed(Vector3::ZERO)),
             Route::Orbit(orbit, start) => tree.orbit_position_at(&*tree.field_orbit(orbit, start)?, self.from, date, self.to),
+            Route::Elements(tle) => tree.orbit_position_at(&tree.on_elements(tle, self.from, date)?, self.from, date, self.to),
             Route::Plain => Err(tree.unknown(self.from)),
         }
     }
@@ -192,6 +198,8 @@ pub struct FieldTree<'t, T> {
     tables: RefCell<HashMap<*const (), Rc<RefCell<Table<T>>>>>,
     /// The orbits that frames follow, by where the plain one is.
     orbits: RefCell<HashMap<*const Orbit, Option<Rc<FieldOrbit<T>>>>>,
+    /// The same for two-line elements.
+    models: RefCell<HashMap<*const Tle, Option<Rc<FieldSgp4<T>>>>>,
     peers: RefCell<HashMap<Frame, FieldKept<T>>>,
 }
 
@@ -218,7 +226,7 @@ impl<'t, T: Scalar> At<'t, T> {
 }
 
 impl<'t, T: Scalar> FieldTree<'t, T> {
-    pub fn new(tree: &'t Tree<'_>) -> Self { Self { tree, given: HashMap::new(), tables: RefCell::default(), orbits: RefCell::default(), peers: RefCell::default() } }
+    pub fn new(tree: &'t Tree<'_>) -> Self { Self { tree, given: HashMap::new(), tables: RefCell::default(), orbits: RefCell::default(), models: RefCell::default(), peers: RefCell::default() } }
 
     /// The frames themselves.
     pub fn plain(&self) -> &'t Tree<'t> { self.tree }
@@ -285,6 +293,13 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
     /// An orbit that frames follow, made for these numbers once.
     fn field_orbit(&self, orbit: &'t Orbit, start: Epoch) -> Result<Rc<FieldOrbit<T>>, FrameError> {
         self.orbits.borrow_mut().entry(std::ptr::from_ref(orbit)).or_insert_with(|| FieldOrbit::fixed(orbit, start).map(Rc::new)).clone().ok_or(FrameError::NoOrbit)
+    }
+
+    /// Where two-line elements that frames follow are at a date.
+    fn on_elements(&self, tle: &'t Tle, teme: Frame, date: &FieldEpoch<T>) -> Result<FieldOrbit<T>, FrameError> {
+        let utc = self.tree.utc();
+        let model = self.models.borrow_mut().entry(std::ptr::from_ref(tle)).or_insert_with(|| FieldTle::of(tle, utc).map(|tle| Rc::new(FieldSgp4::new(tle, utc)))).clone();
+        model.and_then(|model| osculating(&model, date, T::from(tle.bstar)).ok()).ok_or_else(|| self.undefined(teme))
     }
 
     fn undefined(&self, frame: Frame) -> FrameError { FrameError::Undefined(self.tree.name(frame).into()) }

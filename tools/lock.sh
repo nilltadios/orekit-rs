@@ -30,8 +30,11 @@ take() {
   else perl -e 'use Fcntl ":flock"; open(my $f, ">&=", $ARGV[0]) or die; exit !flock($f, LOCK_EX | (@ARGV > 1 ? LOCK_NB : 0))' -- "$@"; fi
 }
 
+# Whether a command can get a memory cap of its own: systemd-run may be there without a session to ask, as in a container.
+scopes() { systemd-run --user --scope --quiet true >/dev/null 2>&1; }
+
 # Runs a heavy build at low priority, on Linux with a memory cap: 5 GB, or as many as BUILD_GB says.
 capped() {
-  if command -v systemd-run >/dev/null; then systemd-run --user --scope --quiet -p MemoryMax=${BUILD_GB:-5}G -p MemorySwapMax=2G nice -n 10 "$@"
+  if scopes; then systemd-run --user --scope --quiet -p MemoryMax=${BUILD_GB:-5}G -p MemorySwapMax=2G nice -n 10 "$@"
   else nice -n 10 "$@"; fi
 }

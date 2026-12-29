@@ -60,6 +60,16 @@ pub(crate) enum Angle {
 }
 
 impl Angle {
+    /// What Orekit calls the factors of `count` terms, after the name of the force.
+    pub(crate) fn names(&self, count: usize) -> Vec<String> {
+        let waves = (1..).flat_map(|j| [format!("c[{j}]"), format!("s[{j}]")]);
+        match self {
+            Self::True(powers) => (0..*powers).map(|k| format!("d[{k}]")).chain(waves).take(count).collect(),
+            Self::Eccentric => std::iter::once("c[0]".into()).chain(waves).take(count).collect(),
+            Self::Earth(angles) => angles.iter().flat_map(|&(m, j)| ["c", "s"].map(|w| if j == 0 { format!("{w}M[{m}]") } else { format!("{w}[{j}][{m}]") })).collect(),
+        }
+    }
+
     /// Sum of the `count` terms with this angle, for the mean, eccentric and true longitude and the angle between the Earth and the equinoctial frame.
     pub(crate) fn total<T: Term>(&self, [mean, eccentric, true_]: [T; 3], theta: impl FnOnce() -> T, count: usize, term: impl Fn(usize) -> [T; 6]) -> [T; 6] {
         let pairs = |from: usize| (from..count).step_by(2).map(|i| (term(i), term(i + 1)));
@@ -344,7 +354,7 @@ impl<'a> Terms<'a> {
         if let (true, Some(all)) = (self.kept, self.some.as_ref().map(|s| &s.0).or(self.all.as_ref())) { return all.add_to(date, mean); }
         let terms = match &self.older {
             Some((end, older)) if if self.forward { date < *end } else { date >= *end } => older,
-            _ if if self.forward { !self.turned || date >= self.from } else { date < self.from } => &self.now,
+            _ if self.forward == (date >= self.from) => &self.now,
             _ => &self.before,
         };
         terms.add_to(date, &Orbit::mean(mean), mean[6])
@@ -364,14 +374,9 @@ impl<'a> ShortPeriods<'a> {
         let longitudes = [state[5], orbit.longitude(Anomaly::Eccentric), orbit.longitude(Anomaly::True)];
         let x = Auxiliary::of(&state);
         let since: Vec<f64> = self.dates.iter().map(|d| d.since(date)).collect();
+        let near = nearest(&since);
         for (angle, terms) in &self.terms {
-            let term = |i: usize| -> Elements {
-                let mut h = Hermite::<3, 6>::new();
-                for (&t, at) in since.iter().zip(terms) { h.add(t, &[at[i]]); }
-                let [value] = h.at_zero();
-                value
-            };
-            let sum = angle.total(longitudes, || turn(&x, self.turning.axes(date)), terms[0].len(), term);
+            let sum = angle.total(longitudes, || turn(&x, self.turning.axes(date)), terms[0].len(), |i| interpolated(&since[near.clone()], &terms[near.clone()], i));
             for (s, x) in all.iter_mut().zip(sum) { *s += x; }
         }
         all
@@ -383,6 +388,55 @@ pub fn osculating_elements(forces: Forces, date: Epoch, mean: &State) -> Option<
     let orbit = Orbit::mean(mean);
     let state = Averaged::new(forces, date, mean, true)?.short_periods(&[(date, orbit, mean[6])]).add_to(date, &orbit, mean[6]);
     Auxiliary::of(&state).is_elliptic().then_some(state)
+}
+
+/// The factors of all short-period terms at a date by the names that Orekit gives them (`ShortPeriodTerms.getCoefficients`), for the elements a, ex, ey, hx, hy and the longitude: made for some dates with their mean
+/// elements, and interpolated between the three nearest. `None` if the first orbit is not an ellipse.
+pub fn short_period_coefficients(forces: Forces, points: &[(Epoch, State)], date: Epoch) -> Option<Vec<(String, Elements)>> {
+    let (first, state) = points.first()?;
+    let mut averaged = Averaged::new(forces, *first, state, true)?;
+    let points: Vec<_> = points.iter().map(|(date, mean)| (*date, Orbit::mean(mean), mean[6])).collect();
+    let found = averaged.short_periods(&points);
+    let since: Vec<f64> = found.dates.iter().map(|d| d.since(date)).collect();
+    let (near, mut all) = (nearest(&since), Vec::new());
+    for ((angle, terms), source) in found.terms.iter().zip(averaged.sources()) {
+        let force = match (source, angle) {
+            (Source::Earth, Angle::Earth(_)) => TESSERAL.into(),
+            (Source::Body(body), _) => by_body(crate::bodies::Center::from(body).name()),
+            (Source::Light, _) => "DSST-SRP-".into(),
+            (Source::Air, _) => "DSST-drag-".into(),
+            _ => ZONAL.into(),
+        };
+        for (i, name) in angle.names(terms[0].len()).into_iter().enumerate() { all.push((format!("{force}{name}"), interpolated(&since[near.clone()], &terms[near.clone()], i))); }
+    }
+    Some(all)
+}
+
+/// What the names of the factors begin with.
+pub(crate) const ZONAL: &str = "DSST-central-body-zonal-";
+pub(crate) const TESSERAL: &str = "DSST-central-body-tesseral-";
+pub(crate) fn by_body(name: &str) -> String { format!("DSST-3rd-body-{name}-") }
+
+/// How many dates the terms are interpolated between.
+pub(crate) const POINTS: usize = 3;
+
+/// Which of the dates that are so many seconds away, in the order of time, are the nearest that count.
+pub(crate) fn nearest(since: &[f64]) -> std::ops::Range<usize> {
+    let (count, away) = (since.len(), |i: usize| since[i].abs());
+    if count <= POINTS { return 0..count; }
+    let next = since.partition_point(|&t| t < 0.0);
+    let closest = if next == 0 || next < count && (away(next) == 0.0 || away(next - 1) >= away(next)) { next } else { next - 1 };
+    let (mut from, mut to) = (closest, closest + 1);
+    while to - from < POINTS { if from > 0 && (to == count || away(from - 1) <= away(to)) { from -= 1; } else { to += 1; } }
+    from..to
+}
+
+/// The factor with the number `i` after so many seconds from the dates.
+fn interpolated(since: &[f64], terms: &[Vec<Elements>], i: usize) -> Elements {
+    let mut h = Hermite::<3, 6>::new();
+    for (&t, at) in since.iter().zip(terms) { h.add(t, &[at[i]]); }
+    let [value] = h.at_zero();
+    value
 }
 
 /// When Orekit stops looking for mean elements, unless told otherwise.

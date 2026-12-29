@@ -13,6 +13,9 @@ pub trait Step {
     fn forward(&self) -> bool;
     /// The state at a date in the step.
     fn at(&self, date: Epoch) -> Result<State, Error>;
+    /// The state that these integrated numbers and rates mean at a date, with all that is computed for it. Only steps of propagators that integrate have one.
+    #[doc(hidden)]
+    fn of_numbers(&self, _date: Epoch, _numbers: &[f64], _rates: &[f64]) -> Result<State, Error> { Err(Error::Equations) }
 }
 
 /// Sees every step (`OrekitStepHandler`). An error ends the propagation.
@@ -87,9 +90,9 @@ impl<H: FixedStepHandler> StepHandler for Every<H> {
     }
 }
 
-/// Which handler of [`Handlers`] is meant.
+/// Which handler of [`Handlers`] is meant, also of those with derivatives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Ticket(u64);
+pub struct Ticket(pub(crate) u64);
 
 /// Several handlers, called in the order in which they were added (`StepHandlerMultiplexer`). They can also come and go on the way, if another handler that holds these does so: one that
 /// is added then begins at the end of the latest step, and one that is removed finishes there.

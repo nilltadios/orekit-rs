@@ -42,8 +42,10 @@ impl Jump {
     /// Changes a matrix of so many columns.
     pub fn change(&self, m: &mut [f64], width: usize) {
         let old = m.to_vec();
-        for (i, a) in self.acceleration.iter().enumerate() {
-            for j in 0..width { m[(3 + i) * width + j] += (0..6).fold(0.0, |sum, k| sum + a * self.sooner[k] * old[k * width + j]); }
+        let [x, y, z] = self.acceleration;
+        // the rows of the position do not change, but negative zeros become positive there, and what is no number spreads
+        for (i, a) in [0.0, 0.0, 0.0, x, y, z].iter().enumerate() {
+            for j in 0..width { m[i * width + j] += (0..6).fold(0.0, |sum, k| sum + a * self.sooner[k] * old[k * width + j]); }
         }
     }
 }

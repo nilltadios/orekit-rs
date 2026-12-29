@@ -7,7 +7,7 @@ use super::tree::Growing;
 use crate::coordinates::{FieldAbsolute, StampedPlace};
 use crate::frames::FieldTree;
 use crate::orbits::field::{FieldElements, FieldOrbit};
-use crate::propagation::field::{Error, Extra, FieldAttitude, FieldPath, FieldState, Interpolator, Named, Part};
+use crate::propagation::field::{AlongFrame, Error, FieldLaw, Extra, FieldAttitude, FieldPath, FieldState, Interpolator, Named, Part};
 use crate::propagation::Variables;
 use crate::time::{Dated, Epoch, FieldEpoch, Interpolation};
 use std::slice;
@@ -22,7 +22,7 @@ pub(super) const CHOICES: usize = 11;
 /// Numbers that say all about a state.
 pub(super) const STATE: usize = 4 + ORBIT + 12 + 12 + 2 + 2 * 15;
 /// Results for a pair of states.
-const RESULTS: usize = 6 * STATE + 4 + 19 + 7 + 3 + 10 + 2 * 12;
+const RESULTS: usize = 8 * STATE + 4 + 19 + 7 + 3 + 10 + 2 * 12;
 const NAMES: [&str; 3] = ["one", "two", "three"];
 
 /// How many numbers a state takes (0), how many choices (1), and what [`orekit_rs_field_spacecraft`] (2) and [`orekit_rs_field_spacecraft_between`] (3) give for each item.
@@ -94,7 +94,8 @@ pub(super) fn describe<T: Row>(growing: &Growing, state: Result<&FieldState<T>, 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn pair<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, x: &mut Numbers, dates: [Epoch; 4], choices: &[[i32; CHOICES]; 2], to: i32, seconds: f64, r: &mut Results) {
+fn pair<T: Row>(kind: i32, tree: &FieldTree<'_, T>, growing: &Growing, x: &mut Numbers, dates: [Epoch; 4], choices: &[[i32; CHOICES]; 2], to: i32, seconds: f64, r: &mut Results) {
+    let given = x.0;
     let first = read::<T>(growing, x, [dates[0], dates[1]], &choices[0]);
     let second = read::<T>(growing, x, [dates[2], dates[3]], &choices[1]);
     let dt: T = x.next();
@@ -107,6 +108,17 @@ fn pair<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, x: &mut Numbers, dat
     put(a.shifted(seconds));
     put(a.shifted_by(dt));
     put(a.plain(plain).and_then(|state| FieldState::fixed(&state)));
+    // derivatives as by a transition matrix of 7 or 6 rows, which are those of the numbers that were given first
+    let columns = T::SIZE - 1;
+    for law in [None, Some(&AlongFrame(to) as &dyn FieldLaw<T>)] {
+        let number = |i: usize, value: f64| {
+            if if i == 6 { seconds < 0.0 } else { i >= columns } { return T::from(value); }
+            let mut row = given[i * T::SIZE..][..T::SIZE].to_vec();
+            row[0] = value;
+            Numbers(&row).next()
+        };
+        put(if (1..=4).contains(&kind) { a.plain(plain).and_then(|state| FieldState::varied(tree, &state, law, number)) } else { Err(Error::Orbit) });
+    }
     let flag = |yes: bool| T::from(f64::from(u8::from(yes)));
     let of = FieldState::new(plain, a.path.clone(), a.attitude, a.mass);
     r.all([flag(of.is_ok()), flag(a.is_compatible(&b).is_ok()), flag(b.is_compatible(&a).is_ok()), flag(NAMES.iter().all(|name| a.numbers(name).is_ok()))]);
@@ -127,18 +139,18 @@ fn pair<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, x: &mut Numbers, dat
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_field_spacecraft(tree: &Growing, kind: i32, n: usize, x: *const f64, dates: *const [[i64; 2]; 4], choices: *const [[i32; CHOICES]; 2], to: *const i32, seconds: *const f64, out: *mut f64) {
     #[allow(clippy::too_many_arguments)]
-    unsafe fn all<T: Row>(growing: &Growing, n: usize, x: *const f64, dates: *const [[i64; 2]; 4], choices: *const [[i32; CHOICES]; 2], to: *const i32, seconds: *const f64, out: *mut f64) {
+    unsafe fn all<T: Row>(kind: i32, growing: &Growing, n: usize, x: *const f64, dates: *const [[i64; 2]; 4], choices: *const [[i32; CHOICES]; 2], to: *const i32, seconds: *const f64, out: *mut f64) {
         let (given, results) = ((2 * GIVEN + 1) * T::SIZE, RESULTS * T::SIZE);
         let (x, dates, choices) = unsafe { (slice::from_raw_parts(x, n * given), slice::from_raw_parts(dates, n), slice::from_raw_parts(choices, n)) };
         let (to, seconds) = unsafe { (slice::from_raw_parts(to, n), slice::from_raw_parts(seconds, n)) };
         let tree = field_tree::<T>(growing);
         for (i, out) in unsafe { slice::from_raw_parts_mut(out, n * results) }.chunks_exact_mut(results).enumerate() {
             let mut r = Results(out);
-            pair(&tree, growing, &mut Numbers(&x[i * given..][..given]), dates[i].map(epoch), &choices[i], to[i], seconds[i], &mut r);
+            pair(kind, &tree, growing, &mut Numbers(&x[i * given..][..given]), dates[i].map(epoch), &choices[i], to[i], seconds[i], &mut r);
             r.end();
         }
     }
-    unsafe { for_kind!(kind, all(tree, n, x, dates, choices, to, seconds, out)) }
+    unsafe { for_kind!(kind, all(kind, tree, n, x, dates, choices, to, seconds, out)) }
 }
 
 /// What is chosen for an interpolation: the frames of the state, its orbit, its place and its attitude; the points for the states, orbit, place, mass, attitude and other data, 0 for a part that

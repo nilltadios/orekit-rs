@@ -92,6 +92,8 @@ pub trait Scalar: Real + Timed + Add<f64, Output = Self> + Sub<f64, Output = Sel
     fn part(self) -> Self::Part;
     fn whole(part: Self::Part) -> Self;
 
+    /// Whether it is a [`Gradient`].
+    const GRADIENT: bool = false;
     /// How many plain numbers it has: the value, then all derivatives.
     const COUNT: usize;
     fn nth(&self, i: usize) -> f64;
@@ -181,6 +183,7 @@ macro_rules! own_part { () => {
 }; }
 
 impl<const N: usize> Scalar for Gradient<N> {
+    const GRADIENT: bool = true;
     own_part!();
     const COUNT: usize = 1 + N;
     #[inline(always)] fn nth(&self, i: usize) -> f64 { if i == 0 { self.v } else { self.d[i - 1] } }
@@ -269,6 +272,12 @@ pub struct Derivative1<T = f64> { pub v: T, pub d: T }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Derivative2<T = f64> { pub v: T, pub d: T, pub dd: T }
 
+/// Computes with two numbers whose parts are of the kind `T`. Of a part with many numbers it is a function of its own, since the code of the library would be some times as large with all of them in line.
+#[inline(always)]
+fn together<T: Scalar, A, B, R>(a: A, b: B, compute: impl FnOnce(A, B) -> R) -> R { if T::COUNT > 3 { apart(a, b, compute) } else { compute(a, b) } }
+#[inline(never)]
+fn apart<A, B, R>(a: A, b: B, compute: impl FnOnce(A, B) -> R) -> R { compute(a, b) }
+
 macro_rules! by_parts { ($type:ident: $($part:ident)*; $($derivative:ident)*) => {
     impl<T: Scalar> $type<T> {
         /// A number that does not change with the variable.
@@ -279,12 +288,12 @@ macro_rules! by_parts { ($type:ident: $($part:ident)*; $($derivative:ident)*) =>
         pub fn times(self, b: T) -> Self { Self { $($part: self.$part * b),* } }
     }
     impl<T: Scalar> From<f64> for $type<T> { fn from(v: f64) -> Self { Self::fixed(T::from(v)) } }
-    impl<T: Scalar> Add for $type<T> { type Output = Self; #[inline(always)] fn add(self, b: Self) -> Self { Self { $($part: self.$part + b.$part),* } } }
-    impl<T: Scalar> Sub for $type<T> { type Output = Self; #[inline(always)] fn sub(self, b: Self) -> Self { Self { $($part: self.$part - b.$part),* } } }
-    impl<T: Scalar> Neg for $type<T> { type Output = Self; #[inline(always)] fn neg(self) -> Self { Self { $($part: -self.$part),* } } }
+    impl<T: Scalar> Add for $type<T> { type Output = Self; #[inline(always)] fn add(self, b: Self) -> Self { together::<T, _, _, _>(self, b, |a, b| Self { $($part: a.$part + b.$part),* }) } }
+    impl<T: Scalar> Sub for $type<T> { type Output = Self; #[inline(always)] fn sub(self, b: Self) -> Self { together::<T, _, _, _>(self, b, |a, b| Self { $($part: a.$part - b.$part),* }) } }
+    impl<T: Scalar> Neg for $type<T> { type Output = Self; #[inline(always)] fn neg(self) -> Self { together::<T, _, _, _>(self, (), |a, ()| Self { $($part: -a.$part),* }) } }
     impl<T: Scalar> Add<f64> for $type<T> { type Output = Self; #[inline(always)] fn add(self, b: f64) -> Self { Self { v: self.v + b, ..self } } }
     impl<T: Scalar> Sub<f64> for $type<T> { type Output = Self; #[inline(always)] fn sub(self, b: f64) -> Self { Self { v: self.v - b, ..self } } }
-    impl<T: Scalar> Mul<f64> for $type<T> { type Output = Self; #[inline(always)] fn mul(self, b: f64) -> Self { Self { $($part: self.$part * b),* } } }
+    impl<T: Scalar> Mul<f64> for $type<T> { type Output = Self; #[inline(always)] fn mul(self, b: f64) -> Self { together::<T, _, _, _>(self, b, |a, b| Self { $($part: a.$part * b),* }) } }
     impl<T: Scalar> Div<f64> for $type<T> { type Output = Self; #[inline(always)] fn div(self, b: f64) -> Self { self * (1.0 / b) } }
 }; }
 by_parts!(Derivative1: v d; d);
@@ -324,12 +333,12 @@ macro_rules! scalar_by_parts { ($($part:ident)*) => {
 
 impl<T: Scalar> Derivative1<T> {
     /// A function of this number, given its value and derivative here.
-    #[inline(always)] pub fn compose(self, v: T, slope: T) -> Self { Self { v, d: slope * self.d } }
+    #[inline(always)] pub fn compose(self, v: T, slope: T) -> Self { together::<T, _, _, _>(self, [v, slope], |a, [v, slope]| Self { v, d: slope * a.d }) }
 }
 
 impl<T: Scalar> Mul for Derivative1<T> {
     type Output = Self;
-    #[inline(always)] fn mul(self, b: Self) -> Self { Self { v: self.v * b.v, d: T::combine([self.d, self.v], [b.v, b.d]) } }
+    #[inline(always)] fn mul(self, b: Self) -> Self { together::<T, _, _, _>(self, b, |a, b| Self { v: a.v * b.v, d: T::combine([a.d, a.v], [b.v, b.d]) }) }
 }
 impl<T: Scalar> Div for Derivative1<T> {
     type Output = Self;
@@ -435,7 +444,9 @@ impl<T: Scalar> Scalar for Derivative1<T> {
 impl<T: Scalar> Derivative2<T> {
     /// A function of this number, given its value and derivatives here.
     #[inline(always)]
-    pub fn compose(self, [v, slope, bend]: [T; 3]) -> Self { Self { v, d: slope * self.d, dd: T::combine([slope, bend], [self.dd, self.d.square()]) } }
+    pub fn compose(self, by: [T; 3]) -> Self {
+        together::<T, _, _, _>(self, by, |a, [v, slope, bend]| Self { v, d: slope * a.d, dd: T::combine([slope, bend], [a.dd, a.d.square()]) })
+    }
 }
 
 impl Derivative2 {
@@ -451,7 +462,7 @@ impl<T: Scalar> Mul for Derivative2<T> {
     type Output = Self;
     #[inline(always)]
     fn mul(self, b: Self) -> Self {
-        Self { v: self.v * b.v, d: T::combine([self.d, self.v], [b.v, b.d]), dd: T::combine3([self.dd, self.d + self.d, self.v], [b.v, b.d, b.dd]) }
+        together::<T, _, _, _>(self, b, |a, b| Self { v: a.v * b.v, d: T::combine([a.d, a.v], [b.v, b.d]), dd: T::combine3([a.dd, a.d + a.d, a.v], [b.v, b.d, b.dd]) })
     }
 }
 impl<T: Scalar> Div for Derivative2<T> {

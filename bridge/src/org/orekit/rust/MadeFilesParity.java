@@ -133,7 +133,7 @@ public final class MadeFilesParity {
                             List.of(List.of(g.start()[0], g.start()[1]), List.of(g.stop()[0], g.stop()[1]), g.samples(), g.derivatives(), g.points()));
                         int one = numbers[j];
                         if (!s.getFrame().isPseudoInertial()) {
-                            // finding NEW-7
+                            // finding F474
                             boolean fails = false;
                             try { s.getPropagator(); } catch (RuntimeException e) { fails = true; }
                             same("a propagator in " + s.getFrame(), fails, true);

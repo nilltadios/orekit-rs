@@ -25,10 +25,17 @@ public final class FieldOrbitParity {
         FieldOrbitCases orbits = new FieldOrbitCases(p);
         // an orbit gives twice as many numbers and costs much more
         if (parts.contains("orbits")) for (FieldKind<?> kind : kinds()) orbits.compare(kind, n / 4);
+        if (parts.contains("orbits") || parts.contains("plain")) orbits.plain(10 * n);
+        if (parts.contains("orbits") || parts.contains("differences")) orbits.differences(n);
+        if (parts.contains("orbits") || parts.contains("blended")) {
+            orbits.blended(null, 10 * n);
+            for (FieldKind<?> kind : kinds()) orbits.blended(kind, n);
+        }
         FieldSampleCases samples = new FieldSampleCases(p, orbits);
         if (parts.contains("interpolation")) for (FieldKind<?> kind : kinds()) samples.interpolate(kind, n / 2);
         if (parts.contains("frames")) for (FieldKind<?> kind : kinds()) samples.absolute(kind, n);
         if (parts.contains("spans")) for (FieldKind<?> kind : kinds()) samples.spans(kind, n);
+        if (parts.contains("spans")) samples.spans(null, 10 * n);
         if (args.length == 0) for (FieldKind<?> kind : kinds()) { coordinates.speed(kind); orbits.speed(kind); samples.speed(kind); }
         p.c.finish();
     }

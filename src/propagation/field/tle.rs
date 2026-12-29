@@ -39,7 +39,7 @@ impl<T: Scalar> FieldTle<T> {
     }
 }
 
-fn osculating<T: Scalar>(model: &FieldSgp4<T>, at: &FieldEpoch<T>, bstar: T) -> Result<FieldOrbit<T>, Error> {
+pub(crate) fn osculating<T: Scalar>(model: &FieldSgp4<T>, at: &FieldEpoch<T>, bstar: T) -> Result<FieldOrbit<T>, Error> {
     let place = model.at(at, bstar).map_err(|_| Rejected::TooEccentric)?;
     FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(MU)).ok_or(Error::Orbit)
 }

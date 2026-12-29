@@ -5,6 +5,8 @@ use crate::math::fast::to_radians;
 use crate::math::{Rotation, Vector3};
 use crate::propagation::C2;
 use crate::time::Epoch;
+use std::fmt;
+use std::sync::Arc;
 
 /// Second term of equation 10.12 in the IERS 2010 conventions, given the pole of the central body.
 pub(super) fn lense_thirring(gm: f64, s: &Satellite, pole: Vector3) -> Vector3 {
@@ -30,6 +32,18 @@ pub(super) fn turning_of_earth(ephemeris: &Ephemeris, date: Epoch) -> (Vector3, 
     let (p, v) = (axes.apply(p), axes.apply(v));
     let r = p.norm();
     (v.cross(p), r * r * r)
+}
+
+/// How flat a body is: always the same or by the date, as for `J2OnlyPerturbation` with a function or with the harmonics of a gravity field.
+#[derive(Clone)]
+pub enum J2 { Constant(f64), ByDate(Arc<dyn Fn(Epoch) -> f64 + Send + Sync>) }
+
+impl From<f64> for J2 { fn from(j2: f64) -> Self { Self::Constant(j2) } }
+
+impl J2 { pub(crate) fn at(&self, date: Epoch) -> f64 { match self { Self::Constant(j2) => *j2, Self::ByDate(of) => of(date) } } }
+
+impl fmt::Debug for J2 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { match self { Self::Constant(j2) => write!(f, "{j2:?}"), Self::ByDate(_) => f.write_str("by date") } }
 }
 
 /// In Earth-fixed axes.

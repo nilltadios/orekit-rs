@@ -35,19 +35,22 @@ public final class RustMeanElements {
      */
     public record Settings(double mu, UnnormalizedSphericalHarmonicsProvider zonal, UnnormalizedSphericalHarmonicsProvider tesseral, UnnormalizedSphericalHarmonicsProvider j2Squared,
         AbsoluteDate fieldDate, double rate, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, RustWeather weather, double bulge, double radius, double flattening, double minStep, double maxStep, PropagationType given, PropagationType wanted,
-        RustForces.Air air, RustGravity.Varying varying, RustPlace place) {
+        RustForces.Air air, RustGravity.Varying varying, RustPlace place, int grid) {
         static final long SIZE = 136;
         public Settings(double mu, UnnormalizedSphericalHarmonicsProvider zonal, UnnormalizedSphericalHarmonicsProvider tesseral, UnnormalizedSphericalHarmonicsProvider j2Squared,
             AbsoluteDate fieldDate, double rate, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, RustWeather weather, double bulge, double radius, double flattening, double minStep, double maxStep, PropagationType given, PropagationType wanted) {
-            this(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, null, null, null);
+            this(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, null, null, null, 0);
         }
 
         private Settings with(double minStep, double maxStep, PropagationType given, PropagationType wanted, RustForces.Air air, RustGravity.Varying varying) {
-            return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, air, varying, place);
+            return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, air, varying, place, grid);
         }
 
         /** The same in another frame than GCRF. The place must stay open as long as this is used. */
-        public Settings in(RustPlace place) { return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, air, varying, place); }
+        public Settings in(RustPlace place) { return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, air, varying, place, grid); }
+
+        /** The same with short-period terms at so many dates of each step, or below zero at one for each such span in seconds, or as usual for 0. */
+        public Settings grid(int grid) { return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, air, varying, place, grid); }
 
         /** The same with other kinds of elements. */
         public Settings elements(PropagationType given, PropagationType wanted) { return with(minStep, maxStep, given, wanted, air, varying); }
@@ -74,6 +77,7 @@ public final class RustMeanElements {
             s.set(JAVA_INT, 96, RustEphemeris.bits(bodies));
             s.set(JAVA_INT, 100, given == PropagationType.OSCULATING ? 1 : 0);
             s.set(JAVA_INT, 104, wanted == PropagationType.OSCULATING ? 1 : 0);
+            s.set(JAVA_INT, 108, grid);
             s.set(ADDRESS, 112, air == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_LONG, air.code()));
             s.set(JAVA_LONG, 120, air == null ? 0 : air.code().length);
             s.set(ADDRESS, 128, place == null ? MemorySegment.NULL : place.handle);

@@ -104,7 +104,7 @@ impl TimeOffset {
         let (down, power) = (power.starts_with('-'), power.strip_prefix(['+', '-']).unwrap_or(power));
         if !digits(whole) || !digits(part) || !digits(power) || whole.len() > 19 || power.len() > 10 || whole.is_empty() && part.is_empty() { return None; }
         let number = |t: &str| if t.is_empty() { Some(0) } else { t.parse::<i64>().ok() };
-        // Orekit sees an exponent that is too large for 32 bits only if it becomes negative (NEW-12 in docs/UPSTREAM-FINDINGS.md)
+        // Orekit sees an exponent that is too large for 32 bits only if it becomes negative (F479 in docs/UPSTREAM-FINDINGS.md)
         let power = power.bytes().try_fold(0i32, |x, b| Some(x.wrapping_mul(10).wrapping_add((b - b'0') as i32)).filter(|x| *x >= 0))?;
         let (before, power) = (number(whole)?, power as usize);
         // digits of less than an attosecond do not count

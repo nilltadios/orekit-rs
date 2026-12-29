@@ -9,7 +9,7 @@ fn is_zero<T: Term>(x: T) -> bool { x.value().abs() <= f64::from_bits(1) }
 fn quadratic<T: Term>(c: [T; 3]) -> Vec<T> {
     if is_zero(c[0]) { return if is_zero(c[1]) { vec![] } else { vec![-(c[2] / c[1])] }; }
     let (b, c) = (c[1] / c[0] * -0.5, c[2] / c[0]);
-    let d = b * b - c;
+    let d = b.square() - c;
     if d.value() < 0.0 { return vec![]; }
     if d.value() > 0.0 {
         let first = b + d.sqrt().copysign(b);
@@ -21,7 +21,7 @@ fn quadratic<T: Term>(c: [T; 3]) -> Vec<T> {
 fn cubic<T: Term>([a, b, c, d]: [T; 4]) -> Vec<T> {
     if is_zero(a) { return quadratic([b, c, d]); }
     let (b, c, d) = (-(b / (a * 3.0)), c / a, d / a);
-    let b2 = b * b;
+    let b2 = b.square();
     let p = b2 - c / 3.0;
     let q = b * (b2 - c * 0.5) - d * 0.5;
     let discriminant = p * p * p - q * q;

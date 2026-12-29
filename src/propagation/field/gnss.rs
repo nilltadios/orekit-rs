@@ -203,7 +203,7 @@ impl<T: Scalar> FieldMessage<T> {
     }
 
     /// What the clock of a satellite with this position and velocity needs (s): the polynomial, the relativistic effect of the eccentricity and the group delay (`FieldClockCorrectionsProvider`). As in Orekit the
-    /// polynomial counts from the reference date of the orbit, and not from that of the clock as without derivatives (finding NEW-3).
+    /// polynomial counts from the reference date of the orbit, and not from that of the clock as without derivatives (finding F470).
     pub fn clock_corrections(&self, at: &FieldEpoch<T>, place: &FieldPlace<T>) -> [T; 3] {
         let dt = self.orbit.after(at);
         let [c0, c1, c2] = self.clock;

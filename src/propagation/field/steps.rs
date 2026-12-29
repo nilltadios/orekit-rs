@@ -2,6 +2,7 @@
 use super::{Error, FieldState};
 use crate::math::gradient::Real;
 use crate::math::scalar::Scalar;
+use crate::propagator::Ticket;
 use crate::time::{Dated, FieldEpoch};
 
 /// A step of a propagation, or a part of one between two events.
@@ -79,14 +80,60 @@ impl<T: Scalar, H: FixedStepHandler<T>> StepHandler<T> for Every<T, H> {
     }
 }
 
-/// Several handlers, called in their order (`FieldStepHandlerMultiplexer`). They are lent for a whole propagation, so none can come or go on the way.
-pub struct Handlers<'h, T>(pub Vec<Box<dyn StepHandler<T> + 'h>>);
+/// Several handlers, called in the order in which they were added (`FieldStepHandlerMultiplexer`). They can also come and go on the way, if another handler that holds these does so: one that
+/// is added then begins at the end of the latest step, and one that is removed finishes there.
+pub struct Handlers<'h, T: Scalar> { all: Vec<(Ticket, Box<dyn StepHandler<T> + 'h>)>, next: u64, now: Option<(FieldState<T>, FieldEpoch<T>)> }
+
+impl<T: Scalar> Default for Handlers<'_, T> { fn default() -> Self { Self { all: Vec::new(), next: 0, now: None } } }
+
+impl<'h, T: Scalar> Handlers<'h, T> {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn add(&mut self, handler: impl StepHandler<T> + 'h) -> Result<Ticket, Error> {
+        let (ticket, mut handler) = (Ticket(self.next), Box::new(handler));
+        self.next += 1;
+        let begun = self.now.as_ref().map_or(Ok(()), |(last, target)| handler.begin(last, target));
+        self.all.push((ticket, handler));
+        begun.map(|()| ticket)
+    }
+
+    pub fn every(&mut self, seconds: T, handler: impl FixedStepHandler<T> + 'h) -> Result<Ticket, Error> { self.add(Every::new(seconds, handler)) }
+
+    /// Removes one and leaves the others. Nothing happens if it is gone already.
+    pub fn remove(&mut self, ticket: Ticket) -> Result<(), Error> {
+        let Some(i) = self.all.iter().position(|h| h.0 == ticket) else { return Ok(()) };
+        if let Some((last, _)) = &self.now { self.all[i].1.finish(last)?; }
+        self.all.remove(i);
+        Ok(())
+    }
+
+    pub fn clear(&mut self) -> Result<(), Error> {
+        if let Some((last, _)) = &self.now { for (_, h) in &mut self.all { h.finish(last)?; } }
+        self.all.clear();
+        Ok(())
+    }
+
+    pub fn len(&self) -> usize { self.all.len() }
+    pub fn is_empty(&self) -> bool { self.all.is_empty() }
+}
 
 impl<T: Scalar> StepHandler<T> for Handlers<'_, T> {
-    fn begin(&mut self, start: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { self.0.iter_mut().try_for_each(|h| h.begin(start, target)) }
-    fn step(&mut self, step: &dyn Step<T>) -> Result<(), Error> { self.0.iter_mut().try_for_each(|h| h.step(step)) }
-    fn finish(&mut self, end: &FieldState<T>) -> Result<(), Error> { self.0.iter_mut().try_for_each(|h| h.finish(end)) }
-    fn last(&mut self, step: &dyn Step<T>) -> Result<(), Error> { self.0.iter_mut().try_for_each(|h| h.last(step)) }
+    fn begin(&mut self, start: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> {
+        self.now = Some((start.clone(), *target));
+        self.all.iter_mut().try_for_each(|h| h.1.begin(start, target))
+    }
+    fn step(&mut self, step: &dyn Step<T>) -> Result<(), Error> {
+        if let Some(now) = &mut self.now { now.0 = step.current()?.clone(); }
+        self.all.iter_mut().try_for_each(|h| h.1.step(step))
+    }
+    fn finish(&mut self, end: &FieldState<T>) -> Result<(), Error> {
+        self.now = None;
+        self.all.iter_mut().try_for_each(|h| h.1.finish(end))
+    }
+    fn last(&mut self, step: &dyn Step<T>) -> Result<(), Error> {
+        self.now = None;
+        self.all.iter_mut().try_for_each(|h| h.1.last(step))
+    }
 }
 
 /// Keeps the states at the ends of all steps (`FieldPropagationStepRecorder`).

@@ -9,6 +9,7 @@ import java.util.stream.IntStream;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.attitudes.*;
+import org.orekit.errors.OrekitException;
 import org.orekit.frames.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
@@ -39,6 +40,19 @@ public final class FieldSpacecraftStateParity {
     /** States, a date, the frames and rules as the Rust side wants them, and the thresholds. */
     private record Between(List<Given> samples, AbsoluteDate date, double[] shift, Pair[] frames, int[] rules, double[] limits) { }
 
+    /** The state with the derivatives of its first numbers as rows of a transition matrix (DerivativeStateUtils), which only exists for one type of numbers. */
+    @SuppressWarnings("unchecked")
+    private static <T extends CalculusFieldElement<T>> FieldSpacecraftState<T> varied(FieldKind<T> kind, FieldSpacecraftState<T> a, Two two, AttitudeProvider law) {
+        if (kind.code < 1 || kind.code > 4) throw new OrekitException(org.hipparchus.exception.LocalizedCoreFormats.INTERNAL_ERROR);
+        double[][] rows = new double[two.seconds < 0 ? 6 : 7][];
+        for (int i = 0; i < rows.length; i++) rows[i] = Arrays.copyOfRange(two.a.x(), i * kind.size + 1, (i + 1) * kind.size);
+        var matrix = new org.hipparchus.linear.Array2DRowRealMatrix(rows.length, Math.max(1, kind.size - 1)) {
+            public int getColumnDimension() { return kind.size - 1; }
+            public double[] getRow(int i) { return rows[i]; }
+        };
+        return (FieldSpacecraftState<T>) DerivativeStateUtils.buildSpacecraftStateTransitionGradient(a.toSpacecraftState(), matrix, law);
+    }
+
     private <T extends CalculusFieldElement<T>> double[] orekit(FieldKind<T> kind, List<Pair> frames, Two two) {
         Results<T> r = new Results<>(kind);
         FieldSpacecraftState<T> a = FieldSpacecraftCases.read(kind, new Numbers<>(kind, two.a.x()), two.a), b = FieldSpacecraftCases.read(kind, new Numbers<>(kind, two.b.x()), two.b);
@@ -47,7 +61,7 @@ public final class FieldSpacecraftStateParity {
         AbsoluteDate date = two.a.date();
         Frame to = two.to.orekit();
         for (Supplier<FieldSpacecraftState<T>> s : List.<Supplier<FieldSpacecraftState<T>>>of(() -> a, () -> a.isOrbitDefined() ? new FieldSpacecraftState<>(a.getOrbit()) : new FieldSpacecraftState<>(a.getAbsPVA()),
-            () -> a.withAttitude(b.getAttitude()), () -> a.shiftedBy(two.seconds), () -> a.shiftedBy(dt), () -> new FieldSpacecraftState<>(kind.field, a.toSpacecraftState()))) cases.describe(r, frames, date, true, s);
+            () -> a.withAttitude(b.getAttitude()), () -> a.shiftedBy(two.seconds), () -> a.shiftedBy(dt), () -> new FieldSpacecraftState<>(kind.field, a.toSpacecraftState()), () -> varied(kind, a, two, null), () -> varied(kind, a, two, new FrameAlignedProvider(to)))) cases.describe(r, frames, date, true, s);
         for (Runnable run : List.<Runnable>of(() -> { if (a.isOrbitDefined()) new FieldSpacecraftState<>(a.getOrbit(), a.getAttitude()); else new FieldSpacecraftState<>(a.getAbsPVA(), a.getAttitude()); },
             () -> a.ensureCompatibleAdditionalStates(b), () -> b.ensureCompatibleAdditionalStates(a), () -> { for (String name : FieldSpacecraftCases.NAMES) a.getAdditionalState(name); })) r.put(FieldSpacecraftCases.works(run) ? 1 : 0);
         FieldSpacecraftCases.orNothing(r, 19, () -> FieldTransformParity.put(r, a.toTransform()));

@@ -117,7 +117,7 @@ pub struct Built<'a> {
 
 /// Finds the values of all selected parameters of the builders with which the measurements fit best, starting from the present ones, and the `others` among the numbers of the observations.
 ///
-/// Derivatives are those of Orekit. For elements other than Cartesian coordinates they are wrong (NEW-14 in docs/UPSTREAM-FINDINGS.md), so that the search ends early, or slowly, or not at all. The measurements are to be in the frame of the
+/// Derivatives are those of Orekit. For elements other than Cartesian coordinates they are wrong (F481 in docs/UPSTREAM-FINDINGS.md), so that the search ends early, or slowly, or not at all. The measurements are to be in the frame of the
 /// propagator if they are positions and velocities; all others need GCRF.
 pub fn fit_built<'a>(earth: &Earth, builders: &mut [PropagatorBuilder<'a>], measurements: &[Measurement], others: &[Guess], method: Method, limits: Limits) -> Result<Built<'a>, Unfit> {
     let good = |m: &Measurement| !m.parts().is_empty() && m.satellites().iter().all(|&k| k < builders.len());
@@ -138,7 +138,7 @@ pub fn fit_built<'a>(earth: &Earth, builders: &mut [PropagatorBuilder<'a>], meas
     Ok(Built { fit, propagators })
 }
 
-/// Parameters of one name become one, and all builders look for it if one does. The drag of two-line elements and of Brouwer-Lyddane is that of the first builder even if nobody looks for it (NEW-15 in docs/UPSTREAM-FINDINGS.md).
+/// Parameters of one name become one, and all builders look for it if one does. The drag of two-line elements and of Brouwer-Lyddane is that of the first builder even if nobody looks for it (F482 in docs/UPSTREAM-FINDINGS.md).
 fn share(builders: &mut [PropagatorBuilder]) -> Result<(), crate::builders::Error> {
     let mut all: Vec<(String, f64, bool)> = Vec::new();
     for d in builders.iter().flat_map(|b| b.others()) {

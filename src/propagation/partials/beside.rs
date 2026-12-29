@@ -11,6 +11,7 @@ pub(crate) struct Varied<'a, 'w> { pub motion: Motion<'a, 'w>, pub(in crate::pro
 
 impl<'a, 'w> Varied<'a, 'w> {
     pub fn new(mut motion: Motion<'a, 'w>, parameters: &'a [Parameter]) -> Self {
+        motion.blind = true;
         motion.work.plain = true;
         Self { partials: Partials::new(parameters, motion.free.is_some()), motion, edge: None }
     }

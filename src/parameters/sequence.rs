@@ -1,23 +1,28 @@
 //! Parameters that hold one after the other.
-use super::{Driver, Error};
+use super::{Dates, Driver, Error};
 use crate::time::{Epoch, Timeline};
 
 /// Collects values from some dates to others, as Orekit's `ParameterDriversSequenceBuilder`. A later value takes the place of those that were there.
 #[derive(Clone, Debug)]
-pub struct SequenceBuilder { name: String, scale: f64, limits: [f64; 2], values: Timeline<Option<f64>> }
+pub struct SequenceBuilder<D: Dates = Epoch> { name: String, scale: f64, limits: [f64; 2], values: Timeline<Option<D::Number>> }
 
 impl SequenceBuilder {
     /// `default` holds wherever no other value does.
-    pub fn new(name: &str, scale: f64, limits: [f64; 2], default: Option<f64>) -> Self { Self { name: name.into(), scale, limits, values: Timeline::always(default) } }
+    pub fn new(name: &str, scale: f64, limits: [f64; 2], default: Option<f64>) -> Self { Self::made(name, scale, limits, default) }
+}
+
+impl<D: Dates> SequenceBuilder<D> {
+    /// The same for any kind of numbers.
+    pub fn made(name: &str, scale: f64, limits: [f64; 2], default: Option<D::Number>) -> Self { Self { name: name.into(), scale, limits, values: Timeline::always(default) } }
 
     /// A value from one date to another. It takes the place of all others if both are infinite, and with `None` there is no value.
-    pub fn add(mut self, value: impl Into<Option<f64>>, from: Epoch, to: Epoch) -> Self {
+    pub fn add(mut self, value: impl Into<Option<D::Number>>, from: Epoch, to: Epoch) -> Self {
         self.values.between(from, to, value.into());
         self
     }
 
     /// One parameter for each span. They are called `span-<name>-0` and so on, or only by the name if there is one.
-    pub fn build(&self) -> Result<Sequence, Error> {
+    pub fn build(&self) -> Result<Sequence<D>, Error> {
         let spans = self.values.spans();
         let first = spans.iter().position(|s| s.1.is_some()).ok_or(Error::NoValue)?;
         let single = !spans[first + 1..].iter().any(|s| s.1.is_some());
@@ -30,7 +35,7 @@ impl SequenceBuilder {
             if end < start { return Err(Error::Reversed); }
             let number = found.len();
             let name = if single { self.name.clone() } else { format!("span-{}-{number}", self.name) };
-            found.push(Driver { validity: [start, end], ..Driver::new(&name, value, self.scale, self.limits)? });
+            found.push(Driver { validity: [start, end], ..Driver::made(&name, value, self.scale, self.limits)? });
             held.between(start, end, Some(number));
         }
         Sequence::new(found, held.into_spans())
@@ -39,18 +44,18 @@ impl SequenceBuilder {
 
 /// Parameters of which one at a time is used, as Orekit's `ParameterDriversSequence`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Sequence {
+pub struct Sequence<D: Dates = Epoch> {
     /// In the order of time.
-    pub drivers: Vec<Driver>,
+    pub drivers: Vec<Driver<D>>,
     /// From when on which one is used.
     spans: Vec<(Epoch, Option<usize>)>,
     /// How many spans there are before the first parameter.
     before: usize,
 }
 
-impl Sequence {
+impl<D: Dates> Sequence<D> {
     /// `held` has the numbers in `found`. As in Orekit, a parameter for no time at all is in the list, but it is never used, and the numbers of all later ones are then too small (finding F375).
-    fn new(found: Vec<Driver>, held: Vec<(Epoch, Option<usize>)>) -> Result<Self, Error> {
+    fn new(found: Vec<Driver<D>>, held: Vec<(Epoch, Option<usize>)>) -> Result<Self, Error> {
         let kept: Vec<usize> = held.iter().filter_map(|s| s.1).collect();
         // what holds until the infinite past never does
         let first = held.partition_point(|s| s.0 <= Epoch::PAST_INFINITY).max(1) - 1;
@@ -77,7 +82,7 @@ impl Sequence {
     fn span(&self, date: Epoch) -> usize { self.spans.partition_point(|s| s.0 <= date).max(1) - 1 }
 
     /// The parameter at a date, if there is one.
-    pub fn at(&self, date: Epoch) -> Option<&Driver> { self.spans[self.span(date)].1.map(|k| &self.drivers[k]) }
+    pub fn at(&self, date: Epoch) -> Option<&Driver<D>> { self.spans[self.span(date)].1.map(|k| &self.drivers[k]) }
 
     /// The number of the parameter at a date, counted by the spans as Orekit's `getActiveDriverIndex` does: see [`Self::new`].
     pub fn number(&self, date: Epoch) -> Result<usize, Error> {

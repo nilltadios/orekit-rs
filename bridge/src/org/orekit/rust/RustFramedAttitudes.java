@@ -129,8 +129,8 @@ public final class RustFramedAttitudes {
     /** How the satellite moves in the frame {@code source}: on an orbit, with constant acceleration from a state, or, without both, with the origin of this frame. */
     public record Satellite(int source, Orbit orbit, TimeStampedPVCoordinates state) { }
 
-    /** What is asked; the last two only of laws that point at the ground. */
-    public enum Wanted { ATTITUDE, ROTATION, TARGET, TARGET_POSITION }
+    /** What is asked; the last three only of laws that point at the ground, and the angle only of yaw compensation. */
+    public enum Wanted { ATTITUDE, ROTATION, TARGET, TARGET_POSITION, YAW }
 
     public record Question(Wanted wanted, AbsoluteDate date, int frame) { }
 

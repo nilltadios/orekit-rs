@@ -1,7 +1,7 @@
 //! What goes along with a propagation with derivatives: detectors of events and what follows from these, as `FieldEventDetector` and `FieldEventHandler`.
 use super::measures::{Interval, Live, Measure};
 use super::steps::StepHandler;
-use super::{Error, FieldState};
+use super::{Error, FieldLaw, FieldState};
 use crate::frames::FieldTree;
 use crate::math::scalar::Scalar;
 use crate::propagation::events::Event as Rules;
@@ -44,6 +44,8 @@ pub struct Event<'s, T> { pub detector: usize, pub state: &'s FieldState<T>, pub
 pub enum Answer<T> {
     Continue,
     Stop,
+    /// Looks for all events once more from here, since the detectors change, while the motion goes on as it was (`RESET_EVENTS`).
+    LookAgain,
     /// Goes on from the same state, since the forces change.
     Restart,
     /// Goes on from this state.
@@ -64,38 +66,57 @@ impl<T: Scalar, F: FnMut(&Event<T>) -> Result<Answer<T>, Error>> EventHandler<T>
 }
 
 /// Detectors at work.
-pub(super) struct Watch<'c, T: Scalar> { detectors: &'c [Detector<'c, T>], live: Vec<Live<'c, 'c, T>>, handler: &'c mut (dyn EventHandler<T> + 'c), forward: bool }
+pub(super) struct Watch<'c, T: Scalar> { detectors: &'c [Detector<'c, T>], live: Vec<Live<'c, 'c, T>>, handler: Option<&'c mut (dyn EventHandler<T> + 'c)>, forward: bool,
+    /// The law of attitude with its own detectors, which come first.
+    law: Option<(&'c dyn FieldLaw<T>, &'c [Detector<'c, T>])> }
 
 impl<T: Scalar> Detector<'_, T> {
     pub(super) fn rules(&self) -> Rules { Rules { max_check: f64::INFINITY, threshold: self.threshold.value(), max_calls: self.max_calls, action: Action::Continue } }
 }
 
 impl<'c, T: Scalar> Watch<'c, T> {
-    pub fn new(events: Events<'c, T>, forward: bool) -> Self { 
-        Self { detectors: events.detectors, live: events.detectors.iter().map(|d| Live::new(&d.measure, forward)).collect(), handler: events.handler, forward }
-     }
+    pub fn new(events: Events<'c, T>, forward: bool) -> Self { Self::with(None, Some(events), forward) }
+    /// Also with detectors of a law of attitude.
+    pub fn with<'e: 'c>(law: Option<(&'c dyn FieldLaw<T>, &'c [Detector<'c, T>])>, events: Option<Events<'e, T>>, forward: bool) -> Self {
+        let (detectors, handler): (&'c [Detector<'c, T>], Option<&'c mut (dyn EventHandler<T> + 'c)>) = match events { Some(Events { detectors, handler }) => (detectors, Some(handler)), None => (&[], None) };
+        let live = law.iter().flat_map(|l| l.1).chain(detectors).map(|d| Live::new(&d.measure, forward)).collect();
+        Self { detectors, live, handler, forward, law }
+    }
     pub fn count(&self) -> usize { self.detectors.len() }
+    fn own(&self) -> usize { self.law.map_or(0, |l| l.1.len()) }
+    fn all(&self) -> impl Iterator<Item = &'c Detector<'c, T>> { self.law.into_iter().flat_map(|l| l.1).chain(self.detectors) }
     pub fn measure(&self, k: usize) -> &'c Measure<'c, T> { &self.detectors[k].measure }
     /// The rules of each detector, with its accuracy.
     pub fn events(&self) -> impl Iterator<Item = (Rules, T)> {
-        self.detectors.iter().map(|d| (d.rules(), d.threshold))
+        self.all().map(|d| (d.rules(), d.threshold))
     }
-    pub fn begin(&mut self, first: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { (0..self.detectors.len()).try_for_each(|k| self.handler.begin(k, first, target)) }
+    pub fn begin(&mut self, first: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> {
+        if let Some((law, _)) = self.law { law.begin(first, target); }
+        let Some(handler) = &mut self.handler else { return Ok(()) };
+        (0..self.detectors.len()).try_for_each(|k| handler.begin(k, first, target))
+    }
     pub fn value(&mut self, tree: &FieldTree<'_, T>, k: usize, state: &FieldState<T>) -> Result<T, Error> { self.live[k].value(tree, state) }
-    pub fn interval(&self, tree: &FieldTree<'_, T>, k: usize, state: &FieldState<T>, forward: bool) -> Result<f64, Error> { self.detectors[k].interval.at(tree, state, forward) }
+    pub fn interval(&self, tree: &FieldTree<'_, T>, k: usize, state: &FieldState<T>, forward: bool) -> Result<f64, Error> { self.all().nth(k).expect("one of them").interval.at(tree, state, forward) }
     /// Tells the handler. Gives what follows and, if that is another one, the state to go on from.
-    pub fn occurred(&mut self, k: usize, state: &FieldState<T>, increasing: bool) -> Result<(Action, Option<FieldState<T>>), Error> {
+    pub fn occurred(&mut self, tree: &FieldTree<'_, T>, k: usize, state: &FieldState<T>, increasing: bool) -> Result<(Action, Option<FieldState<T>>), Error> {
         let (told, increasing) = self.live[k].told(state, increasing)?;
-        Ok(match self.handler.occurred(&Event { detector: k, state: told.as_ref().unwrap_or(state), here: state, increasing, forward: self.forward })? {
+        if let Some((law, _)) = self.law && k < self.own() { return Ok((law.switched(tree, k, told.as_ref().unwrap_or(state), increasing)?, None)); }
+        let k = k - self.own();
+        let Some(handler) = &mut self.handler else { return Ok((Action::Continue, None)) };
+        Ok(match handler.occurred(&Event { detector: k, state: told.as_ref().unwrap_or(state), here: state, increasing, forward: self.forward })? {
             Answer::Continue => (Action::Continue, None),
             Answer::Stop => (Action::Stop, None),
+            Answer::LookAgain => (Action::LookAgain, None),
             Answer::Restart => (Action::ResetDerivatives, None),
             Answer::Reset(new) => (Action::ResetDerivatives, Some(new)),
         })
     }
     /// After a change of the motion. The target may lie in another direction from the new state.
     pub fn restart(&mut self, forward: bool) { for live in &mut self.live { live.restart(forward); } }
-    pub fn finish(&mut self, end: &FieldState<T>) -> Result<(), Error> { (0..self.detectors.len()).try_for_each(|k| self.handler.finish(k, end)) }
+    pub fn finish(&mut self, end: &FieldState<T>) -> Result<(), Error> {
+        let Some(handler) = &mut self.handler else { return Ok(()) };
+        (0..self.detectors.len()).try_for_each(|k| handler.finish(k, end))
+    }
 }
 
 /// What a handler was told, and its answer.

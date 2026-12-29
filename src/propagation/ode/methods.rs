@@ -69,7 +69,7 @@ impl<'p, P: Problem<N>, const N: usize> Run<'p, P, N> {
         let mut problem = Counted { problem, calls: 0 };
         let events = problem.events().into_iter().map(|e| EventState::new(e, end > 0.0, 0.0)).collect();
         let mut step = Step { t0: 0.0, t1: 0.0, y0: *y, y1: *y, h: 0.0, k: [[0.0; N]; 16], dense: true, whole: false, shape, more: Vec::new() };
-        step.k[0] = whole(problem.slope(0.0, y), 0.0)?;
+        step.k[0] = whole(problem.slope(0.0, y), 0.0, P::CONTROLLED)?;
         problem.begins(0.0, y, &step.k[0], false);
         Ok(Self { problem, events, occurred: Vec::new(), changes: Vec::new(), started: false, end, step })
     }
@@ -78,7 +78,7 @@ impl<'p, P: Problem<N>, const N: usize> Run<'p, P, N> {
     pub fn past(&self, t: f64) -> bool { if self.forward() { t >= self.end } else { t <= self.end } }
     /// A step that does not go beyond the end.
     pub fn fitting(&self, h: f64) -> f64 { if self.past(self.step.t0 + h) { self.end - self.step.t0 } else { h } }
-    pub fn slope(&mut self, t: f64, y: &[f64; N]) -> Result<[f64; N], Failure> { whole(self.problem.slope(t, y), t) }
+    pub fn slope(&mut self, t: f64, y: &[f64; N]) -> Result<[f64; N], Failure> { whole(self.problem.slope(t, y), t, P::CONTROLLED) }
 
     /// Takes the step, of which all is known, and goes to where the next one starts. `last` says that it was meant to be the last one, which holds unless there was an event.
     pub fn accept(&mut self, last: bool) -> Result<Accepted, Failure> {
@@ -93,8 +93,8 @@ impl<'p, P: Problem<N>, const N: usize> Run<'p, P, N> {
     pub fn outcome(self) -> Outcome<N> { Outcome { t: self.step.t0, y: self.step.y0, slope: self.step.k[0], calls: self.problem.calls, events: self.occurred, changes: self.changes } }
 }
 
-/// The slope, or an error where a force has none.
-fn whole<const N: usize>(slope: [f64; N], t: f64) -> Result<[f64; N], Failure> { if slope.iter().any(|x| x.is_nan()) { Err(Failure::NotANumber(t)) } else { Ok(slope) } }
+/// The slope, or an error where a force has none. What goes along beside the first `controlled` numbers may be no numbers, as where Orekit loses its matrices.
+fn whole<const N: usize>(slope: [f64; N], t: f64, controlled: usize) -> Result<[f64; N], Failure> { if slope[..controlled].iter().any(|x| x.is_nan()) { Err(Failure::NotANumber(t)) } else { Ok(slope) } }
 
 impl<const N: usize> Steps<N> {
     pub(super) fn tolerance(&self, i: usize, scale: f64) -> f64 { self.absolute[i] + self.relative[i] * scale }
@@ -231,7 +231,7 @@ pub(super) fn starting<P: Problem<N>, const N: usize>(run: &mut Run<P, N>, count
             // these serve nothing here, but a force may refuse the points, and Hipparchus adds the slopes with a weight of zero, which shows if they are no numbers
             if run.problem.every_point() { for (s, (row, c)) in dp853::DENSE_A.iter().zip(&dp853::DENSE_C).enumerate() { k[13 + s] = run.slope(t + h * c, &super::weighted(&y, h, row, &k, 13 + s, super::MAIN))?; } }
             let error = super::error::<N>(P::CONTROLLED, &k, &y, &next, h, |i, scale| steps.tolerance(i, scale));
-            if error.is_nan() || k[13..].iter().flatten().any(|r| !r.is_finite()) { return Err(Failure::NotANumber(t + h)); }
+            if error.is_nan() || k[13..].iter().any(|k| k[..P::CONTROLLED].iter().any(|r| !r.is_finite())) { return Err(Failure::NotANumber(t + h)); }
             if error < 1.0 { break (next, error); }
             h = steps.filter(h * growth(error, 8.0), end > 0.0, false)?;
         };

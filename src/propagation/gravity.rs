@@ -1,4 +1,5 @@
 //! Gravity field in normalized spherical harmonics, by the Holmes-Featherstone recursion.
+mod field;
 mod hessian;
 pub use hessian::HessianWork;
 

@@ -7,6 +7,7 @@ import java.util.stream.*;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.ode.events.Action;
+import org.orekit.attitudes.Attitude;
 import org.orekit.forces.maneuvers.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
@@ -95,8 +96,33 @@ public final class PropagatorEventParity {
             }
             // laws that look at the Earth need a frame of its own, and Orekit's need one that is inertial
             if (s.kind == Kind.FREE && s.f != 0 && s.f != 2) ties.replaceAll(t -> t.how() != 3 || t.law() == null || inertial == s.frame && t.law().rust().id() != 1 && t.law().rust().id() != 2 ? t : new Tied(t.kind(), t.asked(), RustFlights.Effect.impulse(t.add()[1], t.isp(), t.cost(), null), 3, t.add(), t.mass(), t.isp(), t.cost(), null, ImpulseProvider.of(t.add()[1])));
-            List<Boolean> own = ties.stream().map(t -> t.how() == 2 && r.nextBoolean()).toList();
+            List<Boolean> own = ties.stream().map(t -> t.how() == 2 && r.nextBoolean() || t.how() == 0 && r.nextInt(3) == 0).toList();
             boolean keep = s.kind.integrates() && r.nextInt(3) == 0, steps = r.nextBoolean();
+            meet(start, from, to, ties, others, own, keep, steps);
+        }
+
+        /** Numbers that nothing computes change on a kept way before its initial state, which then has the new ones. */
+        void before(AbsoluteDate at) {
+            var m = PropagatorParity.made(s.r, new CartesianOrbit(new PVCoordinates(new Vector3D(8e6, 1e5, 2e5), new Vector3D(-100, 5000, 5000)), s.frame, at, EventParity.MU), OrbitParamsType.CARTESIAN, true);
+            var q = AngularCoordinates.IDENTITY;
+            double[] numbers = {1, 2};
+            s.reset(new PropagatorParity.Start("with numbers", RustEvents.code(true, at, s.f, false, m.code(), RustGuidance.numbers(q), 1000.0, 1, 2, "a".chars().boxed().toList(), DoubleStream.of(numbers).boxed().toList()),
+                x -> new SpacecraftState(m.orbit(), new Attitude(at, s.frame, q)).withMass(1000).addAdditionalData("a", numbers)));
+            AbsoluteDate from = at.shiftedBy(-3000), there = at.shiftedBy(-1000), to = at.shiftedBy(-100);
+            s.propagate(from);
+            s.ephemeris();
+            List<Satellite> others = Stream.generate(() -> EventParity.satellite(s.r, Motion.KEPLER, null, from)).limit(2).toList();
+            Tied some = ImpulseParity.tied(s.r, EventParity.gcrf, 4.5, seen(), others, from, to, "date", m.orbit());
+            var w = some.asked().world();
+            Both date = new Both(h -> new SingleDateDetector(new org.orekit.propagation.events.functions.SingleDateEventFunction(there), w.s(), h), Measure.date(there));
+            Vector3D[] add = {Vector3D.ZERO, new Vector3D(1, 2, 3)};
+            meet(from, from, to, List.of(new Tied("date", new Asked("date", w, date, Response.STOP), RustFlights.Effect.add(add[0], add[1], -1), 2, add, -1, some.isp(), some.cost(), null, some.size())), others, List.of(true), false, false);
+            s.initial();
+            s.propagate(at.shiftedBy(-500));
+            s.propagate(at.shiftedBy(-2000));
+        }
+
+        private void meet(AbsoluteDate start, AbsoluteDate from, AbsoluteDate to, List<Tied> ties, List<Satellite> others, List<Boolean> own, boolean keep, boolean steps) {
             kept = keep ? to : null;
             begun = from;
             // the comparison closes these at its end
@@ -223,7 +249,7 @@ public final class PropagatorEventParity {
         private EventDetector java(Tied t, int k, boolean own, int[] count) {
             Response response = t.asked().response();
             PropagatorParity.Log log = s.log;
-            boolean[] told = new boolean[2];
+            boolean[] told = new boolean[3];
             EventHandler handler = new EventHandler() {
                 private boolean forward;
                 // filters and impulses pass these on more than once
@@ -236,6 +262,8 @@ public final class PropagatorEventParity {
                     if (++count[0] > EVENTS) throw new ManeuverParity.Endless();
                     boolean stop = response == Response.STOP || response == (increasing ? Response.STOP_ON_INCREASING : Response.STOP_ON_DECREASING);
                     if (!stop) return Action.CONTINUE;
+                    // the first time it only makes all detectors look again
+                    if (own && t.how() == 0) { boolean first = !told[2]; told[2] = true; return first ? Action.RESET_EVENTS : Action.CONTINUE; }
                     if (t.how() > 0 && ++count[1] > MOST) throw new ManeuverParity.Endless();
                     return switch (t.how()) { case 1 -> Action.RESET_DERIVATIVES; case 2 -> Action.RESET_STATE; default -> Action.STOP; };
                 }

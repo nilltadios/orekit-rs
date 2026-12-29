@@ -184,11 +184,16 @@ public final class MeanElementsParity {
         return bad;
     }
 
+    /** At how many dates of a step the short-period terms are computed: mostly 3 as usual, but also from 2 to 7, or some for each span of time. */
+    static int grid(SplittableRandom r) { return switch (r.nextInt(3)) { case 0 -> 0; case 1 -> 2 + r.nextInt(6); default -> -r.nextInt(20_000, 200_000); }; }
+
+    static void set(DSSTPropagator p, int grid) { if (grid > 0) p.setInterpolationGridToFixedNumberOfPoints(grid); else if (grid < 0) p.setInterpolationGridToMaxTimeGap(-grid); }
+
     /** Up to 60 days, forwards and backwards, from mean and osculating elements and to them. */
     static long propagations(RustContext ctx, Settings set, String name, Function<Job, List<DSSTForceModel>> models, int n, SplittableRandom r, AbsoluteDate date) {
         long bad = 0, failed = 0;
         for (var given : PropagationType.values()) for (var wanted : PropagationType.values()) {
-            Settings s = set.elements(given, wanted);
+            Settings s = set.elements(given, wanted).grid(grid(Seeds.random(name.hashCode() + given.ordinal())));
             List<Job> jobs = new ArrayList<>();
             List<List<AbsoluteDate>> dates = new ArrayList<>();
             for (int i = 0; i < n; i++) {
@@ -204,6 +209,7 @@ public final class MeanElementsParity {
                 try {
                     var p = new DSSTPropagator(new DormandPrince853Integrator(s.minStep(), s.maxStep(), j.tolerances()[0], j.tolerances()[1]), wanted);
                     for (var m : models.apply(j)) p.addForceModel(m);
+                    set(p, s.grid());
                     p.setInitialState(new SpacecraftState(orbit(j.start())).withMass(j.start().mass()), given);
                     double[][] seen = new double[20][];
                     boolean[] back = {false};

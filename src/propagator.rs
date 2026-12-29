@@ -44,6 +44,7 @@ mod mean;
 mod provided;
 mod state;
 mod steps;
+mod together;
 pub use equations::{Equations, Rates};
 pub(crate) use common::placed;
 #[cfg(test)]
@@ -63,6 +64,7 @@ pub use provided::{Computed, Provided, Provider};
 pub use state::{Numbers, Path, State};
 pub(crate) use steps::Once;
 pub use steps::{Each, Every, FixedStepHandler, Handlers, Recorder, Step, StepHandler, Ticket};
+pub use together::{propagate_together, EveryTogether, FixedGroupHandler, GroupHandler, Member, Numbering};
 
 use crate::analytical::Rejected;
 use crate::attitude::Law;
@@ -120,6 +122,10 @@ pub trait Propagator<'a>: Send {
     fn reset_from(&mut self, _state: &State, _forward: bool) -> Result<(), Error> { Err(Error::Fixed) }
     /// The motion between the ends of the last propagation, to be asked later; `None` if it cannot be had. It has a copy of all it needs, while Orekit's stays tied to the propagator.
     fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>>;
+
+    /// How the numbers that it integrates and their rates come from one of its states, as Orekit finds them for a shorter step. None for the others.
+    #[doc(hidden)]
+    fn numbering(&mut self) -> Option<Numbering<'a>> { None }
 
     /// Goes on to a date.
     fn propagate(&mut self, target: Epoch) -> Result<State, Error> { self.go(target, Along::default()) }

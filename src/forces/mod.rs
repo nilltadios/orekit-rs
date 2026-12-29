@@ -14,6 +14,7 @@ pub use craft::{Craft, Facing, Hull, Panel, Panels, Surface};
 pub use drag::{Exposed, Hulls};
 pub use empirical::{Direction, Empirical, Size};
 pub use engine::{Engine, Segment, Thrust, Trigger};
+pub use gravity::J2;
 pub use light::{Hiding, Light, Place, Rediffused, Shadow, Solar};
 pub use partials::Adjustable;
 use partials::tabled;
@@ -64,7 +65,7 @@ pub enum Force<'a> {
     /// Curvature of space by the Sun, given its attraction (`DeSitterRelativity`).
     DeSitter { gm: f64, ephemeris: &'a Ephemeris },
     /// The flattening of the Earth alone (`J2OnlyPerturbation`).
-    OnlyJ2 { gm: f64, radius: f64, j2: f64 },
+    OnlyJ2 { gm: f64, radius: f64, j2: J2 },
     /// What GCRF adds because it falls with the Earth, as seen from the barycentre of the solar system (`InertialForces`).
     Falling(&'a Ephemeris),
     /// Pressure of sunlight with a choice of shadows (`SolarRadiationPressure`, `RadiationPressureModel`).
@@ -317,7 +318,7 @@ impl Force<'_> {
         match self {
             Self::LenseThirring { gm } => gravity::lense_thirring(*gm, s, ground.pole()),
             Self::DeSitter { gm, ephemeris } => gravity::de_sitter(*gm, ephemeris, s),
-            Self::OnlyJ2 { gm, radius, j2 } => { let down = ground.down(); down.rotation.apply_inverse(gravity::only_j2(down.position(s.p), *gm, *radius, *j2)) }
+            Self::OnlyJ2 { gm, radius, j2 } => { let down = ground.down(); down.rotation.apply_inverse(gravity::only_j2(down.position(s.p), *gm, *radius, j2.at(s.date))) }
             Self::Falling(ephemeris) => s.seen.and_then(|seen| seen.from_icrf(s.date)).map_or_else(|| gravity::falling(ephemeris, s.date), |change| inertial(&change, s.p, s.v)),
             Self::Light(l) => l.acceleration(s, earth),
             Self::Rediffused(r) => r.acceleration(s),

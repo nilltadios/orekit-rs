@@ -1,8 +1,10 @@
 //! Attitudes between those of a table (`TabulatedProvider`, `TabulatedLofOffset` and `AggregateBoundedAttitudeProvider`).
 use super::Motion;
 use crate::ccsds::{Sample, MOST_CONDITIONS};
+use crate::coordinates::{FieldTurn, StampedTurn};
 use crate::ephemeris::window;
-use crate::time::Epoch;
+use crate::math::scalar::Scalar;
+use crate::time::{Epoch, FieldEpoch, Interpolation};
 
 /// Attitudes at some dates. If they are relative to local orbital axes, [`Motion::after`] the motion of these gives the attitude.
 #[derive(Clone, Debug)]
@@ -24,8 +26,19 @@ impl Table {
         between(rows, self.conditions, date)
     }
 
+    /// The same at a date with derivatives.
+    pub fn field_at<T: Scalar>(&self, at: &FieldEpoch<T>) -> Option<FieldTurn<T>> {
+        let rows = if at.date.since(self.start()).is_nan() { &self.rows[..self.samples] } else { window(&self.rows, self.samples, at.date, |r| r.0)? };
+        let samples: Vec<_> = rows.iter().map(|(date, motion)| StampedTurn::fixed(*date, motion)).collect();
+        field_between(&samples, self.conditions, at)
+    }
+
     /// By the last of several tables, in the order of the dates from which they count, that has started, or else by the first.
     pub fn of_many(tables: &[(Epoch, Self)], date: Epoch) -> Option<Motion> { tables.iter().rev().find(|t| t.0 <= date).or(tables.first())?.1.at(date) }
+}
+
+pub(super) fn field_between<T: Scalar>(samples: &[StampedTurn<T>], conditions: usize, at: &FieldEpoch<T>) -> Option<FieldTurn<T>> {
+    Some(StampedTurn::interpolate(samples, at, &Interpolation { points: samples.len(), ..Interpolation::default() }, conditions - 1)?.turn)
 }
 
 /// Interpolation through all of these attitudes.

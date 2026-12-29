@@ -29,16 +29,15 @@ pub struct Orbit {
     pub velocity: Vector3,
     /// The acceleration, if the orbit was made from it.
     acceleration: Option<Vector3>,
-    /// For Cartesian orbits made from equinoctial elements: ex, ey and the true longitude argument, and their rates unless
-    /// that of the longitude cannot be found. Orekit goes back to elements from these.
-    memory: Option<([f64; 3], Option<[f64; 3]>)>,
+    /// For Cartesian orbits made from equinoctial elements: ex, ey and the longitude argument, their rates and the kind of the longitude. Orekit goes back to elements from these.
+    memory: Option<([f64; 3], [f64; 3], Anomaly)>,
     /// Whether other forces than the attraction of the central body act.
     pub forced: bool,
 }
 
 /// What the other sets of elements are computed from: equinoctial elements with the true longitude argument and their
 /// rates, and the inclination.
-struct Common { values: [f64; 6], rates: [f64; 6], i: f64 }
+pub(super) struct Common { pub values: [f64; 6], pub rates: [f64; 6], i: f64 }
 
 fn split([a, b, c, d, e, f]: [f64; 6]) -> (Vector3, Vector3) { (Vector3::new(a, b, c), Vector3::new(d, e, f)) }
 
@@ -186,7 +185,7 @@ impl Orbit {
     }
 
     /// A Cartesian orbit that was made from equinoctial elements remembers these ex, ey and true longitude argument, and their rates.
-    pub(crate) fn remembering(self, [values, rates]: [[f64; 3]; 2]) -> Self { Self { memory: Some((values, Some(rates))), ..self } }
+    pub(crate) fn remembering(self, [values, rates]: [[f64; 3]; 2]) -> Self { Self { memory: Some((values, rates, Anomaly::True)), ..self } }
 
     /// Whether position, velocity and elements do not say everything about it: it has rates that are not those of two-body motion, or remembers the
     /// elements it was made from.
@@ -209,8 +208,14 @@ impl Orbit {
     pub fn angle(&self, kind: Anomaly) -> Option<(f64, f64)> {
         let x = self.angle_alone(kind)?;
         if self.variables.angle() == Some(kind) { return Some((x, self.rates[5])); }
+        Some((x, self.turned(kind)?.d))
+    }
+
+    /// The angle as it comes with its rate, which can have other last digits.
+    pub(super) fn turned(&self, kind: Anomaly) -> Option<Dual> {
         let dual = |i: usize| Dual { v: self.values[i], d: self.rates[i] };
-        Some((x, turn(self.variables, self.values[0] < 0.0, [dual(1), dual(1), dual(2)], dual(5), kind)?.d))
+        if self.variables.angle() == Some(kind) { return Some(dual(5)); }
+        turn(self.variables, self.values[0] < 0.0, [dual(1), dual(1), dual(2)], dual(5), kind)
     }
 
     pub(crate) fn angle_alone(&self, kind: Anomaly) -> Option<f64> {
@@ -298,10 +303,11 @@ impl Orbit {
         if self.variables.same_set(variables) { return Some(*self); }
         if let Variables::Cartesian | Variables::Keplerian(_) = variables {
             let orbit = Self::through(variables, self.position, self.velocity, self.acceleration()?, self.forced, self.mu)?;
-            let (Variables::Cartesian, Variables::Equinoctial(_)) = (variables, self.variables) else { return Some(orbit) };
+            let (Variables::Cartesian, Variables::Equinoctial(kind)) = (variables, self.variables) else { return Some(orbit) };
             // Orekit asks for the rate only later, and that may fail alone
-            let (x, y, d) = (self.angle_alone(Anomaly::True)?, self.values, self.rates);
-            return Some(Self { memory: Some(([y[1], y[2], x], self.angle(Anomaly::True).map(|(_, rate)| [d[1], d[2], rate]))), ..orbit });
+            self.angle_alone(Anomaly::True)?;
+            let part = |[_, x, y, _, _, l]: [f64; 6]| [x, y, l];
+            return Some(Self { memory: Some((part(self.values), part(self.rates), kind)), ..orbit });
         }
         let Common { values: q, rates: d, i } = self.common()?;
         let variables = variables.with_angle(Anomaly::True);
@@ -338,7 +344,14 @@ impl Orbit {
         })
     }
 
-    fn common(&self) -> Option<Common> {
+    /// The equinoctial elements that a Cartesian orbit was made from, as far as Orekit uses them again.
+    pub(super) fn remembered(&self) -> Option<Self> {
+        let (values, rates, kind) = self.memory?;
+        let whole = |[x, y, l]: [f64; 3]| [0.0, x, y, 0.0, 0.0, l];
+        Some(Self { variables: Variables::Equinoctial(kind), values: whole(values), rates: whole(rates), memory: None, ..*self })
+    }
+
+    pub(super) fn common(&self) -> Option<Common> {
         let (y, d) = (self.values, self.rates);
         let zero = [0.0; 6];
         // Orekit asks for the rate only if there are other forces, and that may fail alone
@@ -369,11 +382,12 @@ impl Orbit {
                 let (p, v) = (self.position, self.velocity);
                 if is_fall(p, v) { return None; }
                 let mut values = Equinoctial::from_cartesian_orbit(p, v, self.mu, Anomaly::True)?.elements();
-                if let Some(([ex, ey, longitude], _)) = self.memory { (values[1], values[2], values[5]) = (ex, ey, longitude); }
+                let former = self.remembered();
+                if let Some(former) = former { (values[1], values[2], values[5]) = (former.values[1], former.values[2], former.angle_alone(Anomaly::True)?); }
                 let i = Vector3::PLUS_K.angle(p.cross(v));
                 if !self.forced { return Some(Common { values, rates: zero, i }); }
                 let a = self.acceleration?;
-                let [ex, ey, longitude] = if let Some((_, rates)) = self.memory { rates? } else {
+                let [ex, ey, longitude] = if let Some(former) = former { [former.rates[1], former.rates[2], former.angle(Anomaly::True)?.1] } else {
                     let d = Self::from_motion(Variables::Equinoctial(Anomaly::True), p, v, a, self.mu)?.rates;
                     [d[1], d[2], d[5]]
                 };
@@ -490,7 +504,7 @@ impl Orbit {
 }
 
 /// Rates of the semi-major axis and the inclination vector.
-fn cartesian_rates(p: Vector3, v: Vector3, a: Vector3, mu: f64) -> [f64; 3] {
+pub(super) fn cartesian_rates(p: Vector3, v: Vector3, a: Vector3, mu: f64) -> [f64; 3] {
     let (p, v) = (Axis(Second::vector(p, v, a)), Axis(Second::vector(v, a, Vector3::ZERO)));
     let constant = <Second as Timed>::constant;
     let square = |u: Axis<Second>| { let [x, y, z] = u.0; x.square() + y.square() + z.square() };
