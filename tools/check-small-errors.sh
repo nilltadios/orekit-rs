@@ -9509,6 +9509,10 @@ try Estimation $m "Some(known) => known.and(&columns, &residuals)," "Some(_) => 
 try Estimation $m "let known = match before { Some(known) => known.and(&e.columns, &e.residuals), None =>" "let known = match before { Some(_) | None =>"
 try MeanEstimation src/estimation/mean.rs "for (x, c) in row.iter_mut().zip(c[j]) { *x += c; }" "row[j] += c[j][j]"
 try MeanEstimation src/estimation/mean.rs ".unscaled(scales, &o.sigma[..width])" ""
+# elements that are no numbers have no place
+CASES="41 extended: all 4x4 with own values with parameters"
+try MeanEstimation src/estimation/mean.rs "if o.angle(Anomaly::Eccentric).is_nan() {" "if false {"
+unset CASES
 try InitialOrbit src/estimation/initial.rs "(n * n * n).inverse() * (mu / 12.0)" "(n * n * n).inverse() * mu / 12.0"
 try InitialOrbit src/frames/tree/states.rs "if at_station { FRAC_PI_2 - first } else { first }" "first"
 CASES="100 series"

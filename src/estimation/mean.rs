@@ -184,7 +184,7 @@ impl MeanFilter<'_> {
         let point: Vec<f64> = transition.iter().map(|row| dot(row, &self.point)).collect();
         let osculating = |point: &[f64]| {
             let correction: Elements = std::array::from_fn(|i| point[i] * scales[i]);
-            self.ellipse(std::array::from_fn(|i| nominal.elements[i] + correction[i] + nominal.terms[i] + dot(&change.terms.elements[i], &correction)))
+            self.placed(std::array::from_fn(|i| nominal.elements[i] + correction[i] + nominal.terms[i] + dot(&change.terms.elements[i], &correction)))
         };
         let measured = |orbit: Equinoctial| o.estimate(earth, others, |_, clock| Satellite::on(orbit, o.date, mu, clock)).map(|e| e.0).ok_or(Unfit::Measurement(self.count));
         let orbit = osculating(&point)?;
@@ -253,7 +253,12 @@ impl MeanFilter<'_> {
 
     /// The osculating orbit for a correction of the mean one.
     fn orbit(&self, nominal: &Nominal, correction: &[f64]) -> Result<Equinoctial, Unfit> {
-        self.ellipse(std::array::from_fn(|i| nominal.elements[i] + correction[i] + nominal.terms[i]))
+        self.placed(std::array::from_fn(|i| nominal.elements[i] + correction[i] + nominal.terms[i]))
+    }
+
+    /// One whose place exists: Orekit does not find the eccentric longitude of elements that are not numbers.
+    fn placed(&self, elements: Elements) -> Result<Equinoctial, Unfit> {
+        self.ellipse(elements).and_then(|o| if o.angle(Anomaly::Eccentric).is_nan() { Err(Unfit::Measurement(self.count)) } else { Ok(o) })
     }
 
     fn ellipse(&self, elements: Elements) -> Result<Equinoctial, Unfit> {
