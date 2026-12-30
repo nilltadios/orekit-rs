@@ -2569,7 +2569,7 @@ m=src/time/scales.rs
 try Time $m "div(self.slope + NANOS)" "div(NANOS)"
 try Time $m "184_000_000_000_000_000 };" "184_000_000_000_000_001 };"
 try Time $m "find(|l| l.date <= date)" "find(|l| l.date < date)"
-try Time $m "date < l.validity_start)" "date <= l.validity_start)"
+try Time $m "is_before(date, l.validity_start))" "date <= l.validity_start)"
 try Time $m "60 + l.leap.seconds + l.leap.attos.min(1)" "60 + l.leap.seconds"
 try Time $m "div(NANOS + slope);" "div(NANOS);"
 try Time $m "seconds: -19, attos: 0" "seconds: -19, attos: 1"
@@ -2869,7 +2869,7 @@ try Propagation $m "const SCALING: i32 = 930;" "const SCALING: i32 = 1000;"
 CASES=
 m=src/troposphere/gpt.rs
 try Troposphere $m "((day + 1 - 28) as f64 / 365.25)" "((day - 28) as f64 / 365.25)"
-try Troposphere $m "let height = if height > 0.0 { height } else { 0.0 };" ""
+try Troposphere $m "let height = max(point.altitude - undulation, 0.0);" "let height = point.altitude - undulation;"
 try Troposphere $m "pow(1.0 - height * 0.0000226, 5.225) * 100.0" "(pow(1.0 - height * 0.0000226, 5.225) * 100.0)"
 try Troposphere $m "temperature + -6.5e-3 * height + 273.15" "temperature + (273.15 - 6.5e-3 * height)"
 try Troposphere $m "Self::Gpt2 => 6, Self::Gpt2w => 8" "Self::Gpt2 => 6, Self::Gpt2w => 7"
@@ -2896,7 +2896,7 @@ m=src/troposphere/weather.rs
 try Troposphere $m "-1.9121316e-2) + 33.93711047 + -6343.1645 / t" "-1.9121316e-2) + (33.93711047 + -6343.1645 / t)"
 try Troposphere $m "c * c * 5.6e-7 + 1.00062" "c * c * 5.6e-7 + 1.00061"
 try Troposphere $m "+ -37.2465) * 100.0" "+ -37.2465 + 4.605170185988092)"
-try Troposphere $m "if t > STEAM_START { t } else { STEAM_START }" "t"
+try Troposphere $m "max(t, STEAM_START)" "t"
 try Troposphere $m "611.73, 657.16" "611.213, 657.16"
 try Troposphere $m "11744.90," "11744.80,"
 try Troposphere $m "94301.00, 97759.00" "94301.00, 97795.00"
@@ -3201,7 +3201,7 @@ try Ionosphere $m "384, 207" "394, 207"
 try Ionosphere $m "2, -170, -346" "3, -170, -346"
 m=src/ionosphere/nequick.rs
 try Ionosphere $m "if fo_f1 < 0.5 { return" "if fo_f1 < 0.51 { return"
-try Ionosphere $m "if b1_bottom > 7.0 { b1_bottom } else { 7.0 }" "if b1_bottom > 25.0 { b1_bottom } else { 25.0 }"
+try Ionosphere $m "max(b1_bottom, 7.0)" "max(b1_bottom, 25.0)"
 try Ionosphere $m "join(b, 0.85 * b, 60.0, 0.85 * fo_f2 - b)" "join(b, 0.85 * b, 60.0, 0.86 * fo_f2 - b)"
 try Ionosphere $m "1.4 * fo_e, 0.0, 1000.0, fo_e - 2.0" "1.4 * fo_e, 0.0, 1000.0, fo_e - 2.0001"
 try Ionosphere $m "if e > 1.0e11 { 4.0 * p.nm_f2 / e }" "if e > 1.0e12 { 4.0 * p.nm_f2 / e }"
@@ -3361,9 +3361,7 @@ CASES=
 m=src/sp3.rs
 try Sp3 $m "epochs == 0 || epochs != announced" "epochs == 0"
 m=src/ionosphere/nequick.rs
-try Ionosphere $m ".min(1.0);
-        let (east" ";
-        let (east"
+try Ionosphere $m "min(s_rec * s_sat + c_rec * c_sat * cl, 1.0)" "(s_rec * s_sat + c_rec * c_sat * cl)"
 CASES=200
 m=src/gnss/rinex.rs
 try RinexWriter $m "[\"WIDE\", \"JAPN\"]" "[\"JAPN\", \"WIDE\"]"
@@ -3986,7 +3984,7 @@ try Elements $m "x + (ey_cos - ex_sin)" "x - ex_sin + ey_cos"
 try Elements $m "if (i - PI).abs() < 1.0e-10 { f64::NAN } else { tan(i / 2.0) }" "tan(i / 2.0)"
 try Elements $m "let (s, c) = if h == 0.0 { sin_cos(node) } else { (q.hy / h, q.hx / h) };" "let (s, c) = sin_cos(node);"
 try Elements $m "let cross = (m1 * m2 / epsilon - 1.0) * k;" "let cross = (m1 * m2 / epsilon) * k - k;"
-try Elements $m "if a <= 0.0 { return None; }" "if a < -1.0e9 { return None; }"
+try Elements $m "if !(a > 0.0) { return None; }" "if a < -1.0e9 { return None; }"
 try Walker $m "(ex * s - ey * c) * (1.0 / (root + 1.0 - ex * c - ey * s))" "(ex * s - ey * c) / (root + 1.0 - ex * c - ey * s)"
 m=src/orbits/equinoctial.rs
 try Elements $m "x - ex_sin + ey_cos" "x + (ey_cos - ex_sin)"
@@ -4866,7 +4864,7 @@ CASES=
 try NumericalEvent $m "history.restart(); *before = f64::NAN;" "history.restart();"
 CASES=NRLMSISE
 m=src/atmosphere/msis.rs
-try Atmosphere $m "d *= (tn3[0] / (1.0 / s3.at(x))) * exp(-MIN_TEMP.min(gamma * s3.integral(x)));" "d *= (tn3[0] / (1.0 / s3.at(x))) * exp(-(gamma * s3.integral(x)));"
+try Atmosphere $m "d *= (tn3[0] / (1.0 / s3.at(x))) * exp(-min(MIN_TEMP, gamma * s3.integral(x)));" "d *= (tn3[0] / (1.0 / s3.at(x))) * exp(-(gamma * s3.integral(x)));"
 try Atmosphere $m "let x = self.zeta(alt, ZN3[0]) / span;" "let x = self.zeta(alt.max(0.0), ZN3[0]) / span;"
 unset CASES
 m=src/frames/accelerated.rs
@@ -5075,11 +5073,13 @@ try FieldTime $m "if !self.date.is_finite() { return self.since_epoch(Epoch::J20
 try FieldTime $m "month: 12, day: 31 }" "month: 12, day: 30 }"
 try FieldTime $m "a.0.is_nan().cmp(&b.0.is_nan()).then(a.cmp(&b))" "a.cmp(&b)"
 try FieldTime $m "self.0 + scale.offset_from_tai(self) + (-other.0) + (-scale.offset_from_tai(other))" "self.0 + scale.offset_from_tai(other) + (-other.0) + (-scale.offset_from_tai(other))"
-try FieldTime $m "if self.is_finite() { return scale.to_date_time(self); }" "if !self.0.is_nan() { return scale.to_date_time(self); }"
-try FieldTime $m "second: TimeOffset::NAN, " ""
+m=src/time/scales.rs
+try FieldTime $m "if !date.0.is_finite() {" "if date.0.is_nan() {"
+try FieldTime $m "0, 0, TimeOffset::NAN)" "0, 0, TimeOffset::ZERO)"
 try FieldTime $m "Date::from_j2000_day(i32::MIN)" "Date::from_j2000_day(i32::MIN + 1)"
 try FieldTime $m "Date::from_j2000_day(i32::MAX)" "Date::from_j2000_day(i32::MAX - 1)"
 try FieldTime $m "attos: 999_000_000_000_000_000" "attos: 999_999_999_999_999_999"
+m=src/time/field.rs
 try FieldTime $m "(time.to_f64() / JULIAN_DAY).floor()" "(time.seconds as f64 / JULIAN_DAY).floor()"
 try FieldTime $m "self.date.j2000_day().wrapping_add(days)" "self.date.j2000_day().wrapping_add(days.max(-1))"
 try FieldTime $m "i64::from(self.minute) - i64::from(from_utc)" "i64::from(self.minute) + i64::from(from_utc)"
@@ -5120,7 +5120,7 @@ try FieldTime $m "let sign = if self.seconds < 0 { -1_i64 } else { 1 };" "let si
 try FieldTime $m "(self.attos + ATTOS / parts / 2) / (ATTOS / parts)" "self.attos / (ATTOS / parts)"
 m=src/time/scales.rs
 try FieldTime $m "seconds: 10800, attos: 0" "seconds: 10800, attos: 1"
-try FieldTime $m "if date.0.is_nan() { self.leaps.last() } else { self.active(date) }" "self.active(date)"
+try FieldTime $m "if !self.ordered || date.0.is_nan() { return" "if !self.ordered { return"
 try FieldTime $m "t.later(-GLONASS_MINUS_UTC).unwrap_or(*t), from_utc) - GLONASS_MINUS_UTC" "*t, from_utc) - GLONASS_MINUS_UTC"
 try FieldTime $m "Scale::Utc(u) | Scale::Glonass(u) => (u.inside_leap" "Scale::Utc(u) => (u.inside_leap"
 try FieldTime $m "utc.inside_leap(date).is_some()" "utc.active(date).is_some()"
@@ -6641,7 +6641,7 @@ m=src/time/scales.rs
 CASES="10 - purposely"
 try DamagedFiles src/time/offset.rs 'part.len().min(18)' 'part.len().min(17)'
 try DamagedFiles $m "let middle = (from + to) / 2;" "let middle = (from + to).div_ceil(2);"
-try DamagedFiles $m "if !self.ordered { return" "if false { return"
+try DamagedFiles $m "if !self.ordered || date.0.is_nan() { return" "if false { return"
 m=src/pattern.rs
 CASES="3000 - LEAPS_HISTORY"
 try DamagedFiles $m "Digits(least, most) => (digits(rest).min(*most), *least)," "Digits(least, most) => (digits(rest).min(*most), *most),"
