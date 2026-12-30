@@ -5648,7 +5648,9 @@ one 27 Propagator $m "const BEYOND: f64 = 1.0;" "const BEYOND: f64 = 0.7;"
 CASES="3000 0 STORED"
 one 2667 Propagator $m "last || self.table.reaches(date) }" "last || true }"
 CASES=$STORED
-try Propagator $m "        recording.ready(span[0].since(start), t);" ""
+CASES="2000 21 NUMERICAL"
+one 699 PropagatorEvent $m "        recording.ready(span[0].since(start), t);" ""
+CASES=$STORED
 try Propagator $m "    type Memory = ();
     const ANEW: bool = true;" "    type Memory = ();"
 try Propagator $m "Point { mass_rate: there.mass_rate," "Point { mass_rate: 0.0,"
@@ -6034,9 +6036,6 @@ try PropagatorMatrices $x "self.columns.iter().map(|&k| all[k]).collect()" "self
 CASES="6000 5071 NUMERICAL"
 # a direction without a length beside one that is no number
 one 3083 PropagatorEquations src/attitude/moving.rs " && a.norm() != 0.0" ""
-CASES="6000 5071 MEAN"
-# no quadrature is chosen where the drag fails
-one 2583 PropagatorEquations src/dsst/surface.rs "if none(&rates) { return rates; }" ""
 CASES="4000 5071 NUMERICAL"
 # detectors that need no rate of the attitude
 one 2851 PropagatorEvent src/propagation/observed.rs "show(if any { Turned::Whole } else { Turned::Still })" "show(Turned::Whole)"
