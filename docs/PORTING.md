@@ -1280,7 +1280,7 @@ Hot loops allocate nothing. Portable code first: any AVX2 copy of a loop is chos
 ## Tools
 
 `tools/build.sh`, `tools/cargo.sh check|test|clippy`, `tools/java.sh <Class>`, `tools/parity.sh`. Across worktrees,
-one build and two Java runs go at a time (a full build takes about 10 GB and may take 12, a quick one 5; Java runs of `tools/parity.sh` are alone), so a command may pause before it starts. A time limit around a command counts
+one build and two Java runs go at a time (a full build needs 12 GB or more free and may take 14, a quick one 5; Java runs of `tools/parity.sh` are alone), so a command may pause before it starts. A time limit around a command counts
 that pause too; each script says on its error output when it starts waiting and how long it waited.
 
 While working, use `tools/quick.sh <Name>Parity`: it rebuilds in seconds and compares only the named parts with Java.
