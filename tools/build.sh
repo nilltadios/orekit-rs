@@ -7,8 +7,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/env.sh
 . tools/lock.sh
-# every build needs up to 5 GB, so each runs alone; quick ones compile two parts of the library at once instead of four, which take the most memory
-lock build all; jobs=4; if [ "${OREKIT_RS_PROFILE:-}" = quick ]; then jobs=2; fi
+# a full build takes about 10 GB and a quick one up to 5, so each runs alone; quick ones compile two parts of the library at once instead of four, which take the most memory
+lock build all; jobs=4; if [ "${OREKIT_RS_PROFILE:-}" = quick ]; then jobs=2; else export BUILD_GB="${BUILD_GB:-12}"; fi
 dir=target
 if [ -n "${OREKIT_RS_CPU:-}" ]; then export RUSTFLAGS="-C target-cpu=$OREKIT_RS_CPU ${OREKIT_RS_FLAGS:-}"; dir=target/$OREKIT_RS_CPU; fi
 capped cargo build --profile "${OREKIT_RS_PROFILE:-release}" -j $jobs --target-dir "$dir" "$@"
