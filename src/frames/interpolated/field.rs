@@ -1,7 +1,7 @@
 //! The same at dates with derivatives. The changes of frame that are kept belong to one kind of numbers, and to dates that have no derivatives: what the date has of them
 //! comes in only between the kept ones.
 use super::{Conditions, Interpolating, Kept, Shifting};
-use crate::frames::heap::{boxed, boxed_some};
+use crate::frames::heap::{apart, boxed, boxed_some};
 use crate::frames::{FieldStaticTransform, FieldTransform};
 use crate::math::scalar::Scalar;
 use crate::time::{Epoch, FieldEpoch};
@@ -35,7 +35,7 @@ impl<T: Scalar> FieldShifting<T> {
         let Self { interpolating, kept } = self;
         let away = |t: Epoch| date.since_epoch(t).value().abs();
         let (t, change) = kept.neighbors(date.date, &mut |t| (t, interpolating.at(&t.into(), make))).reduce(|a, b| if away(a.0) < away(b.0) { a } else { b })?;
-        Some((*t, change.clone()?, date.since_epoch(*t)))
+        Some((*t, apart(|| change.clone())?, date.since_epoch(*t)))
     }
 
     /// The change of frame at a date; `make` computes the exact one, with the date that it has then.
