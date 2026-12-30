@@ -33,7 +33,7 @@ take() {
 # Whether a command can get a memory cap of its own: systemd-run may be there without a session to ask, as in a container.
 scopes() { systemd-run --user --scope --quiet true >/dev/null 2>&1; }
 
-# Runs a heavy build at low priority, on Linux with a memory cap: 5 GB, or as many as BUILD_GB says, which tools/build.sh sets to 12 for full builds.
+# Runs a heavy build at low priority, on Linux with a memory cap: 5 GB, or as many as BUILD_GB says, which tools/build.sh sets to 14 for full builds.
 capped() {
   if scopes; then systemd-run --user --scope --quiet -p MemoryMax=${BUILD_GB:-5}G -p MemorySwapMax=2G nice -n 10 "$@"
   else nice -n 10 "$@"; fi
