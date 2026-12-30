@@ -228,10 +228,10 @@ pub fn spinning(base: Motion, axis: Vector3, rate: f64, elapsed: f64) -> Motion 
     Motion::uniform(turn, axis.scale(rate / axis.norm())).after(base)
 }
 
-/// Whether axes can follow two directions that are numbers. Orekit fails for some along one line, and also for some so long that the square of their product is infinite.
+/// Whether axes can follow two directions that are numbers. Orekit fails for some along one line, and also for some so long that the square of their product is infinite, or if the first has no length and the other is no number.
 pub(super) fn span([a, b]: [Vector3; 2]) -> bool {
     let across = a.cross(b);
-    across.norm() != 0.0 && across.normalize().cross(a).norm() != 0.0
+    across.norm() != 0.0 && across.normalize().cross(a).norm() != 0.0 && a.norm() != 0.0
 }
 
 /// What an axis of the satellite can point at.
