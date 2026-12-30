@@ -99,12 +99,12 @@ impl Utc {
     fn only(&self) -> Option<&Leap> { self.leaps.first().filter(|_| self.leaps.len() == 1) }
 
     fn active(&self, date: Epoch) -> Option<&Leap> {
-        if !self.ordered { return self.halving(date).map(|i| &self.leaps[i]); }
+        if !self.ordered || date.0.is_nan() { return self.halving(date).map(|i| &self.leaps[i]); }
         // recent dates are by far the most common, so search from the end
         self.leaps.iter().rev().find(|l| l.date <= date).or(self.only())
     }
 
-    /// The place of the leap that Orekit finds, which depends on its way of searching if they are not in order.
+    /// The place of the leap that Orekit finds, which depends on its way of searching if they are not in order; the last one for what is not a date.
     #[cold]
     fn halving(&self, date: Epoch) -> Option<usize> {
         let (mut from, mut to) = (0, self.leaps.len());
@@ -120,9 +120,9 @@ impl Utc {
         self.active(date).map_or(TimeOffset::ZERO, |l| -l.at(date))
     }
 
-    /// TAI-UTC at an instant, none before the history. What is not a date is after all others.
+    /// TAI-UTC at an instant, none before the history.
     pub(super) fn tai_ahead(&self, date: Epoch) -> Option<TimeOffset> {
-        if date.0.is_nan() { self.leaps.last() } else { self.active(date) }.map(|l| l.at(date))
+        self.active(date).map(|l| l.at(date))
     }
 
     fn offset_to_tai(&self, t: &DateTime, from_utc: i32) -> TimeOffset {
@@ -133,7 +133,7 @@ impl Utc {
     }
 
     /// The leap in progress at `date`, if any.
-    fn inside_leap(&self, date: Epoch) -> Option<&Leap> { self.active(date).filter(|l| date < l.validity_start) }
+    fn inside_leap(&self, date: Epoch) -> Option<&Leap> { self.active(date).filter(|l| is_before(date, l.validity_start)) }
 
     pub(crate) fn minute_duration(&self, date: Epoch) -> i64 {
         let soon = || {
@@ -227,15 +227,22 @@ impl<'a> Scale<'a> {
         naive.shifted_exact(to_tai)
     }
 
-    /// Converts a finite instant to a calendar reading in this scale.
+    /// Converts an instant to a calendar reading in this scale. What is not a date is 2000-01-01 at a time that is not a number, and an infinite one the first or the last day that there can be, as in Orekit.
     pub fn to_date_time(self, date: Epoch) -> DateTime { self.to_date_time_from(date, 0) }
 
     /// The same for a reading `from_utc` minutes ahead of the scale.
     pub fn to_date_time_from(self, date: Epoch, from_utc: i32) -> DateTime {
+        if !date.0.is_finite() {
+            let at = |date, hour, minute, second| DateTime { date, hour, minute, second };
+            return if date.0.is_nan() { at(Date { year: 2000, month: 1, day: 1 }, 0, 0, TimeOffset::NAN) }
+                else if date.0.seconds < 0 { at(Date::from_j2000_day(i32::MIN), 0, 0, TimeOffset::ZERO) }
+                else { at(Date::from_j2000_day(i32::MAX), 23, 59, TimeOffset { seconds: 59, attos: 999_000_000_000_000_000 }) };
+        }
         let sum = date.0 + self.offset_from_tai(date) + TimeOffset::new(60 * from_utc as i64, 0);
-        let since_midnight = sum.seconds + 43200;
-        let day = Date::from_j2000_day(since_midnight.div_euclid(86400) as i32);
+        // at the ends of what 64 bits can hold this begins again from the other end, as in Java
+        let since_midnight = sum.seconds.wrapping_add(43200);
         let in_day = TimeOffset { seconds: since_midnight.rem_euclid(86400), attos: sum.attos };
+        let day = Date::from_j2000_day((since_midnight.wrapping_sub(in_day.seconds) / 86400) as i32);
         let (leap, minute) = match self {
             Scale::Utc(u) | Scale::Glonass(u) => (u.inside_leap(date).map_or(TimeOffset::ZERO, |l| l.leap), u.minute_duration(date)),
             _ => (TimeOffset::ZERO, 60),

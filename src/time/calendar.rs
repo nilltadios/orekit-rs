@@ -14,13 +14,14 @@ impl Era {
     fn leap(self, y: i32) -> bool {
         y % 4 == 0 && (self != Era::Gregorian || y % 400 == 0 || y % 100 != 0)
     }
-    /// Day number (from 2000-01-01) of December 31 of year `y`.
+    /// Day number (from 2000-01-01) of December 31 of year `y`. At the ends of 32 bits it begins again from the other end, as in Java.
     fn last_day(self, y: i32) -> i32 {
-        match self {
+        let y = i64::from(y);
+        (match self {
             Era::ProlepticJulian => 365 * y + (y + 1) / 4 - 730123,
             Era::Julian => 365 * y + y / 4 - 730122,
             Era::Gregorian => 365 * y + y / 4 - y / 100 + y / 400 - 730120,
-        }
+        }) as i32
     }
 }
 
@@ -32,7 +33,7 @@ impl Date {
         (Self::from_j2000_day(d.j2000_day()) == d).then_some(d)
     }
 
-    pub fn from_mjd(mjd: i32) -> Self { Self::from_j2000_day(mjd - MJD_TO_J2000) }
+    pub fn from_mjd(mjd: i32) -> Self { Self::from_j2000_day(mjd.wrapping_sub(MJD_TO_J2000)) }
 
     /// From the number of days since 2000-01-01.
     pub fn from_j2000_day(n: i32) -> Self {
@@ -45,7 +46,7 @@ impl Date {
         } else {
             (Era::ProlepticJulian, -((-4 * l - 2920488) / 1461) as i32)
         };
-        let in_year = n - era.last_day(year - 1);
+        let in_year = n.wrapping_sub(era.last_day(year - 1));
         let leap = era.leap(year) as i32;
         let month = if in_year < 32 { 1 } else { (10 * in_year + 323 - 10 * leap) / 306 };
         Self { year, month, day: in_year - Self::before_month(month, leap) }
@@ -57,7 +58,7 @@ impl Date {
         let Self { year, month, day } = self;
         let era = if year < 1 { Era::ProlepticJulian }
             else if (year, month, day) < (1582, 10, 5) { Era::Julian } else { Era::Gregorian };
-        era.last_day(year - 1) + Self::before_month(month, era.leap(year) as i32) + day
+        era.last_day(year.wrapping_sub(1)).wrapping_add(Self::before_month(month, era.leap(year) as i32) + day)
     }
 
     /// The same if this were a date of the Gregorian calendar, also before that began; None if there is no such day in it.
@@ -71,15 +72,15 @@ impl Date {
         (day <= end).then(|| Era::Gregorian.last_day(year - 1) + day + 146097 * cycles)
     }
 
-    pub fn mjd(self) -> i32 { MJD_TO_J2000 + self.j2000_day() }
+    pub fn mjd(self) -> i32 { self.j2000_day().wrapping_add(MJD_TO_J2000) }
 
     /// From the number of a day in its year, which begins with 1.
     pub fn from_day_of_year(year: i32, day: i32) -> Option<Self> {
-        let date = Self::from_j2000_day(Self::year_end(year - 1).checked_add(day)?);
+        let date = Self::from_j2000_day(Self::year_end(year.wrapping_sub(1)).checked_add(day)?);
         (day > 0 && date.year == year).then_some(date)
     }
 
-    pub fn day_of_year(self) -> i32 { self.j2000_day() - Self::year_end(self.year - 1) }
+    pub fn day_of_year(self) -> i32 { self.j2000_day().wrapping_sub(Self::year_end(self.year.wrapping_sub(1))) }
 
     fn year_end(year: i32) -> i32 { Self { year, month: 12, day: 31 }.j2000_day() }
 
@@ -92,7 +93,7 @@ impl Date {
 
     /// From a week and a day in it, which begins with 1 for Monday.
     pub fn from_week(year: i32, week: i32, day: i32) -> Option<Self> {
-        let date = Self::from_j2000_day(Self::first_monday(year) + 7 * week + day - 8);
+        let date = Self::from_j2000_day(Self::first_monday(year).wrapping_add(week.wrapping_mul(7).wrapping_add(day).wrapping_sub(8)));
         (week == date.week() && day == date.day_of_week()).then_some(date)
     }
 
