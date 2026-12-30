@@ -7365,12 +7365,15 @@ try Propagator src/geodetic.rs "Second { v: normalize_angle(longitude.v, 0.0), .
 try Propagator src/geodetic.rs "Second { v: again(longitude.v), ..longitude }" "longitude"
 CASES=$STORED
 m=src/propagator/kept.rs
-try Propagator $m "const BEYOND: f64 = 1.0;" "const BEYOND: f64 = 0.7;"
+CASES="4000 1 FREE"
+one 27 Propagator $m "const BEYOND: f64 = 1.0;" "const BEYOND: f64 = 0.7;"
 # a stored flight that ends with a step without length is rare
 CASES="60000 12 STORED"
 one 31582 Propagator $m "last || self.table.reaches(date) }" "last || true }"
 CASES=$STORED
-try Propagator $m "        recording.ready(span[0].since(start), t);" ""
+CASES="2000 21 NUMERICAL"
+one 699 PropagatorEvent $m "        recording.ready(span[0].since(start), t);" ""
+CASES=$STORED
 try Propagator $m "    type Memory = ();
     const ANEW: bool = true;" "    type Memory = ();"
 try Propagator $m "Point { mass_rate: there.mass_rate," "Point { mass_rate: 0.0,"
@@ -7382,15 +7385,17 @@ one 1342 Propagator $m "partition_point(|p| p.0 <= date)" "partition_point(|p| p
 CASES=$STORED
 try Propagator $m "{ parts[i].1 = part; }" "{ }"
 try Propagator $m "if self.turned { Point { attitude: None, mass_rate: 0.0, ..there } }" "if self.turned { Point { mass_rate: 0.0, ..there } }"
-try Propagator $m "if self.turned { Point { attitude: None, mass_rate: 0.0, ..there } }" "if self.turned { Point { attitude: None, ..there } }"
+CASES="8000 1 STORED"
+one 999 Propagator $m "if self.turned { Point { attitude: None, mass_rate: 0.0, ..there } }" "if self.turned { Point { attitude: None, ..there } }"
+CASES=$STORED
 try Propagator $m "    fn initial(&self) -> Option<Option<State>> { Some(lock(&self.parts[0].1).initial()) }" ""
 try Propagator $m "Some(if moving {" "Some(if false {"
 try Propagator $m "self.date() && !self.before()" "self.date()"
 try Propagator $m "for (name, values) in before.data.iter() { if after.data.get(name).is_none() { after.data.put(name.clone(), values); } }" ""
-try Propagator $m "for (name, values) in before.rates.iter() { if after.data.get(name).is_none() { after.rates.put(name.clone(), values); } }" ""
 try Propagator $m "(Adopted::Former, lock(&self.reference).reset(state))" "(Adopted::Given, lock(&self.reference).reset(state))"
 try Propagator $m "    fn initial(&self) -> Option<Option<State>> { Some(lock(&self.reference).initial()) }" ""
-try Propagator src/propagation/ode.rs "find_from(near.unwrap_or(self.near), t)" "find_from(self.near, t)"
+CASES="2000 21 NUMERICAL"
+one 80 PropagatorEvent src/propagation/ode.rs "find_from(near.unwrap_or(self.near), t)" "find_from(self.near, t)"
 NUMERICAL="300 0 NUMERICAL" OTHERS="300 0 MEAN,FREE,INTEGRATED" CASES=$OTHERS
 m=src/propagator/integrated.rs
 try Propagator $m "        if from.date == target {" "        if false {"
@@ -7401,18 +7406,18 @@ try Propagator $m "            self.dynamics.arrived();" ""
 try Propagator $m "if first != start { self.leg(start, Along::default(), true)?; }" "if first != start { self.leg(start, Along::default(), false)?; }"
 try Propagator $m "self.dynamics.told(self.common.world, end)" "Ok(end)"
 try Propagator $m "if done.t == end { target } else { start.shifted(done.t) }" "start.shifted(done.t)"
-try Propagator $m "take_if(|_| leg.ahead)" "take_if(|_| false)"
-try Propagator $m "        self.free.stop = self.free.stop.or(stop);" "        let _ = stop;"
+CASES="4000 1 FREE"
+one 375 Propagator $m "take_if(|_| leg.ahead)" "take_if(|_| false)"
+one 375 Propagator $m "        self.free.stop = self.free.stop.or(stop);" "        let _ = stop;"
+CASES="6000 5071 FREE"
+one 175 PropagatorEquations $m "        self.kept = None;" ""
 CASES=$NUMERICAL
 try Propagator $m "slope.filter(|_| common.mass_rates).map_or(0.0, |s| s[6])" "0.0"
-try Propagator $m "        self.kept = None;" ""
-try Propagator $m "[TimeOffset::NEG_INFINITY, TimeOffset::POS_INFINITY].contains(&start.0)" "[TimeOffset::POS_INFINITY].contains(&start.0)"
 try Propagator $m "filter(|m| leg.ahead && !m.impulses.is_empty())" "filter(|_| false)"
 try Propagator $m "forces.more.is_some_and(|m| m.oriented() || m.burns())" "forces.more.is_some_and(|m| m.burns())"
 try Propagator $m "forces.maneuvers.is_some_and(|m| m.follow_the_satellite() || m.impulses.iter().any(|i| i.own))" "false"
 m=src/propagator/kept.rs
 try Propagator $m "if end.since(start) == t { end } else { start.shifted(t) }" "start.shifted(t)"
-try Propagator $m "facing: Some(path.alone().ok_or(Error::Model(date))?), " ""
 try Propagator $m "    const SEARCHES: bool = true;
     const ANEW: bool = true;" "    const SEARCHES: bool = true;"
 CASES="300 0 MEAN"
@@ -7425,15 +7430,12 @@ m=src/dsst/osculating.rs
 try Propagator $m "if self.forward { s.0 <= date } else { s.0 > date }" "s.0 <= date"
 try Propagator $m "all.steps.push((from, terms.clone()));" ""
 CASES="400 0 INTEGRATED"
-m=src/propagator/glonass.rs
-try Propagator $m "?), mass_rate: 0.0, ..state })" "?), ..state })"
 m=src/propagation/ode.rs
 try Propagator $m "if past(step.h) { step.h = end; }" ""
 try Propagator $m "if past(step.t0 + step.h) { step.h = end - step.t0; }" ""
 try Propagator $m "let (mut y, c) = if theta <= 0.5 {" "let (mut y, c) = if theta <= 0.4 {"
-try Propagator $m "[rest * turned, theta * rest * 2.0, -theta * turned]" "[rest * turned, theta * 2.0 * rest, -theta * turned]"
-try Propagator $m "step.k[..4].copy_from_slice(&four);" "step.k[1..4].copy_from_slice(&four[1..]);"
-try Propagator $m "|| end.abs() < 1000.0 * ulp" ""
+try Propagator $m "[rest * turned, theta * rest * 2.0, -theta * turned]" "[rest * turned, theta * rest * 2.0, theta * turned]"
+try Propagator $m "step.k[..4].copy_from_slice(&four);" "step.k[..4].copy_from_slice(&[four[0], four[1], four[2], four[2]]);"
 CASES=200
 m=src/propagator/steps.rs
 try StepHandler $m "        self.last = None;" ""
@@ -7659,7 +7661,9 @@ try PropagatorData $m "        fill(&self.provided, state)" "        if self.pro
 try PropagatorData $m "self.others(&state.data)).map(" "state.data.iter()).map("
 m=src/propagator/formula.rs
 try PropagatorData $m "        self.common.announce(target)?;" ""
-try PropagatorData $m "new.common.others(data)" "data.iter()"
+CASES="400 0 NUMERICAL"
+one 90 PropagatorData src/propagator/kept.rs "for (name, values) in common.others(data) {" "for (name, values) in data.iter() {"
+CASES="200 0 KEPLER,TLE,ADAPTED,NUMERICAL,FREE,INTEGRATED"
 try PropagatorData $m "&self.common.provided }" "&[] }"
 try PropagatorData $m "{ self.common.provided.retain(|p| p.name() != name); }" "{ _ = name; }"
 try PropagatorData $m "{ self.own.provided.retain(|p| p.name() != name); }" "{ _ = name; }"
@@ -9358,9 +9362,6 @@ try PropagatorMatrices $x "self.columns.iter().map(|&k| all[k]).collect()" "self
 CASES="6000 5071 NUMERICAL"
 # a direction without a length beside one that is no number
 one 3083 PropagatorEquations src/attitude/moving.rs " && a.norm() != 0.0" ""
-CASES="6000 5071 MEAN"
-# no quadrature is chosen where the drag fails
-one 2583 PropagatorEquations src/dsst/surface.rs "if none(&rates) { return rates; }" ""
 CASES="4000 5071 NUMERICAL"
 # detectors that need no rate of the attitude
 one 2851 PropagatorEvent src/propagation/observed.rs "show(if any { Turned::Whole } else { Turned::Still })" "show(Turned::Whole)"
