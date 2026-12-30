@@ -7366,8 +7366,9 @@ try Propagator src/geodetic.rs "Second { v: again(longitude.v), ..longitude }" "
 CASES=$STORED
 m=src/propagator/kept.rs
 try Propagator $m "const BEYOND: f64 = 1.0;" "const BEYOND: f64 = 0.7;"
-CASES="3000 0 STORED"
-one 2667 Propagator $m "last || self.table.reaches(date) }" "last || true }"
+# a stored flight that ends with a step without length is rare
+CASES="60000 12 STORED"
+one 31582 Propagator $m "last || self.table.reaches(date) }" "last || true }"
 CASES=$STORED
 try Propagator $m "        recording.ready(span[0].since(start), t);" ""
 try Propagator $m "    type Memory = ();
