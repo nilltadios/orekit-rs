@@ -26,7 +26,7 @@ use crate::stored::J2Effect;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::ops::Range;
-use std::slice;
+use super::slice;
 
 /// An orbit with the mass (kg) at a date: its values and their rates, for Cartesian coordinates the velocity and acceleration, its central
 /// attraction, and the numbers of [`Variables::from_ids`]. An orbit in Orekit that was made from a position and velocity keeps them, and they

@@ -11,7 +11,7 @@ use crate::orbits::walker::{Pattern, Slot, State, Walker};
 use crate::orbits::{Anomaly, Circular, Elements, Equinoctial, Keplerian};
 use crate::tessellation::{Aiming, Error, Size, Tessellator, Tile};
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 pub(super) type Numbers = Vec<f64>;
 

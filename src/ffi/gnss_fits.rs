@@ -8,7 +8,7 @@ use crate::gnss::factory::{parameters, Factory, ALL};
 use crate::gnss::{Broadcast, Calendar};
 use crate::math::matrix::Matrix6;
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 fn calendar(id: i32) -> Option<Calendar> { [Calendar::Gps, Calendar::Galileo, Calendar::Beidou, Calendar::Navic].get(usize::try_from(id).ok()?).copied() }
 

@@ -7,7 +7,7 @@ use crate::ellipsoid::Ellipsoid;
 use crate::math::gradient::Gradient;
 use crate::parameters::{Driver, Drivers, List};
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 type Moving = Gradient<4>;
 type Row = [f64; 5];

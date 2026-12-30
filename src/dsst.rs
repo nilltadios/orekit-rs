@@ -38,6 +38,7 @@ use crate::orbits::argument;
 use crate::propagation::{self, integrate, Failure, Parameter, Problem, Step, Steps, Sunlight};
 use crate::time::Epoch;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::f64::consts::PI;
 use field::Field;
@@ -479,8 +480,9 @@ impl<'a, const N: usize> Mean<'a, N> {
         self.motion.short = near.clone();
         let to_kind = |date, y: &[f64; N]| near.as_ref().map_or(first(y), |n| n.borrow().add_to(date, &first(y)));
         let times: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
-        let mut course = Course::new(&mut self.motion, watched, equations, duration >= 0.0);
-        let done = integrate(&mut course, &self.state, duration, &wide(steps), &times, |i, y, _| output(i, &to_kind(wanted[i], y), y));
+        let shown = RefCell::new(VecDeque::new());
+        let mut course = Course::new(&mut self.motion, watched, equations, duration >= 0.0).showing(wanted, &shown);
+        let done = integrate(&mut course, &self.state, duration, &wide(steps), &times, |i, y, _| { let state = shown.borrow_mut().pop_front(); output(i, &state.unwrap_or_else(|| to_kind(wanted[i], y)), y) });
         let done = course.finish(done)?;
         let date = if done.t == duration { end } else { start.shifted(done.t) };
         Ok((date, to_kind(date, &done.y), done.y))

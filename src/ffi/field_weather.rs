@@ -6,7 +6,7 @@ use super::troposphere::GivenAir;
 use super::Context;
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::troposphere::{Air, Climate, FieldArrival, Weather};
-use std::slice;
+use super::slice;
 
 /// A place (latitude, longitude and altitude) and what the date is shifted by, weather, and a relative humidity.
 const GIVEN: usize = 4 + 6 + 1;

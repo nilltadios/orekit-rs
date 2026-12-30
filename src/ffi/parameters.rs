@@ -7,7 +7,7 @@ use crate::measurements::ZenithSpan;
 use crate::parameters::{named, with_part, DateDriver, Dates, Driver, Drivers, Error, List, Sequence, SequenceBuilder};
 use crate::time::{Epoch, FieldEpoch, Scale, TimeOffset};
 use crate::troposphere::{Delay, Factors, Whole, Zenith, ZenithDelay};
-use std::slice;
+use super::slice;
 
 /// Numbers for the caller: doubles as their bits, dates as seconds and attoseconds, names as their length and their bytes, eight to a number.
 #[derive(Default)]

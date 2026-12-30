@@ -16,7 +16,7 @@ use crate::ellipsoid::Ellipsoid;
 use crate::math::{Rotation, Vector3};
 use crate::propagation::{attitude_in, Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 /// The attitude that laws give to the satellite, which only manoeuvres can have.
 const SATELLITE: i32 = -1;

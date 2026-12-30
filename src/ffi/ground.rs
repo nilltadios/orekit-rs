@@ -3,7 +3,7 @@ use super::Context;
 use crate::ellipsoid::Ellipsoid;
 use crate::ground::{look, Look, Source, Station};
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 /// Looks from every station (latitude, longitude, altitude) to every satellite at every date; `source` tells the frame
 /// of the states: 0 ITRF, 1 GCRF, 2 TEME. States are ordered by satellite, then date; results (azimuth, elevation,

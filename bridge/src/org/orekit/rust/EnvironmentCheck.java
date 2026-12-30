@@ -16,9 +16,12 @@ final class EnvironmentCheck {
     final SplittableRandom random;
     long failures = 0;
 
+    /** What an item is, for the first ones that differ, as many as -Dtell says. */
+    IntFunction<String> about;
+
     EnvironmentCheck(long seed) { random = Seeds.random(seed); }
 
-    double uniform(double a, double b) { return a + (b - a) * random.nextDouble(); }
+    double uniform(double a, double b) { return Seeds.odd(random, a + (b - a) * random.nextDouble()); }
 
     MemorySegment allocate(long doubles) { return arena.allocate(8 * doubles, 8); }
 
@@ -48,6 +51,8 @@ final class EnvironmentCheck {
                 default -> { }
             }
             p[i] = new GeodeticPoint(lat, lon, i % 7 == 0 ? low : i % 7 == 1 ? FastMath.max(low, 0) : uniform(low, high));
+            // what is left of angles beyond 1e15 changes when it is brought to its range once more, as the port does
+            if (Seeds.ODD && (p[i].getLatitude() != new GeodeticPoint(p[i].getLatitude(), p[i].getLongitude(), 0).getLatitude() || Math.abs(p[i].getLongitude()) > Math.PI)) i--;
         }
         return p;
     }
@@ -59,7 +64,7 @@ final class EnvironmentCheck {
         List<AbsoluteDate> dates = new ArrayList<>();
         AbsoluteDate start = new AbsoluteDate(from, 1, 1, utc), end = new AbsoluteDate(to, 1, 1, utc);
         for (int i = 0; i < n; i++) {
-            AbsoluteDate d = start.shiftedBy(uniform(0, end.durationFrom(start)));
+            AbsoluteDate d = start.shiftedBy(end.durationFrom(start) * random.nextDouble());
             DateComponents day = d.getComponents(utc).getDate();
             dates.add(switch (i % 8) {
                 case 0 -> new AbsoluteDate(day, utc);
@@ -82,13 +87,31 @@ final class EnvironmentCheck {
     void compare(String name, int n, MemorySegment got, IntFunction<double[]> want) {
         long bad = 0, values = 0, finite = 0;
         String first = "";
+        int width = 0;
         for (int i = 0; i < n; i++) {
-            double[] w = want.apply(i);
+            double[] w;
+            // where Orekit throws for a strange number, the port need not have a number either, but at least one of its row is none
+            try { w = want.apply(i); width = w.length; } catch (RuntimeException e) {
+                if (!Seeds.ODD || width == 0) throw e;
+                int at = i, of = width;
+                values += of;
+                if (IntStream.range(0, of).noneMatch(j -> Double.isNaN(got.getAtIndex(JAVA_DOUBLE, (long) at * of + j))) && bad++ == 0) first = "; first: item " + i + " has " + got.getAtIndex(JAVA_DOUBLE, (long) i * of) + " and so on, but Orekit " + e;
+                continue;
+            }
             for (int j = 0; j < w.length; j++, values++) {
                 double g = got.getAtIndex(JAVA_DOUBLE, (long) i * w.length + j);
                 if (Double.isFinite(w[j])) finite++;
                 if (Double.doubleToLongBits(w[j]) != Double.doubleToLongBits(g) && bad++ == 0) first = "; first: item " + i + ", value " + j + ": " + g + " for " + w[j];
             }
+        }
+        for (int i = 0, left = about == null ? 0 : Integer.getInteger("tell", 0); i < n && left > 0; i++) {
+            double[] w;
+            try { w = want.apply(i); } catch (RuntimeException e) { continue; }
+            long at = (long) i * w.length;
+            double[] g = IntStream.range(0, w.length).mapToDouble(j -> got.getAtIndex(JAVA_DOUBLE, at + j)).toArray();
+            if (Arrays.equals(w, g)) continue;
+            left--;
+            System.out.println("item " + i + ": " + about.apply(i) + "\n  java " + Arrays.toString(w) + "\n  rust " + Arrays.toString(g));
         }
         // a comparison of nothing but NaN would show nothing
         if (finite == 0) bad++;

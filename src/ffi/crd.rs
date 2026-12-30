@@ -5,7 +5,7 @@ use crate::orbex::Orbex;
 use crate::reading::Reading;
 use crate::crd::{Calibration, Crd, Detail, Value};
 use crate::time::{Epoch, Utc};
-use std::slice;
+use super::slice;
 
 /// Lines of values between bars, numbers and dates by their bits.
 #[derive(Default)]

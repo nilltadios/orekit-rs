@@ -10,6 +10,7 @@ use crate::frames::{Earth, EarthShift};
 use crate::geodetic;
 use crate::ionosphere::{azimuth, Source};
 use crate::troposphere::{self, Arrival, ZenithDelay};
+use crate::math::fast::{max, min};
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::quaternion::apply;
 use crate::math::{Convention, Rotation, Vector3};
@@ -254,7 +255,7 @@ pub(super) fn constant<const N: usize>(row: &mut Gradient<N>, first: usize, chos
 }
 
 /// The nearest value that a parameter can have.
-fn within(x: f64, [least, most]: [f64; 2]) -> f64 { x.min(most).max(least) }
+fn within(x: f64, [least, most]: [f64; 2]) -> f64 { max(min(x, most), least) }
 
 /// Slope of a function at `x` from its values there and a `step` before and after, as by Hipparchus.
 fn difference(x: f64, step: f64, f: impl Fn(f64) -> Option<f64>) -> Option<f64> {

@@ -6,7 +6,7 @@ use crate::ephemeris::Frame;
 use crate::orbits::field::{FieldElements, FieldOrbit};
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch, FieldSpans, GiveUp, Limits, Timeline, Interpolation, TimeOffset};
-use std::slice;
+use super::slice;
 
 /// Numbers of a sample: what its date is shifted by, and a place, a turn, or elements, their rates and the attraction of the central body.
 const SAMPLE: usize = 14;

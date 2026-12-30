@@ -16,7 +16,7 @@ use crate::propagation::field::{
 };
 use crate::time::{Dated, FieldEpoch};
 use std::cell::RefCell;
-use std::slice;
+use super::slice;
 
 /// One step of building detectors.
 #[repr(C)]

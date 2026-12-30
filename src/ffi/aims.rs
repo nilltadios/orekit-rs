@@ -8,7 +8,7 @@ use crate::analytical::{Search, Zonal};
 use crate::control::{Aim, Mean, Site, Theory};
 use crate::math::Vector3;
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 pub(super) type Row = [f64; 13];
 

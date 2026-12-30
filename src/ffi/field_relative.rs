@@ -9,7 +9,7 @@ use crate::relative::field::{
     FieldYamanakaAnkersenMatrices, FieldYamanakaAnkersenProvider,
 };
 use crate::time::{Epoch, FieldEpoch, TimeOffset};
-use std::slice;
+use super::slice;
 
 const CW_MAT_GIVEN: usize = 9;
 const CW_MAT_RESULTS: usize = 43;

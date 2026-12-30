@@ -4,7 +4,7 @@ use crate::gnss::frames::Frames;
 use crate::gnss::rtcm::{Content, Failure, Header};
 use crate::gnss::{Broadcast, StateMessage};
 use crate::time::{Date, Scale};
-use std::slice;
+use super::slice;
 
 fn header(h: &Header) -> [f64; 7] { [h.time, h.interval, h.more_follow as f64, h.issue as f64, h.provider as f64, h.solution as f64, h.datum as f64] }
 

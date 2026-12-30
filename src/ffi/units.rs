@@ -3,7 +3,7 @@ use super::ccsds::Text;
 use super::crd::Lines;
 use crate::reading::Reading;
 use crate::units::{Converter, Unit};
-use std::slice;
+use super::slice;
 
 /// Reads two units, `a` and `b`, and describes them, their product and quotient, `a` to a power and the conversion of `value` from `a` to `b`,
 /// a line for each; the lines of what does not exist are `none`. `how` says how the two are read, strictly if there is nothing. To be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`.

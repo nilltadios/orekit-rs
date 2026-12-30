@@ -7,7 +7,7 @@ use crate::control::field::{FieldEquations, FieldTerm};
 use crate::control::Cost;
 use crate::propagation::field::AtOrigin;
 use crate::time::FieldEpoch;
-use std::slice;
+use super::slice;
 
 /// `kind` 0 is the attraction of the origin, 1 that of the origin of a frame, 2 the same less its attraction on the origin, 3 the second zonal harmonic of a body with a frame, and 4 the frame of the state seen from an inertial one.
 #[repr(C)]

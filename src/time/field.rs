@@ -172,13 +172,7 @@ impl Epoch {
     }
 
     /// What a clock in the scale shows, also at infinity.
-    pub fn reading(self, scale: Scale) -> DateTime {
-        if self.is_finite() { return scale.to_date_time(self); }
-        let zero = |date| DateTime { date, hour: 0, minute: 0, second: TimeOffset::ZERO };
-        if self.0.is_nan() { DateTime { second: TimeOffset::NAN, ..zero(Date { year: 2000, month: 1, day: 1 }) } }
-        else if self.0 == TimeOffset::NEG_INFINITY { zero(Date::from_j2000_day(i32::MIN)) }
-        else { DateTime { date: Date::from_j2000_day(i32::MAX), hour: 23, minute: 59, second: TimeOffset { seconds: 59, attos: 999_000_000_000_000_000 } } }
-    }
+    pub fn reading(self, scale: Scale) -> DateTime { scale.to_date_time(self) }
 }
 
 impl DateTime {

@@ -4,7 +4,7 @@ use super::{scale, Context};
 use crate::clocks::Clock;
 use crate::frames::earth_rotation_angle;
 use crate::time::{ClockScale, DateTime, Epoch, FieldEpoch, FieldScale, SatelliteClock, Scale, TimeOffset, Unit};
-use std::slice;
+use super::slice;
 
 /// The clocks that scales 11 and 12 are kept by.
 #[repr(C)]

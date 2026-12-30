@@ -3,7 +3,7 @@ use super::ccsds::Text;
 use super::crd::Lines;
 use crate::daf::{Daf, Order};
 use crate::reading::Reading;
-use std::slice;
+use super::slice;
 
 /// All values of a file as text, a line for the file, for its comments and for each array, or an error, to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`.
 /// # Safety

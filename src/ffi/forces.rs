@@ -15,7 +15,7 @@ use crate::math::{Rotation, Vector3};
 use crate::parameters::{Driver, Models, SequenceBuilder};
 use crate::propagation::{self, of_force, Central, Cost, Named};
 use crate::time::{Epoch, Scale, Utc};
-use std::slice;
+use super::slice;
 use std::sync::Arc;
 
 /// Reads forces; `None` if the list makes no sense, or an ephemeris or space weather is missing.

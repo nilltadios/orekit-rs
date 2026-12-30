@@ -10,7 +10,7 @@ use crate::math::gradient::{Gradient, Triple};
 use crate::math::Vector3;
 use crate::time::{Epoch, JULIAN_DAY};
 use crate::troposphere::{Delay, Itu, Table, Weather};
-use std::slice;
+use super::slice;
 
 /// Reads the 17 files of ITU-R P.834, one after the other in `text`, in the order of `troposphere::GRIDS` and then the mapping factors. Null if one
 /// cannot be used; `bad` is then its number from 0 and the number of its line, 0 for the file as a whole.

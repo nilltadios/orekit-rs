@@ -10,7 +10,7 @@ use crate::frames::Frame;
 use crate::math::Vector3;
 use crate::propagation::{Failure, Forces, Steps, Variables};
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 /// Forces, cost and integration.

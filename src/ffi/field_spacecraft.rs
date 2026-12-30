@@ -10,7 +10,7 @@ use crate::orbits::field::{FieldElements, FieldOrbit};
 use crate::propagation::field::{AlongFrame, Error, FieldLaw, Extra, FieldAttitude, FieldPath, FieldState, Interpolator, Named, Part};
 use crate::propagation::Variables;
 use crate::time::{Dated, Epoch, FieldEpoch, Interpolation};
-use std::slice;
+use super::slice;
 use std::sync::Arc;
 
 /// Numbers that are given for a state: a place, elements with their rates, the attraction of the central body, what the date is shifted by, an attitude and what its date is shifted by, the

@@ -8,7 +8,7 @@ use crate::ellipsoid::Ellipsoid;
 use crate::ephemeris::Point;
 use crate::time::Epoch;
 use std::ptr::null_mut;
-use std::slice;
+use super::slice;
 
 fn boxed(text: Text) -> *mut Text { Box::into_raw(Box::new(text)) }
 

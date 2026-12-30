@@ -12,7 +12,7 @@ use crate::math::Vector3;
 use crate::orbits::Anomaly;
 use crate::propagation::Variables;
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 /// What a covariance is about. If `other` is 0 that is `kind`, in the frame number `frame` of a tree if it is no local orbital frame. 1 and 2 stand for the frames of an encounter
 /// with an object at `state`, by the planes of Orekit's `DefaultEncounterLOF` and `ValsecchiEncounterFrame`, and 3 to 8 for the frame along the magnetic field `field`

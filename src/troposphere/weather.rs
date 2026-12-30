@@ -1,6 +1,6 @@
 //! Pressure, temperature and humidity.
 use super::interval;
-use crate::math::fast::{exp, pow};
+use crate::math::fast::{exp, max, pow};
 use crate::math::scalar::Scalar;
 use std::sync::LazyLock;
 
@@ -101,7 +101,7 @@ impl Humidity {
                 rh * cipm_enhancement(p, t) * saturated
             }
             Self::Wang1988 => rh * exp(t * (t * -0.000256908 + 0.213166) + -37.2465) * 100.0,
-            Self::NbsNrc => steam(if t > STEAM_START { t } else { STEAM_START }) * rh,
+            Self::NbsNrc => steam(max(t, STEAM_START)) * rh,
         }
     }
 }

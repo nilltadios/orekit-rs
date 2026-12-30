@@ -3,7 +3,7 @@ use super::ccsds::Text;
 use super::crd::Lines;
 use crate::data::Data;
 use crate::reading::Reading;
-use std::slice;
+use super::slice;
 
 /// The files whose names end with a text, as a line for each with its name, place, number of bytes and a hash of them (FNV-1a, 64 bits); only the first if `all` is 0. With `how`, an error after a file is a line `error` with its reason. `text` has the places,
 /// each followed by a zero, and then the ending. The result is to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`.

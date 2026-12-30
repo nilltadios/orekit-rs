@@ -13,7 +13,7 @@ use crate::ground::Station;
 use crate::magnetic::{Field, FieldWork};
 use crate::math::Vector3;
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 pub(super) fn center(id: i32) -> Option<Center> { usize::try_from(id).ok().and_then(|i| Center::ALL.get(i).copied()) }
 

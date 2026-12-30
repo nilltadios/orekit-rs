@@ -3,7 +3,7 @@ use super::Context;
 use crate::frames::prediction::Fitter;
 use crate::frames::Eop;
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 /// How a parameter is fitted; only the first `count` rates count.
 #[repr(C)]

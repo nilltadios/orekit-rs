@@ -215,8 +215,8 @@ public final class GnssFilesParity {
             double[] got = rust.receiverClock(points, dates);
             compared += want == null ? 1 : want.length;
             if (!Arrays.equals(want, got)) fail("receiver clock " + Arrays.toString(want) + " and " + Arrays.toString(got));
-            // without an interval Orekit never comes to an end
-            if (Double.isNaN(java.getHeader().getInterval())) return;
+            // without an interval, or with one below zero, Orekit never comes to an end
+            if (!(java.getHeader().getInterval() >= 0)) return;
             List<Long> ends = new ArrayList<>();
             long end = 0;
             for (List<ObservationDataSet> bundle : java.bundleByDates()) ends.add(end += bundle.size());

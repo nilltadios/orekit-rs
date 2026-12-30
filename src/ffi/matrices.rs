@@ -7,7 +7,7 @@ use crate::gnss::Broadcast;
 use crate::math::Vector3;
 use crate::time::Epoch;
 use crate::tle::{partials, Sgp4, Tle};
-use std::slice;
+use super::slice;
 
 /// Position (m) and velocity (m/s) at the date of the first state, the central attraction that goes with them, and the drag coefficient M2.
 #[repr(C)]

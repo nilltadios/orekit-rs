@@ -9,7 +9,7 @@ use crate::lof::Lof;
 use crate::math::{Rotation, Vector3};
 use crate::reading::Reading;
 use crate::time::{Epoch, Utc};
-use std::slice;
+use super::slice;
 
 type Flat = [f64; 13];
 

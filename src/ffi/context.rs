@@ -13,7 +13,7 @@ use crate::propagation::GravityFormat;
 use crate::tides::Load;
 use crate::time::{Epoch, Scale, TimeOffset};
 use std::ffi::OsStr;
-use std::slice;
+use super::slice;
 use std::sync::Arc;
 
 /// All kinds of files, in the order of the comparison.

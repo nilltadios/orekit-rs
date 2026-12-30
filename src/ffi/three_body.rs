@@ -8,7 +8,7 @@ use crate::math::Vector3;
 use crate::propagation::{Failure, Steps};
 use crate::three_body::{earth_moon_distance, jupiter_distance, potential, propagate, Error, Kind, Near, Orbit, Patch, Richardson, Shooting, System, WithTransition, MOON_DISTANCE};
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 pub(super) fn status(result: Result<(), Error>) -> i32 {
     match result { Ok(()) => 0, Err(Error::Lost(_)) => 1, Err(Error::NoCrossing) => 2, Err(Error::Singular) => 3, Err(Error::Unsolvable) => 4 }

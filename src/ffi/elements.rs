@@ -4,7 +4,7 @@ use crate::math::Vector3;
 use crate::orbits::cartesian::shifted;
 use crate::orbits::{convert_anomaly, Anomaly, Circular, Elements, Equinoctial, Keplerian};
 use crate::time::TimeOffset;
-use std::slice;
+use super::slice;
 
 fn coordinates((p, v): (Vector3, Vector3)) -> [f64; 6] { [p.x, p.y, p.z, v.x, v.y, v.z] }
 

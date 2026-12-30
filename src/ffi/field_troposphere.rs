@@ -7,7 +7,7 @@ use super::Context;
 use crate::measurements::ZenithSpan;
 use crate::time::Epoch;
 use crate::troposphere::{Delay, FieldArrival, ZenithDelay};
-use std::slice;
+use super::slice;
 
 /// A place (latitude, longitude and altitude) and what the date is shifted by, azimuth and elevation, and three delays at zenith.
 const GIVEN: usize = 4 + 2 + 3;

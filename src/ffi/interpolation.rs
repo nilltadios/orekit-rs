@@ -8,7 +8,7 @@ use crate::math::Vector3;
 use crate::orbits::{Anomaly, Orbit};
 use crate::propagation::Variables;
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 /// An orbit. As an argument it is made from `values` and `rates` if `from` is 0, from `place`, whose acceleration may be
 /// zero for that of the central body, if it is 1, or from `values` without other forces if it is 2. Results have everything.

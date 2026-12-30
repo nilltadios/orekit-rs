@@ -9,7 +9,7 @@ use crate::lof::{Axes, Lof};
 use crate::math::{Convention, Rotation, Vector3};
 use crate::orbits::Elements;
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 const AXES: [Axes; 10] = [Axes::Tnw, Axes::Qsw, Axes::Lvlh, Axes::LvlhCcsds, Axes::Vvlh, Axes::Vnc, Axes::Eqw, Axes::Ntw, Axes::Enu, Axes::Ned];
 

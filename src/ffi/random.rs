@@ -1,6 +1,6 @@
 //! Random numbers, and errors made of them.
 use crate::random::{Correlated, Well};
-use std::slice;
+use super::slice;
 
 /// The first `n` numbers of the generator with a seed of `count` words: whole ones of 32 bits for `kind` 0, from 0 to 1 for 1, normal ones for 2.
 /// # Safety

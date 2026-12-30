@@ -10,7 +10,7 @@ use crate::dsst::{propagate, propagate_with_partials, mean_elements, osculating_
 use crate::ellipsoid::Ellipsoid;
 use crate::propagation::{GravityFile, Steps, Sunlight};
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 use std::sync::Arc;
 
 /// Coefficients without normalization, by degree and order: `degree + 1` rows of `degree + 1`. With a file from `orekit_rs_varying_gravity_new`, only degree and order count.

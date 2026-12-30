@@ -1,5 +1,5 @@
 //! Equinoctial elements, regular for circular and equatorial orbits (except retrograde equatorial ones).
-use super::{argument, mean_motion, Anomaly, Elements, Keplerian, Partials, Response};
+use super::{argument, orbit::is_fall, mean_motion, Anomaly, Elements, Keplerian, Partials, Response};
 use crate::math::fast::{atan2, sin_cos, tan};
 use crate::math::matrix::least_squares;
 use crate::math::Vector3;
@@ -103,6 +103,7 @@ impl Elements for Equinoctial {
     fn angle(&self, kind: Anomaly) -> f64 { Self::convert(self.kind, self.longitude, self.ex, self.ey, kind) }
 
     fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> {
+        if is_fall(p, v) { return None; }
         let r = p.norm();
         let energy = r * v.norm_sq() / mu;
         let a = r / (2.0 - energy);

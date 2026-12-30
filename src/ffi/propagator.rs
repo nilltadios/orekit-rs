@@ -24,7 +24,7 @@ use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::slice;
+use super::slice;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 

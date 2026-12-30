@@ -17,12 +17,13 @@ pub fn in_frame(from: Lof, to: Lof, target: &Target, waypoints: &mut [State]) ->
     Some(())
 }
 
-/// Places on a straight line, at equal steps. The ends keep their velocities.
-pub fn linear(first: State, last: State, count: usize) -> Vec<State> {
+/// Places on a straight line, at equal steps. The ends keep their velocities. `None` for no places at all.
+pub fn linear(first: State, last: State, count: usize) -> Option<Vec<State>> {
+    if count < 1 { return None; }
     let steps = count.saturating_sub(1) as f64;
     let (time, hop) = (last.date.since(first.date) / steps, (last.position - first.position).scale(1.0 / steps));
     let between = (1..count.saturating_sub(1)).map(|i| waypoint(first.date.shifted(i as f64 * time), first.position + hop.scale(i as f64)));
-    std::iter::once(first).chain(between).chain([last]).collect()
+    Some(std::iter::once(first).chain(between).chain([last]).collect())
 }
 
 /// A circle around a place in the axes QSW, which a chaser follows in many short hops.
@@ -37,8 +38,9 @@ pub struct Circle {
 }
 
 impl Circle {
-    /// `points` on each revolution, and the first one again at the end.
-    pub fn waypoints(&self, date: Epoch) -> Vec<State> {
+    /// `points` on each revolution, and the first one again at the end. `None` without points or revolutions, or if the radius or the period is not above zero.
+    pub fn waypoints(&self, date: Epoch) -> Option<Vec<State>> {
+        if self.radius <= 0.0 || self.period <= 0.0 || self.points < 1 || self.revolutions < 1 { return None; }
         let tilt = Rotation::from_axis_angle(-Vector3::PLUS_J, self.inclination, Convention::VectorOperator);
         let rotation = Rotation::from_axis_angle(Vector3::PLUS_K, self.node, Convention::VectorOperator).compose(tilt, Convention::VectorOperator);
         let (angle, time) = (TWO_PI / self.points as f64, self.period / self.points as f64);
@@ -50,7 +52,7 @@ impl Circle {
         if self.retrograde { places.reverse(); }
         let first: Vec<_> = places.into_iter().enumerate().map(|(i, p)| waypoint(date.shifted(time * i as f64), p)).collect();
         let more = (1..self.revolutions).flat_map(|i| first[1..].iter().map(move |w| waypoint(w.date.shifted(i as f64 * self.period), w.position)));
-        first.iter().copied().chain(more).collect()
+        Some(first.iter().copied().chain(more).collect())
     }
 }
 

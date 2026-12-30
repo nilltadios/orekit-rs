@@ -8,7 +8,7 @@ use crate::ellipsoid::Ellipsoid;
 use crate::math::{Rotation, Vector3};
 use crate::orbits::{Anomaly, Elements, Keplerian};
 use crate::time::{Date, Epoch, Scale};
-use std::slice;
+use super::slice;
 
 /// One orbit: elements with the anomaly or latitude argument last, the central attraction that goes with them, the
 /// drag coefficient M2 (Brouwer-Lyddane only), the date, and the kind of the last element (0 mean, 1 eccentric, 2 true).

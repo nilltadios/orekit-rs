@@ -9,7 +9,7 @@ use crate::frames::{FieldTree, Frame, FrameError};
 use crate::orbits::field::{FieldElements, FieldOrbit};
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch};
-use std::slice;
+use super::slice;
 
 /// Numbers that are given for each item: a place, elements with their rates, the attraction of the central body, and what both dates are shifted by.
 const GIVEN: usize = 9 + 12 + 3;

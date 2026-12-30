@@ -38,7 +38,7 @@ impl Tle {
         };
         mean_elements(given, equinoctial(&given), 0.0, search, theory, |x| {
             let (p, v) = state(x, MU);
-            Keplerian::from_state(p, v, MU, Anomaly::Eccentric).expect("Keplerian elements describe any orbit")
+            Keplerian::from_state(p, v, MU, Anomaly::Eccentric)
         })
     }
 

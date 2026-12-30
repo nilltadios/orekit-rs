@@ -12,7 +12,7 @@ use crate::math::Vector3;
 use crate::measurements::{Clock, Satellite};
 use crate::propagation::field::{Celestial, FieldLaw};
 use crate::time::{Epoch, FieldEpoch};
-use std::slice;
+use super::slice;
 
 /// A model by number, in the order of `Block`, with its yaw rate (rad/s) and bias (rad).
 #[repr(C)]

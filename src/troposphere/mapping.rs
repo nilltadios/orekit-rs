@@ -4,7 +4,7 @@ use super::itu;
 use super::{field_legendre, legendre, linear};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Geodetic;
-use crate::math::fast::{cos, sin, sin_cos, tan, to_radians, TWO_PI};
+use crate::math::fast::{cos, max, sin, sin_cos, tan, to_radians, TWO_PI};
 use crate::math::scalar::Scalar;
 use crate::math::vector::linear_combination;
 use std::array::from_fn;
@@ -43,7 +43,7 @@ const HEIGHT: [f64; 3] = [2.53e-5, 5.49e-3, 1.14e-3];
 
 /// Part of the hydrostatic mapping factor due to the height of the station.
 fn height_correction(sine: f64, height: f64) -> f64 {
-    let height = if height > 0.0 { height } else { 0.0 };
+    let height = max(height, 0.0);
     ((1.0 / sine) - fraction(HEIGHT, sine)) * (height / 1000.0)
 }
 

@@ -6,7 +6,7 @@ use super::Context;
 use crate::gnss::ntrip::{fix, Client, Failure, Message, Proxy, Server, Service, SourceTable};
 use crate::gnss::rtcm::{self, Content};
 use std::collections::BTreeMap;
-use std::slice;
+use super::slice;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

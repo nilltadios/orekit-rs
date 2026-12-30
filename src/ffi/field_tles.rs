@@ -10,7 +10,7 @@ use crate::propagation::field::FieldPath;
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch, Utc};
 use crate::tle::{FieldTle, Tle};
-use std::slice;
+use super::slice;
 
 /// Given for each satellite: how much later than its lines and mean motion, eccentricity, inclination, argument of perigee, node, mean anomaly and drag term; then how much later than a date, position and velocity.
 const GIVEN: usize = 15;

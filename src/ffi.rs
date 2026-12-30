@@ -16,8 +16,18 @@ use crate::reading::Reading;
 use crate::sp3::{Sp3, Sp3State};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
-use std::slice;
 use std::sync::Arc;
+
+/// As `std::slice`, but a list without items may also be a null pointer, as Java gives it.
+mod slice {
+    pub(super) use std::slice::from_ref;
+    /// # Safety
+    /// `at` must point to `n` items that nothing else writes, unless `n` is 0.
+    pub(super) unsafe fn from_raw_parts<'a, T>(at: *const T, n: usize) -> &'a [T] { if n == 0 { &[] } else { unsafe { std::slice::from_raw_parts(at, n) } } }
+    /// # Safety
+    /// `at` must point to `n` items that nothing else uses, unless `n` is 0.
+    pub(super) unsafe fn from_raw_parts_mut<'a, T>(at: *mut T, n: usize) -> &'a mut [T] { if n == 0 { &mut [] } else { unsafe { std::slice::from_raw_parts_mut(at, n) } } }
+}
 
 mod aims;
 mod analytical;

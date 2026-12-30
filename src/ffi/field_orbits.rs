@@ -9,7 +9,7 @@ use crate::orbits::{blend, field_blend, Anomaly, Orbit};
 use crate::propagation::field::Analytical;
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch, TimeOffset, Utc};
-use std::slice;
+use super::slice;
 use std::sync::OnceLock;
 
 /// Numbers that are given for each item: elements and their rates, a place, other elements, two attractions of the central body, a time and what both dates are

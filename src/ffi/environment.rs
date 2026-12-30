@@ -21,7 +21,7 @@ use crate::propagation::GravityWork;
 use crate::refraction::Refraction;
 use crate::time::Epoch;
 use crate::troposphere::{day_of_year, pressure_temperature, slant, Climate, Delay, Gpt, Humidity, Mapping, Model, Seasonal, Site, ViennaGrid, Weather};
-use std::slice;
+use super::slice;
 
 /// Fills `out[i]` with `f(i)`, shared among threads.
 pub(super) fn fill<T: Send>(out: &mut [T], threads: i32, f: impl Fn(usize) -> T + Sync) {

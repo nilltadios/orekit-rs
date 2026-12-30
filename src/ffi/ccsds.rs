@@ -7,7 +7,7 @@ use crate::ellipsoid::Ellipsoid;
 use crate::math::Vector3;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
-use std::slice;
+use super::slice;
 
 /// What the dates of messages need, with the date of the mission, if there is one.
 pub(super) fn ellipsoid(radius: f64, flattening: f64) -> Option<Ellipsoid> { (!radius.is_nan()).then_some(Ellipsoid { radius, flattening }) }

@@ -7,7 +7,7 @@ use crate::math::gradient::Gradient;
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
 use crate::math::Vector3;
 use crate::time::{Epoch, FieldEpoch};
-use std::slice;
+use super::slice;
 
 /// Which formula there is for the pole, the node and the prime meridian, and their numbers.
 #[derive(Clone, Copy)]

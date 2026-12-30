@@ -12,7 +12,7 @@ use crate::propagation::{propagate_watching, Failure, Forces, State, Steps, Vari
 use crate::relative::{Chaser, Escort, Target};
 use crate::time::Epoch;
 use crate::tle::ResonanceCursor;
-use std::slice;
+use super::slice;
 
 /// `count` chasers with the numbers of their theories, which are changed to how they move after the last impulse; and for each of them and then each of `dates` in the order of the propagation, where
 /// to write position and velocity in the axes of its theory.

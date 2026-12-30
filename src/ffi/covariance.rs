@@ -13,7 +13,7 @@ use crate::gnss::Broadcast;
 use crate::propagation::Variables;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
-use std::slice;
+use super::slice;
 
 /// Variables (0 Cartesian, 1 Keplerian, 2 circular, 3 equinoctial), kind of angle, and the length of the name of a local
 /// orbital frame as in Orekit's `LOFType`, or zero.

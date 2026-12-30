@@ -16,7 +16,7 @@ use crate::math::matrix::Matrix6;
 use crate::math::Vector3;
 use crate::sp3::Sp3;
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 const KINDS: [FrameKind; 3] = [FrameKind::Celestial, FrameKind::Orbit, FrameKind::Spacecraft];
 

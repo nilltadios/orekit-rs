@@ -14,7 +14,7 @@ use crate::math::Vector3;
 use crate::measurements::{Corrections, Kind, Link, OneWay, PARAMETERS};
 use crate::propagation::{Failure, Forces, Steps};
 use crate::time::{Epoch, FieldEpoch};
-use std::slice;
+use super::slice;
 
 /// Observed values, their standard deviations and weights, and the numbers of their biases, or -1. `direct` is 0 for a
 /// measurement from a station, 1 for one of a signal from a satellite with the `state` of the measurement, 2 for one between two satellites that are looked for, of which the second has the clock of the station, 3 for a position in GCRF, 6 for position and velocity. `deviations` is that of an [`Outlier`], or 0 for none; `after` is negative if it is that of a filter

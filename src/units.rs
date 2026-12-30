@@ -75,7 +75,7 @@ impl Unit {
 
     /// The same, strictly or like Orekit, see [`crate::reading`].
     pub fn read(text: &str, how: &mut Reading) -> Option<Self> {
-        let mut lexer = Lexer { text, last: None, pushed: false, how };
+        let mut lexer = Lexer { text, last: None, pushed: false, depth: 0, how };
         let terms = lexer.chain()?;
         if lexer.next()?.is_some() { return None; }
         let mut unit = Self::ONE;
@@ -197,7 +197,7 @@ impl Fraction {
 
 /// The name of a unit as messages have it, such as `km**2/s`; None for `n/a` and for units with a factor that is no whole number.
 pub(crate) fn in_messages(text: &str) -> Option<String> {
-    let mut lexer = Lexer { text, last: None, pushed: false, how: &mut Reading::like_orekit() };
+    let mut lexer = Lexer { text, last: None, pushed: false, depth: 0, how: &mut Reading::like_orekit() };
     let terms = lexer.chain()?;
     if lexer.next()?.is_some() { return None; }
     if terms.iter().any(|t| (t.scale - f64::from(t.scale.round_ties_even() as i32)).abs() > 1.0e-12) { return None; }
@@ -218,7 +218,10 @@ pub(crate) fn in_messages(text: &str) -> Option<String> {
     Some(over.iter().map(name).fold(times, |all, t| format!("{all}/{t}")))
 }
 
-struct Lexer<'a, 'h> { text: &'a str, last: Option<Token<'a>>, pushed: bool, how: &'h mut Reading }
+/// How many parentheses can be within each other.
+const DEEPEST: usize = 1000;
+
+struct Lexer<'a, 'h> { text: &'a str, last: Option<Token<'a>>, pushed: bool, depth: usize, how: &'h mut Reading }
 
 /// The outer Option of these functions is None on errors, the inner one at the end of the text.
 impl<'a> Lexer<'a, '_> {
@@ -338,7 +341,14 @@ impl<'a> Lexer<'a, '_> {
     fn base(&mut self) -> Option<Vec<Term<'a>>> {
         match self.next()?? {
             Token::Name(base) => Some(vec![Term { scale: 1.0, base, power: Fraction::ONE }]),
-            Token::Open => { let chain = self.chain()?; self.eat(Token::Close)?.then_some(chain) }
+            Token::Open => {
+                // more would need more stack than a thread may have; Java ends in an error too, but only after some thousands
+                if self.depth == DEEPEST { return None; }
+                self.depth += 1;
+                let chain = self.chain()?;
+                self.depth -= 1;
+                self.eat(Token::Close)?.then_some(chain)
+            }
             _ => None,
         }
     }

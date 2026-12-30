@@ -10,7 +10,7 @@ use crate::gnss::{push_decimal, push_scientific, NavigationFile, ObsType, Receiv
 use crate::math::Vector3;
 use crate::reading::Reading;
 use crate::time::{Epoch, TimeOffset};
-use std::slice;
+use super::slice;
 
 pub enum GnssFile { Observations(Box<Observations>), Clocks(Box<ClockFile>), Antennas(AntennaFile), Stations(Box<Sinex>), Biases(Box<BiasFile>), Navigation(Box<NavigationFile>) }
 

@@ -167,6 +167,7 @@ public final class SignalParity {
             try { SIGNALS.invokeExact(tree.handle, kind == null ? -1 : kind.code, (long) n, choices, dates, movers, x, out.asSlice(8L * t * n * RESULTS * size)); } catch (Throwable e) { throw RustTroposphere.wrap(e); }
             items.addAll(own);
         }
+        c.about = i -> { Item a = items.get(i); return Arrays.toString(a.choices) + " " + a.date.getSeconds() + " " + Arrays.deepToString(a.movers) + " " + Arrays.toString(a.x); };
         c.compare("signals, " + (kind == null ? "without derivatives" : kind.name), items.size(), out, i -> kind == null ? plain(items.get(i)) : field(kind, items.get(i)));
     }
 

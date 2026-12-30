@@ -188,8 +188,8 @@ impl GravityWork {
         for v in [&mut self.p0, &mut self.p1, &mut self.p2, &mut self.d, &mut self.a_r_n, &mut self.n_r] {
             v.resize(degree + 1, 0.0);
         }
-        self.p1.fill(0.0);
-        self.p2.fill(0.0);
+        // all of them: what is left in the others of a point that was not a number is multiplied by factors of zero, and would not be a number again
+        for v in [&mut self.p0, &mut self.p1, &mut self.p2, &mut self.d] { v.fill(0.0); }
         self.cos.resize(order + 1, 0.0);
         self.sin.resize(order + 1, 0.0);
         self.a_r_n[0] = 1.0;
