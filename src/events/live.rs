@@ -249,10 +249,11 @@ impl<'a> Live<'a> {
         }
     }
 
-    /// After an event that changed the motion: filters forget the date and value from which they go on, but not what they did.
-    pub fn restart(&mut self) {
-        if let Memory::Enabled(history, before) = &mut self.memory { history.restart(); *before = f64::NAN; }
-        for p in &mut self.parts { p.restart(); }
+    /// After an event that changed the motion: filters forget the date and value from which they go on, but not what they did. Those that ask for a condition also look
+    /// where the target lies from the new state, which is behind if the handler gave a state after it.
+    pub fn restart(&mut self, forward: bool) {
+        if let Memory::Enabled(history, before) = &mut self.memory { history.restart_towards(forward); *before = f64::NAN; }
+        for p in &mut self.parts { p.restart(forward); }
     }
 
     /// Before Orekit looks at an event with derivatives. It then has the detectors start as for a propagation from the event to its own date, which these filters take for one forward.

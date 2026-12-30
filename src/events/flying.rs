@@ -165,7 +165,7 @@ impl<'a> Course<'a> {
         let new = effect.applied(&old, &view, self.forward)?;
         self.flight.reset_from(&new, self.forward, Some(self.scene.earth)).ok()?;
         self.recent = [const { None }; 4];
-        for l in &mut self.live { l.restart(); }
+        for l in &mut self.live { l.restart(self.to >= new.date); }
         Some(new.date)
     }
 }

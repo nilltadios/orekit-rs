@@ -70,7 +70,7 @@ impl<'c> Watch<'c> {
     pub fn begin(&mut self, first: &State, target: Epoch) -> Result<(), Error> {
         (0..self.look.len()).try_for_each(|k| {
             self.handler.begin(k, first, target)?;
-            self.look.begin(first);
+            self.look.begin(first, target);
             self.look.broken().map_or(Ok(()), |date| Err(Error::Event(date)))
         })
     }

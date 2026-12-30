@@ -54,7 +54,7 @@ impl State {
     }
 
     pub fn orbit(&self) -> Option<&Orbit> { match &self.path { Path::Orbit(orbit) => Some(orbit), Path::Free(_) => None } }
-    pub fn position(&self) -> Vector3 { match &self.path { Path::Orbit(o) => o.position, Path::Free(s) => s.position } }
+    pub fn position(&self) -> Vector3 { self.path.position() }
     pub fn velocity(&self) -> Vector3 { match &self.path { Path::Orbit(o) => o.velocity, Path::Free(s) => s.velocity } }
     /// Position and velocity in a frame. As in Orekit it is the change of frame with accelerations that gives them: the rates of the frames of a body that [`Tree::position_velocity`] takes can have other last digits.
     pub fn position_velocity_in(&self, tree: &Tree, frame: Frame) -> (Vector3, Vector3) {
@@ -115,6 +115,7 @@ impl Orbit {
 }
 
 impl Path {
+    pub fn position(&self) -> Vector3 { match self { Self::Orbit(o) => o.position, Self::Free(s) => s.position } }
     /// What a law sees that is given an orbit alone and not the propagator: Orekit then shifts the orbit by nothing.
     pub(super) fn alone(&self) -> Option<Self> { Some(match self { Self::Orbit(o) => Self::Orbit(o.shifted(0.0)?), free => *free }) }
     /// What an integration sees that begins there and knows no rates yet.

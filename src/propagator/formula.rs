@@ -249,7 +249,7 @@ impl<'a, F: Formula> Analytical<'a, F> {
             // Orekit asks for an orbit here
             (Point { path: Path::Free(_), .. }, _) => return Err(Error::Path),
             // and gets one of another date
-            _ if !self.formula.reaches(date) => return Err(Error::Outside(date)),
+            _ if own != date || !self.formula.reaches(date) => return Err(Error::Outside(date)),
             (point, true) => Point { facing: point.facing, ..Point::new(point.path, point.mass) },
         };
         let date = own;
@@ -276,7 +276,8 @@ impl<'a, F: Formula> Analytical<'a, F> {
     /// The state at the end, for which Orekit asks once more when handlers and detectors have asked for others. Matrices too belong to the date that was asked for last.
     fn again(&self, end: State, place: Option<usize>) -> Result<State, Error> { if self.followed.is_empty() && (!F::SEARCHES || place.is_some() && self.asked(end.date) == place) { Ok(end) } else { self.state(end.date) } }
 
-    fn arrive(&self, target: Epoch) -> Result<State, Error> { let end = self.state(target)?; if self.formula.reaches(target) { Ok(end) } else { Err(Error::Outside(target)) } }
+    /// Orekit goes on for ever where a formula gives the state of another date.
+    fn arrive(&self, target: Epoch) -> Result<State, Error> { let end = self.state(target)?; if end.date == target && self.formula.reaches(target) { Ok(end) } else { Err(Error::Outside(target)) } }
 
     /// States at several dates, one after the other, without the calls through an interface and without a start.
     pub fn states(&self, dates: &[Epoch], mut each: impl FnMut(usize, Result<State, Error>)) { for (i, &date) in dates.iter().enumerate() { each(i, self.state(date)); } }
@@ -321,7 +322,7 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
                 Some(_) => {
                     let new = new.unwrap_or(last);
                     self.reset_from(&new, forward)?;
-                    watch.look.restart();
+                    watch.look.restart(new.date);
                     from = self.state(new.date)?;
                     continue;
                 }

@@ -48,6 +48,8 @@ pub enum Failure {
 pub trait Problem<const N: usize> {
     /// How many components, from the first, decide the size of the steps; the others follow.
     const CONTROLLED: usize = N;
+    /// Whether there are numbers beside the motion of which infinite ones and the signs of zeros count too.
+    const BESIDE: bool = false;
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N];
     fn events(&self) -> Vec<Event> { Vec::new() }
     /// The function of event number `event`.
@@ -113,6 +115,8 @@ pub struct Outcome<const N: usize> {
 /// An accepted step.
 #[derive(Clone)]
 pub struct Step<const N: usize> { pub t0: f64, pub t1: f64, pub y0: [f64; N], pub y1: [f64; N], h: f64, k: [[f64; N]; 16], dense: bool, whole: bool,
+    /// [`Problem::BESIDE`]
+    beside: bool,
     /// The method that took it. All have the slopes of their stages first and that at the end where the first method has it.
     shape: Shape,
     /// What some methods need beside slopes to interpolate.
@@ -175,14 +179,17 @@ impl<const N: usize> Step<N> {
     /// The state that the slopes of the first `stages` lead to.
     #[inline(always)]
     fn state(&self, row: &[(usize, f64)], stages: usize) -> [f64; N] {
-        weighted(&self.y0, self.h, row, &self.k, stages, if self.whole { 0 } else { MAIN })
+        weighted(&self.y0, self.h, row, &self.k, stages, if self.whole { 0 } else { self.quiet() })
     }
+    /// How many numbers, from the first, do not see slopes without weight inside a step: those of the motion, or all if nothing is beside it.
+    #[inline(always)]
+    fn quiet(&self) -> usize { if self.beside { MAIN } else { N } }
     /// The slopes at the start and at the end.
     pub(crate) fn slopes(&self) -> [[f64; N]; 2] { [self.k[0], self.k[12]] }
     /// The step of the first numbers alone, prepared if this one is.
     pub(crate) fn of_first<const K: usize>(&self) -> Step<K> {
         let first = |y: &[f64; N]| std::array::from_fn(|i| y[i]);
-        Step { t0: self.t0, t1: self.t1, y0: first(&self.y0), y1: first(&self.y1), h: self.h, k: self.k.each_ref().map(first), dense: self.dense, whole: self.whole, shape: self.shape, more: self.more.iter().map(first).collect() }
+        Step { t0: self.t0, t1: self.t1, y0: first(&self.y0), y1: first(&self.y1), h: self.h, k: self.k.each_ref().map(first), dense: self.dense, whole: self.whole, beside: false, shape: self.shape, more: self.more.iter().map(first).collect() }
     }
     fn end_slope(&mut self, problem: &mut impl Problem<N>) {
         self.k[12] = problem.slope(self.t0 + self.h * C[11], &self.y1);
@@ -238,7 +245,7 @@ impl<const N: usize> Step<N> {
             for (y, k) in y.iter_mut().zip(&self.k[*s]) { *y += p * k; }
         }
         // Hipparchus also adds the stages without weight, which shows only at the ends, in the sign of a zero, and where slopes are not finite
-        let from = if self.whole || since == 0.0 || left == 0.0 { 0 } else { MAIN };
+        let from = if self.whole || since == 0.0 || left == 0.0 { 0 } else { self.quiet() };
         if N > from { add_nothing(&mut y, from, &self.k[1..5], f[1..].iter().fold(f[0] * 0.0, |p, f| p + f * 0.0)); }
         (t, y)
     }
@@ -266,7 +273,7 @@ impl<const N: usize> Step<N> {
             let q = (1..7).fold(d[0], |q, j| q + f[j - 1] * d[j]);
             for (r, k) in rates.iter_mut().zip(&self.k[*s]) { *r += q * k; }
         }
-        if N > MAIN { add_nothing(&mut rates, MAIN, &self.k[1..5], 0.0); }
+        if self.beside { add_nothing(&mut rates, MAIN, &self.k[1..5], 0.0); }
         rates
     }
 }
@@ -424,7 +431,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut occurred = Vec::new();
     let first = problem.slope(0.0, y0);
     problem.begins(0.0, y0, &first, false);
-    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false, whole: problem.whole(), shape: Shape::DormandPrince853, more: Vec::new() };
+    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false, whole: problem.whole(), beside: P::BESIDE, shape: Shape::DormandPrince853, more: Vec::new() };
     step.k[0] = first;
     let mut next = first_step(&mut problem, 0.0, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())), ORDER);
     if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
@@ -447,7 +454,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             if every_point {
                 step.end_slope(&mut problem);
                 step.prepare(&mut problem);
-                if N > MAIN { step.y1 = step.state(A[11], 16); }
+                if P::BESIDE || step.whole && N > MAIN { step.y1 = step.state(A[11], 16); }
             }
             let lost = every_point && step.is_lost(P::CONTROLLED);
             let error = error::<N>(P::CONTROLLED, &step.k, &step.y0, &step.y1, h, tolerance);
@@ -499,7 +506,7 @@ pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y
     if steps.is_nan() || steps > 1e8 || end.abs() < 1000.0 * ulp { return Err(Failure::StepTooSmall(end.abs())); }
     let past = |t: f64| if end > 0.0 { t >= end } else { t <= end };
     let mut problem = Counted { problem, calls: 0 };
-    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: length.copysign(end), k: [[0.0; N]; 16], dense: true, whole: false, shape: Shape::Classical, more: Vec::new() };
+    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: length.copysign(end), k: [[0.0; N]; 16], dense: true, whole: false, beside: P::BESIDE, shape: Shape::Classical, more: Vec::new() };
     if past(step.h) { step.h = end; }
     let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, end > 0.0, 0.0)).collect();
     let (mut occurred, mut changes, mut started) = (Vec::new(), Vec::new(), false);
@@ -525,6 +532,7 @@ struct Counted<'a, P> { problem: &'a mut P, calls: u32 }
 
 impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     const CONTROLLED: usize = P::CONTROLLED;
+    const BESIDE: bool = P::BESIDE;
     #[inline(always)]
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] { self.calls += 1; self.problem.slope(t, y) }
     fn events(&self) -> Vec<Event> { self.problem.events() }

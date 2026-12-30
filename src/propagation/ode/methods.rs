@@ -68,7 +68,7 @@ impl<'p, P: Problem<N>, const N: usize> Run<'p, P, N> {
         far_enough(0.0, end)?;
         let mut problem = Counted { problem, calls: 0 };
         let events = problem.events().into_iter().map(|e| EventState::new(e, end > 0.0, 0.0)).collect();
-        let mut step = Step { t0: 0.0, t1: 0.0, y0: *y, y1: *y, h: 0.0, k: [[0.0; N]; 16], dense: true, whole: false, shape, more: Vec::new() };
+        let mut step = Step { t0: 0.0, t1: 0.0, y0: *y, y1: *y, h: 0.0, k: [[0.0; N]; 16], dense: true, whole: false, beside: P::BESIDE, shape, more: Vec::new() };
         step.k[0] = whole(problem.slope(0.0, y), 0.0, P::CONTROLLED)?;
         problem.begins(0.0, y, &step.k[0], false);
         Ok(Self { problem, events, occurred: Vec::new(), changes: Vec::new(), started: false, end, step })

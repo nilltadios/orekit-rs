@@ -18,6 +18,8 @@ pub(crate) struct Lookout<'c> {
     /// The frame of the states.
     own: Frame,
     forward: bool,
+    /// Where the propagation is to end. An event can lead to a state beyond that, from where it is behind.
+    target: Epoch,
     /// The latest dates.
     skies: [Sky; 3], oldest: usize,
     /// Where a detector had no value.
@@ -33,11 +35,12 @@ impl<'c> Lookout<'c> {
             if matches!(own, Frame::Of(_)) && d.measure.glides() { return Err("extrema of latitude, longitude and angular separation need GCRF"); }
         }
         if matches!(own, Frame::Of(_)) && scene.ephemeris.is_none() { return Err("another frame than GCRF needs an ephemeris"); }
-        Ok(Self { scene, detectors, live: Vec::new(), own, forward, skies: [Epoch::J2000; 3].map(Sky::new), oldest: 0, broken: Cell::new(None) })
+        Ok(Self { scene, detectors, live: Vec::new(), own, forward, target: if forward { Epoch::FUTURE_INFINITY } else { Epoch::PAST_INFINITY }, skies: [Epoch::J2000; 3].map(Sky::new), oldest: 0, broken: Cell::new(None) })
     }
 
     /// Prepares the next detector.
-    pub fn begin(&mut self, start: &State) {
+    pub fn begin(&mut self, start: &State, target: Epoch) {
+        self.target = target;
         let live = self.look(start, |view| Live::new(&self.detectors[self.live.len()].measure, self.forward, Some(view)));
         self.live.push(live);
     }
@@ -80,14 +83,14 @@ impl<'c> Lookout<'c> {
     pub fn interval(&self, k: usize) -> Option<f64> { self.detectors[k].interval.constant() }
     pub fn interval_at(&mut self, k: usize, s: &State) -> f64 {
         self.see(s.date);
-        self.look(s, |view| self.detectors[k].interval.at(view, self.forward))
+        self.look(s, |view| self.detectors[k].interval.at(view, self.target >= s.date))
     }
 
     /// The state and the direction that the handler of the innermost filtered detector is told; `None` if the state cannot be shifted.
     pub fn told(&self, k: usize, s: &State, increasing: bool) -> Option<(State, bool)> { self.live[k].told_as(s.clone(), increasing, &State::shifted) }
 
-    /// After an event that changed the motion.
-    pub fn restart(&mut self) { for l in &mut self.live { l.restart(); } }
+    /// After an event that changed the motion, which goes on from this date.
+    pub fn restart(&mut self, date: Epoch) { for l in &mut self.live { l.restart(self.target >= date); } }
 
     /// Whether an impulse can go by this attitude.
     pub fn fits(&self, law: &Attitude) -> bool { !matches!((self.own, law), (Frame::Of(_), Attitude::Nadir(_) | Attitude::Centre(_))) }

@@ -21,6 +21,8 @@ pub struct Watching<'a> {
     /// Whether the detectors themselves increased then; filters can tell their handlers otherwise.
     pub(crate) increased: Vec<bool>,
     mu: f64, start: Epoch, forward: bool,
+    /// When the propagation is to end, if that is known. An event can lead to a state beyond that, from where it is behind.
+    end: f64,
     /// The frame of the states, and what gives the attitude if there is no central body.
     own: Frame, seen: Option<Seen<'a>>,
     /// Whether the states are orbits, which some check intervals depend on.
@@ -49,7 +51,7 @@ impl<'a> Watching<'a> {
     /// events; the results are the same without it.
     pub fn new(scene: &'a Scene<'a>, rough: Option<&'a Scene<'a>>, detectors: &'a [Detector]) -> Result<Self, &'static str> {
         for d in detectors { d.measure.check(false)?; }
-        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, own: Frame::Gcrf, seen: None, orbits: true, stopping: false, live: Vec::new(), sieves: Vec::new(), zeros: None,
+        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, end: f64::INFINITY, own: Frame::Gcrf, seen: None, orbits: true, stopping: false, live: Vec::new(), sieves: Vec::new(), zeros: None,
             skies: [Epoch::J2000; 3].map(|d| [Sky::new(d), Sky::new(d)]), oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), turned: None, alone: None })
     }
 
@@ -71,6 +73,7 @@ impl<'a> Watching<'a> {
     pub(crate) fn begin(&mut self, mu: f64, start: Epoch, forward: bool) {
         // without an orbit no interval depends on its period
         (self.mu, self.start, self.forward, self.stopping) = (if self.orbits { mu } else { f64::NAN }, start, forward, false);
+        self.end = if forward { f64::INFINITY } else { f64::NEG_INFINITY };
         self.live = self.detectors.iter().map(|d| Live::new(&d.measure, forward, None)).collect();
         self.sieves = self.detectors.iter().map(|d| Sieve::around(&d.measure, forward)).collect();
         self.found.clear();
@@ -158,7 +161,7 @@ impl<'a> Watching<'a> {
     }
 
     pub(crate) fn max_check(&mut self, k: usize, t: f64, y: &State, a: Option<f64>, variables: crate::propagation::Variables, state: &State) -> f64 {
-        let (interval, forward) = (&self.detectors[k].interval, self.forward);
+        let (interval, forward) = (&self.detectors[k].interval, self.end >= t);
         if let Some(limit) = interval.constant() { return limit; }
         let (mut view, _) = self.view(self.start.shifted(t), y, a, None);
         if a.is_some() && interval.needs_orbit() {
@@ -189,8 +192,11 @@ impl<'a> Watching<'a> {
     /// After an answer to the latest event that lets the propagation continue anyway.
     pub(crate) fn go_on(&mut self) { self.stopping = false; }
 
-    /// After a change of the forces or the state.
-    pub(crate) fn restart(&mut self) { for l in &mut self.live { l.restart(); } }
+    /// Tells when the propagation is to end.
+    pub(crate) fn until(&mut self, end: f64) { self.end = end; }
+
+    /// After a change of the forces or the state, from where the propagation goes on at this time.
+    pub(crate) fn restart(&mut self, t: f64) { for l in &mut self.live { l.restart(self.end >= t); } }
 
     /// Notes where the propagation ended if an event stopped it.
     pub(crate) fn end(&mut self, t: f64) {
