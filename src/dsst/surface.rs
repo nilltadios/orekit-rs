@@ -21,7 +21,7 @@ const LAST: usize = 12;
 
 /// One of the two forces, by itself.
 pub struct Surface<'a> { force: Forces<'a>, work: Work, strength: Strength,
-    /// The quadrature, chosen when there is an effect for the first time.
+    /// The quadrature, chosen when there is an effect for the first time that the force has values everywhere.
     pub rule: Option<&'static [(f64, f64)]> }
 
 /// A mean orbit: what depends on its elements, the mean longitude argument as it was given, and what else counts.
@@ -74,7 +74,16 @@ impl<'a> Surface<'a> {
             let apart = |i: usize| (rates[i].value() - other[i].value()).abs();
             (1..6).fold(apart(0) / x.a.value(), |max, i| f64::max(max, apart(i))) < threshold
         };
-        self.rule = Some(RULES[..RULES.len() - 1].iter().copied().find(|rule| near(mean(rule))).unwrap_or(finest));
+        // where the force fails Orekit ends before it has chosen, also at a point of a coarser rule
+        let none = |all: &[T; 6]| all.iter().any(|r| r.value().is_nan());
+        if none(&rates) { return rates; }
+        let mut chosen = finest;
+        for &rule in &RULES[..RULES.len() - 1] {
+            let other = mean(rule);
+            if none(&other) { return other; }
+            if near(other) { chosen = rule; break; }
+        }
+        self.rule = Some(chosen);
         rates
     }
 
