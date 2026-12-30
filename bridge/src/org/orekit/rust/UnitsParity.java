@@ -128,6 +128,16 @@ public final class UnitsParity {
             String large = pick(r, LARGE_NUMBERS), a = expression(r, 0) + pick(r, List.of("**", "^", "*", "/", "^(", "^(-", "/(", "^(3/")) + large + pick(r, List.of("", "", ")", "/3)", "/2)", "/4294967298)", "m", "*s"));
             return compare(r, r.nextInt(5) == 0 ? damaged(r, a) : a, r.nextBoolean() ? expression(r, 0) : large + expression(r, 0));
         }), bad);
+        // so many parentheses that Java has no stack left for them; without a limit they ended the whole program in Rust
+        List<String> bad1 = new ArrayList<>();
+        for (int n1 : new int[] {10, 1000, 100_000}) for (String open : List.of("(", "2(", "√(")) {
+            String deep = open.repeat(n1) + "m" + ")".repeat(n1);
+            boolean java;
+            try { java = Unit.parse(deep) != null; } catch (OrekitException | MathRuntimeException | StackOverflowError e) { java = false; }
+            if (java == RustUnits.text(deep, "m", 1, 1, 1).lines().skip(1).findFirst().orElse("none").equals("none")) bad1.add(n1 + " times " + open + ": Orekit " + (java ? "reads" : "refuses") + " it");
+        }
+        System.out.printf("%s many parentheses: %d differ %s%n", bad1.isEmpty() ? "PASS" : "FAIL", bad1.size(), bad1);
+        bad[0] += bad1.size();
         System.out.printf("%,d of them with a number that does not fit in 32 bits%n", LARGE.sum());
         if (LARGE.sum() < n / 40) { System.out.println("too few"); bad[0]++; }
         System.out.println(bad[0] == 0 ? "ALL BIT-IDENTICAL" : bad[0] + " VALUES DIFFER");
