@@ -48,15 +48,15 @@ public final class TogetherParity {
 
     /**
      * Holds each propagator of Orekit in its step until all have looked at that. PropagatorsParallelizer itself does not wait, and then the thread of a propagator goes on with the next step while its states are
-     * made for the handler, with the same mapper, attitude provider and model, so that rates of attitudes or whole states are wrong now and then (F485).
+     * made for the handler, with the same mapper, attitude provider and model, so that rates of attitudes or whole states are wrong now and then (F485). It waits in the handler that gives the step away,
+     * since an integrator tells each handler of the end, with a state made for that, right after its last step.
      */
     private static final class Gate implements MultiSatStepHandler {
         private final MultiSatStepHandler handler;
         private final double sign;
         private final AbsoluteDate[] ends;
-        /** How many steps each had, and how many when it was first to go on; whether its own handlers have heard of the end, which for integrators happens before others see the last step. */
+        /** How many steps each had, and how many when it was first to go on. */
         private final int[] steps, before;
-        private final boolean[] over;
         private final Semaphore[] open;
 
         Gate(MultiSatStepHandler handler, int n, double sign) {
@@ -65,7 +65,6 @@ public final class TogetherParity {
             ends = new AbsoluteDate[n];
             steps = new int[n];
             before = new int[n];
-            over = new boolean[n];
             open = IntStream.range(0, n).mapToObj(k -> new Semaphore(0)).toArray(Semaphore[]::new);
         }
 
@@ -78,14 +77,23 @@ public final class TogetherParity {
             } catch (ReflectiveOperationException none) { throw new IllegalStateException(none); }
         }
 
-        /** The propagator, whose handlers come before and after the one that gives its steps away. */
+        /** The propagator, for which the parallelizer's handler that gives its steps away waits after each. */
         Propagator hold(Propagator p, int k) {
-            p.getMultiplexer().add(new OrekitStepHandler() {
-                @Override public void handleStep(OrekitStepInterpolator i) { synchronized (ends) { ends[k] = i.getCurrentState().getDate(); steps[k]++; } }
-                @Override public void finish(SpacecraftState s) { synchronized (ends) { over[k] = true; } }
-            });
+            StepHandlerMultiplexer held = new StepHandlerMultiplexer() {
+                @Override public void add(OrekitStepHandler away) {
+                    p.getMultiplexer().add(new OrekitStepHandler() {
+                        @Override public void init(SpacecraftState s, AbsoluteDate t) { away.init(s, t); }
+                        @Override public void handleStep(OrekitStepInterpolator i) {
+                            synchronized (ends) { ends[k] = i.getCurrentState().getDate(); steps[k]++; }
+                            away.handleStep(i);
+                            try { open[k].acquire(); } catch (InterruptedException e) { throw stopping(e); }
+                        }
+                        @Override public void finish(SpacecraftState s) { away.finish(s); }
+                    });
+                }
+            };
             return (Propagator) java.lang.reflect.Proxy.newProxyInstance(Gate.class.getClassLoader(), new Class<?>[] {Propagator.class}, (proxy, method, args) -> {
-                if (method.getName().equals("propagate") && args.length == 2) p.getMultiplexer().add(i -> { synchronized (ends) { if (over[k]) return; } try { open[k].acquire(); } catch (InterruptedException e) { throw stopping(e); } });
+                if (method.getName().equals("getMultiplexer")) return held;
                 try { return method.invoke(p, args); } catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
             });
         }
