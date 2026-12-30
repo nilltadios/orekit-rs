@@ -13,7 +13,7 @@ New tools for this:
 
 ## Faults of the port
 
-All are fixed but P17. "Case" is what fails without the fix and passes with it.
+All are fixed. "Case" is what fails without the fix and passes with it.
 
 | No. | Fault | How to reproduce | Case |
 |---|---|---|---|
@@ -33,11 +33,35 @@ All are fixed but P17. "Case" is what fails without the fix and passes with it.
 | P14 | **Delays in the troposphere with derivatives for orbit determination: zeros of the wrong sign** among the derivatives by numbers that a delay does not depend on, with the mapping functions by Chao and some others, and in Vienna models without gradients. The comparison knew and did not count them (C4). | `DelayPartialsParity 4000` without the rule: 2,036 of 32,000 values for Chao | `DelayPartialsParity` |
 | P15 | An antenna file with `NaN` for the seconds in `VALID FROM` or `VALID UNTIL` was refused, though Orekit reads it, as the readers of all other files here do. Such an antenna is valid from after all dates, or without end. | `DamagedFilesParity 400 906 -Ddamaged.numbers=true`, antenna file 66 | `DamagedFilesParity`, "a date without seconds" |
 | P16 | **Events with derivatives in time: other times between the checks, and so other last digits of the event and all that follows.** Orekit divides the time left by the longest interval as a number with derivatives, and for first and second derivatives that is a product with the inverse: 240 s are 4 times 60 s there, but 5 times in the port, which divided plain numbers. In a flight across the edge of the Earth's shadow the event moved by 5e-12 s, the positions by 2e-9 m and their derivatives by 1e-9 of their size. | `FieldForceParity seed=2`, "sunlight with a cone in a propagation, second derivative", 17 of 432 values | unit test `checks_are_counted_as_numbers_with_derivatives`; the usual series do not show it |
-| P17 | **Open: the stack overflows and the process ends (SIGSEGV)** in propagations with many derivatives, with laws that follow each other in frames that hang on moving frames, on a thread of Java with its usual stack of 1 MB. One level of such frames takes about 220 kB with second derivatives for 20 parameters, so a longer chain needs more. Orekit has these numbers on the heap. With `-Xss4m` all bits match. A repair means that `FieldTree` and the laws no longer hand such transforms over by value, which is a large change. | `FieldSwitchingParity 12 seed=2`: exit status 139 in each of 4 runs, after "6 parameters"; quick build | none; the README names the option |
+| P17 | **The stack overflowed and the process ended (SIGSEGV)** in propagations with many derivatives, with laws that follow each other in frames that hang on moving frames, on a thread of Java with its usual stack of 1 MB. Changes of frame with derivatives, up to 10 kB each, were handed over by value: a frame that hangs on another took up to 265 kB more in the quick build, a law that asks another about 41 kB. Now the functions that go on to another frame or law keep them on the heap and compute in functions of their own (`src/frames/heap.rs`). See "Stack" below. | `FieldSwitchingParity 12 seed=2`: exit status 139 in each of 4 runs, after "6 parameters"; quick build | unit tests `a_chain_of_frames_needs_little_stack` and `a_chain_of_laws_needs_little_stack`; `FieldSwitchingParity 12 seed=2` |
 | P18 | **A state without a velocity where Orekit has an error.** The way between two dates that a propagator with derivatives left behind, made from an ephemeris with a law in local axes and asked far outside the dates of its orbits: Orekit works out the attitude by the law of the ephemeris whenever the new propagator asks for the path, and refuses the orbit there, whose semi-major axis is below zero. The port asked only the law of the new propagator, and gave a state with a position and NaN for the velocity. | `FieldPropagatorParity 19 seed=4`, second derivative with 6 parameters, case 16 | the same |
 | P19 | **Events after a new state beyond the end of the propagation.** A detector that shifts its events can hand its handler a state later than the target, and a new state made from it starts there. Orekit's filter that asks for a condition then looks anew in which direction the target lies and goes on at the other end of its history, and check intervals follow the time left. The port did both only with derivatives; without them it missed the next event or told another one. | `PropagatorEventParity 4000 28 NUMERICAL -Dcase=2737` | the same |
 | P20 | **A position where Orekit never ends.** The ephemeris of a numerical propagation whose last step is as short as a rounding error has only the state at the end of that step. Asked, with detectors, for a date inside it, Orekit goes back and forth between the two dates for ever, as in F183; the port gave the state of the other date. Now an error. | `PropagatorEventParity 4000 30 NUMERICAL -Dcase=1290` | the same |
 | P21 | **No error for a law that fails where no detector looks at the attitude.** Orekit makes the attitude for all detectors. At an orbit 1e44 m away the acceleration cannot be found ("matrix is singular"), and so yaw steering has none; the port left the attitude out and went on. | `PropagatorEventParity 4000 32 NUMERICAL -Dcase=1515` | the same |
+| P22 | **The attitude by the wrong law after a new state.** The way between two dates that a propagator for navigation satellites with derivatives left behind, given another law and then a new state: Orekit hands the state on to the original propagator, whose initial state gets the attitude by its own law. The port took the law of the part. | `FieldGnssPropagatorParity 40`, 20 parameters, case 25: 210 of 582,958 values; the usual 100 cases do not show it | the same |
+
+### Stack (P17)
+
+What one more frame of a chain takes, where each is found by a change of frame through the one before it. Bytes: the unit tests, without optimization, second derivatives for 20 parameters. Frames that fit: a thread of Java with the usual
+1 MB, quick build, second derivatives for 6 parameters; with 20 parameters alone they are the same to within 10 %. Orekit then throws a `StackOverflowError`, the port ends the process.
+
+| A frame that | bytes before | now | frames that fit before | now | in Orekit |
+|---|---|---|---|---|---|
+| follows an orbit in another frame (`LocalOrbitalFrame`) | 442,048 | 6,736 | 11 | 432 | 1,152 |
+| sits at the origin of another (`FrameAdapter`) | 344,768 | 6,000 | 12 | 448 | 1,504 |
+| turns as another one | 225,664 | 3,632 | 18 | 528 | not measured |
+| is interpolated between samples of another | 178,576 | 5,856 | 26 | 320 | not measured |
+| is shifted from samples of another | 256,992 | 8,480 | 19 | 248 | not measured |
+
+- **So chains of more than 250 to 530 frames still overflow**, and end the process as before. Without derivatives, where nothing was changed, it is at about 280 frames that follow an orbit. A law that asks another takes 3 to 20 kB more
+  without optimization; it was about 41 kB with it.
+- **Other chains**: 182 of the 186 comparisons once more with half the usual stack (`-Xss512k`) and a sixteenth of the cases, each for 200 s at most; most of the 23 that did not end in that time again with fewer cases. Ten needed more. Six of
+  them because the function of the bridge that follows a propagator with derivatives took 380 kB for itself; it now has the propagators on the heap. Covariances with 20 parameters fit since their orbits are there too. Three still
+  need more, all with matrices of partial derivatives and without recursion, so that no input makes them deeper by itself: `AllParametersParity` 525 kB, `PropagatorMatricesParity` and `PropagatorEquationsParity` **between 700 and
+  800 kB, which is the least room that was found**. The rest of 1 MB is there for some 60 frames without derivatives that hang on each other. `UnitsParity` fails with half the stack because Orekit itself overflows at 1000 parentheses.
+- **Threads**: those that the library starts have the 2 MB of Rust and do the same work as the calling thread, which has less. A thread of Java with less than 1 MB can still be too small.
+- **Time**: the native calls of three comparisons alone, before and after, the best of seven for each and of one to two runs, quick build: `FieldAttitudeParity 25` 562 and 556 ms, `FieldPropagatorParity 30` 1,514 and 1,480 ms, `FieldSwitchingParity 2`
+  9,639 and 9,669 ms. By types of numbers it is between 21 % less and 16 % more, in both directions for the same type, as is usual between two quick builds. Propagations without derivatives do not use this code.
 
 ## Faults of the comparisons and documents
 
@@ -102,8 +126,7 @@ Five and a half hours, about 340 runs, often four at the same time. "Passes" mea
 
 ## Not reached
 
-- The full release build and the other x86-64 levels: everything here ran with quick builds.
+- The full release build and the other x86-64 levels: everything here ran with quick builds, the figures for the stack too.
 - `UpstreamFindings` as a whole, NTRIP against real casters, and other machines.
 - Most of "Code without results" in PORTING.md. Read were the lines of `LambertSolver`, `TimeOffset` and `NRLMSISE00`, of which only the reading of times without a digit was another (C7).
 - Series with the full number of cases for the comparisons after the first 30, and series beyond the first three for estimation. P7, P12 and P16 showed only with other series or numbers of cases, so more of them may find more.
-- Whether other threads or chains of frames than those in P17 come near the end of the stack.

@@ -120,7 +120,8 @@ Decisions that follow from it:
   interpolated frames whose samples turn so.
 - `FieldTree::new(&tree)` (`src/frames/tree/field.rs`) sees a `Tree` at dates with derivatives of one kind: `transform::<FieldStaticTransform<_> | FieldKinematicTransform<_> | FieldTransform<_>>(from, to, &date)`. If the date has no derivatives, or only zeros, the result is the
   plain one made `fixed`, as in Orekit, whose last bits differ; `step` never does this, and neither do the samples of interpolated frames. It has its own samples of these, because Orekit has some for each kind of numbers, so keep one `FieldTree` as long as its results are to be
-  those of one `Frame`. A frame that hangs by a closure or a `Provider` of the user needs its counterpart by `give`, or there is an error. To let a new `Provider` of the library work with derivatives, add what it does to `Kind`.
+  those of one `Frame`. A frame that hangs by a closure or a `Provider` of the user needs its counterpart by `give`, or there is an error. To let a new `Provider` of the library work with derivatives, add what it does to `Kind`. Functions that go on to another frame or law keep
+  changes of frame with derivatives in a `Box` and compute in functions of their own (`src/frames/heap.rs`), so that a chain of frames does not fill the stack.
 - The steps of the Earth are in `src/frames/earth/field.rs`, in the order of Orekit's `Field` versions. Rates of precession and nutation have no derivatives by parameters, because `toFUD2Field` loses them (F294).
 - Orekit's transform from a frame to itself hands back what it is given, while one that is applied can change the sign of a zero, and it is a plain identity made `fixed`, so applied, at dates without derivatives. What moves
   coordinates to a frame that may be their own needs this distinction (`given_in` in `src/bodies/field.rs`).
