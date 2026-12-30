@@ -5925,13 +5925,13 @@ t=src/frames/tree/field.rs
 try FieldFrame $t "if date.has_zero_field() {" "if false {"
 try FieldFrame $t "L::cut(FieldTurn::still(i.teme()).into())" "L::cut(FieldTurn::still(i.teme().revert()).into())"
 CASES="60 trees,tables"
-try FieldFrame $t "if let Some(provider) = self.given.get(&frame) { return L::given(&**provider, self, &at.date); }" "if let Some(provider) = self.given.get(&frame) { return provider.full(self, &at.date).map(L::cut); }"
-try FieldFrame $t "Way::Fixed(change) => L::cut(FieldTransform::fixed(change))" "Way::Fixed(change) => L::cut(FieldTransform::fixed(change).freeze())"
-try FieldFrame $t "-> Option<Self> { table.at_rest(date, make) }" "-> Option<Self> { table.at_rest(&date.date.into(), make) }"
+try FieldFrame $t "L::given(provider, self, date).map(Box::new)" "provider.full(self, date).map(L::cut).map(Box::new)"
+try FieldFrame $t "Way::Fixed(change) => boxed(|| L::cut(FieldTransform::fixed(change)))" "Way::Fixed(change) => boxed(|| L::cut(FieldTransform::fixed(change).freeze()))"
+try FieldFrame $t "-> Option<Box<Self>> { table.at_rest(date, make) }" "-> Option<Box<Self>> { table.at_rest(&date.date.into(), make) }"
 try FieldFrame $t "or_insert_with(|| Rc::new(RefCell::new(new())))" "insert_entry(Rc::new(RefCell::new(new()))).into_mut()"
 i=src/frames/interpolated/field.rs
 try FieldFrame $i "self.kept.neighbors(date.date, " "self.kept.neighbors(date.shifted(1e-3).date, "
-try FieldFrame $i "FieldTransform::interpolate(&near, date, self.conditions)" "FieldTransform::interpolate(&near, &date.date.into(), self.conditions)"
+try FieldFrame $i ".collect::<Vec<_>>(), date, conditions)" ".collect::<Vec<_>>(), &date.date.into(), conditions)"
 try FieldFrame $i "kept: Kept::new(plain.kept.neighbors, plain.kept.grid) } }
 
     /// The change of frame at a date; \`make\` computes the exact one, with the date that it has then. None" "kept: Kept::new(plain.kept.neighbors + 1, plain.kept.grid) } }
@@ -5940,7 +5940,7 @@ try FieldFrame $i "kept: Kept::new(plain.kept.neighbors, plain.kept.grid) } }
 try FieldFrame $i "if away(a.0) < away(b.0) { a } else { b }" "if away(a.0) <= away(b.0) { a } else { b }"
 try FieldFrame $i "let away = |t: Epoch| date.since_epoch(t).value().abs();" "let away = |t: Epoch| date.since_epoch(t).value();"
 try FieldFrame $i "interpolating.at(&t.into(), make)" "Some(make(t))"
-try FieldFrame $i "Some((t, change?, date.since_epoch(t)))" "Some((t, change?, T::from(date.since_epoch(t).value())))"
+try FieldFrame $i "Some((*t, apart(|| change.clone())?, date.since_epoch(*t)))" "Some((*t, apart(|| change.clone())?, T::from(date.since_epoch(*t).value())))"
 unset CASES
 # bodies, their frames and those of two bodies at dates with derivatives, frames on moving things, and frames that keep the changes to a peer
 CASES="10 bodies"
@@ -6008,24 +6008,24 @@ try FieldFrame $q "if v.value() < -SAFE { -across() }" "if v.value() < -SAFE { v
 try FieldFrame $q "else if v.value() > SAFE { across() }" "else if v.value() > SAFE { v.asin() }"
 try FieldFrame $q "[s.atan2(z), angle * 1.0, (column[1] * -1.0).atan2(column[0])]" "[s.atan2(z), angle * 1.0, (column[0] / column[1]).atan()]"
 CASES="24 moving"
-try FieldFrame $t "Ok(tree.transform::<FieldTransform<T>>(self.from, self.to, date)?.apply_fixed([Vector3::ZERO; 3]))" "Ok(-tree.transform::<FieldTransform<T>>(self.to, self.from, date)?.place)"
-try FieldFrame $t "Ok(tree.transform::<FieldStaticTransform<T>>(self.from, self.to, date)?.position_fixed(Vector3::ZERO))" "Ok(-tree.transform::<FieldStaticTransform<T>>(self.to, self.from, date)?.translation)"
-try FieldFrame $t "translation: -self.0.position(tree, date)?," "translation: -self.0.place(tree, date)?.position,"
+try FieldFrame $t "tree.transform_boxed::<FieldTransform<T>>(self.from, self.to, date).map(|t| boxed(|| t.apply_fixed([Vector3::ZERO; 3])))" "tree.transform_boxed::<FieldTransform<T>>(self.to, self.from, date).map(|t| boxed(|| -t.place))"
+try FieldFrame $t "tree.transform_boxed::<FieldStaticTransform<T>>(self.from, self.to, date).map(|t| apart(|| t.position_fixed(Vector3::ZERO)))" "tree.transform_boxed::<FieldStaticTransform<T>>(self.to, self.from, date).map(|t| apart(|| -t.translation))"
+try FieldFrame $t "seen.position(tree, date).map(|position| boxed(" "seen.place(tree, date).map(|place| place.position).map(|position| boxed("
 try FieldFrame $t "FieldOrbit::fixed(orbit, start)" "FieldOrbit::fixed(orbit, start.shifted(1e-3))"
-try FieldFrame $t "Ok(FieldKinematicTransform { rotation, rate, ..FieldKinematicTransform::IDENTITY })" "Ok(FieldKinematicTransform { rotation, rate: rate.times(1.0000000000000002), ..FieldKinematicTransform::IDENTITY })"
-try FieldFrame $t "(self.parent, self.axes, date)?.turn.into())" "(self.axes, self.parent, date)?.turn.revert().into())"
-try FieldFrame $t "Kind::Body(ephemeris, body) => self.body(ephemeris, body, frame, &FieldMoment::new(*date))" "Kind::Body(ephemeris, body) => self.body(ephemeris, body, frame, &FieldMoment::new(date.shifted(1.0)))"
+try FieldFrame $t "Self { rotation: self.rotation, rate: self.rate, ..Self::IDENTITY }" "Self { rotation: self.rotation, rate: self.rate.times(1.0000000000000002), ..Self::IDENTITY }"
+try FieldFrame $t "fn turned_only(&self) -> Self { self.turn.into() }" "fn turned_only(&self) -> Self { self.turn.revert().revert().into() }"
+try FieldFrame $t "boxed(|| FieldMoment::new(*date))" "boxed(|| FieldMoment::new(date.shifted(1.0)))"
 try FieldFrame $b "-place.position.times(self.mass_ratio(primary, secondary))" "-place.position.times(self.mass_ratio(secondary, primary))"
 # seen only where a frame is not defined and one after it has samples
 CASES="300 moving"
-try FieldFrame $t "if error.get().is_some() { return L::IDENTITY; }" ""
+try FieldFrame $t "let above = step(frame)?;" "let above = step(frame).inspect_err(|_| if let Some(next) = self.tree.parent(frame).filter(|&f| f != common) { let _ = step(next); })?;"
 try FieldFrame src/frames/tree.rs "if change.is_undefined() {" "if false {"
 try FieldFrame src/frames/tree/moving.rs "if motion.iter().all(|v| v.x.is_nan()) { motion } else {" "{"
 CASES="100 missing"
 try FieldFrame src/frames/tree/moving.rs "if position.x.is_nan() { position } else {" "{"
 CASES="24 peers"
 try FieldFrame $t "if let Some(change) = self.to_peer(from, to, date) { return change; }" ""
-try FieldFrame $t "|frame| self.step_at::<FieldTransform<T>>(frame, &at).map(L::cut))?;" "|frame| self.step_at(frame, &at))?;"
+try FieldFrame $t "|frame| self.step_at::<FieldTransform<T>>(frame, &at).map(|t| boxed(|| L::cut(*t))))?;" "|frame| self.step_at(frame, &at))?;"
 try FieldFrame $t "let key = (date.date, format!(\"{:?}\", date.shift.addendum()));" "let key = (date.date, String::new());"
 CASES="40 old"
 try FieldFrame $e "let sin2 = T::combine([sin1, cos1], [cos1, sin1]);" "let sin2 = (node * 2.0).sin();"
@@ -6036,14 +6036,14 @@ try FieldFrame $e "((t * s(-0.07259) + sin1 * s(0.00074) + sin_fd * s(0.00006)) 
 CASES="20 states"
 q=src/frames/tree/field_states.rs
 try FieldFrame $q "from == to && (!date.has_zero_field() || self.plain().peer(from) == Some(to))" "from == to"
-try FieldFrame $q "self.transform::<FieldStaticTransform<T>>(from, to, date)?.position(p)" "self.transform::<FieldKinematicTransform<T>>(from, to, date)?.at_rest().position(p)"
-try FieldFrame $q "self.transform::<FieldTransform<T>>(from, to, date)?.apply(place)" "self.transform::<FieldTransform<T>>(from, to, date)?.apply_fixed(place.plain())"
-try FieldFrame $q "if from == to { return Ok(stamped); }" ""
-try FieldFrame $q "self.state(from, to, &stamped.at, stamped.place)?" "self.state(from, to, &stamped.at.date.into(), stamped.place)?"
-try FieldFrame $q "self.moved(place.place_at(date), place.frame, to)" "self.moved(place.stamped, place.frame, to)"
+try FieldFrame $q "self.transform_boxed::<FieldStaticTransform<T>>(from, to, date).map(|t| apart(|| t.position(p)))" "self.transform_boxed::<FieldKinematicTransform<T>>(from, to, date).map(|t| apart(|| t.at_rest().position(p)))"
+try FieldFrame $q "apart(|| t.apply(place))" "apart(|| t.apply_fixed(place.plain()))"
+try FieldFrame $q "if from == to || self.leaves(from, to, &stamped.at)" "if self.leaves(from, to, &stamped.at)"
+try FieldFrame $q "(from, to, &stamped.at)?;" "(from, to, &stamped.at.date.into())?;"
+try FieldFrame $q "self.moved(boxed(|| place.place_at(date)), place.frame, to)" "self.moved(boxed(|| place.stamped), place.frame, to)"
 try FieldFrame $q "else { self.position(place.frame, to, date, position) }" "else { self.position(place.frame, to, &place.stamped.at, position) }"
-try FieldFrame $q "orbit.place_at(date).ok_or(FrameError::NoOrbit)?" "orbit.stamped().ok_or(FrameError::NoOrbit)?"
-try FieldFrame $q "orbit.ahead_at(date).ok_or(" "orbit.place_at(date).map(|s| s.place.position).ok_or("
+try FieldFrame $q "boxed_some(|| orbit.place_at(date))" "boxed_some(|| orbit.stamped())"
+try FieldFrame $q "apart(|| orbit.ahead_at(date))" "apart(|| orbit.place_at(date).map(|s| s.place.position))"
 try FieldFrame $q "[from, to].into_iter().find(" "[from].into_iter().find("
 try FieldFrame $q "if !orbit.forced {" "if false {"
 try FieldFrame $q "FieldPlace::new(p, v)" "FieldPlace { position: p, velocity: v, acceleration: place.acceleration }"
@@ -6051,7 +6051,7 @@ o=src/orbits/field.rs
 try FieldFrame $o "Some(kind) if orbit.variables.angle() != Some(kind) => orbit.with_angle(kind), _ => Some(orbit)" "_ => Some(orbit)"
 # rates that are rounded differently in both
 CASES="300 states"
-try FieldFrame $q "self.transform::<FieldKinematicTransform<T>>(from, to, date)?.position_velocity(p, v)" "self.transform::<FieldTransform<T>>(from, to, date)?.kinematic().position_velocity(p, v)"
+try FieldFrame $q "self.transform_boxed::<FieldKinematicTransform<T>>(from, to, date).map(|t| apart(|| t.position_velocity(p, v)))" "self.transform_boxed::<FieldTransform<T>>(from, to, date).map(|t| apart(|| t.kinematic().position_velocity(p, v)))"
 try FieldFrame $q "let place = orbit.place().ok_or(FrameError::NoOrbit)?;
         if from == to { return Ok(place.velocity); }
         Ok(self.position_velocity(from, to, &orbit.at, place.position, place.velocity)?.1)" "let place = orbit.place().ok_or(FrameError::NoOrbit)?;
@@ -6909,7 +6909,7 @@ m=src/propagation/field/state.rs
 try FieldSpacecraftState $m "const SAME_DATE: f64 = 100e-9;" "const SAME_DATE: f64 = 99.999e-9;"
 try FieldSpacecraftState $m "if apart.abs() > SAME_DATE" "if apart > SAME_DATE"
 try FieldSpacecraftState $m "if frame != other { return Err(Error::Frames(tree.name(frame).into(), tree.name(other).into())); }" ""
-try FieldSpacecraftState $m "transform::<FieldTransform<T>>(frame, axes, at)" "transform::<FieldTransform<T>>(axes, frame, at)"
+try FieldSpacecraftState $m "transform_boxed::<FieldTransform<T>>(frame, axes, at)" "transform_boxed::<FieldTransform<T>>(axes, frame, at)"
 try FieldSpacecraftState $m "if frame == self.frame { return Ok(*self); }" ""
 try FieldSpacecraftState $m "rate: rate + rotation.apply(t.rate)" "rate: rotation.apply(rate + t.rate)"
 try FieldSpacecraftState $m "acceleration: acceleration + rotation.apply(t.acceleration) }" "acceleration: acceleration + t.acceleration }"
@@ -8922,8 +8922,8 @@ try AttitudeFrames src/attitude/framed.rs 'Self::Aligned(law) => still(tree, law
 # two parallel axes of the satellite and a direction that is not a number
 CASES="1200 seed=12"
 try AttitudeFrames src/attitude/framed/looks.rs 'self.axes[0].cross(self.axes[1]) != Vector3::ZERO && ' ''
-CASES="1200 seed=11"
-try AttitudeFrames src/frames/interpolated/field.rs '(t.shifted(dt.value()), change.shifted_by(dt))' '(date.date, change.shifted_by(dt))'
+CASES="20 nested"
+try FieldFrame src/frames/interpolated/field.rs '(t.shifted(dt.value()), boxed(' '(date.date, boxed('
 # the sign of a zero, and a Sun in line with a satellite
 CASES="1200 seed=14"
 try AttitudeFrames src/attitude/framed/ground.rs 'Rotation::aligning([sight, sight.cross(velocity).normalize()], [Vector3::PLUS_K, Vector3::PLUS_J])' 'crate::attitude::pointing(target, p, velocity)'
@@ -9705,12 +9705,12 @@ CASES=250
 try FieldAttitude $m "samples.push(StampedPlace { at: at.date.into()," "samples.push(StampedPlace { at,"
 try FieldAttitude $m "if place.acceleration.0.iter().all(|a| a.is_zero()) { return" "if false { return"
 try FieldAttitude $m "Ok(StampedPlace { at: seen.at," "Ok(StampedPlace { at: seen.at.date.into(),"
-try FieldAttitude $m "Ok(match centre { Some(change) if !tree.leaves(to, *body, at) =>" "Ok(match centre { Some(change) if tree.leaves(to, *body, at) =>"
+try FieldAttitude $m "Ok(match centre { Some(change) if !tree.leaves(to, body, at) =>" "Ok(match centre { Some(change) if tree.leaves(to, body, at) =>"
 try FieldAttitude $m "done(to, FieldTurn::aligning([sight.normalized(), normal.normalized()], [z, y], 1.0e-9))" "done(to, FieldTurn::aligning([sight.normalized(), normal], [z, y], 1.0e-9))"
 try FieldAttitude $m "done(if to == *frame { turn } else { combined(turned(tree, to, *frame, at)?, turn) })" "relative(*frame, turn)"
 try FieldAttitude $m "Ok(next(rotation, axes(tree, *frame, to, at)?))" "Ok(next(axes(tree, to, *frame, at)?, rotation))"
 try FieldAttitude $m "v * v2 + (w * w2 + (u1.powi(2)" "v * v2 + w * w2 + ((u1.powi(2)"
-try FieldAttitude $m "None => other.field_attitude(tree, sky, path, &slew.date.into(), slew.frame)?," "None => other.field_attitude(tree, sky, path, &slew.date.into(), to)?,"
+try FieldAttitude $m "&slew.date.into(), slew.frame).map(Box::new)?" "&slew.date.into(), to).map(Box::new)?"
 try FieldAttitude $m "change.map_or(seen, |t| t.static_inverse().vector(seen))" "change.map_or(seen, |t| t.inverse().vector(seen).normalize())"
 try FieldAttitude $m "Look::At(Direction::Velocity) => place.accelerating().velocity.unit()," "Look::At(Direction::Velocity) => FieldPlace::new(place.velocity, place.acceleration).second().unit(),"
 try FieldAttitude $m "Ok(-turned.compose(from.revert(), Convention::VectorOperator)" "Ok(-from.revert().compose(turned, Convention::VectorOperator)"
@@ -9853,7 +9853,7 @@ unset CASES
 # frames that follow two-line elements at dates with derivatives
 CASES="40 moving"
 try FieldFrame src/frames/tree/field.rs "osculating(&model, date, T::from(tle.bstar))" "osculating(&model, date, T::ZERO)"
-try FieldFrame src/frames/tree/field.rs "tree.orbit_position_at(&tree.on_elements(tle, self.from, date)?, self.from, date, self.to)," "Ok(self.place(tree, date)?.position),"
+try FieldFrame src/frames/tree/field.rs "tree.orbit_position_at(&*tree.on_elements(tle, self.from, date)?, self.from, date, self.to)," "Ok(self.place(tree, date)?.position),"
 try FieldFrame src/propagation/field/tle.rs "FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(MU))" "FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(MU * (1.0 + 1.0e-15)))"
 unset CASES
 # parameters whose values have derivatives

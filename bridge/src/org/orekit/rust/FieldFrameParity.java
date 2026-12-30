@@ -123,8 +123,11 @@ public final class FieldFrameParity {
     /** Transforms that stay the same have a date of their own, not the one that was asked for, and so Orekit cannot interpolate them. */
     private static boolean stays(Pair frame) { return frame.orekit() instanceof UpdatableFrame || frame.orekit().getTransformProvider() instanceof FixedTransformProvider; }
 
-    /** Frames that are interpolated between those of others, at dates in any order, close to the samples and at them, and far away. */
-    private void tables(FieldKind<?> kind, World world, List<Known> known, List<AbsoluteDate> dates, int n) {
+    /**
+     * Frames that are interpolated between those of others, at dates in any order, close to the samples and at them, and far away.
+     * @param nested whether these others are shifted from samples themselves, whose dates are rounded then
+     */
+    private void tables(FieldKind<?> kind, World world, List<Known> known, List<AbsoluteDate> dates, int n, boolean nested) {
         record Work(RustFrameTree tree, List<Asked> asked) { }
         List<Work> work = new ArrayList<>();
         for (int k = 0; k < n; k++) {
@@ -133,6 +136,11 @@ public final class FieldFrameParity {
             Pair parent = known.get(r.nextInt(known.size())).in(tree), raw;
             if (k % 3 == 0) do raw = FrameTreeParity.hang(r, tree, parent, near, "raw"); while (stays(raw));
             else do raw = known.get(r.nextInt(1, known.size())).in(tree); while (stays(raw));
+            if (nested) {
+                double step = Math.pow(10, 1 + 3 * r.nextDouble());
+                raw = new Pair(new Frame(parent.orekit(), new ShiftingTransformProvider(raw.orekit().getTransformProvider(), CartesianDerivativesFilter.USE_PV, AngularDerivativesFilter.USE_RR, 4, step, 1, 30 * step, 50 * step), "shifted", true),
+                    tree.interpolated(parent.rust(), raw.rust(), true, 4, new int[] {2, 2}, new double[] {step, 1, 30 * step, 50 * step}, "shifted", true));
+            }
             TransformProvider provider = raw.orekit().getTransformProvider();
             // Orekit throws away one of several slots by the milliseconds in which they were made
             int points = 2 + r.nextInt(5), slots = r.nextBoolean() ? 1 : 100;
@@ -161,7 +169,7 @@ public final class FieldFrameParity {
         double[][][] orekit = work.stream().parallel().map(w -> w.asked.stream().map(a -> orekit(kind, a)).toArray(double[][]::new)).toArray(double[][][]::new);
         List<double[]> got = new ArrayList<>();
         for (Work w : work) { Collections.addAll(got, rust(kind, w.tree, w.asked)); w.tree.close(); }
-        report("interpolated frames, " + kind.name, got.toArray(double[][]::new), Arrays.stream(orekit).flatMap(Arrays::stream).toArray(double[][]::new));
+        report((nested ? "frames interpolated between shifted ones, " : "interpolated frames, ") + kind.name, got.toArray(double[][]::new), Arrays.stream(orekit).flatMap(Arrays::stream).toArray(double[][]::new));
     }
 
     /** Pairs of which the first is the heavier one. */
@@ -659,9 +667,9 @@ public final class FieldFrameParity {
 
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 100;
-        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("steps", "earth", "old", "trees", "tables", "bodies", "poles", "formulas", "moving", "peers", "states", "searches", "series");
+        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("steps", "earth", "old", "trees", "tables", "bodies", "poles", "formulas", "moving", "peers", "states", "searches", "series", "nested");
         // the formulas have random numbers of their own, so that the other parts keep theirs
-        FieldFrameParity p = new FieldFrameParity(77), own = new FieldFrameParity(157), last = new FieldFrameParity(203);
+        FieldFrameParity p = new FieldFrameParity(77), own = new FieldFrameParity(157), last = new FieldFrameParity(203), nested = new FieldFrameParity(211);
         var tally = new AlmanacFramesParity.Tally();
         Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2015, 1, 1, TimeScalesFactory.getTDB());
@@ -687,7 +695,7 @@ public final class FieldFrameParity {
                     p.each("between any frames of the Earth", kind, tree, pairs);
                 }
                 if (parts.contains("trees")) p.trees(kind, world, known, wide, n);
-                if (parts.contains("tables")) p.tables(kind, world, known, wide, n);
+                if (parts.contains("tables")) p.tables(kind, world, known, wide, n, false);
                 if (parts.contains("old")) p.old(kind, tree, world, wide, n);
                 if (parts.contains("bodies")) { p.bodies(kind, world, tree, bodies, earth, centers, n); p.places(kind, world, centers, n); }
                 if (parts.contains("poles")) p.poles(kind, world, centers, n);
@@ -698,6 +706,7 @@ public final class FieldFrameParity {
                 if (parts.contains("states")) p.states(kind, tree, earth, bodies, centers, n);
                 if (parts.contains("series")) last.series(kind, world, tree, earth, wide, n);
                 if (parts.contains("searches")) p.searches(kind, 20 * n);
+                if (parts.contains("nested")) nested.tables(kind, world, known, wide, n, true);
             }
             if (args.length == 0) for (FieldKind<?> kind : FieldOrbitParity.kinds()) if (kind.size > 1) {
                 Pair gcrf = earth.get(0);
@@ -711,7 +720,7 @@ public final class FieldFrameParity {
             tally.report();
             p.c.failures += own.c.failures + ForceParity.failures;
         }
-        p.c.failures += last.c.failures;
+        p.c.failures += last.c.failures + nested.c.failures;
         p.c.finish();
     }
 }
