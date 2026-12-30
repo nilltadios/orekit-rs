@@ -214,11 +214,19 @@ pub(super) fn state(common: &Common, about: Option<(Variables, f64)>, date: Epoc
     if turned == Turned::Whole { common.whole(state, beside) } else { Ok(state) }
 }
 
+/// Farther away than this (m) the derivatives of an orbit can overflow or vanish.
+const FAR: f64 = 1.0e30;
+
 /// The same without any further numbers, and without rates where these are not known.
 pub(super) fn alone(common: &Common, about: Option<(Variables, f64)>, date: Epoch, y: &[f64; 7], slope: Option<&[f64; 7]>, turned: Turned) -> Result<State, Error> {
     if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }
     let path = path(about, y, slope).ok_or(Error::Model(date))?;
-    let attitude = match turned { Turned::Whole => common.attitude_alone(date, path)?, Turned::Still => Motion::still(common.rotation_alone(date, path)?), Turned::Not => Motion::still(Rotation::IDENTITY) };
+    let attitude = match turned { Turned::Whole => common.attitude_alone(date, path)?, Turned::Still => Motion::still(common.rotation_alone(date, path)?), Turned::Not => {
+            // Orekit asks the law all the same, which can fail that far away because there is no acceleration for such an orbit
+            if path.position().norm_sq() > FAR * FAR { common.rotation_alone(date, path)?; }
+            Motion::still(Rotation::IDENTITY)
+        }
+    };
     Ok(State { mass_rate: slope.filter(|_| common.mass_rates).map_or(0.0, |s| s[6]), ..State::new(date, common.frame, path, attitude, y[6]) })
 }
 

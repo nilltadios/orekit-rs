@@ -108,6 +108,9 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
     /// Why a handler gave up, or a detector, if one did.
     pub fn failed(&mut self) -> Option<Error> { self.failed.take().or_else(|| self.watch.as_ref()?.look.broken().map(Error::Event)) }
 
+    /// Detectors go on from another state.
+    fn look_from(&mut self, t: f64) { if let Some(watch) = &mut self.watch { watch.look.restart(self.start.shifted(t)); } }
+
     /// How many detectors there are beside the problem's own ones, which come first.
     fn others(&self) -> usize { self.watch.as_ref().map_or(0, |w| w.look.len()) }
 
@@ -191,10 +194,11 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) {
         self.cut = true;
-        if let Some(watch) = &mut self.watch { watch.look.restart(); }
         if let Some(own) = event.event.checked_sub(self.others()) {
             if self.watch.is_some() && (self.inner.gives_state(own) || self.end < 0.0 && self.inner.renews(own)) { self.keep_as_it_was(event.t, y); }
-            return self.inner.restart(&Occurrence { event: own, ..*event }, y);
+            let new = self.inner.restart(&Occurrence { event: own, ..*event }, y);
+            self.look_from(new.0);
+            return new;
         }
         let (t, y) = match self.new.take() {
             None => (event.t, *y),
@@ -205,6 +209,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
             })),
         };
         self.inner.resumed(t, &y);
+        self.look_from(t);
         (t, y)
     }
     fn every_point(&self) -> bool { self.inner.every_point() }
@@ -314,6 +319,7 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
     if motion.lost() { return Err(Error::Event(start)); }
     motion.recording = keep.then(Recording::default);
     motion.unasked = Some(unasked);
+    motion.until(end);
     let (outcome, motion, landed) = match parameters {
         None => carry(motion, freight, show, handler, watch, start, y, end, Pace::By(scheme), keep)?,
         Some(parameters) => {

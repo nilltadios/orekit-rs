@@ -305,7 +305,7 @@ impl Search<'_> {
                 match walk(&mut states, from, to, &mut flight, occurred)? {
                     Some((Action::ResetDerivatives, at)) => {
                         flight.satellite.restart(at.0);
-                        for l in &mut flight.live { l.restart(); }
+                        for l in &mut flight.live { l.restart(self.to >= at.0); }
                         from = at;
                     }
                     end => return Ok(end),

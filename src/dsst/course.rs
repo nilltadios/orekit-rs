@@ -36,8 +36,11 @@ pub(super) struct Course<'c, 'e, 'a, const N: usize> { motion: &'c mut Motion<'a
     pub(super) flow: Option<(&'c [Parameter], Partials)> }
 
 impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
-    pub fn new(motion: &'c mut Motion<'a, 'a>, mut watched: Option<Watched<'c, 'a>>, equations: Option<&'c mut Equations<'e, N>>, forward: bool) -> Self {
-        if let Some(w) = &mut watched { w.watching.begin(motion.averaged.mu(), motion.start, forward); }
+    pub fn new(motion: &'c mut Motion<'a, 'a>, mut watched: Option<Watched<'c, 'a>>, equations: Option<&'c mut Equations<'e, N>>, end: f64) -> Self {
+        if let Some(w) = &mut watched {
+            w.watching.begin(motion.averaged.mu(), motion.start, end >= 0.0);
+            w.watching.until(end);
+        }
         Self { motion, watched, equations, latest: None, lost: false, lacks_terms: false, shown: None, recording: None, flow: None }
     }
 
@@ -167,7 +170,7 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
         let effect = self.watched.as_ref().and_then(|w| w.effects[event.event]);
         let new = effect.and_then(|e| self.changed(event.t, &e, y));
         self.latest = None;
-        if let Some(w) = &mut self.watched { w.watching.restart(); }
+        if let Some(w) = &mut self.watched { w.watching.restart(new.map_or(event.t, |n| n.0)); }
         // detectors look at the new state at once
         let new = new.filter(|(t, y)| self.states(*t, y).is_some());
         self.lost |= new.is_none();

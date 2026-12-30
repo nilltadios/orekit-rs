@@ -140,7 +140,7 @@ impl Formula for Listed {
     fn reaches(&self, date: Epoch) -> bool { let (first, last) = self.table.span(); first <= date && date <= last || self.table.reaches(date) }
     fn dated(&self, date: Epoch, _: &()) -> Epoch {
         let (first, last) = self.table.span();
-        if first <= date && date <= last || date < first.shifted(-BEYOND) || date > last.shifted(BEYOND) { date } else { self.table.dated(date) }
+        if date < first.shifted(-BEYOND) || date > last.shifted(BEYOND) { date } else { self.table.dated(date) }
     }
     fn turned(&mut self) { self.turns = false; }
     fn starts_plain(&self) -> bool { self.table.starts_plain() }
@@ -159,6 +159,7 @@ impl<'a> Analytical<'a, Listed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::propagator::Propagator;
     use crate::frames::{Conventions, Earth, EarthFrame, Eop, Tree};
     use crate::math::Vector3;
     use crate::orbits::Anomaly;
@@ -187,6 +188,10 @@ mod tests {
             let asked = [start, end.shifted(1e-6), end.shifted(0.5)];
             let given = if held { [start, end, end] } else { asked };
             stored.states(&asked, |i, state| assert_eq!(state.unwrap().date, given[i], "an impulse {before} s before the end, question {i}"));
+            // Orekit never comes to a date inside that step either, though the ephemeris holds there
+            let mut stored = stored;
+            assert!(stored.propagate(end).is_ok());
+            assert_eq!(stored.propagate(end.shifted(-1e-13)).is_err(), held, "an impulse {before} s before the end");
         }
     }
 }

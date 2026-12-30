@@ -40,5 +40,5 @@ try src/events/watching.rs "live[k].value(&View { frozen, ..view })
     }" "live[k].value(&View { frozen: false, ..view })
     }" $n
 try src/propagation/events.rs "if let Some((t, g, _)) = self.last && t == at.0" "if let Some((t, g, _)) = self.last && (t == at.0 || t.since(at.0).abs() < 1.0e-6)" $n
-try src/events/watching.rs "self.live { l.restart(); }" "self.live { let _ = l; }" NumericalEventParity 8000 5
+try src/events/watching.rs "self.live { l.restart(self.end >= t); }" "self.live { let _ = (l, t); }" NumericalEventParity 8000 5
 exit $missed

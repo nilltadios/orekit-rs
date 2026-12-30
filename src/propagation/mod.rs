@@ -274,7 +274,9 @@ enum Fault {
 
 /// One propagation, with times in seconds from its start.
 struct Motion<'a, 'w> { forces: &'a Forces<'a>, /// Takes the place of the forces if there is no central body.
-    free: Option<&'a Free<'a>>, variables: Variables, start: Epoch, forward: bool, work: Work,
+    free: Option<&'a Free<'a>>, variables: Variables, start: Epoch, forward: bool,
+    /// When it is to end, if that is known: an event can lead to a state beyond that.
+    end: f64, work: Work,
     watching: Option<&'w mut Watching<'a>>,
     /// The events of the less common forces, each by the number of the force and its own number there.
     more: Vec<(usize, usize)>,
@@ -331,7 +333,7 @@ impl<'a, 'w> Motion<'a, 'w> {
         if let Some(why) = forces.seen.filter(|_| orbits).and_then(|seen| seen.refuses(forces)) { return Err(Failure::Frame(why)); }
         if forces.from_earth.is_some() && forces.seen.is_none() { return Err(Failure::Frame("the Earth attracts itself")); }
         let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-        let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, underivable: false, blind: false, margins: NO_MARGINS, lowest: f64::INFINITY, ends: None, cut: false,
+        let mut motion = Self { forces, free: None, variables, start, forward, end: if forward { f64::INFINITY } else { f64::NEG_INFINITY }, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, underivable: false, blind: false, margins: NO_MARGINS, lowest: f64::INFINITY, ends: None, cut: false,
             guide: None, scene: laws.map(|l| l.1), guided_from: usize::MAX, aside: None, unasked: None, tried: false, fault: None, foreseen: false, slope: [0.0; 7], met: Rotation::IDENTITY };
         if let Some(more) = forces.more {
             motion.more = more.events();
@@ -353,12 +355,18 @@ impl<'a, 'w> Motion<'a, 'w> {
         self.aside = Some(Guide::new(plan, scene, self.forces.more.and_then(More::sky), self.forces.seen.filter(|_| self.free.is_some()), self.forces.mu, self.start, self.forward).ok_or(Failure::Singular)?);
         Ok(())
     }
+    /// Tells when it is to end, which only matters where an event leads to a state beyond that.
+    fn until(&mut self, end: f64) {
+        self.end = end;
+        let guides = self.guide.iter_mut().map(|g| &mut g.watching);
+        for w in self.watching.iter_mut().map(|w| &mut **w).chain(self.watchers.iter_mut().flatten()).chain(guides) { w.until(end); }
+    }
     /// Gets the less common forces ready to start from a state.
     fn begin(&mut self, state: &State) { self.begin_at(0.0, state); }
     fn begin_at(&mut self, t: f64, state: &State) {
         let Some(more) = self.forces.more else { return };
-        let (mu, start, forward) = (self.forces.mu, self.start, self.forward);
-        let restart = |all: &mut Vec<Option<Watching>>| for w in all.iter_mut().flatten() { w.begin(mu, start, forward); };
+        let (mu, start, forward, end) = (self.forces.mu, self.start, self.forward, self.end);
+        let restart = |all: &mut Vec<Option<Watching>>| for w in all.iter_mut().flatten() { w.begin(mu, start, forward); w.until(end); };
         restart(&mut self.watchers);
         let date = start.shifted(t);
         let guided = self.guide.is_some() && (more.burns() || self.remembers());
@@ -733,12 +741,12 @@ impl observed::Host<7> for Motion<'_, '_> {
             Err(event) => matches!(self.source(event), Source::More(_, i, k) if self.watchers[i].as_ref().is_some_and(|w| !w.frozen(k))),
         }
     }
-    fn resumed(&mut self, _: f64, _: &State) {
+    fn resumed(&mut self, t: f64, _: &State) {
         self.cut = true;
         if let Some(r) = &mut self.recording { r.cut(); }
-        if let Some(w) = &mut self.watching { w.restart(); }
-        for w in self.watchers.iter_mut().flatten() { w.restart(); }
-        if let Some(g) = &mut self.guide { g.watching.restart(); }
+        if let Some(w) = &mut self.watching { w.restart(t); }
+        for w in self.watchers.iter_mut().flatten() { w.restart(t); }
+        if let Some(g) = &mut self.guide { g.watching.restart(t); }
     }
     fn is_over(&self) -> bool { self.lost() }
     fn gives_state(&self, event: usize) -> bool { matches!(self.cause(event), Some(Source::Impulse(..))) }
