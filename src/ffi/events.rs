@@ -15,7 +15,7 @@ use crate::orbits::{Anomaly, Elements, Keplerian};
 use crate::propagation::Failure;
 use crate::time::{Epoch, TimeOffset};
 use crate::tle::Sgp4;
-use std::slice;
+use super::slice;
 use std::sync::Mutex;
 
 /// What is still to be read; every method gives `None` if it makes no sense.
@@ -183,7 +183,6 @@ impl<'a> Reader<'a> {
             38 => {
                 let body = Ellipsoid { radius: self.double()?, flattening: self.double()? };
                 let (step, field, (region, cap)) = (self.double()?, self.field()?, self.region()?);
-                if step.is_nan() || step <= 0.0 { return None; }
                 Measure::Footprint(Box::new(Footprint::new(body, &region, cap, step, field).ok()?))
             }
             _ => return None,

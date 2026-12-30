@@ -120,14 +120,13 @@ impl msis::Seasons {
         let dut1 = |d| earth.eop.at(d).ut1_utc;
         let ut1 = Scale::Ut1(&earth.utc, &dut1);
         let now = ut1.to_date_time(date);
-        let first = Date::new(now.date.year, 1, 1).unwrap();
         let midnight = match self.midnight {
             Some((day, midnight)) if day == now.date => midnight,
             _ => ut1.to_epoch(&DateTime { date: now.date, hour: 0, minute: 0, second: TimeOffset::ZERO }),
         };
         self.midnight = Some((now.date, midnight));
         let in_day = TimeOffset::new((now.hour * 3600 + now.minute * 60) as i64, 0) + now.second;
-        Day { of_year: now.date.j2000_day() - first.j2000_day() + 1, midnight, sec: in_day.to_f64() }
+        Day { of_year: now.date.day_of_year(), midnight, sec: in_day.to_f64() }
     }
 }
 

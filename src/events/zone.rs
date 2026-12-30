@@ -34,11 +34,13 @@ pub struct Footprint { points: Vec<(Vector3, Vector3)>, body: Ellipsoid, centre:
     cos: f64, sin: f64, field: Field }
 
 impl Footprint {
-    /// With points about `step` metres from each other.
+    /// With points about `step` metres from each other, which must be more than 0. An error if that makes millions of points.
     pub fn new(body: Ellipsoid, region: &Region, cap: Cap, step: f64, field: Field) -> Result<Self, Error> {
+        if step.is_nan() || step <= 0.0 { return Err(Error::TooMany); }
         let mut points = Vec::new();
         for edge in region.boundary()?.loops()?.iter().flatten() {
             let n = (edge.length * body.radius / step).ceil();
+            if n > 4.0e6 { return Err(Error::TooMany); }
             for i in (0..).map(f64::from).take_while(|&i| i < n) {
                 let p = Point::along(edge.at(i * edge.length / n));
                 points.push(Geodetic::normalized(0.5 * PI - p.phi, p.theta, 0.0));
