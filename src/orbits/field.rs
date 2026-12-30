@@ -11,6 +11,7 @@ pub use elements::FieldElements;
 use super::orbit::{is_forced, Orbit};
 use super::Anomaly;
 use crate::coordinates::{second, FieldPlace, StampedPlace, Triple};
+use crate::frames::heap::{apart, boxed_some};
 use crate::lof::Number;
 use crate::math::field_lu::FieldLu;
 use crate::math::scalar::{Derivative1, Scalar};
@@ -156,7 +157,7 @@ impl<T: Scalar> FieldOrbit<T> {
             orbit.rates[5] = kepler_rate(&elements, kind, mu)?;
             return Some(orbit);
         }
-        let rows = orbit.jacobian(Anomaly::Mean)?;
+        let rows = boxed_some(|| orbit.jacobian(Anomaly::Mean))?;
         let r2 = place.position.norm_sq();
         let Triple([x, y, z]) = place.acceleration - place.position.by((r2.sqrt() * r2).inverse() * -mu);
         orbit.rates = from_fn(|i| {
@@ -279,9 +280,9 @@ impl<T: Scalar> FieldOrbit<T> {
             return Some(place.acceleration + place.position.by(self.mu / (r.square() * r)));
         }
         let mut rates = self.rates;
-        let rows = self.jacobian(Anomaly::Mean)?;
+        let rows = boxed_some(|| self.jacobian(Anomaly::Mean))?;
         rates[5] = self.angle_rate(Anomaly::Mean)? - self.mean_motion();
-        let [.., x, y, z] = FieldLu::new(rows)?.solve(rates);
+        let [.., x, y, z] = apart(|| Some(FieldLu::new(*rows)?.solve(rates)))?;
         Some(Triple([x, y, z]))
     }
 
@@ -478,18 +479,18 @@ impl<T: Scalar> FieldOrbit<T> {
     pub fn convert(&self, variables: Variables) -> Option<Self> {
         if std::mem::discriminant(&self.variables) == std::mem::discriminant(&variables) { return Some(self.clone()); }
         match variables {
-            Variables::Keplerian(_) => Self::from_place(variables, self.place()?, self.at, self.mu),
+            Variables::Keplerian(_) => apart(|| Self::from_place(variables, self.place()?, self.at, self.mu)),
             Variables::Cartesian => {
-                let orbit = Self::through(variables, self.place()?, self.forced, self.at, self.mu)?;
+                let orbit = apart(|| Self::through(variables, self.place()?, self.forced, self.at, self.mu))?;
                 if let Variables::Equinoctial(_) = self.variables { let _ = orbit.equinoctial.set(Box::new(self.clone())); }
                 Some(orbit)
             }
-            Variables::Circular(_) => self.to_circular(),
+            Variables::Circular(_) => apart(|| self.to_circular()),
             Variables::Equinoctial(_) => {
                 use Element::*;
                 const ALL: [Element; 6] = [SemiMajorAxis, Ex, Ey, Hx, Hy, Longitude(Anomaly::True)];
                 let (mut values, mut rates) = ([T::ZERO; 6], [T::ZERO; 6]);
-                for (i, element) in ALL.into_iter().enumerate() { (values[i], rates[i]) = (self.get(element)?, self.rate(element)?); }
+                for (i, element) in ALL.into_iter().enumerate() { (values[i], rates[i]) = apart(|| Some((self.get(element)?, self.rate(element)?)))?; }
                 Some(Self::accept(FieldElements { variables: Variables::Equinoctial(Anomaly::True), values }, rates, true, self.at, self.mu))
             }
         }

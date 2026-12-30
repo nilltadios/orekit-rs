@@ -62,6 +62,7 @@ impl<T: Scalar> FieldOrbit<T> {
     }
 
     /// Keplerian elements of an ellipse with the mean anomaly.
+    #[inline(never)]
     fn elliptic_rows(&self, p: Triple<T>, v: Triple<T>) -> Rows<T> {
         let ([a, e, i, w, ..], mu, north) = (self.values, self.mu, north());
         let ([px, py, pz], [vx, vy, vz], [mx, my, mz]) = (p.0, v.0, p.cross(v).0);
@@ -112,6 +113,7 @@ impl<T: Scalar> FieldOrbit<T> {
     }
 
     /// Keplerian elements of a hyperbola with the mean anomaly.
+    #[inline(never)]
     fn hyperbolic_rows(&self, p: Triple<T>, v: Triple<T>) -> Rows<T> {
         let ([a, e, i, ..], mu, momentum) = (self.values, self.mu, p.cross(v));
         let ([x, y, z], [mx, my, mz]) = (p.0, momentum.0);
@@ -173,6 +175,7 @@ impl<T: Scalar> FieldOrbit<T> {
     }
 
     /// Equinoctial elements with the mean longitude argument.
+    #[inline(never)]
     fn equinoctial_rows(&self, p: Triple<T>, v: Triple<T>) -> Option<Rows<T>> {
         let ([a, ex, ey, hx, hy, _], mu) = (self.values, self.mu);
         let r2 = p.norm_sq();
@@ -207,6 +210,7 @@ impl<T: Scalar> FieldOrbit<T> {
     }
 
     /// Circular elements with the mean latitude argument.
+    #[inline(never)]
     fn circular_rows(&self, p: Triple<T>, v: Triple<T>) -> Rows<T> {
         let ([a, ex, ey, i, node, _], mu) = (self.values, self.mu);
         let [x, y, z] = p.0;
