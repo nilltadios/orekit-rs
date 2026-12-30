@@ -187,6 +187,12 @@ public final class MeanEventsParity {
                     try { one(t, world, name, kind, 1_000_003L * name.hashCode() + i, n, "case " + i); }
                     catch (Exception | Error e) { synchronized (n) { if (n.first == null) e.printStackTrace(); } n.bad("case " + i + ": " + e); }
                 });
+                // impulses that put other terms of the Earth's gravity in resonance: the step before each of them still has the terms of the orbit before it, which the usual cases hardly ever show
+                if (name.equals("tesseral 4x4") && kind == null && only < 0) {
+                    boolean before = AimParity.on;
+                    AimParity.on = true;
+                    try { one(t, world, name, null, 1_000_003L * name.hashCode() + 15 + 0x2545F4914F6CDD1DL, n, "resonances that change"); } finally { AimParity.on = before; }
+                }
                 bad += n.bad;
                 System.out.printf("%-4s events with %s: %,d propagations (%,d failed, %,d stopped, %,d with other equations), %,d events, %,d changes of the state; left out %,d for their attitude and %,d without end; Java takes %.1f times as long; %,d differ%n%s", n.bad == 0 ? "PASS" : "FAIL",
                     name, n.cases, n.failed, n.stops, n.beside, n.events, n.changes, n.refused, n.endless, (double) n.java / n.rust, n.bad, n.bad == 0 ? "" : "  first: " + n.first + "\n");

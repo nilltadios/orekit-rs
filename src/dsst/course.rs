@@ -7,6 +7,8 @@ use crate::orbits::{self, Anomaly};
 use crate::propagation::observed::{Flow, Host};
 use crate::propagation::{Action, Event, Failure, Occurrence, Outcome, Parameter, Problem, Recording, Step, Variables};
 use crate::time::Epoch;
+use std::cell::RefCell;
+use std::collections::VecDeque;
 
 /// Detectors that look for events, and for each of them what happens where it would stop the propagation, which goes on then; `None` lets it stop.
 /// They see states of the kind that is wanted. As in Orekit, the short-period terms are no longer updated once an event has changed an osculating state (F342 in
@@ -26,6 +28,8 @@ pub(super) struct Course<'c, 'e, 'a, const N: usize> { motion: &'c mut Motion<'a
     pub(super) lost: bool,
     /// Whether short-period terms are missing for a new state.
     lacks_terms: bool,
+    /// The states of the kind that is wanted, made at the dates that are wanted: an event that changes the state changes the terms too, also for the step before it, which Orekit has shown by then.
+    shown: Option<(&'c [Epoch], &'c RefCell<VecDeque<State>>)>,
     /// Keeps the steps.
     pub(super) recording: Option<Recording<N>>,
     /// How the latest rates change with the elements and with these parameters, for matrices beside the motion.
@@ -34,8 +38,11 @@ pub(super) struct Course<'c, 'e, 'a, const N: usize> { motion: &'c mut Motion<'a
 impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
     pub fn new(motion: &'c mut Motion<'a, 'a>, mut watched: Option<Watched<'c, 'a>>, equations: Option<&'c mut Equations<'e, N>>, forward: bool) -> Self {
         if let Some(w) = &mut watched { w.watching.begin(motion.averaged.mu(), motion.start, forward); }
-        Self { motion, watched, equations, latest: None, lost: false, lacks_terms: false, recording: None, flow: None }
+        Self { motion, watched, equations, latest: None, lost: false, lacks_terms: false, shown: None, recording: None, flow: None }
     }
+
+    /// Leaves the states at the wanted dates there, one after the other.
+    pub fn showing(mut self, wanted: &'c [Epoch], shown: &'c RefCell<VecDeque<State>>) -> Self { self.shown = Some((wanted, shown)); self }
 
     pub fn finish(self, done: Result<Outcome<N>, Failure>) -> Result<Outcome<N>, Failure> {
         let done = done?;
@@ -136,6 +143,11 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> {
         let Some([elements, there]) = self.states(t, y) else { return Some(f64::INFINITY) };
         self.watched.as_mut().map(|w| w.watching.max_check(event, t, &there, Some(elements[0]), ELEMENTS, &elements))
+    }
+    fn tells(&self) -> bool { self.shown.is_some() }
+    fn wanted(&mut self, i: usize, _: f64, y: &[f64; N], _: impl FnOnce() -> [f64; N]) {
+        let (Some((wanted, shown)), mean) = (self.shown, first(y)) else { return };
+        shown.borrow_mut().push_back(self.motion.short.as_ref().map_or(mean, |s| s.borrow().add_to(wanted[i], &mean)));
     }
     fn respond(&mut self, event: &Occurrence, _: &[f64; N], action: Action) -> Action {
         if let Some(r) = &mut self.recording { r.event(event.t); }
