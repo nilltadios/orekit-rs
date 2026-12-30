@@ -93,16 +93,17 @@ impl TimeOffset {
     }
 
     /// Parses a plain decimal such as "-3.4401300" or "1.5e-3" without going through binary.
-    pub fn parse(s: &str) -> Option<Self> { Self::parse_any(s.trim()).filter(|t| t.is_finite()) }
+    pub fn parse(s: &str) -> Option<Self> { Self::parse_any(s.trim()).filter(|t| t.is_finite() && s.contains(|c: char| c.is_ascii_digit())) }
 
-    /// The same for numbers that may be too large for a duration: like Orekit, which has an infinite one for some and digits that are not those of the number for others.
+    /// The same for numbers that may be too large for a duration: like Orekit, which has an infinite one for some and digits that are not those of the number for others. A sign,
+    /// a point or an exponent on its own is zero.
     pub(crate) fn parse_any(s: &str) -> Option<Self> {
         let (negative, body) = match s.as_bytes().first()? { b'-' => (true, &s[1..]), b'+' => (false, &s[1..]), _ => (false, s) };
         let (mantissa, power) = body.split_once(['e', 'E']).unwrap_or((body, ""));
         let (whole, part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
         let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
         let (down, power) = (power.starts_with('-'), power.strip_prefix(['+', '-']).unwrap_or(power));
-        if !digits(whole) || !digits(part) || !digits(power) || whole.len() > 19 || power.len() > 10 || whole.is_empty() && part.is_empty() { return None; }
+        if !digits(whole) || !digits(part) || !digits(power) || whole.len() > 19 || power.len() > 10 { return None; }
         let number = |t: &str| if t.is_empty() { Some(0) } else { t.parse::<i64>().ok() };
         // Orekit sees an exponent that is too large for 32 bits only if it becomes negative (F479 in docs/UPSTREAM-FINDINGS.md)
         let power = power.bytes().try_fold(0i32, |x, b| Some(x.wrapping_mul(10).wrapping_add((b - b'0') as i32)).filter(|x| *x >= 0))?;
