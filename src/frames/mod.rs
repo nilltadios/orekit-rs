@@ -14,6 +14,7 @@ mod eop_files;
 mod equinox;
 mod field;
 mod grid;
+pub(crate) mod heap;
 mod interpolated;
 pub mod prediction;
 pub(crate) mod poisson;

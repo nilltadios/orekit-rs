@@ -83,3 +83,57 @@ fn frames_after_one_that_is_not_defined_are_not_asked() {
     tree.transform::<StaticTransform>(Tree::GCRF, above, Epoch::J2000);
     assert_eq!(asked.load(Relaxed), 1);
 }
+
+/// How frames hang on each other.
+#[derive(Clone, Copy, Debug)]
+enum Chained { Orbit, Origin, Turned, Interpolated, Shifted }
+
+/// How much stack one more frame of a chain needs, each of which is found by going through the one before it.
+fn stack_of_a_level<T: crate::math::scalar::Scalar, L: field::FieldLevel<T>>(how: Chained, shift: T) -> usize {
+    use crate::frames::{FieldTransform, FieldTree, Shifting};
+    let used = |levels: usize| {
+        let utc = utc();
+        let mut tree = Tree::new(&utc);
+        let mut top = tree.moving(Tree::GCRF, |_: Epoch| FullTransform::IDENTITY, "deepest", true);
+        let deepest = top;
+        let grid = Grid { step: 60.0, series: 1, span: 1e5, gap: 1e4 };
+        let orbit = Orbit::from_motion(Variables::Cartesian, Vector3::new(7e6, 0.0, 0.0), Vector3::new(0.0, 5300.0, 5300.0), Vector3::ZERO, 3.986004415e14).unwrap();
+        for k in 0..levels {
+            let name = format!("level {k}");
+            let between = || Interpolating::new(4, Conditions::VALUES, grid).unwrap();
+            top = match how {
+                Chained::Orbit => tree.orbital(Tree::GCRF, Lof::from_name("LVLH_CCSDS").unwrap(), on_orbit(top, orbit, Epoch::J2000), name),
+                Chained::Origin => tree.centered(Tree::GCRF, Mover::origin(top), name, true),
+                Chained::Turned => tree.turned(Tree::GCRF, top, name, true),
+                Chained::Interpolated => tree.hang(Tree::GCRF, Hanging::interpolated(top, between()), name, true),
+                Chained::Shifted => tree.hang(Tree::GCRF, Hanging::shifted(top, Shifting::new(between())), name, true),
+            };
+        }
+        let lowest = std::cell::Cell::new(0);
+        let mut tree = FieldTree::new(&tree);
+        tree.give(deepest, |_: &crate::time::FieldEpoch<T>| { let here = 0_u8; lowest.set(std::ptr::from_ref(&here).addr()); <FieldTransform<T> as crate::frames::Chain>::IDENTITY });
+        let here = 0_u8;
+        let date = crate::time::FieldEpoch::from(Epoch::J2000.shifted(100.0)).shifted_by(shift);
+        assert!(tree.transform::<L>(Tree::GCRF, top, &date).is_ok());
+        std::ptr::from_ref(&here).addr() - lowest.get()
+    };
+    // the first two differ from those after them
+    (used(6) - used(3)) / 3
+}
+
+#[test]
+fn a_chain_of_frames_needs_little_stack() {
+    use crate::frames::{FieldStaticTransform, FieldTransform};
+    use crate::math::gradient::Gradient;
+    use crate::math::scalar::Derivative2;
+    type Many = Derivative2<Gradient<20>>;
+    let many = Many { v: Gradient::variable(0, 1.0), d: Gradient::variable(1, 1.0), dd: Gradient::variable(2, 0.0) };
+    let one = Gradient::<1>::variable(0, 1.0);
+    let work = move || for how in [Chained::Orbit, Chained::Origin, Chained::Turned, Chained::Interpolated, Chained::Shifted] {
+        let levels = [stack_of_a_level::<Many, FieldTransform<Many>>(how, many), stack_of_a_level::<Many, FieldStaticTransform<Many>>(how, many), stack_of_a_level::<_, FieldTransform<_>>(how, one)];
+        println!("{how:?}: {levels:?} bytes");
+        // without optimization; it was up to 442,048 with changes of frame on the stack
+        assert!(levels.iter().all(|&level| level < 16_384), "{how:?}: {levels:?}");
+    };
+    std::thread::Builder::new().stack_size(1 << 29).spawn(work).unwrap().join().unwrap();
+}
