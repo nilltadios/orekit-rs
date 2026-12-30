@@ -246,19 +246,33 @@ fn is(kind: &str, name: &str) -> bool {
     kind == name || name.strip_suffix('*').is_some_and(|n| kind.starts_with(n) && (b'0'..=if n == "C" { b'7' } else { b'9' }).contains(&digit))
 }
 
-impl Pass {
-    /// Weather at a date, linear between two records and constant before the first and after the last.
-    pub fn weather_at(&self, date: Epoch) -> Option<Weather> {
-        let (first, last) = (self.weather.first()?, self.weather.last()?);
-        if date.since(first.date) <= 0.0 { return Some(*first); }
-        if date.since(last.date) > 0.0 { return Some(*last); }
-        let i = self.weather.partition_point(|w| w.date <= date).min(self.weather.len() - 1);
-        let (a, b) = (&self.weather[i - 1], &self.weather[i]);
+/// A single CRD weather reader. Orekit keeps the pair of records used for the last interpolation.
+pub struct Meteo<'a> { records: &'a [Weather], next: Option<usize> }
+
+impl Meteo<'_> {
+    /// Weather at a date, linear between records and constant outside their span.
+    pub fn at(&mut self, date: Epoch) -> Option<Weather> {
+        let (first, last) = (self.records.first()?, self.records.last()?);
+        if date.since(first.date) <= 0.0 { self.next = None; return Some(*first); }
+        if date.since(last.date) > 0.0 { self.next = None; return Some(*last); }
+        // The upper endpoint belongs to the cached pair. Missing values matter even with zero weight.
+        let i = self.next.filter(|&i| date.since(self.records[i - 1].date) > 0.0 && date.since(self.records[i].date) <= 0.0)
+            .unwrap_or_else(|| self.records.partition_point(|w| w.date <= date).min(self.records.len() - 1));
+        self.next = Some(i);
+        let (a, b) = (&self.records[i - 1], &self.records[i]);
         let dt = b.date.since(a.date);
         let (before, after) = (b.date.since(date) / dt, date.since(a.date) / dt);
         let between = |x: f64, y: f64| x * before + y * after;
         Some(Weather { date, pressure: between(a.pressure, b.pressure), temperature: between(a.temperature, b.temperature), humidity: between(a.humidity, b.humidity), origin: 0 })
     }
+}
+
+impl Pass {
+    /// As with one call to CRDDataBlock.getMeteoData. Keep this reader for a series of dates.
+    pub fn meteo(&self) -> Meteo<'_> { Meteo { records: &self.weather, next: None } }
+
+    /// Weather at a date using a fresh reader.
+    pub fn weather_at(&self, date: Epoch) -> Option<Weather> { self.meteo().at(date) }
 
     /// The configuration record with an identifier; the last one if there are several.
     pub fn configuration(&self, id: &str) -> Option<&Configuration> { self.configuration.iter().rev().find(|c| c.id == id) }
@@ -377,6 +391,22 @@ H9
         let between = pass.weather_at(a.date.shifted(0.5)).unwrap();
         assert!((between.temperature - 282.2).abs() < 1e-12 && between.humidity == 40.0);
         assert_eq!(pass.weather_at(a.date.shifted(-1e4)), Some(pass.weather[0]));
+    }
+
+    #[test]
+    fn humidity_at_a_shared_endpoint() {
+        let mut crd = Crd::parse(FILE, &utc()).unwrap();
+        let pass = &mut crd.passes[0];
+        pass.weather[0].humidity = f64::NAN;
+        let last = pass.weather[1];
+        let date = last.date.shifted(-10.0);
+        pass.weather.insert(1, Weather { date, humidity: 80.0, ..last });
+        let mut reader = pass.meteo();
+        assert!(reader.at(date.shifted(-5.0)).unwrap().humidity.is_nan());
+        assert!(reader.at(date).unwrap().humidity.is_nan());
+        assert_eq!(pass.weather_at(date).unwrap().humidity, 80.0);
+        assert_eq!(reader.at(date.shifted(5.0)).unwrap().humidity, 60.5);
+        assert_eq!(reader.at(date).unwrap().humidity, 80.0);
     }
 
     #[test]
