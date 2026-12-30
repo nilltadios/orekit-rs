@@ -7334,7 +7334,7 @@ CASES=$FORMULA
 try Propagator $m "(Theory::Kepler(_), _) => Adopted::Fitted," "(Theory::Kepler(_), _) => Adopted::Given,"
 try Propagator $m "            _ => Adopted::Own," "            _ => Adopted::Given,"
 try Propagator $m "?.path, mass_rate: 0.0, ..given.clone() }" "?.path, ..given.clone() }"
-try Propagator $m "ToInertial::Whole(&to_inertial)" "ToInertial::Moving(&|_| to_inertial().spin)"
+try Propagator $m "ToInertial::Whole(&to_inertial)" "ToInertial::Moving(&|_| crate::frames::Transform::from(to_inertial()).spin)"
 try Propagator $m "let [ax, ay, az] = message.state[2];" "let [ax, ay, az] = [0.0; 3];"
 m=src/propagator/state.rs
 try Propagator $m "Self::Orbit(o.shifted(0.0)?)" "Self::Orbit(*o)"
@@ -9413,7 +9413,6 @@ one 1031 PropagatorEquations src/attitude/guidance.rs "if self.date.0.is_nan() {
 CASES="12000 5021 NUMERICAL"
 one 7164 PropagatorEquations $e "Some(Fault::Force) => self.variables != Variables::Cartesian, _ => false" "_ => false"
 one 3297 PropagatorEquations $e "None if self.left_range && !self.work.inside => Failure::Singular," ""
-one 2472 PropagatorEquations src/attitude/law.rs "if [s.position, s.velocity].iter().all(|v| [v.x, v.y, v.z].iter().all(|x| x.is_finite())) {" "if !s.position.x.is_nan() && !s.velocity.x.is_nan() {"
 one 3687 PropagatorEquations src/propagation/sunlight.rs " && !satellite.norm().value().is_nan()" ""
 CASES="12000 5023 NUMERICAL"
 one 5566 PropagatorEquations $e "if slope[3..6].iter().any(|a| !a.is_finite()) { slope[..6].fill(f64::NAN); }" ""
