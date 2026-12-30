@@ -6,7 +6,7 @@ use crate::math::Vector3;
 use crate::orbits::{Anomaly, Elements};
 use crate::relative::{coelliptic, football, in_frame, inertial_impulse, linear, maneuvers, rendezvous, Chaser, Circle, Orbit, State, Target, TearDrop, Theory};
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 const AXES: [Axes; 10] = [Axes::Tnw, Axes::Qsw, Axes::Lvlh, Axes::LvlhCcsds, Axes::Vvlh, Axes::Vnc, Axes::Eqw, Axes::Ntw, Axes::Enu, Axes::Ned];
 fn lof(id: i32) -> Option<Lof> { Some(Lof { axes: *AXES.get(usize::try_from(id & 15).ok()?)?, inertial: id >= 16 }) }
@@ -104,9 +104,8 @@ unsafe fn write(waypoints: Option<Vec<State>>, n: usize, out: *mut State) -> i32
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_circular_motion(date: &Epoch, numbers: &[f64; 8], points: u32, revolutions: u32, retrograde: i32, n: usize, out: *mut State) -> i32 {
     let &[x, y, z, radius, inclination, node, period, start] = numbers;
-    if radius <= 0.0 || period <= 0.0 || points < 1 || revolutions < 1 { return 1; }
     let circle = Circle { center: Vector3::new(x, y, z), radius, inclination, node, period, start, points, revolutions, retrograde: retrograde == 1 };
-    unsafe { write(Some(circle.waypoints(*date)), n, out) }
+    unsafe { write(circle.waypoints(*date), n, out) }
 }
 
 /// `n` waypoints on a line, at least 2, the ends of which are given; `count` is `n`, or 1 for the ends alone.
@@ -114,8 +113,7 @@ pub unsafe extern "C" fn orekit_rs_circular_motion(date: &Epoch, numbers: &[f64;
 /// `out` must point to `n` states.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_linear_motion(ends: &[State; 2], count: usize, n: usize, out: *mut State) -> i32 {
-    if count < 1 { return 1; }
-    unsafe { write(Some(linear(ends[0], ends[1], count)), n, out) }
+    unsafe { write(linear(ends[0], ends[1], count), n, out) }
 }
 
 /// `count + 1` waypoints of drops. `numbers` are the mean motion of the target, where the chaser turns and where it is given an impulse (m along the radius) and the tolerance. Returns 1 if there is no such drop.
