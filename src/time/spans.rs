@@ -23,7 +23,7 @@ impl<V, T: Scalar> FieldSpans<V, T> {
     pub fn at(&self, at: &FieldEpoch<T>) -> &V { let k = self.number(at); if k == 0 { &self.first } else { &self.later[k - 1].1 } }
 
     /// The same, or none if a value for that date has been given up.
-    pub fn find(&self, at: &FieldEpoch<T>) -> Option<&V> { if at.date < self.known[0] || at.date > self.known[1] { None } else { Some(self.at(at)) } }
+    pub fn find(&self, at: &FieldEpoch<T>) -> Option<&V> { if at.date.0.is_nan() || at.date < self.known[0] || at.date > self.known[1] { None } else { Some(self.at(at)) } }
 
     /// Gives up values from now on when there are too many, see [`super::Timeline::limit`].
     pub fn limit(&mut self, limits: Limits) { (self.limits, self.known) = (limits, ALWAYS); }
