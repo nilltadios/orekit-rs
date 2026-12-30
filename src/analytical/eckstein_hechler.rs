@@ -184,7 +184,7 @@ impl EcksteinHechler {
             if c.ex * c.ex + c.ey * c.ey >= 1.0 { return Err(Rejected::NotElliptic); }
             c.equinoctial()
         };
-        mean_elements(orbit, target, field.radius, search, theory, Circular::from_equinoctial)
+        mean_elements(orbit, target, field.radius, search, theory, |x| Some(Circular::from_equinoctial(x)))
     }
 
     /// Mean elements at the start.

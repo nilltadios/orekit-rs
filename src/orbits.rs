@@ -274,6 +274,8 @@ impl Elements for Keplerian {
         let up = Vector3::new(0.0, 0.0, 1.0);
         let momentum = p.cross(v);
         let m2 = momentum.norm_sq();
+        // straight up or down
+        if m2 == 0.0 { return None; }
         let i = momentum.angle(up);
         let node = up.cross(momentum).alpha();
         let r = p.norm_sq().sqrt();

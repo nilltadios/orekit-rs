@@ -1,5 +1,5 @@
 //! Circular elements, regular for circular orbits that are not equatorial.
-use super::{argument, mean_motion, Anomaly, Elements, Equinoctial, Keplerian, Partials, Response};
+use super::{argument, orbit::is_fall, mean_motion, Anomaly, Elements, Equinoctial, Keplerian, Partials, Response};
 use crate::frames::dual::Dual;
 use crate::math::fast::{atan, atan2, sin_cos, tan};
 use crate::math::Vector3;
@@ -142,11 +142,12 @@ impl Elements for Circular {
     fn angle(&self, kind: Anomaly) -> f64 { Self::convert(self.kind, self.latitude, self.ex, self.ey, kind) }
 
     fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> {
+        if is_fall(p, v) { return None; }
         let up = Vector3::PLUS_K;
         let r = p.norm();
         let energy = r * v.norm_sq() / mu;
         let a = r / (2.0 - energy);
-        if a <= 0.0 { return None; }
+        if !(a > 0.0) { return None; }
         let momentum = p.cross(v);
         let i = momentum.angle(up);
         let node = up.cross(momentum).alpha();

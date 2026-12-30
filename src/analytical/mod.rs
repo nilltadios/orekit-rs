@@ -109,7 +109,7 @@ pub(crate) fn one_orbit<M: Model>(model: &M, dates: &[Epoch], out: &mut [[f64; 6
 /// Mean elements for which `theory` gives the osculating ones, by fixed-point iteration on equinoctial elements
 /// (a, ex, ey, hx, hy, true longitude argument).
 pub(crate) fn mean_elements<E: Copy>(osculating: E, target: [f64; 6], radius: f64, search: Search,
-    theory: impl Fn(E) -> Result<[f64; 6], Rejected>, convert: impl Fn([f64; 6]) -> E) -> Result<E, Rejected> {
+    theory: impl Fn(E) -> Result<[f64; 6], Rejected>, convert: impl Fn([f64; 6]) -> Option<E>) -> Result<E, Rejected> {
     let [a, ex, ey, hx, hy, _] = target;
     if a < radius { return Err(Rejected::BelowReferenceRadius); }
     let (e, h) = (search.tolerance * (1.0 + hypot(ex, ey)), search.tolerance * (1.0 + hypot(hx, hy)));
@@ -122,7 +122,7 @@ pub(crate) fn mean_elements<E: Copy>(osculating: E, target: [f64; 6], radius: f6
         if delta.iter().zip(small).all(|(d, s)| d.abs() < s) { return Ok(mean); }
         for (x, d) in x.iter_mut().zip(delta) { *x += d; }
         if x[1] * x[1] + x[2] * x[2] >= 1.0 { return Err(Rejected::NotElliptic); }
-        mean = convert(x);
+        mean = convert(x).ok_or(Rejected::NotElliptic)?;
     }
     Err(Rejected::NotConverged)
 }
