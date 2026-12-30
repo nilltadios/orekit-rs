@@ -44,6 +44,7 @@ impl Host<7> for Varied<'_, '_> {
     /// Also where matrices jump at the edge of a shadow.
     fn renews(&self, event: usize) -> bool { event < self.motion.guided_from }
     fn goes_on(&self) -> bool { self.motion.goes_on() }
+    fn looks_at_rates(&self, event: usize) -> bool { self.motion.looks_at_rates(event) }
     fn flow(&self) -> Option<Flow<'_>> { Some(Flow::Moving { factor: &self.partials.factor, columns: &self.partials.columns }) }
     /// At the edge of a shadow, after which Orekit goes on from the date.
     fn jump(&mut self, event: usize, t: f64, y: &State) -> Option<(f64, Option<Jump>)> {

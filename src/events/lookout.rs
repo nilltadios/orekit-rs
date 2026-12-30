@@ -63,6 +63,8 @@ impl<'c> Lookout<'c> {
     }
     /// Whether the detector looks at the attitude, and then whether at one with its rate.
     pub fn turns(&self, k: usize) -> Option<bool> { let m = &self.detectors[k].measure; m.turns().then(|| !m.frozen()) }
+    /// Whether Orekit shows it an attitude with its rate, even if it does not look at that.
+    pub fn sees_rates(&self, k: usize) -> bool { !self.detectors[k].measure.frozen() }
     pub fn broken(&self) -> Option<Epoch> { self.broken.get() }
 
     pub fn value(&mut self, k: usize, s: &State) -> f64 {

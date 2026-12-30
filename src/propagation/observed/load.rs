@@ -86,6 +86,7 @@ impl<P: Host<7>, const N: usize> Host<N> for Loaded<'_, P, N> {
     fn renews(&self, event: usize) -> bool { self.inner.renews(event) }
     fn lacks_terms(&self) -> bool { self.inner.lacks_terms() }
     fn goes_on(&self) -> bool { self.inner.goes_on() }
+    fn looks_at_rates(&self, event: usize) -> bool { self.inner.looks_at_rates(event) }
 }
 
 /// The motion and then the numbers, as many as there are.

@@ -561,6 +561,13 @@ impl observed::Host<7> for Motion<'_, '_> {
         event < self.guided_from && match self.source(event) { Source::Impulse(..) | Source::Burn(..) => true, Source::Sunlight(_) => false, Source::More(more, i, _) => matches!(more.forces[i], Force::Engine(_)) }
     }
     fn goes_on(&self) -> bool { self.foreseen || self.fault == Some(Fault::Neither) && !self.lost() }
+    fn looks_at_rates(&self, event: usize) -> bool {
+        if let Some(k) = self.turning(event) { return self.guide.as_ref().is_some_and(|g| !g.frozen(k)); }
+        match self.watched(event) {
+            Ok(k) => self.watching.as_ref().is_some_and(|w| !w.frozen(k)),
+            Err(event) => matches!(self.source(event), Source::More(_, i, k) if self.watchers[i].as_ref().is_some_and(|w| !w.frozen(k))),
+        }
+    }
     fn resumed(&mut self, _: f64, _: &State) {
         self.cut = true;
         if let Some(r) = &mut self.recording { r.cut(); }
