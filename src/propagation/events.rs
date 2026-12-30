@@ -140,7 +140,9 @@ pub(crate) struct Lost<T>(pub T);
 pub(crate) fn next_check<T: Clock>(t: T, end: T, max_check: f64) -> Option<T> {
     let left = end.since(t);
     // divided as a number with derivatives, whose value can differ in the last bit from that of the values
-    let n = (T::seconds(left / max_check).abs().ceil() as i32).max(1);
+    let checks = T::seconds(left / max_check);
+    // the size of what is left, but the sign of the interval, which a detector may have below zero: then there is one check
+    let n = (if T::seconds(left) < 0.0 { -checks } else { checks }.ceil() as i32).max(1);
     (n > 1).then(|| t.shifted(left / n as f64))
 }
 
@@ -413,5 +415,6 @@ mod tests {
         let plain = next_check(start, end, 60.0).unwrap();
         let varied = next_check(Seconds(Derivative2::<f64>::from(start)), Seconds(end.into()), 60.0).unwrap().0.v;
         assert!((steps(plain) - 48.0).abs() < 1e-9 && (steps(varied) - 60.0).abs() < 1e-9, "{plain} {varied}");
+        assert!(next_check(start, end, -60.0).is_none() && next_check(end, start, -60.0).is_none());
     }
 }
