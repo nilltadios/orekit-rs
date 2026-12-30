@@ -102,19 +102,22 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
         self.formula.first(self.tree, &*common.law).unwrap_or_else(|| common.first())
     }
 
+    /// The law for a new start: a part hands that on to its original, which goes by its own law, whatever that of the part is by now.
+    fn first_law(&self) -> Arc<dyn FieldLaw<T> + 'l> { Arc::clone(&self.original.as_deref().unwrap_or(&self.common).law) }
+
     /// Starts anew from another state.
     pub fn reset(&mut self, state: &FieldState<T>) -> Result<(), Error> {
         if self.original.is_some() { self.common.set(state.clone()); }
         if F::ASKS_FORMER { self.initial()?; }
         if self.formula.takes_at_once() { self.original.as_deref_mut().unwrap_or(&mut self.common).set(state.clone()); }
-        let new = self.formula.reset(self.tree, &*self.common.law, state)?;
+        let new = self.formula.reset(self.tree, &*self.first_law(), state)?;
         self.original.as_deref_mut().unwrap_or(&mut self.common).set(new);
         Ok(())
     }
 
     /// Changes the motion from the date of a state on, or before it, up to the next change, as an event does. The initial state and the start stay, but not for navigation satellites.
     pub fn reset_from(&mut self, state: &FieldState<T>, forward: bool) -> Result<(), Error> {
-        let new = self.formula.reset_from(self.tree, &*self.common.law, state, forward)?;
+        let new = self.formula.reset_from(self.tree, &*self.first_law(), state, forward)?;
         let common = self.original.as_deref_mut().unwrap_or(&mut self.common);
         match new { Some(new) => common.set(new), None => common.changed(state) }
         Ok(())

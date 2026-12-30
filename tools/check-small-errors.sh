@@ -9888,6 +9888,9 @@ try Control src/propagation/free.rs "FieldRotation([q0, q1, q2, q3].map(Gradient
 try Calendar src/time/offset.rs "|| power.len() > 10 {" "|| power.len() > 10 || whole.is_empty() && part.is_empty() {"
 try DelayPartials src/troposphere/source.rs "h * G::constant(dry)" "h * dry"
 try DamagedFiles src/gnss/antenna.rs "!last(s.from) && " ""
+# a new state for a part of a propagation that got another law
+CASES=40
+try FieldGnssPropagator src/propagation/field/formula.rs "Arc::clone(&self.original.as_deref().unwrap_or(&self.common).law)" "Arc::clone(&self.common.law)"
 CASES=30000
 JAVA_OPTS="-Xmx2g -Dorekit.odd=true" try Lambert src/lambert.rs "crate::math::fast::min((tau / PI).floor(), i32::MAX as f64)" "(tau / PI).floor().min(i32::MAX as f64)"
 unset CASES
