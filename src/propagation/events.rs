@@ -139,7 +139,8 @@ pub(crate) struct Lost<T>(pub T);
 /// The next time to check on the way from `t` to `end`, or `None` if it is `end` itself.
 pub(crate) fn next_check<T: Clock>(t: T, end: T, max_check: f64) -> Option<T> {
     let left = end.since(t);
-    let n = ((T::seconds(left).abs() / max_check).ceil() as i32).max(1);
+    // divided as a number with derivatives, whose value can differ in the last bit from that of the values
+    let n = (T::seconds(left / max_check).abs().ceil() as i32).max(1);
     (n > 1).then(|| t.shifted(left / n as f64))
 }
 
@@ -395,5 +396,22 @@ pub(crate) fn walk<T: Clock, S: Clone>(states: &mut [EventState<T>], mut from: A
         }
         for i in 0..states.len() { if states[i].advance(i, &to, track)? { push(&mut queue, i, states); } }
         if queue.is_empty() { return Ok(None); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_check;
+    use crate::math::scalar::Derivative2;
+    use crate::propagation::field::ode::Seconds;
+
+    /// 240 s are four times 60 s, but a little more for a number with derivatives on the way before: Orekit's division multiplies there.
+    #[test]
+    fn checks_are_counted_as_numbers_with_derivatives() {
+        let (start, end) = (-179.28961934932178, -419.2896193493218);
+        let steps = |next: f64| start - next;
+        let plain = next_check(start, end, 60.0).unwrap();
+        let varied = next_check(Seconds(Derivative2::<f64>::from(start)), Seconds(end.into()), 60.0).unwrap().0.v;
+        assert!((steps(plain) - 48.0).abs() < 1e-9 && (steps(varied) - 60.0).abs() < 1e-9, "{plain} {varied}");
     }
 }
