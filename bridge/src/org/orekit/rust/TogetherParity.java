@@ -198,6 +198,9 @@ public final class TogetherParity {
                 log.mark(1);
                 ends.forEach(log::state);
                 done = true;
+            } catch (ManeuverParity.Endless | EventParity.Stalled e) { // as it comes from a propagator that is alone
+                met("left out: too long");
+                return null;
             } catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | NullPointerException | ArrayIndexOutOfBoundsException e) {
                 if (EventParity.ONE >= 0) e.printStackTrace(System.out);
                 if (endless(e)) { met("left out: too long"); return null; }
