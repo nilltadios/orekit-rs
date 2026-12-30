@@ -111,7 +111,7 @@ impl Date {
     }
 
     /// From 1 for Monday to 7 for Sunday.
-    pub fn day_of_week(self) -> i32 { match (self.j2000_day() + 6) % 7 { d if d < 1 => d + 7, d => d } }
+    pub fn day_of_week(self) -> i32 { match self.j2000_day().wrapping_add(6) % 7 { d if d < 1 => d + 7, d => d } }
 }
 
 /// Calendar date and time of day; `second` can reach 60.x during a leap second.
@@ -144,5 +144,15 @@ impl DateTime {
             second = TimeOffset { seconds: minute_duration - 1, attos: 999_999_999_999_999_999 };
         }
         Self { date, hour: (s / 3600) as i32, minute: (s % 3600 / 60) as i32, second }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_day_of_week() {
+        assert_eq!(Date::from_j2000_day(i32::MAX).day_of_week(), 3);
     }
 }
