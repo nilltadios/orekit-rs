@@ -13,7 +13,7 @@ New tools for this:
 
 ## Faults of the port
 
-All are fixed on this branch but P17 and P18. "Case" is what fails without the fix and passes with it.
+All are fixed but P17. "Case" is what fails without the fix and passes with it.
 
 | No. | Fault | How to reproduce | Case |
 |---|---|---|---|
@@ -34,7 +34,7 @@ All are fixed on this branch but P17 and P18. "Case" is what fails without the f
 | P15 | An antenna file with `NaN` for the seconds in `VALID FROM` or `VALID UNTIL` was refused, though Orekit reads it, as the readers of all other files here do. Such an antenna is valid from after all dates, or without end. | `DamagedFilesParity 400 906 -Ddamaged.numbers=true`, antenna file 66 | `DamagedFilesParity`, "a date without seconds" |
 | P16 | **Events with derivatives in time: other times between the checks, and so other last digits of the event and all that follows.** Orekit divides the time left by the longest interval as a number with derivatives, and for first and second derivatives that is a product with the inverse: 240 s are 4 times 60 s there, but 5 times in the port, which divided plain numbers. In a flight across the edge of the Earth's shadow the event moved by 5e-12 s, the positions by 2e-9 m and their derivatives by 1e-9 of their size. | `FieldForceParity seed=2`, "sunlight with a cone in a propagation, second derivative", 17 of 432 values | unit test `checks_are_counted_as_numbers_with_derivatives`; the usual series do not show it |
 | P17 | **Open: the stack overflows and the process ends (SIGSEGV)** in propagations with many derivatives, with laws that follow each other in frames that hang on moving frames, on a thread of Java with its usual stack of 1 MB. One level of such frames takes about 220 kB with second derivatives for 20 parameters, so a longer chain needs more. Orekit has these numbers on the heap. With `-Xss4m` all bits match. A repair means that `FieldTree` and the laws no longer hand such transforms over by value, which is a large change. | `FieldSwitchingParity 12 seed=2`: exit status 139 in each of 4 runs, after "6 parameters"; quick build | none; the README names the option |
-| P18 | **Open: a state without a velocity where Orekit has an error.** An ephemeris of orbits with circular elements and derivatives, asked far outside its dates with a law in local axes: Orekit refuses the orbit whose semi-major axis is no number, the port gives a state with a position and NaN for velocity and attitude. | `FieldPropagatorParity 19 seed=4`, second derivative with 6 parameters, case 16 | none yet |
+| P18 | **A state without a velocity where Orekit has an error.** The way between two dates that a propagator with derivatives left behind, made from an ephemeris with a law in local axes and asked far outside the dates of its orbits: Orekit works out the attitude by the law of the ephemeris whenever the new propagator asks for the path, and refuses the orbit there, whose semi-major axis is below zero. The port asked only the law of the new propagator, and gave a state with a position and NaN for the velocity. | `FieldPropagatorParity 19 seed=4`, second derivative with 6 parameters, case 16 | the same |
 
 ## Faults of the comparisons and documents
 

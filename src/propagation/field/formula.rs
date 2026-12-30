@@ -30,6 +30,8 @@ pub trait Formula<T: Scalar>: Clone {
     fn finish(&self, state: FieldState<T>) -> Result<FieldState<T>, Error> { Ok(state) }
     fn path(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<FieldPath<T>, Error>;
     fn mass(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<T, Error>;
+    /// Whether the path can be asked for by a propagator between two dates: what is stored works out its own attitude too, and fails where that does.
+    fn answers(&self, _tree: &FieldTree<'_, T>, _law: &dyn FieldLaw<T>, _at: &FieldEpoch<T>) -> Result<(), Error> { Ok(()) }
 
     /// The whole state at a date, without what is computed for it.
     fn state(&self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>, at: &FieldEpoch<T>) -> Result<FieldState<T>, Error> {
@@ -64,6 +66,7 @@ impl<T: Scalar, F: Formula<T>> Formula<T> for Between<F> {
     fn first(&self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>) -> Option<Result<FieldState<T>, Error>> { self.0.first(tree, law) }
     fn path(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<FieldPath<T>, Error> { self.0.path(tree, at) }
     fn mass(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<T, Error> { self.0.mass(tree, at) }
+    fn answers(&self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>, at: &FieldEpoch<T>) -> Result<(), Error> { self.0.answers(tree, law, at) }
     fn takes_at_once(&self) -> bool { self.0.takes_at_once() }
     fn reset(&mut self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>, state: &FieldState<T>) -> Result<FieldState<T>, Error> { self.0.reset(tree, law, state) }
     fn reset_from(&mut self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>, state: &FieldState<T>, forward: bool) -> Result<Option<FieldState<T>>, Error> { self.0.reset_from(tree, law, state, forward) }
@@ -127,6 +130,7 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
 
     /// The state at a date with all its data, without going there.
     pub fn state(&self, at: &FieldEpoch<T>) -> Result<FieldState<T>, Error> {
+        if let Some(original) = &self.original { self.formula.answers(self.tree, &*original.law, at)?; }
         let mut state = self.formula.state(self.tree, &*self.common.law, at)?;
         if F::MASS_OF_FIRST { state.mass = self.initial()?.mass; }
         self.formula.finish(self.common.complete(state)?)

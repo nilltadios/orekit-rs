@@ -9846,6 +9846,9 @@ m=src/propagation/field/steps.rs
 try FieldPropagator $m "if let Some((last, _)) = &self.now { self.all[i].1.finish(last)?; }" ""
 try FieldPropagator $m "if let Some((last, _)) = &self.now { for (_, h) in &mut self.all { h.finish(last)?; } }" ""
 try FieldPropagator $m "if let Some(now) = &mut self.now { now.0 = step.current()?.clone(); }" ""
+# the way that an ephemeris left behind still asks the law of the ephemeris, which fails far outside of its dates
+CASES="19 seed=4"
+try FieldPropagator src/propagation/field/formula.rs "if let Some(original) = &self.original { self.formula.answers(self.tree, &*original.law, at)?; }" ""
 unset CASES
 # frames that follow two-line elements at dates with derivatives
 CASES="40 moving"

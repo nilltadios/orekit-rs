@@ -38,6 +38,7 @@ impl<T: Scalar> Formula<T> for Stored<T> {
         match self.found(tree, at)?.path { path @ FieldPath::Orbit(..) => Ok(path), FieldPath::Free(_) => Err(Error::Path) }
     }
     fn mass(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<T, Error> { Ok(self.found(tree, at)?.mass) }
+    fn answers(&self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>, at: &FieldEpoch<T>) -> Result<(), Error> { self.state(tree, law, at).map(|_| ()) }
     /// The law gives the attitude, whatever that of the states is.
     fn state(&self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>, at: &FieldEpoch<T>) -> Result<FieldState<T>, Error> {
         let state = self.found(tree, at)?;
