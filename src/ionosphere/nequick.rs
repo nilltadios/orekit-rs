@@ -2,7 +2,7 @@
 use super::tables::{CCIR_F2, CCIR_M3, MODIP_GALILEO, MODIP_ITU};
 use super::{Path, ToEarth};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::math::fast::{atan2, cos, exp, log, pow, sin, sin_cos, to_degrees, to_radians, TWO_PI};
+use crate::math::fast::{atan2, cos, exp, log, max, min, pow, sin, sin_cos, to_degrees, to_radians, TWO_PI};
 use crate::math::vector::linear_combination;
 use crate::time::{Epoch, Scale, TimeOffset, Utc};
 use std::array::from_fn;
@@ -166,7 +166,7 @@ impl Profile {
         let b1_bottom = 0.5 * (hm_f1 - HM_E);
         let mut p = Self {
             sunspots: series.sunspots, fo_f2, nm_f2, hm_f2, hm_f1, b2: 0.385 * nm_f2 / slope, b1_top: 0.3 * (hm_f2 - hm_f1), b1_bottom,
-            be_top: if b1_bottom > 7.0 { b1_bottom } else { 7.0 }, amplitudes: [0.0; 3],
+            be_top: max(b1_bottom, 7.0), amplitudes: [0.0; 3],
         };
         p.amplitudes = p.layer_amplitudes(nm_e, nm_f1, fo_f1);
         p
@@ -437,7 +437,7 @@ impl Ray {
         let ((s_sat, c_sat), (s_rec, c_rec)) = (sin_cos(satellite.latitude), sin_cos(receiver.latitude));
         let (sl, cl) = sin_cos(satellite.longitude - receiver.longitude);
         // angle at the centre of the Earth, then zenith angle at the receiver
-        let cos_d = (s_rec * s_sat + c_rec * c_sat * cl).min(1.0);
+        let cos_d = min(s_rec * s_sat + c_rec * c_sat * cl, 1.0);
         let (east, north) = (c_sat * sl, s_sat * c_rec - c_sat * s_rec * cl);
         let sin_d = (east * east + north * north).sqrt();
         let (u, v) = (r2 * sin_d, r2 * cos_d - r1);

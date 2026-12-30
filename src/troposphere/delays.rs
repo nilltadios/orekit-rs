@@ -3,7 +3,7 @@ use super::mapping::FieldShape;
 use super::{at_most, bilinear, field_bilinear, field_linear, interval, linear, Delay, Humidity, Weather};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Geodetic;
-use crate::math::fast::{cos, sin, sin_cos, tan, to_radians};
+use crate::math::fast::{cos, max, min, sin, sin_cos, tan, to_radians};
 use crate::math::gradient::Real;
 use crate::math::scalar::Scalar;
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -159,7 +159,8 @@ fn field_layer<T: Scalar>((s, c): (T, T), h: T, n: T) -> T {
 
 /// Slant delays from zenith delays and mapping factors, with gradients (north and east hydrostatic, north and east wet).
 pub fn slant(zenith: [f64; 2], factors: [f64; 2], gradients: Option<[f64; 4]>, azimuth: f64, elevation: f64) -> Delay {
-    let [h, w] = gradients.map_or([0.0; 2], |[nh, eh, nw, ew]| {
+    // nothing added is -0, which also leaves the sign of a zero
+    let [h, w] = gradients.map_or([-0.0; 2], |[nh, eh, nw, ew]| {
         let f = 1.0 / (sin(elevation) * tan(elevation) + 0.0032);
         let (s, c) = sin_cos(azimuth);
         [f * (nh * c + eh * s), f * (nw * c + ew * s)]
@@ -167,7 +168,7 @@ pub fn slant(zenith: [f64; 2], factors: [f64; 2], gradients: Option<[f64; 4]>, a
     Delay { zenith, slant: [zenith[0] * factors[0] + h, zenith[1] * factors[1] + w] }
 }
 
-fn zenith_angle(elevation: f64) -> f64 { (0.5 * PI - if elevation > LOW_ELEVATION { elevation } else { LOW_ELEVATION }).abs() }
+fn zenith_angle(elevation: f64) -> f64 { (0.5 * PI - max(elevation, LOW_ELEVATION)).abs() }
 
 fn saastamoinen(l0: f64, b: f64, z: f64, w: &Weather, correction: f64) -> Delay {
     let (inv_cos, tan) = (1.0 / cos(z), tan(z));
@@ -188,7 +189,7 @@ static CANONICAL_B: [[f64; 13]; 2] = [
 fn canonical_b(altitude: f64) -> f64 { linear(&CANONICAL_B[0], &CANONICAL_B[1], altitude.clamp(0.0, 6000.0)) }
 
 fn canonical_saastamoinen(elevation: f64, altitude: f64, w: &Weather) -> Delay {
-    saastamoinen(CANONICAL_L0, canonical_b(altitude), zenith_angle(elevation), w, 0.0)
+    saastamoinen(CANONICAL_L0, canonical_b(altitude), zenith_angle(elevation), w, -0.0)
 }
 
 /// Factor of the zenith delays (m).
@@ -205,7 +206,7 @@ fn modified_saastamoinen(elevation: f64, altitude: f64, w: &Weather) -> Delay {
 
 /// Correction of the modified Saastamoinen model (m), by altitude and zenith angle.
 fn slant_correction(h: f64, z: f64) -> f64 {
-    let z = z.min(0.5 * PI);
+    let z = min(z, 0.5 * PI);
     let (heights, angles, corrections) = corrections(h, z);
     bilinear(heights, angles, corrections, h, z)
 }

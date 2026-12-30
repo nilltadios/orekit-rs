@@ -3,7 +3,7 @@
 use super::tables::*;
 use super::weather::Activity;
 use crate::bodies::Ephemeris;
-use crate::math::fast::{cos, exp, log, pow, sin, sin_cos};
+use crate::math::fast::{cos, exp, log, min, pow, sin, sin_cos};
 use crate::math::lanes::Lanes;
 use crate::math::vector::linear_combination;
 use crate::time::{Date, Epoch};
@@ -296,7 +296,7 @@ impl<'a, const USUAL: bool> Model<'a, USUAL> {
     fn by_history(&self, p: &[f64; 150], daily: f64, diurnal: f64, [longitude, time]: [f64; 2]) -> (f64, f64, f64) {
         if p[51] == 0.0 { return (self.magnetic, 0.0, 0.0); }
         let (at, l) = (self.at, &self.plg);
-        let ex = exp(-10800.0 * p[51].abs() / (1.0 + p[138] * (45.0 - at.latitude.abs()))).min(0.99999);
+        let ex = min(exp(-10800.0 * p[51].abs() / (1.0 + p[138] * (45.0 - at.latitude.abs()))), 0.99999);
         let [_, g1, g2, g3, g4, g5, g6] = self.history.map(|ap| faded(ap, p[24].max(1.0e-4), p[25]));
         let ex2 = ex * ex;
         let (ex3, ex4) = (ex * ex2, ex2 * ex2);
@@ -376,7 +376,7 @@ impl<'a, const USUAL: bool> Model<'a, USUAL> {
     /// Density at a level of a gas of mass `xm` whose density at the lower boundary is `base`.
     fn density(&self, l: &Level, p: &Profile, base: f64, xm: f64, alpha: f64) -> f64 {
         let gamma = xm * self.gravity(ZLB) / (R_GAS * p.s * p.t_inf);
-        let e = if l.tt <= 0.0 { MIN_TEMP } else { MIN_TEMP.min(exp(-p.s * gamma * l.zg2)) };
+        let e = if l.tt <= 0.0 { MIN_TEMP } else { min(MIN_TEMP, exp(-p.s * gamma * l.zg2)) };
         let mut d = base * e * pow(p.t_lb / l.tt, 1.0 + alpha + gamma);
         if !d.is_finite() {
             // the reference gives up when the exponent is at its limit
@@ -385,7 +385,7 @@ impl<'a, const USUAL: bool> Model<'a, USUAL> {
         }
         if l.below {
             let gamma = xm * self.gravity(ZN1[0]) * p.span / R_GAS;
-            let e = if l.tz <= 0.0 { MIN_TEMP } else { MIN_TEMP.min(gamma * l.integral) };
+            let e = if l.tz <= 0.0 { MIN_TEMP } else { min(MIN_TEMP, gamma * l.integral) };
             d *= pow(p.top / l.tz, 1.0 + alpha) * exp(-e);
         }
         d
@@ -493,14 +493,14 @@ impl<'a, const USUAL: bool> Model<'a, USUAL> {
         let (s2, span) = self.nodes(&ZN2, &tn2, gradient, slope2);
         let x = self.zeta(if alt > ZN2[3] { alt } else { ZN2[3] }, ZN2[0]) / span;
         let gamma = xm * self.gravity(ZN2[0]) * span / R_GAS;
-        d *= (tn2[0] / (1.0 / s2.at(x))) * exp(-MIN_TEMP.min(gamma * s2.integral(x)));
+        d *= (tn2[0] / (1.0 / s2.at(x))) * exp(-min(MIN_TEMP, gamma * s2.integral(x)));
         if alt <= ZN3[0] {
             let tn3 = [tn2[3], node(3, 3), node(4, 4), node(5, 5), node(6, 6)];
             let slope3 = slope(7, 7, tn3[4], PMA[6][0] * PAVGM[6]);
             let (s3, span) = self.nodes(&ZN3, &tn3, slope2, slope3);
             let x = self.zeta(alt, ZN3[0]) / span;
             let gamma = xm * self.gravity(ZN3[0]) * span / R_GAS;
-            d *= (tn3[0] / (1.0 / s3.at(x))) * exp(-MIN_TEMP.min(gamma * s3.integral(x)));
+            d *= (tn3[0] / (1.0 / s3.at(x))) * exp(-min(MIN_TEMP, gamma * s3.integral(x)));
         }
         let fade = if alt > ZMIX { 1.0 - (ZN2[0] - alt) / (ZN2[0] - ZMIX) } else { 0.0 };
         let [he, dz28, o2, ar] = at72;

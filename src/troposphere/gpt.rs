@@ -4,7 +4,7 @@ use super::{bilinear, fields, legendre, Weather};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Geodetic;
 use crate::gnss::{header::as_java, Lines};
-use crate::math::fast::{cos, exp, normalize_angle, pow, rint, sin, sin_cos, to_radians, TWO_PI};
+use crate::math::fast::{cos, exp, max, normalize_angle, pow, rint, sin, sin_cos, to_radians, TWO_PI};
 use crate::math::scalar::Scalar;
 use crate::orbits::field::normalize_angle as field_normalize_angle;
 use crate::reading::Reading;
@@ -18,8 +18,7 @@ pub fn pressure_temperature(utc: &Utc, date: Epoch, point: &Geodetic, undulation
     let season = cos(((day + 1 - 28) as f64 / 365.25) * 2.0 * PI);
     let p = legendre::<10>(sin(point.latitude));
     let turns: [_; 10] = std::array::from_fn(|m| sin_cos(m as f64 * point.longitude));
-    let height = point.altitude - undulation;
-    let height = if height > 0.0 { height } else { 0.0 };
+    let height = max(point.altitude - undulation, 0.0);
     // mean and amplitude of the temperature, then of the pressure
     let mut sums = [0.0; 4];
     let orders = (0..10).flat_map(|n| (0..=n).map(move |m| (n, m)));

@@ -3,7 +3,7 @@ use super::{fields, larger, Path};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Geodetic;
 use crate::gnss::{header::as_java, Lines};
-use crate::math::fast::{atan2, cos, powi, sin_cos, TWO_PI};
+use crate::math::fast::{atan2, cos, max, powi, sin_cos, TWO_PI};
 use crate::math::scalar::Scalar;
 use crate::reading::Reading;
 use crate::time::{Epoch, FieldEpoch, Scale, TimeOffset};
@@ -49,10 +49,10 @@ impl Klobuchar {
         let local = t - (t / 86400.0).floor() * 86400.0;
 
         let slant = 1.0 + 16.0 * powi(0.53 - elevation / PI, 3);
-        let period = polynomial(&self.beta).max(72000.0);
+        let period = max(polynomial(&self.beta), 72000.0);
         let x = 2.0 * PI * (local - 50400.0) / period;
         let mut seconds = slant * (5.0 * 1e-9);
-        if x.abs() < 1.570 { seconds += slant * (polynomial(&self.alpha).max(0.0) * (1.0 - powi(x, 2) / 2.0 + powi(x, 4) / 24.0)); }
+        if x.abs() < 1.570 { seconds += slant * (max(polynomial(&self.alpha), 0.0) * (1.0 - powi(x, 2) / 2.0 + powi(x, 4) / 24.0)); }
         powi(1575.42e6 / frequency, 2) * 299792458.0 * seconds
     }
 
