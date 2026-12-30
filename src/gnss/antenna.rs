@@ -12,7 +12,7 @@ use super::{Lines, Records, SatId};
 use crate::math::fast::{normalize_angle, to_radians};
 use crate::math::Vector3;
 use crate::reading::{Noted, Reading};
-use crate::time::{DateTime, Epoch, TimeOffset};
+use crate::time::{Epoch, TimeOffset};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 const SIGNALS: &str = "G01 G02 G05 R01 R02 R03 R04 R06 E01 E05 E07 E08 E06 C01 C02 C05 C06 C07 C08 B01 B02 B03 B1C B1A B2A B2B B08 B3A \
@@ -109,7 +109,10 @@ impl AntennaFile {
 
     /// The antenna of a satellite at a date; if there are several, the one with the latest start.
     pub fn satellite(&self, satellite: SatId, date: Epoch) -> Option<&Antenna> {
-        let start = |a: &Antenna| match &a.owner { Owner::Satellite(s) if s.satellite == satellite && s.from <= date && date <= s.until => Some(s.from), _ => None };
+        if date.0.is_nan() { return None; }
+        // as in Orekit, what is no date comes after all others
+        let last = |d: Epoch| d.0.is_nan();
+        let start = |a: &Antenna| match &a.owner { Owner::Satellite(s) if s.satellite == satellite && !last(s.from) && s.from <= date && (last(s.until) || date <= s.until) => Some(s.from), _ => None };
         self.antennas.iter().filter_map(|a| Some((start(a)?, a))).max_by_key(|(from, _)| *from).map(|(_, a)| a)
     }
 
@@ -194,6 +197,14 @@ fn round(x: f64) -> i32 { (x + 0.5).floor() as i64 as i32 }
 impl Reader<'_> {
     fn note(&mut self, what: &'static str) -> Outcome<()> { self.how.note(self.line, what) }
 
+    /// As in Orekit, no date at all if the seconds are no number.
+    fn date(&mut self, row: &Row) -> Outcome<Epoch> {
+        let i = |k: usize| integer(row, 6 * k, 6);
+        let (minutes, second) = ([i(0)?, i(1)?, i(2)?, i(3)?, i(4)?], real(row, 30, 13)?);
+        if second.is_nan() { self.note("a date without seconds")?; }
+        FileScale::Gps.calendar(minutes, second).ok_or(Noted)
+    }
+
     fn line(&mut self, raw: &str) -> Outcome<()> {
         let row = &Row::new(raw);
         let label = row.label(60).ok_or(Noted)?;
@@ -224,8 +235,8 @@ impl Reader<'_> {
                 self.draft.pool = Some(self.pools.len());
                 self.pools.push(Vec::new());
             }
-            "VALID FROM" => draft.times[0] = date(row)?,
-            "VALID UNTIL" => draft.times[1] = date(row)?,
+            "VALID FROM" => self.draft.times[0] = self.date(row)?,
+            "VALID UNTIL" => self.draft.times[1] = self.date(row)?,
             "SINEX CODE" => draft.sinex_code = row.words(0, 10),
             "START OF FREQUENCY" => self.start(row)?,
             "NORTH / EAST / UP" => if !draft.in_errors {
@@ -366,7 +377,3 @@ impl Draft {
     }
 }
 
-fn date(row: &Row) -> Outcome<Epoch> {
-    let i = |k: usize| integer(row, 6 * k, 6);
-    DateTime::new(i(0)?, i(1)?, i(2)?, i(3)?, i(4)?, real(row, 30, 13)?).and_then(|d| FileScale::Gps.epoch(&d)).ok_or(Noted)
-}

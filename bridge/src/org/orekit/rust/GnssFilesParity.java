@@ -720,12 +720,14 @@ public final class GnssFilesParity {
                     AbsoluteDate date = new AbsoluteDate(1990, 1, 1, GPS).shiftedBy(R.nextDouble(0, 1.2e9));
                     // the ends of the time of an antenna, and just before and after them
                     if (i % 2 == 0) { SatelliteAntenna b = map.get(date); date = (R.nextBoolean() ? b.getValidFrom() : b.getValidUntil()).shiftedBy(pick(new Double[] {0.0, 1e-18, -1e-18})); }
-                    SatelliteAntenna a = map.get(date);
                     int found = rust.findAntenna(satellite, date);
+                    // from a file whose seconds are no number; Orekit has an error then
+                    if (date.isNaN()) { if (found >= 0) fail("antenna of " + satellite + " at no date"); continue; }
+                    SatelliteAntenna a = map.get(date);
                     compared++;
                     looked++;
                     boolean valid = !date.isBefore(a.getValidFrom()) && !date.isAfter(a.getValidUntil());
-                    if (!valid) invalid++;
+                    if (!valid) { invalid++; if (found >= 0 && Long.parseLong(owners.get(found).get(7)) < 0) fail("antenna of " + satellite + " from no date"); }
                     // where several are valid, Rust gives the one that starts last
                     else if (found < 0 || Long.parseLong(owners.get(found).get(6)) < a.getValidFrom().getSeconds()) fail("antenna of " + satellite + " at " + date);
                 }
