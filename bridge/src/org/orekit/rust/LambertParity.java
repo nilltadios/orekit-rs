@@ -50,6 +50,7 @@ public final class LambertParity {
                 if (ends[0].crossProduct(ends[1]).getZ() < 0 == posigrade) sigma = -sigma;
                 time = (r.nextBoolean() ? 2.0 / 3 * (1 - sigma * sigma * sigma) : Math.acos(sigma) + sigma * Math.sqrt(1 - sigma * sigma)) / Math.sqrt(2 * mu / (s * s * s)) * (r.nextInt(5) == 0 ? -1 : 1);
             }
+            if (Seeds.ODD) time = AbsoluteDate.J2000_EPOCH.shiftedBy(time).durationFrom(AbsoluteDate.J2000_EPOCH);
             var search = r.nextInt(3) == 0 ? new HouseholderParameters(2000, 1e-5, 1e-7) : new HouseholderParameters(r.nextInt(4) == 0 ? r.nextInt(5) : 50 + r.nextInt(100), Math.pow(10, -2 - 10 * r.nextDouble()), Math.pow(10, -2 - 10 * r.nextDouble()));
             int turns = r.nextInt(4) - 1;
             AbsoluteDate t = AbsoluteDate.J2000_EPOCH;
@@ -110,6 +111,14 @@ public final class LambertParity {
                 double period = 2 * Math.PI * Math.sqrt(Math.pow((r1 + r2) / 2, 3) / MU);
                 double dt = period * Math.pow(10, 3 * r.nextDouble() - 2.3) * (i % 7 == 0 ? -1 : 1);
                 double[] row = {r1 * u.getX(), r1 * u.getY(), r1 * u.getZ(), r2 * v.getX(), r2 * v.getY(), r2 * v.getZ(), dt};
+                if (Seeds.ODD) {
+                    double[] odd = Arrays.stream(row).map(x -> Seeds.odd(r, x)).toArray();
+                    double s = (Vector3D.distance(new Vector3D(odd[0], odd[1], odd[2]), new Vector3D(odd[3], odd[4], odd[5])) + new Vector3D(odd[0], odd[1], odd[2]).getNorm() + new Vector3D(odd[3], odd[4], odd[5]).getNorm()) / 2;
+                    // dates count in attoseconds
+                    if (Double.isFinite(odd[6])) odd[6] = AbsoluteDate.J2000_EPOCH.shiftedBy(odd[6]).durationFrom(AbsoluteDate.J2000_EPOCH);
+                    // Orekit gives a solution for every revolution that fits, so not where millions of them do
+                    if (!(Math.abs(odd[6]) * Math.sqrt(2 * MU / (s * s * s)) > 1e4)) row = odd;
+                }
                 MemorySegment.copy(row, 0, p, JAVA_DOUBLE, 56L * i, 7);
             }
             for (boolean posigrade : new boolean[] {true, false}) {
@@ -140,7 +149,7 @@ public final class LambertParity {
             failures += solver(n / 4, p);
             // all solutions up to 3 revolutions in Rust; Orekit returns every one, so use short transfers only
             int m = 0;
-            for (int i = 0; i < n && m < 20_000; i++) if (i % 200 != 3 && i % 50 != 2 && Math.abs(at(p, 7L * i + 6)) < 5000) MemorySegment.copy(p, 56L * i, p, 56L * m++, 56);
+            if (!Seeds.ODD) for (int i = 0; i < n && m < 20_000; i++) if (i % 200 != 3 && i % 50 != 2 && Math.abs(at(p, 7L * i + 6)) < 5000) MemorySegment.copy(p, 56L * i, p, 56L * m++, 56);
             double[] best = {1e18, 1e18};
             double sum = 0;
             for (int round = 0; round < (args.length > 0 ? 1 : 25); round++) {

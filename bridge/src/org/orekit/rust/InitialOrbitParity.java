@@ -209,6 +209,7 @@ public final class InitialOrbitParity {
                     seen[k] = method.ordinal() < 2 || method == Method.LAMBERT ? p : p.subtract(observers[k]).normalize();
                     seen[k] = seen[k].add(new Vector3D(noise * seen[k].getNorm(), new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5)));
                 }
+                if (Seeds.ODD) for (int k = 0; k < 3; k++) { seen[k] = Seeds.odd(r, seen[k]); observers[k] = Seeds.odd(r, observers[k]); }
                 if (method == Method.LAPLACE) observers = new Vector3D[] {site, spin.crossProduct(site), spin.crossProduct(spin.crossProduct(site))};
                 if (i % 100 == 99) dates[2] = dates[1];
                 if (method == Method.LAMBERT && i % 50 == 7) { var other = dates[0]; dates[0] = dates[1]; dates[1] = other; }
