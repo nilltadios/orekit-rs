@@ -773,7 +773,7 @@ try MeanPartials $f "position(|&p| p == which)" "position(|&p| p == which && p !
 m=src/dsst/course.rs
 try MeanEvents $m "?.through(new.orbit.variables, averaged.mu()).as_ref().and_then(Orbit::of)?" "?"
 try MeanEvents $m "fn whole(&self) -> bool { self.equations.is_some() }" "fn whole(&self) -> bool { false }"
-try MeanEvents src/propagation/ode.rs "if self.whole { 0 } else { MAIN }" "MAIN"
+try MeanEvents src/propagation/ode.rs "if self.whole { 0 } else { self.quiet() }" "MAIN"
 try MeanEvents src/propagation/ode.rs "if self.whole || since == 0.0 || left == 0.0" "if since == 0.0 || left == 0.0"
 try MeanEvents src/propagation/ode.rs "let lost = every_point && step.is_lost(P::CONTROLLED);" "let lost = false;"
 try MeanEvents src/propagation/ode.rs "self.y1[..controlled].iter()" "self.y1.iter()"
@@ -9439,7 +9439,7 @@ one 2245 PropagatorEquations $e "Orbit::new(self.variables, std::array::from_fn(
 one 7225 PropagatorEquations src/propagation/events.rs "if track.is_lost() { return Err(Lost(to.0)); }" ""
 one 10455 PropagatorEquations src/propagator/formula.rs "        let date = own;" "        let _ = own;"
 CASES="12000 5047 NUMERICAL"
-one 5517 PropagatorEquations $e "if self.variables.solved() && y[..6].iter().any(|y| y.is_nan())" "if false"
+one 5517 PropagatorEquations $e "if none && self.variables.solved() && y[..6].iter().any(|y| y.is_nan())" "if false"
 one 9128 PropagatorEquations src/propagation/maneuvers.rs "law.has_no_axes(q)) && !y.iter().any(|y| y.is_nan());" "law.has_no_axes(q));"
 CASES="5000 5052 NUMERICAL"
 one 88 PropagatorEvent src/events/scene.rs "o.angle_alone(kind)).unwrap_or_else(|| self.fail());" "o.angle(kind)).map_or_else(|| self.fail(), |x| x.0);"

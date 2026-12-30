@@ -269,6 +269,7 @@ struct Flight<'a, D> { dynamics: &'a D, start: Epoch, begun: Vec<f64>,
 
 impl<D: Model> Problem<14> for Flight<'_, D> {
     const CONTROLLED: usize = 7;
+    const BESIDE: bool = true;
     fn slope(&mut self, t: f64, y: &State) -> State {
         if y[6] <= 0.0 { self.empty = true; return [f64::NAN; 14]; }
         match self.dynamics.nominal(self.start.shifted(t), y) {
