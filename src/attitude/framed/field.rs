@@ -11,12 +11,13 @@ use crate::bodies::Ephemeris;
 use crate::coordinates::{FieldPlace, FieldRotation, FieldTurn, StampedPlace, Triple};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Ellipsoid;
+use crate::frames::heap::{apart, boxed};
 use crate::frames::{Chain, FieldProvider, FieldStaticTransform, FieldTransform, FieldTree, Frame, Tree};
 use crate::math::field_line::FieldLine;
 use crate::math::scalar::{Derivative2, Scalar};
 use crate::math::{Convention, Vector3};
 use crate::propagation::field::{AlongPath, Celestial, Error, FieldAttitude, FieldLaw, Whereabouts};
-use crate::time::{FieldEpoch, Interpolation};
+use crate::time::{Epoch, FieldEpoch, Interpolation};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -65,8 +66,8 @@ impl<T: Scalar> FieldLaw<T> for Seen<'_, T> {
 }
 
 /// The turn from one frame to another.
-fn turned<T: Scalar>(tree: &FieldTree<'_, T>, from: Frame, to: Frame, at: &FieldEpoch<T>) -> Result<FieldTurn<T>, Error> { Ok(tree.transform::<FieldTransform<T>>(from, to, at)?.turn) }
-fn axes<T: Scalar>(tree: &FieldTree<'_, T>, from: Frame, to: Frame, at: &FieldEpoch<T>) -> Result<FieldRotation<T>, Error> { Ok(tree.transform::<FieldStaticTransform<T>>(from, to, at)?.rotation) }
+fn turned<T: Scalar>(tree: &FieldTree<'_, T>, from: Frame, to: Frame, at: &FieldEpoch<T>) -> Result<FieldTurn<T>, Error> { Ok(tree.transform_boxed::<FieldTransform<T>>(from, to, at)?.turn) }
+fn axes<T: Scalar>(tree: &FieldTree<'_, T>, from: Frame, to: Frame, at: &FieldEpoch<T>) -> Result<FieldRotation<T>, Error> { Ok(tree.transform_boxed::<FieldStaticTransform<T>>(from, to, at)?.rotation) }
 
 fn next<T: Scalar>(a: FieldRotation<T>, b: FieldRotation<T>) -> FieldRotation<T> { a.compose(b, Convention::FrameTransform) }
 fn combined<T: Scalar>(a: FieldTurn<T>, b: FieldTurn<T>) -> FieldTurn<T> { FieldTransform::from(a).then(&b.into()).turn }
@@ -91,17 +92,35 @@ fn moving<T: Scalar>(at: &FieldEpoch<T>) -> FieldEpoch<Second<T>> { FieldEpoch {
 impl Framed {
     /// The attitude relative to a frame at a date with derivatives.
     pub fn field_attitude<T: Scalar>(&self, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<FieldAttitude<T>, Error> {
+        match self {
+            // laws of laws: what one needs itself is in another function, so that little stays on the stack for each
+            Self::Spinning { base, start, axis, rate } => base.field_spinning(*start, [*axis, axis.scale(rate / axis.norm())], *rate, tree, sky, path, at, to),
+            Self::Ground(law) => law.field_attitude(tree, sky, path, at, to),
+            Self::Aligned(law) => law.field_attitude(tree, sky, path, at, to),
+            Self::Joined(laws) => super::joined(laws, at.date).ok_or(Error::Attitude)?.field_attitude(tree, sky, path, at, to),
+            Self::Switching(laws) => laws.field_attitude(tree, sky, path, at, to),
+            Self::Frozen(base) => base.field_rotation(tree, sky, path, at, to).map(|rotation| apart(|| FieldAttitude { frame: to, stamped: FieldTurn::still(rotation).at(*at) })),
+            Self::Modified(base) => base.field_attitude(tree, sky, path, at, to),
+            _ => self.field_attitude_alone(tree, sky, path, at, to),
+        }
+    }
+
+    /// Of a law that turns about an axis relative to this one.
+    #[allow(clippy::too_many_arguments)]
+    fn field_spinning<T: Scalar>(&self, start: Epoch, [axis, spin]: [Vector3; 2], rate: f64, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<FieldAttitude<T>, Error> {
+        let base = self.field_attitude(tree, sky, path, at, to).map(|a| boxed(|| a.stamped.turn))?;
+        apart(|| Ok(FieldAttitude { frame: to, stamped: combined(*base, FieldTurn::uniform(spun(axis, rate, at.since_epoch(start))?, Triple::fixed(spin))).at(*at) }))
+    }
+
+    /// Of a law that asks no other one.
+    #[inline(never)]
+    fn field_attitude_alone<T: Scalar>(&self, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<FieldAttitude<T>, Error> {
         let relative = |frame: Frame, turn: FieldTurn<T>| FieldAttitude { frame, stamped: turn.at(*at) }.in_frame(tree, to);
         let done = |turn: FieldTurn<T>| Ok(FieldAttitude { frame: to, stamped: turn.at(*at) });
         match self {
             Self::Along(frame) => FieldAttitude::aligned(tree, *frame, at, to),
             Self::Turning(frame, start, motion) => FieldAttitude::fixed(*start, *frame, motion).shifted_by(at.since_epoch(*start)).in_frame(tree, to),
             Self::Local { inertial, axes, offset } => AlongPath { axes: *axes, offset: *offset, inertial: *inertial }.attitude(tree, path, at, to),
-            Self::Spinning { base, start, axis, rate } => {
-                let base = base.field_attitude(tree, sky, path, at, to)?.stamped.turn;
-                done(combined(base, FieldTurn::uniform(spun(*axis, *rate, at.since_epoch(*start))?, Triple::fixed(axis.scale(rate / axis.norm())))))
-            }
-            Self::Ground(law) => law.field_attitude(tree, sky, path, at, to),
             Self::Celestial { frame, body, sky: phase, pointing, phasing } => {
                 let satellite = path.stamped_at(tree, at, *frame)?.place;
                 let FieldPlace { position: p, velocity, .. } = sky.mark(body)?.stamped_at(tree, at, *frame)?.place - satellite;
@@ -113,7 +132,6 @@ impl Framed {
                 let turn = FieldTurn::uniform(rotation, rotation.apply(phased));
                 done(if to == *frame { turn } else { combined(turned(tree, to, *frame, at)?, turn) })
             }
-            Self::Aligned(law) => law.field_attitude(tree, sky, path, at, to),
             Self::Table(table, relative) => {
                 let offset = table.field_at(at).ok_or(Error::Attitude)?;
                 match relative {
@@ -121,22 +139,36 @@ impl Framed {
                     Relative::ToLocal(inertial, lof) => {
                         let place = path.stamped_at(tree, at, *inertial)?.place;
                         let axes = lof.field_transform(&place).ok_or(Error::Attitude)?;
-                        done(offset.after(tree.transform::<FieldTransform<T>>(to, *inertial, at)?.then(&axes).turn))
+                        done(offset.after(tree.transform_boxed::<FieldTransform<T>>(to, *inertial, at)?.then(&axes).turn))
                     }
                     Relative::Own(_) => Err(own("an attitude")),
                 }
             }
             Self::Navigation { .. } => Err(own("a navigation satellite")),
-            Self::Joined(laws) => super::joined(laws, at.date).ok_or(Error::Attitude)?.field_attitude(tree, sky, path, at, to),
-            Self::Switching(laws) => laws.field_attitude(tree, sky, path, at, to),
             Self::Free(frame, body) => relative(*frame, sky.free(body)?.at(at).ok_or(Error::Attitude)?),
-            Self::Frozen(base) => done(FieldTurn::still(base.field_rotation(tree, sky, path, at, to)?)),
-            Self::Modified(base) => base.field_attitude(tree, sky, path, at, to),
+            Self::Spinning { .. } | Self::Ground(_) | Self::Aligned(_) | Self::Joined(_) | Self::Switching(_) | Self::Frozen(_) | Self::Modified(_) => unreachable!("asked by itself"),
         }
     }
 
     /// The rotation as Orekit computes it alone, see [`Framed::rotation`].
     pub fn field_rotation<T: Scalar>(&self, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<FieldRotation<T>, Error> {
+        match self {
+            Self::Spinning { base, start, axis, rate } => { let base = base.field_rotation(tree, sky, path, at, to)?; apart(|| Ok(next(base, spun(*axis, *rate, at.since_epoch(*start))?))) }
+            Self::Ground(law) => law.field_rotation(tree, sky, path, at, to),
+            Self::Aligned(law) => law.field_rotation(tree, sky, path, at, to),
+            Self::Joined(laws) => super::joined(laws, at.date).ok_or(Error::Attitude)?.field_rotation(tree, sky, path, at, to),
+            Self::Switching(laws) => match laws.phase(at.date) {
+                Phase::Law(k) => laws.laws()[*k].field_rotation(tree, sky, path, at, to),
+                Phase::Slew(_) => laws.field_attitude(tree, sky, path, at, to).map(|a| a.stamped.turn.rotation),
+            },
+            Self::Frozen(base) => base.field_rotation(tree, sky, path, at, to),
+            Self::Table(..) | Self::Free(..) | Self::Navigation { .. } | Self::Modified(_) => self.field_attitude(tree, sky, path, at, to).map(|a| a.stamped.turn.rotation),
+            _ => self.field_rotation_alone(tree, sky, path, at, to),
+        }
+    }
+
+    #[inline(never)]
+    fn field_rotation_alone<T: Scalar>(&self, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<FieldRotation<T>, Error> {
         match self {
             Self::Along(frame) => axes(tree, to, *frame, at),
             Self::Turning(frame, start, motion) => {
@@ -144,39 +176,34 @@ impl Framed {
                 Ok(next(rotation, axes(tree, *frame, to, at)?))
             }
             Self::Local { inertial, axes, offset } => AlongPath { axes: *axes, offset: *offset, inertial: *inertial }.rotation(tree, path, at, to),
-            Self::Spinning { base, start, axis, rate } => Ok(next(base.field_rotation(tree, sky, path, at, to)?, spun(*axis, *rate, at.since_epoch(*start))?)),
-            Self::Ground(law) => law.field_rotation(tree, sky, path, at, to),
             Self::Celestial { frame, body, sky: phase, pointing, phasing } => {
                 let p = path.position_at(tree, at, *frame)?;
                 let sight = sky.mark(body)?.position_at(tree, at, *frame)? - p;
                 let rotation = FieldRotation::aligning([sight, Triple::fixed(*phase)], [*pointing, *phasing].map(Triple::fixed)).ok_or(Error::Attitude)?;
                 Ok(if to == *frame { rotation } else { next(axes(tree, to, *frame, at)?, rotation) })
             }
-            Self::Aligned(law) => law.field_rotation(tree, sky, path, at, to),
-            Self::Joined(laws) => super::joined(laws, at.date).ok_or(Error::Attitude)?.field_rotation(tree, sky, path, at, to),
-            Self::Switching(laws) => match laws.phase(at.date) {
-                Phase::Law(k) => laws.laws()[*k].field_rotation(tree, sky, path, at, to),
-                Phase::Slew(_) => Ok(laws.field_attitude(tree, sky, path, at, to)?.stamped.turn.rotation),
-            },
-            Self::Frozen(base) => base.field_rotation(tree, sky, path, at, to),
-            Self::Table(..) | Self::Free(..) | Self::Navigation { .. } | Self::Modified(_) => Ok(self.field_attitude(tree, sky, path, at, to)?.stamped.turn.rotation),
+            _ => unreachable!("asked by itself"),
         }
     }
 }
 
 impl Switching {
     fn field_attitude<T: Scalar>(&self, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<FieldAttitude<T>, Error> {
-        let slew: &Slew = match self.law(at.date) { Ok(law) => return law.field_attitude(tree, sky, path, at, to), Err(slew) => slew };
+        match self.law(at.date) { Ok(law) => law.field_attitude(tree, sky, path, at, to), Err(slew) => self.field_slewing(slew, tree, sky, path, at, to) }
+    }
+
+    #[inline(never)]
+    fn field_slewing<T: Scalar>(&self, slew: &Slew, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<FieldAttitude<T>, Error> {
         let Blending::Conditions(conditions) = slew.blend else { return Err(own("a transition")) };
         let other = &self.laws()[slew.laws[usize::from(slew.forward)]];
-        let anchor = FieldAttitude::fixed(slew.anchor.0, slew.frame, &slew.anchor.1);
         let there = match &slew.seen {
-            Some(motion) => FieldAttitude::fixed(other.date(slew.date), slew.frame, motion),
-            None => other.field_attitude(tree, sky, path, &slew.date.into(), slew.frame)?,
+            Some(motion) => boxed(|| FieldAttitude::fixed(other.date(slew.date), slew.frame, motion)),
+            None => other.field_attitude(tree, sky, path, &slew.date.into(), slew.frame).map(Box::new)?,
         };
+        let anchor = boxed(|| FieldAttitude::fixed(slew.anchor.0, slew.frame, &slew.anchor.1));
         let ends = if slew.forward { [anchor, there] } else { [there, anchor] };
-        let samples = [ends[0].in_frame(tree, to)?.stamped, ends[1].in_frame(tree, to)?.stamped];
-        Ok(FieldAttitude { frame: to, stamped: field_between(&samples, conditions, at).ok_or(Error::Attitude)?.at(*at) })
+        let [first, second] = [ends[0].in_frame(tree, to).map(Box::new)?, ends[1].in_frame(tree, to).map(Box::new)?];
+        apart(|| Ok(FieldAttitude { frame: to, stamped: field_between(&[first.stamped, second.stamped], conditions, at).ok_or(Error::Attitude)?.at(*at) }))
     }
 }
 
@@ -194,21 +221,26 @@ impl Ground {
                 let part = |f: fn(&Second<T>) -> T::Part| whole(Triple(p.each_ref().map(f)));
                 Ok(FieldPlace { position: part(|c| c.v), velocity: part(|c| c.d), acceleration: part(|c| c.dd) })
             }
-            Self::Sight { body, ellipsoid, by, axis, .. } => {
-                let (mut samples, mut centre) = (Vec::new(), None);
-                for (i, shift) in sight_shifts().into_iter().enumerate() {
-                    let at = at.shifted_exact(shift);
-                    let to_satellite = FieldStaticTransform { translation: -path.stamped_at(tree, &at, to)?.place.position, rotation: by.field_rotation(tree, sky, path, &at, to)? };
-                    let to_body = if i == 1 { centre.insert(tree.transform::<FieldTransform<T>>(to, *body, &at)?).at_rest() } else { tree.transform(to, *body, &at)? };
-                    let position = sight(ellipsoid, *axis, &to_satellite, &to_body)?;
-                    // the date loses its derivatives here
-                    samples.push(StampedPlace { at: at.date.into(), place: FieldPlace { position, velocity: Triple::ZERO, acceleration: Triple::ZERO } });
-                }
-                let target = StampedPlace::interpolate(&samples, at, &Interpolation { points: 3, ..Interpolation::default() }, 0).ok_or(Error::Attitude)?.place;
-                Ok(match centre { Some(change) if !tree.leaves(to, *body, at) => change.inverse().apply(target), _ => target })
-            }
+            Self::Sight { body, ellipsoid, by, axis, .. } => Self::field_seen(*body, ellipsoid, by, *axis, tree, sky, path, at, to),
             Self::Compensated { base, .. } | Self::Steered { base, .. } => base.field_target(tree, sky, path, at, to),
         }
+    }
+
+    /// Where an axis of the satellite meets the ground, as that moves.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn field_seen<T: Scalar>(body: Frame, ellipsoid: &Ellipsoid, by: &Framed, axis: Vector3, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<FieldPlace<T>, Error> {
+        let (mut samples, mut centre) = (Vec::new(), None);
+        for (i, shift) in sight_shifts().into_iter().enumerate() {
+            let at = at.shifted_exact(shift);
+            let to_satellite = FieldStaticTransform { translation: -path.stamped_at(tree, &at, to)?.place.position, rotation: by.field_rotation(tree, sky, path, &at, to)? };
+            let to_body = if i == 1 { centre.insert(tree.transform_boxed::<FieldTransform<T>>(to, body, &at)?).at_rest() } else { *tree.transform_boxed(to, body, &at)? };
+            let position = sight(ellipsoid, axis, &to_satellite, &to_body)?;
+            // the date loses its derivatives here
+            samples.push(StampedPlace { at: at.date.into(), place: FieldPlace { position, velocity: Triple::ZERO, acceleration: Triple::ZERO } });
+        }
+        let target = StampedPlace::interpolate(&samples, at, &Interpolation { points: 3, ..Interpolation::default() }, 0).ok_or(Error::Attitude)?.place;
+        Ok(match centre { Some(change) if !tree.leaves(to, body, at) => change.inverse().apply(target), _ => target })
     }
 
     /// Its position, computed alone (`getTargetPosition`).
@@ -240,6 +272,30 @@ impl Ground {
     }
 
     fn field_attitude<T: Scalar>(&self, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<FieldAttitude<T>, Error> {
+        match self {
+            Self::Sight { by, .. } => by.field_attitude(tree, sky, path, at, to),
+            Self::Steered { base, sun, phasing, .. } => {
+                let base = base.field_attitude(tree, sky, path, at, to).map(|a| boxed(|| a.stamped.turn))?;
+                Self::field_steered(&base, sun, *phasing, tree, sky, path, at, to)
+            }
+            _ => self.field_attitude_alone(tree, sky, path, at, to),
+        }
+    }
+
+    /// A law turned about its Z axis so that an axis points at the Sun. As the one that compensates the turn of the body it works in the wanted frame, whatever its own is.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn field_steered<T: Scalar>(base: &FieldTurn<T>, sun: &Mark, phasing: Vector3, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<FieldAttitude<T>, Error> {
+        let z = axis(Vector3::PLUS_K);
+        let satellite = path.stamped_at(tree, at, to)?.place;
+        let normal = z.cross(base.apply(sky.mark(sun)?.stamped_at(tree, at, to)?.place - satellite));
+        let phasing = axis(Vector3::PLUS_K.cross(phasing).normalize());
+        let turn = FieldTurn::aligning([z, normal.normalized()], [z, phasing], 1.0e-9).ok_or(Error::Attitude)?;
+        Ok(FieldAttitude { frame: to, stamped: turn.after(*base).at(*at) })
+    }
+
+    #[inline(never)]
+    fn field_attitude_alone<T: Scalar>(&self, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<FieldAttitude<T>, Error> {
         let done = |frame: Frame, turn: Option<FieldTurn<T>>| Ok::<_, Error>(FieldAttitude { frame, stamped: turn.ok_or(Error::Attitude)?.at(*at) });
         let [y, z] = [Vector3::PLUS_J, Vector3::PLUS_K].map(axis);
         match self {
@@ -254,10 +310,9 @@ impl Ground {
                 let normal = sight.cross(FieldPlace { position: v, velocity: a, acceleration: jerk }).normalized();
                 done(*inertial, FieldTurn::aligning([sight.normalized(), normal], [z, y], 1.0e-6))?.in_frame(tree, to)
             }
-            Self::Sight { by, .. } => by.field_attitude(tree, sky, path, at, to),
-            // these two work in the wanted frame, whatever their own is
+            // this one works in the wanted frame, whatever its own is
             Self::Compensated { base, .. } => {
-                let from_body = tree.transform::<FieldTransform<T>>(self.body(), to, at)?;
+                let from_body = tree.transform_boxed::<FieldTransform<T>>(self.body(), to, at)?;
                 let target = base.field_target(tree, sky, path, at, to)?;
                 let sliding = if tree.leaves(self.body(), to, at) { target } else { from_body.inverse().apply(target) };
                 let sight = target - path.stamped_at(tree, at, to)?.place;
@@ -266,13 +321,7 @@ impl Ground {
                 let normal = sight.cross(FieldPlace { position: v, velocity: a, acceleration: Triple::ZERO }).normalized();
                 done(to, FieldTurn::aligning([sight.normalized(), normal.normalized()], [z, y], 1.0e-9))
             }
-            Self::Steered { base, sun, phasing, .. } => {
-                let base = base.field_attitude(tree, sky, path, at, to)?.stamped.turn;
-                let satellite = path.stamped_at(tree, at, to)?.place;
-                let normal = z.cross(base.apply(sky.mark(sun)?.stamped_at(tree, at, to)?.place - satellite));
-                let phasing = axis(Vector3::PLUS_K.cross(*phasing).normalize());
-                done(to, FieldTurn::aligning([z, normal.normalized()], [z, phasing], 1.0e-9).map(|turn| turn.after(base)))
-            }
+            Self::Sight { .. } | Self::Steered { .. } => unreachable!("asked by itself"),
         }
     }
 
@@ -391,5 +440,58 @@ impl Aligned {
             Look::At(Direction::Velocity) => velocity.unit(),
             Look::At(Direction::Momentum) => s.place.momentum().unit(),
         }.ok_or(Error::Attitude)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lof::Lof;
+    use crate::math::gradient::Gradient;
+    use crate::math::Rotation;
+    use crate::time::Utc;
+    use std::cell::Cell;
+
+    type Many = Derivative2<Gradient<20>>;
+
+    /// A satellite that notes where the stack is when a law asks for it.
+    struct Probe(Cell<usize>);
+
+    impl Whereabouts<Many> for Probe {
+        fn stamped_at(&self, _: &FieldTree<'_, Many>, at: &FieldEpoch<Many>, _: Frame) -> Result<StampedPlace<Many>, Error> {
+            let here = 0_u8;
+            self.0.set(std::ptr::from_ref(&here).addr());
+            Ok(FieldPlace::fixed([Vector3::new(7e6, 0.0, 0.0), Vector3::new(0.0, 5300.0, 5300.0), Vector3::new(-8.0, 0.0, 0.0)]).at(*at))
+        }
+    }
+
+    /// Laws that ask others keep little on the stack for each, see [`crate::frames::heap`].
+    #[test]
+    fn a_chain_of_laws_needs_little_stack() {
+        let used = |around: &dyn Fn(Framed) -> Framed, levels: usize| {
+            let tree = Tree::new(&Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S\n").unwrap());
+            let mut law = Framed::Local { inertial: Tree::GCRF, axes: Lof::from_name("LVLH").unwrap(), offset: Rotation::IDENTITY };
+            for _ in 0..levels { law = around(law); }
+            let (probe, here) = (Probe(Cell::new(0)), 0_u8);
+            let at = FieldEpoch::from(Epoch::J2000).shifted_by(Many { v: Gradient::variable(0, 1.0), d: Gradient::variable(1, 1.0), dd: Gradient::variable(2, 0.0) });
+            law.field_attitude(&FieldTree::new(&tree), &FieldSky::new(&tree), &probe, &at, Tree::GCRF).unwrap();
+            std::ptr::from_ref(&here).addr() - probe.0.get()
+        };
+        let work = move || {
+            let laws: [(&str, &dyn Fn(Framed) -> Framed); 5] = [
+                ("spinning", &|base| Framed::Spinning { base: Box::new(base), start: Epoch::J2000, axis: Vector3::PLUS_K, rate: 0.01 }),
+                ("frozen", &|base| Framed::Frozen(Box::new(base))),
+                ("modified", &|base| Framed::Modified(Box::new(base))),
+                ("joined", &|base| Framed::joined(vec![(Epoch::J2000, base)])),
+                ("switching", &|base| Framed::Switching(Switching::new(vec![base], 0, true).unwrap())),
+            ];
+            for (name, around) in laws {
+                let level = (used(around, 6) - used(around, 3)) / 3;
+                println!("a law that is {name}: {level} bytes");
+                // without optimization; the largest changes of frame have 10,000 bytes
+                assert!(level < 32_768, "{name}: {level}");
+            }
+        };
+        std::thread::Builder::new().stack_size(1 << 28).spawn(work).unwrap().join().unwrap();
     }
 }

@@ -3,6 +3,7 @@ use super::{Error, FieldLaw};
 use crate::attitude::Motion;
 use crate::coordinates::{FieldAbsolute, FieldPlace, FieldTurn, StampedPlace, StampedTurn, Triple};
 use crate::covariance::Reference;
+use crate::frames::heap::apart;
 use crate::frames::{Chain, FieldStaticTransform, FieldTransform, FieldTree, Frame, FrameError, Tree};
 use crate::math::scalar::Scalar;
 use crate::math::Convention::VectorOperator;
@@ -31,7 +32,7 @@ impl<T: Scalar> FieldAttitude<T> {
 
     /// Along the axes of the frame `axes`, as `FrameAlignedProvider` gives it to a satellite in `frame`.
     pub fn aligned(tree: &FieldTree<'_, T>, axes: Frame, at: &FieldEpoch<T>, frame: Frame) -> Result<Self, Error> {
-        Ok(Self { frame, stamped: tree.transform::<FieldTransform<T>>(frame, axes, at)?.turn.at(*at) })
+        Ok(Self { frame, stamped: tree.transform_boxed::<FieldTransform<T>>(frame, axes, at)?.turn.at(*at) })
     }
 
     /// From a message, as `AttitudeEndpoints.build`: the turn into the body of the satellite, or out of it if not `into_body`, from or to a frame of the tree or a local orbital frame. `state` gives the motion of the satellite in `frame`, for the latter.
@@ -54,10 +55,12 @@ impl<T: Scalar> FieldAttitude<T> {
     /// The same attitude as seen from another frame.
     pub fn in_frame(&self, tree: &FieldTree<'_, T>, frame: Frame) -> Result<Self, Error> {
         if frame == self.frame { return Ok(*self); }
-        let (FieldTurn { rotation, rate, acceleration }, at) = (self.stamped.turn, self.stamped.at);
-        let t = tree.transform::<FieldTransform<T>>(frame, self.frame, &at)?.turn;
-        let turn = FieldTurn { rotation: rotation.compose(t.rotation, VectorOperator), rate: rate + rotation.apply(t.rate), acceleration: acceleration + rotation.apply(t.acceleration) };
-        Ok(Self { frame, stamped: turn.at(at) })
+        let change = tree.transform_boxed::<FieldTransform<T>>(frame, self.frame, &self.stamped.at)?;
+        Ok(apart(|| {
+            let (FieldTurn { rotation, rate, acceleration }, at, t) = (self.stamped.turn, self.stamped.at, &change.turn);
+            let turn = FieldTurn { rotation: rotation.compose(t.rotation, VectorOperator), rate: rate + rotation.apply(t.rate), acceleration: acceleration + rotation.apply(t.acceleration) };
+            Self { frame, stamped: turn.at(at) }
+        }))
     }
 }
 
