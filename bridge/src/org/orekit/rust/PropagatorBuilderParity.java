@@ -228,14 +228,20 @@ public final class PropagatorBuilderParity {
         GuidanceParity.Both law() { return GuidanceParity.law(r, at, 1e4, s.frame); }
         AttitudeProvider limited(AttitudeProvider law) { return kind == Kind.NUMERICAL ? GuidanceParity.limited(law) : law; }
 
+        /** A reference for drawing an impulse target before the builder has made an orbit. */
+        Orbit reference() {
+            return new KeplerianOrbit(7e6, 0, 0, 0, 0, 0, PositionAngleType.MEAN, s.world.frames().getFirst(), at, PropagatorParity.MU);
+        }
+
         /** Impulses of the builder, where the port can look at the states. Navigation satellites take none in Orekit. */
         boolean impulse() {
             if (kind.integrates() || kind == Kind.STORED || s.f != 0 && s.f != 2) return false;
             if (r.nextInt(6) == 0) { order("no impulses", 12, new long[0], () -> { if (b instanceof AbstractAnalyticalPropagatorBuilder<?, ?, ?> a) a.clearImpulseManeuvers(); }); return true; }
             var seen = new EventParity.Satellite(s.f == 2 ? EventParity.Motion.TLE : EventParity.Motion.KEPLER, null, null);
             AbsoluteDate to = at.shiftedBy(r.nextDouble(-1, 1) * 2e4);
+            Orbit near = AimParity.on ? reference() : null;
             ImpulseParity.Tied t;
-            do t = ImpulseParity.tied(r, s.frame, 4.5, seen, List.of(), at, to, List.of("node", "apside", "date", "date", "dates", "latitude", "altitude").get(r.nextInt(7)), null); while (t.how() != 3);
+            do t = ImpulseParity.tied(r, s.frame, 4.5, seen, List.of(), at, to, List.of("node", "apside", "date", "date", "dates", "latitude", "altitude").get(r.nextInt(7)), near); while (t.how() != 3);
             var tied = t;
             order("impulse at " + tied.kind(), 11, RustEvents.code(tied.rust()), () -> {
                 int[] met = {0}, asked = {0};
@@ -245,7 +251,7 @@ public final class PropagatorBuilderParity {
                     return response == RustEvents.Response.STOP || response == (increasing ? RustEvents.Response.STOP_ON_INCREASING : RustEvents.Response.STOP_ON_DECREASING) ? Action.STOP : Action.CONTINUE;
                 };
                 EventDetector d = PropagatorEventParity.moving(FreeEventParity.patient(tied.asked().both().java().apply(handler)), () -> { if (++asked[0] > 60_000) throw new ManeuverParity.Endless(); });
-                ((AbstractAnalyticalPropagatorBuilder<?, ?, ?>) b).addImpulseManeuver(new ImpulseManeuver(d, tied.law() == null ? null : tied.law().java(), ImpulseProvider.of(tied.add()[1]), tied.isp(), tied.cost()));
+                ((AbstractAnalyticalPropagatorBuilder<?, ?, ?>) b).addImpulseManeuver(new ImpulseManeuver(d, tied.law() == null ? null : tied.law().java(), tied.size(), tied.isp(), tied.cost()));
             });
             return true;
         }
@@ -289,7 +295,7 @@ public final class PropagatorBuilderParity {
             // very short steps would take for ever
             w.b.setAttitudeProvider(w.limited(w.b.getAttitudeProvider()));
             // it gets its own when the builder is ready
-            s.p = new KeplerianPropagator(new KeplerianOrbit(7e6, 0, 0, 0, 0, 0, PositionAngleType.MEAN, s.world.frames().getFirst(), w.at, PropagatorParity.MU));
+            s.p = new KeplerianPropagator(w.reference());
             s.log.mark(1);
         }));
     }
