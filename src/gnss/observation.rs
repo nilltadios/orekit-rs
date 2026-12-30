@@ -201,7 +201,10 @@ impl Observations {
     pub fn clock(&self, points: usize) -> Option<Clock<f64>> {
         let (mut offsets, mut previous) = (Vec::new(), None);
         for (i, e) in self.epochs.iter().enumerate().filter(|(i, _)| !self.rows(*i).is_empty()) {
-            if previous.is_none_or(|p| self.epochs[i].date.since(p) > 0.5 * self.header.interval) { offsets.push(Offset { at: e.date.into(), bias: e.clock, rate: f64::NAN, acceleration: f64::NAN }); }
+            let offset = Offset { at: e.date.into(), bias: e.clock, rate: f64::NAN, acceleration: f64::NAN };
+            if previous.is_none_or(|p| e.date.since(p) > 0.5 * self.header.interval) { offsets.push(offset); }
+            // Orekit asks this for each satellite, so that each counts if the interval is below zero
+            if self.header.interval < 0.0 { offsets.extend(self.rows(i).skip(1).map(|_| offset)); }
             previous = Some(e.date);
         }
         if offsets.iter().all(|o| o.bias == 0.0) { return None; }
