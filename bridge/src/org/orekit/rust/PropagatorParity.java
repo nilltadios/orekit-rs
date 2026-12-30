@@ -214,6 +214,16 @@ public final class PropagatorParity {
             return !kind.integrates() && all.stream().anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes.")) && all.stream().anyMatch(x -> Set.of("buildOrbitalElements", "buildFieldStateFromFieldOrbit").contains(x.getMethodName()) || x.getClassName().endsWith(".FieldGnssPropagator"));
         }
 
+        /** Whether the law found no attitude while the date of an event was searched for a detector that needs none, as exactly at a node where two directions are the same. */
+        boolean unasked(RuntimeException e) {
+            return kind.integrates() && Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).anyMatch(x -> {
+                List<String> calls = Arrays.stream(x.getStackTrace()).map(StackTraceElement::getMethodName).toList();
+                int k = calls.indexOf("convertToOrekitWithoutAdditional");
+                return k > 0 && k + 1 < calls.size() && calls.get(k + 1).equals("convertToOrekitForEventFunction") && calls.stream().anyMatch(c -> c.contains("findRoot"))
+                    && Arrays.stream(x.getStackTrace()).limit(k).anyMatch(c -> c.getClassName().startsWith("org.orekit.attitudes."));
+            });
+        }
+
         void attempt(int number, Runnable run) {
             int before = log.all.size();
             log.lost = -1;
@@ -235,6 +245,7 @@ public final class PropagatorParity {
                 boolean unneeded = kind == Kind.NAVIGATION && (number == 3 || number == 11) || kind.integrates() && Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).flatMap(x -> Arrays.stream(x.getStackTrace())).anyMatch(x -> x.getMethodName().equals("computeDerivatives"));
                 // nor does the port look for the attitude where a detector is evaluated that does not need it; where that is the end of a step it does (-Dstrict=true)
                 boolean search = !Boolean.getBoolean("strict") && kind.integrates() && String.valueOf(e.getMessage()).contains("is larger than the maximum") && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("convertToOrekitForEventFunction"));
+                search |= unasked(e);
                 // nor for the attitude by a law of derivatives, which nobody sees
                 boolean law = unseen(e);
                 unneeded |= law;
