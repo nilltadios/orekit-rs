@@ -279,7 +279,7 @@ public final class DelayPartialsParity {
             }
         } finally { Files.delete(slanted); }
         for (int k = 0, m = FastMath.max(1, n / 8); k < 8 && k * m < n; k++) {
-            byte[] bytes = EarthModelsParity.message(c.random);
+            byte[] bytes = EarthModelsParity.readable(c.random);
             run.run("SSR message " + k, new RustDelayPartials.Message(bytes), vtec(earth, bytes), L1, k * m, FastMath.min(n, (k + 1) * m));
         }
         for (int k = 0, m = FastMath.max(1, rays / NEQUICK.length); k < NEQUICK.length && k * m < rays; k++)
