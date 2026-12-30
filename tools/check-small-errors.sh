@@ -2615,7 +2615,7 @@ CASES=60
 try Event $m " Epoch::shifted(self, if forward { f64::EPSILON / 2.0 }" " Epoch::shifted(self, if forward { f64::EPSILON }"
 try Event $m "if (d >= 0.0) == (x <= 0.5 * d) {" "if x <= 0.5 * d {"
 CASES=300
-try NumericalEvent $m "((T::seconds(left).abs() / max_check).ceil() as i32).max(1)" "((T::seconds(left).abs() / max_check).floor() as i32).max(1)"
+try NumericalEvent $m "{ checks }.ceil() as i32" "{ checks }.floor() as i32"
 try NumericalEvent $m "if T::number(b.1) == 0.0 || self.positive" "if self.positive"
 try NumericalEvent $m "if positive(next.1) == self.positive { at = next; } else { (before, after) = ((a.0, again), Some(next)); }" "at = next;"
 try NumericalEvent $m "if positive(a.1) != positive(again) {" "if false {"

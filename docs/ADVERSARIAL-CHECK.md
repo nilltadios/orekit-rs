@@ -94,7 +94,7 @@ Five and a half hours, about 340 runs, often four at the same time. "Passes" mea
 - **Without the AVX2 copies** (`x86-64`, portable): `MathParity`, `HostileParity`, SGP4, Kepler's equation, analytical models, atmospheres, elements, frames, tides, ionospheres, SP3, geometry, displacements, forces and partial
   derivatives. **Nothing was found.**
 - **Rust**: the bridge for null pointers (P10) and for checks that hide faults of the library (C2), sizes that come from files or arguments (P4, P11), shared state between calls (P2). All 273 unit tests pass.
-- `tools/check-small-errors.sh`: all 7,175 errors still find their text; 4 were adapted, and each is still caught.
+- `tools/check-small-errors.sh`: all 7,175 errors still find their text; 5 were adapted, and each is still caught.
 
 ## Not reached
 
