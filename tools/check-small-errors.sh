@@ -1900,7 +1900,7 @@ try DelayPartials $m "a2 * a2 + a2 * 12.0 * b" "a2 * a2 + b * 12.0 * a2"
 try DelayPartials $m "b * tan * tan * l0" "b * (tan * tan) * l0"
 try DelayPartials src/troposphere/weather.rs "(-(dh * 2.26e-5) + 1.0).pow(5.225)" "(-(dh * 2.26e-5) + 1.0).power(T::from(5.225))"
 m=src/troposphere/source.rs
-try DelayPartials $m "h * dry + w * (self.delay - dry)" "h * dry + w * self.delay - w * dry"
+try DelayPartials $m "w * G::constant(self.delay - dry)" "w * G::constant(self.delay) - w * G::constant(dry)"
 try DelayPartials $m "h.v * 0.0 + w.v" "w.v"
 try DelayPartials $m "let wet = self.delay - dry;
         let [h, w] = self.factors.at(a, elevation);" "let wet = self.delay;
@@ -3545,7 +3545,7 @@ try GnssFiles $m 'table.values.copy_within(..table.columns, last * table.columns
 try GnssFiles $m 'in self.single.iter_mut().zip(words().skip(1)) { *v = as_java(word).ok_or(Noted)? * MM; }' 'in self.single.iter_mut().zip(words().skip(1)) { *v = as_java(word).ok_or(Noted)? / 1000.0; }'
 try GnssFiles $m 'real(row, 0, 10)? * MM, ' 'real(row, 0, 10)? / 1000.0, '
 try GnssFiles $m '[real(row, 0, 10)? * MM, real(row, 10, 10)? * MM,' '[real(row, 10, 10)? * MM, real(row, 0, 10)? * MM,'
-try GnssFiles $m 'FileScale::Gps.epoch(&d)' 'FileScale::Tai.epoch(&d)'
+try GnssFiles $m 'FileScale::Gps.calendar(' 'FileScale::Tai.calendar('
 CASES="8 observations"
 m=src/gnss/hatanaka.rs
 try GnssFiles $m "if self.known < self.order { self.known += 1; }" "if self.known + 1 < self.order { self.known += 1; }"
@@ -3652,7 +3652,7 @@ try GnssFiles $m "if year >= 80 { 1900 + year }" "if year > 80 { 1900 + year }"
 try GnssFiles $m "if year < 100 { four_digits(year) }" "if year <= 100 { four_digits(year) }"
 CASES="8 antennas"
 m=src/gnss/antenna.rs
-try GnssFiles $m "s.from <= date && date <= s.until" "s.from <= date && date < s.until"
+try GnssFiles $m "date <= s.until)" "date < s.until)"
 try GnssFiles $m ".filter(|s| s.system != b'M')" ""
 CASES="8 observations"
 m=src/gnss/hatanaka.rs
@@ -4005,7 +4005,7 @@ try Elements $m "let c5 = -1.0 / (r2 * si * si);" "let c5 = -1.0 / (r2 * (si * s
 m=src/lambert.rs
 try Lambert $m "absolute: 1.0e-5" "absolute: 1.0e-6"
 try Lambert $m "relative: 1.0e-7" "relative: 1.0e-4"
-try Lambert $m "if dt < 0.0 { return" "if dt < -1.0e4 { return"
+try Lambert $m "if tau < 0.0 { return" "if tau < -1.0 { return"
 try Lambert $m "l.shortest_time(n)? > tau { l.max_revolutions -= 1; }" "l.shortest_time(n)? > tau * 1.01 { l.max_revolutions -= 1; }"
 try Lambert $m "tau < tau_min_energy + n as f64 * PI &&" "tau < tau_min_energy + (n as f64 - 0.5) * PI &&"
 try Lambert $m "2.5 * t1 / tau * (t1 - tau) /" "2.5 * (t1 / tau) * (t1 - tau) /"

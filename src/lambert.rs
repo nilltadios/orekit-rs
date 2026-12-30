@@ -72,15 +72,17 @@ impl Lambert {
 
     /// The same with other limits of the searches.
     pub fn searching(search: Search, mu: f64, posigrade: bool, [p1, p2]: [Vector3; 2], dt: f64) -> Option<Self> {
-        if dt < 0.0 { return Some(Self { backward: true, ..Self::searching(search, mu, posigrade, [p2, p1], -dt)? }); }
         let r = [p1.norm(), p2.norm()];
         let distance = (p2 - p1).norm();
         let s = (r[0] + r[1] + distance) / 2.0;
+        let tau = (2.0 * mu / (s * s * s)).sqrt() * dt;
+        // not where it vanishes next to positions of 1e100 m
+        if tau < 0.0 { return Some(Self { backward: true, ..Self::searching(search, mu, posigrade, [p2, p1], -dt)? }); }
         let radial = [p1.normalize(), p2.normalize()];
         let normal = radial[0].cross(radial[1]);
         if normal.norm() == 0.0 { return None; }
         let normal = normal.normalize();
-        let mut sigma = (1.0 - 1.0f64.min(distance / s)).sqrt();
+        let mut sigma = (1.0 - crate::math::fast::min(1.0, distance / s)).sqrt();
         let mut along = if normal.z < 0.0 {
             sigma = -sigma;
             radial.map(|r| r.cross(normal))
@@ -90,14 +92,13 @@ impl Lambert {
             along = along.map(|a| -a);
         }
         let tau_min_energy = acos(sigma) + sigma * (1.0 - sigma * sigma).sqrt();
-        let tau = (2.0 * mu / (s * s * s)).sqrt() * dt;
         let rho = (r[0] - r[1]) / distance;
         let shortest = if (tau_min_energy - tau).abs() <= EPSILON { Path::MinimumEnergy } else if tau < tau_min_energy { Path::Low } else { Path::High };
         let past = tau - 2.0 / 3.0 * (1.0 - (sigma * sigma * sigma));
         let shape = if past.abs() <= EPSILON { Shape::Parabola } else if past > 0.0 { Shape::Ellipse } else { Shape::Hyperbola };
         let mut l = Self {
             sigma, tau, gamma: (mu * s / 2.0).sqrt(), rho, zeta: (1.0 - rho * rho).sqrt(), r, radial, along, shortest, shape, search,
-            max_revolutions: (tau / PI).floor() as u32, backward: false,
+            max_revolutions: crate::math::fast::min((tau / PI).floor(), i32::MAX as f64) as u32, backward: false,
             one_minus_sigma2: 1.0 - sigma * sigma, two_sigma3: 2.0 * sigma * sigma * sigma,
             tau_min_energy, tau_parabolic: 2.0 * (1.0 - (sigma * sigma * sigma)) / 3.0,
         };

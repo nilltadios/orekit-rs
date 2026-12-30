@@ -192,7 +192,13 @@ public final class CollisionParity {
                     else m[k] = matrix(r, kind[k] == keplerian ? new double[] {s, s / 7e6, s / 7e6, s / 7e6, s / 7e6, s / 7e6} : new double[] {s, s * r.nextDouble(), s, s / 1000, s / 1000, s / 1000});
                 }
                 if (i % 50 == 49) m[0].addToEntry(0, 1, 1e-3 * m[0].getEntry(0, 0));
-                pairs.add(new Pair(a, m[0], b, m[1], Math.pow(10, 3 * r.nextDouble() - 0.5)));
+                double radius = Math.pow(10, 3 * r.nextDouble() - 0.5);
+                if (Seeds.ODD) {
+                    b = new PVCoordinates(Seeds.odd(r, b.getPosition()), Seeds.odd(r, b.getVelocity()));
+                    radius = Seeds.odd(r, radius);
+                    for (RealMatrix c : m) if (r.nextInt(4) == 0) for (int j = 0; j < 6; j++) for (int l = 0; l <= j; l++) { double x = Seeds.odd(r, c.getEntry(j, l)); c.setEntry(j, l, x); c.setEntry(l, j, x); }
+                }
+                pairs.add(new Pair(a, m[0], b, m[1], radius));
             }
             // elements of an orbit above the equator have no covariance, but the satellites a distance
             PVCoordinates level = new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(-100, 7500, 0));

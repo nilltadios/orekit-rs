@@ -301,7 +301,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | Command | Does |
 |---|---|
 | `tools/build.sh` | builds the library and the bridge |
-| `tools/quick.sh TidesParity ...` | rebuild in seconds while working and compare the named parts with Java; same bits, slower library |
+| `tools/quick.sh TidesParity ...` | a faster build while working (5 to 15 minutes with four cores and other work, less on a larger computer) and compare the named parts with Java; same bits, slower library |
 | `tools/parity.sh` | runs every comparison with Java; exit status 0 only if all bits match |
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
@@ -336,6 +336,10 @@ by at most 3.3e-16 rad (2 nm on the ground) over the 69 days tested by `examples
 
 Integrating Keplerian elements can fail for nearly circular orbits, here as in Orekit: a trial step reaches a negative
 eccentricity.
+
+In the matrices of partial derivatives of single forces (`ForcePartialsParity`), zeros can have the other sign than in Orekit: elements that are zero because a force does not depend on that number. The comparison counts
+them (a quarter of all elements for the de Sitter precession, up to a tenth for empirical accelerations, less for the others). No difference that comes from them has been found in the matrices of a propagation, whose
+zeros are compared with their signs.
 
 ## Speed
 

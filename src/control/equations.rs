@@ -230,7 +230,7 @@ impl Model for Equations<'_> {
                     let base = Triple::from(change.turn.rotation.apply(change.acceleration));
                     let a = base - Triple::weighted([2.0, 1.0, 1.0], parts);
                     // This acceleration is affine in the state, hence its partials are constant.
-                    let Triple([dx, dy, dz]) = inertial_partials(&change, Vector3::ZERO, Vector3::ZERO);
+                    let Triple([dx, dy, dz]) = inertial_partials(&change, p.plain(), v.plain());
                     let [lx, ly, lz] = along.0;
                     let component = |i: usize| -(lx * dx.d[i] + ly * dy.d[i] + lz * dz.d[i]);
                     for i in 0..3 { velocity[i] = velocity[i] + component(i + 3); }

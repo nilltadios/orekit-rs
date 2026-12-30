@@ -164,8 +164,14 @@ public final class DataPlacesParity {
             return DataSetParity.compare(i, script, l);
         } catch (IOException e) { throw new UncheckedIOException(e); }
         // a damaged file, or a filter of the user, can leave a content for which the next filter of Orekit does not say that it is wrong but breaks off
-        catch (NumberFormatException | IndexOutOfBoundsException | NullPointerException | NegativeArraySizeException e) { return new TimeFilesParity.Outcome("Orekit breaks off with " + e.getClass().getSimpleName(), 0, null); }
+        catch (NumberFormatException | IndexOutOfBoundsException | NullPointerException | NegativeArraySizeException e) { return broken(script, e); }
         finally { if (Files.exists(root)) DataParity.clear(root); }
+    }
+
+    /** Rust must come to an end where Orekit breaks off. */
+    static TimeFilesParity.Outcome broken(List<String> script, RuntimeException e) {
+        RustDataSet.session(script);
+        return new TimeFilesParity.Outcome("Orekit breaks off with " + e.getClass().getSimpleName(), 0, null);
     }
 
     /** Lists of places in one text, as in the property {@code orekit.data.path}, one after the other since there is only one such property. */
@@ -180,8 +186,9 @@ public final class DataPlacesParity {
         boolean good = true;
         try { manager.addDefaultProviders(); saw("a list of paths"); } catch (OrekitException e) { l.add("error"); good = false; saw("a list of paths with an error"); }
         l.add("-");
-        if (good && !manager.getProviders().isEmpty()) find(manager, l, script, 0, DataParity.pick(r, List.of("", ".all")), 1 << 20, 0);
         System.clearProperty(DataProvidersManager.OREKIT_DATA_PATH);
+        try { if (good && !manager.getProviders().isEmpty()) find(manager, l, script, 0, DataParity.pick(r, List.of("", ".all")), 1 << 20, 0); }
+        catch (NumberFormatException | IndexOutOfBoundsException | NullPointerException | NegativeArraySizeException e) { return broken(script, e); }
         return TimeFilesParity.compare("paths " + text, List.of(), () -> plain(l.all.toString()), () -> plain(RustDataSet.session(script)));
     }
 

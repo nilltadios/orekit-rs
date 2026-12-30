@@ -161,6 +161,9 @@ impl Gradients<'_> {
     fn at(&self, of_grid: impl Fn(&Gpt) -> [f64; 4]) -> Option<[f64; 4]> {
         match self { Self::None | Self::Zero => None, Self::Constant(all) => Some(*all), Self::Gpt(grid) => grid.has_gradients().then(|| of_grid(grid)) }
     }
+
+    /// Whether Orekit adds zero for gradients that are not there, which leaves no negative zero.
+    fn are_zero(&self) -> bool { match self { Self::None | Self::Constant(_) => false, Self::Zero => true, Self::Gpt(grid) => !grid.has_gradients() } }
 }
 
 impl Whole<'_> {
@@ -242,8 +245,10 @@ impl Source<'_> {
     pub fn delay(&self, a: &Arrival, azimuth: f64, elevation: f64) -> Delay {
         match self {
             Self::Whole(whole) => whole.delay(a, elevation),
-            Self::Mapped { zenith, factors, gradients } =>
-                slant(zenith.at(a), factors.at(a, elevation), gradients.at(|grid| grid.at(a.utc, a.date, &a.point).gradients), azimuth, elevation),
+            Self::Mapped { zenith, factors, gradients } => {
+                let delay = slant(zenith.at(a), factors.at(a, elevation), gradients.at(|grid| grid.at(a.utc, a.date, &a.point).gradients), azimuth, elevation);
+                if gradients.are_zero() { Delay { slant: delay.slant.map(|d| d + 0.0), ..delay } } else { delay }
+            }
         }
     }
 
@@ -273,7 +278,9 @@ impl Source<'_> {
             Self::Mapped { zenith, factors, gradients } => (zenith, factors, gradients),
         };
         let ([h, w], [zh, zw]) = (factors.with_derivatives(a, elevation), zenith.field_at(a).map_or([UNKNOWN; 2], |z| z.map(|x| x.v)));
-        let (h, w) = (h * zh, w * zw);
+        // as numbers with derivatives, which are zeros but add to the sign of others
+        let (h, w) = (h * G::constant(zh), w * G::constant(zw));
+        if gradients.are_zero() { let zero = G::constant(0.0); return h + zero + (w + zero); }
         let Some(gradients) = gradients.at(|grid| grid.nearby(a.utc, &a.date, &a.point).and_then(|n| n.gradients()).map_or([UNKNOWN; 4], |g| g.map(|x| x.v))) else { return h + w };
         let [dry, wet] = delays::field_tilt(gradients.map(G::constant), azimuth, elevation);
         h + dry + (w + wet)
@@ -294,7 +301,7 @@ impl ZenithDelay<'_> {
         let dry = self.hydrostatic.field_at(a).map_or(UNKNOWN, |[dry, _]| dry.v);
         let [h, w] = self.factors.with_derivatives(a, elevation);
         // no number at the horizon, where a factor can be infinite
-        (h * dry + w * (self.delay - dry), h.v * 0.0 + w.v)
+        (h * G::constant(dry) + w * G::constant(self.delay - dry), h.v * 0.0 + w.v)
     }
 }
 

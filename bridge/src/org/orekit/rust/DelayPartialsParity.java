@@ -35,19 +35,18 @@ public final class DelayPartialsParity {
     static OneAxisEllipsoid earth;
     static RandomDelays delays;
 
-    /** The value, its first six derivatives and the seventh, or zero; a zero has no sign here. */
+    /** The value, its first six derivatives and the seventh, or zero. */
     static double[] row(Gradient g) {
         double[] out = new double[8];
-        out[0] = g.getValue() + 0.0;
+        out[0] = g.getValue();
         if (Double.isNaN(out[0])) return nothing();
-        for (int i = 0; i < g.getFreeParameters(); i++) out[1 + i] = g.getPartialDerivative(i) + 0.0;
+        for (int i = 0; i < g.getFreeParameters(); i++) out[1 + i] = g.getPartialDerivative(i);
         return out;
     }
 
     static double[] nothing() { double[] out = new double[8]; Arrays.fill(out, Double.NaN); return out; }
 
     static void compare(String name, int n, MemorySegment got, java.util.function.IntFunction<double[]> want) {
-        for (long i = 0; i < 8L * n; i++) got.setAtIndex(JAVA_DOUBLE, i, got.getAtIndex(JAVA_DOUBLE, i) + 0.0);
         c.compare(name, n, got, want);
     }
 
@@ -134,13 +133,11 @@ public final class DelayPartialsParity {
         }
         // outside of tables Orekit gives nothing, also if only the zenith is
         for (int i = 0; i < n; i++) if (Double.isNaN(IntStream.range(4 * i, 4 * i + 4).mapToDouble(j -> values.getAtIndex(JAVA_DOUBLE, j)).sum())) MemorySegment.copy(nothing(), 0, values, JAVA_DOUBLE, 32L * i, 4);
-        // a wet delay of zero has the sign of a factor that is negative below the horizon, unless zero is added to it for gradients that are not there
-        for (long i = 0; i < 4L * n; i++) values.setAtIndex(JAVA_DOUBLE, i, values.getAtIndex(JAVA_DOUBLE, i) + 0.0);
         c.compare("many models", n, values, i -> {
             double[] zeniths = i / m % 3 == 0 ? new double[] {zenith[i]} : new double[0];
             try {
                 double[] d = EarthModelsParity.delays(models[i / m].java().pathDelay(new TrackingCoordinates(sights[i][0], plain[i], 1e7), points[i], zeniths, dates.get(i)));
-                return Double.isNaN(d[0] + d[1] + d[2] + d[3]) ? Arrays.copyOf(nothing(), 4) : Arrays.stream(d).map(x -> x + 0.0).toArray();
+                return Double.isNaN(d[0] + d[1] + d[2] + d[3]) ? Arrays.copyOf(nothing(), 4) : d;
             } catch (MathRuntimeException | ArrayIndexOutOfBoundsException e) { return Arrays.copyOf(nothing(), 4); }
         });
         compare("many models, with derivatives", n, out, i -> {
@@ -282,7 +279,7 @@ public final class DelayPartialsParity {
             }
         } finally { Files.delete(slanted); }
         for (int k = 0, m = FastMath.max(1, n / 8); k < 8 && k * m < n; k++) {
-            byte[] bytes = EarthModelsParity.message(c.random);
+            byte[] bytes = EarthModelsParity.readable(c.random);
             run.run("SSR message " + k, new RustDelayPartials.Message(bytes), vtec(earth, bytes), L1, k * m, FastMath.min(n, (k + 1) * m));
         }
         for (int k = 0, m = FastMath.max(1, rays / NEQUICK.length); k < NEQUICK.length && k * m < rays; k++)

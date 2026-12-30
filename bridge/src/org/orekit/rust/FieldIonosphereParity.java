@@ -98,7 +98,7 @@ public final class FieldIonosphereParity {
             klobuchar.add(new Model(new RustDelayPartials.Klobuchar(k), new KlobucharIonoModel(earth, Arrays.copyOf(k, 4), Arrays.copyOfRange(k, 4, 8))));
             double height = i % 3 == 0 ? 450e3 : c.uniform(1e5, 1e6), content = c.uniform(0, 100);
             layers.add(new Model(new RustDelayPartials.Layer(content, height), new EstimatedIonosphericModel(earth, new SingleLayerModelMappingFunction(height), content)));
-            byte[] bytes = EarthModelsParity.message(r);
+            byte[] bytes = EarthModelsParity.readable(r);
             messages.add(new Model(new RustDelayPartials.Message(bytes), DelayPartialsParity.vtec(earth, bytes)));
         }
         String published = Files.readString(orekit.resolve("src/test/resources/ionex/gpsg0150.19i"));

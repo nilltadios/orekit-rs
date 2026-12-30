@@ -167,6 +167,14 @@ public final class EarthModelsParity {
         return bytes;
     }
 
+    /** One without a number that stands for a missing one, which Orekit cannot read (F113). */
+    static byte[] readable(SplittableRandom r) {
+        while (true) {
+            byte[] bytes = message(r);
+            try { DelayPartialsParity.ssr(bytes); return bytes; } catch (NullPointerException e) { }
+        }
+    }
+
     static void ionosphere(OneAxisEllipsoid earth, int n) throws Exception {
         TimeScales scales = DataContext.getDefault().getTimeScales();
         Frame gcrf = FramesFactory.getGCRF();

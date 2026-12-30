@@ -1,7 +1,7 @@
 package org.orekit.rust;
 
 import java.util.*;
-import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.control.indirect.adjoint.*;
 import org.orekit.forces.ForceModel;
 import org.orekit.forces.gravity.*;
@@ -83,11 +83,17 @@ final class ControlFrames {
             Pair earth = new Pair(GCRF, 0), moon = bodyFrame(w, tree, Center.MOON, Axes.FIXED);
             Pair icrf = bodyFrame(w, tree, Center.SOLAR_SYSTEM_BARYCENTER, Axes.ICRF);
             Pair lunar = bodyFrame(w, tree, Center.MOON, Axes.EQUATOR);
+            // a frame that is pushed but does not turn: its derivatives by the velocity are zeros of both signs
+            var push = new Transform(w.date, new Transform(w.date, new PVCoordinates(new Vector3D(1e6, -2e6, 3e6), new Vector3D(10, 20, -30), new Vector3D(0.3, 5, 2))),
+                new Transform(w.date, new Rotation(-0.8393496829895287, -0.02622599140206483, -0.41278704469196154, -0.3527196659882081, false)));
+            Pair pushed = new Pair(new UpdatableFrame(GCRF, push, "pushed", false), tree.fixed(earth.rust(), push, "pushed", false));
             for (int mask = 0; mask < (free ? 16 : 32); mask++) {
                 for (Kind kind : Kind.values()) {
                     int i = mask + kind.ordinal();
                     Pair other = FrameTreeParity.hang(r, tree, free ? lunar : earth, w.date, "moving " + i);
                     Pair frame = switch (i % 5) { case 0 -> earth; case 1 -> moon; case 2 -> lunar; default -> other; };
+                    boolean still = mask == 1 && kind.ordinal() % 2 == 0;
+                    if (still) frame = pushed;
                     Pair axes = switch (i % 3) { case 0 -> other; case 1 -> moon; default -> earth; };
                     Settings s = settings(w, FORCES.get(0), kind, r, (i % 3) == 0);
                     var cost = new Setting(w, FORCES.get(0), s).provider().buildAdditionalDerivativesProvider().getCost();
@@ -98,7 +104,7 @@ final class ControlFrames {
                     for (int k = 0; k < n; k++) {
                         double[] y = draw(w, s, r, k, 1).state();
                         if (k == 0) Arrays.fill(y, 3, 6, 0.0);
-                        if (k == 1) Arrays.fill(y, 7, 10, 0.0);
+                        if (k == 1 || still && k % 2 == 1) Arrays.fill(y, 7, 10, 0.0);
                         if (k == 2) Arrays.fill(y, 0, 3, 0.0);
                         if (k == 3) Arrays.fill(y, 10, 13, 0.0);
                         input.add(y);

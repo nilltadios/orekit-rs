@@ -133,8 +133,10 @@ public final class CalendarParity {
             if (date.isFinite()) ask("apparent", () -> all(new AbsoluteDate(date, later, CLOCKS[clock])), clock, date, later);
             String text = new String[] {"", "", "-", "+"}[below(4)] + digits(below(8) == 0 ? 20 : 6) + (below(3) == 0 ? "" : "." + digits(20)) + (below(2) == 0 ? "" : "eE".charAt(below(2)) + new String[] {"", "-", "+"}[below(3)] + below(below(4) == 0 ? 60 : 20));
             String odd = below(20) == 0 ? new StringBuilder(text + "0").insert(below(text.length() + 1), "+-.e5 x".charAt(below(7))).toString() : text;
-            // Orekit takes a sign or a point on its own for zero
-            if (odd.matches("[+-]?(\\d.*|\\.\\d.*)")) ask("decimal", () -> all(TimeOffset.parse(odd)), odd);
+            ask("decimal", () -> all(TimeOffset.parse(odd)), odd);
+            // a sign, a point or an exponent on its own is zero
+            String bare = new String[] {"", "-", "+"}[below(3)] + (below(2) == 0 ? "" : ".") + (below(2) == 0 ? "" : "e" + new String[] {"", "-", "+", "5", "-40"}[below(5)]);
+            ask("decimal", () -> all(TimeOffset.parse(bare)), bare);
         }
     }
 

@@ -7,7 +7,7 @@ New tools for this:
 
 - `HostileParity`: conversions, dates, gravity and files with numbers that no other comparison gives them (NaN, infinities, zeros of both signs, the smallest and largest numbers, eccentricities at 1, dates at
   the ends of 64 bits).
-- `-Dorekit.odd=true`: gives the same strange numbers to the comparisons that draw their inputs from `EnvironmentCheck` or `ShapesParity`, once in twenty numbers. Without it their random numbers stay as they were.
+- `-Dorekit.odd=true`: gives the same strange numbers to the comparisons that draw their inputs from `EnvironmentCheck` or `ShapesParity` and to those of Lambert's problem, initial orbits and collisions, once in twenty numbers. Without it their random numbers stay as they were.
   Such a run may fail for reasons that are no fault (see "Known differences with strange numbers"), so it is a tool for searching and not part of `tools/parity.sh`.
 - `-Dtell=N`: `ShapesParity` and `SignalParity` print the first N cases that differ.
 
@@ -28,6 +28,10 @@ All are fixed on this branch unless the table says otherwise. "Case" is what fai
 | P9 | The clock of a receiver from a RINEX file whose `INTERVAL` is below zero: Orekit counts each satellite as a date and finds no clock, the port gave one. | `DamagedFilesParity 1500 903 -Ddamaged.numbers=true` | `HostileParity`, "an interval below zero" |
 | P10 | The bridge made slices from null pointers for empty lists, which is undefined in Rust. | a library built with debug assertions; `DamagedFilesParity 400 77` | the same |
 | P11 | `Footprint::new` with a distance of zero between its points never ended and took all memory; again only the bridge refused it. Now an error, as for more than 4 million points on an edge. | a step of 0 or 1e-300 | none: Orekit has the same fault |
+| P12 | **Control in frames that are pushed but do not turn: zeros of the wrong sign.** The rates of the adjoint variables of the velocity were 0.0 for -0.0 and the other way round, because the push was turned to the axes of the frame without its derivatives, which are zeros of both signs in Orekit. The same partial derivatives go into the matrices of motion with absolute coordinates. | `ControlParity 800 seed=1`: 57 values in 44,800 states | `ControlParity`, frame "pushed" (25 differ in `ControlParity 40`) |
+| P13 | Lambert's problem with a negative time and a position of 1e100 m or more, where the time in Orekit's units vanishes: a number of revolutions that is too large was reported as a search that fails. Numbers of revolutions beyond 31 bits were counted further than Orekit does. | `LambertParity 30000 -Dorekit.odd=true`, case 959 | the same |
+| P14 | **Delays in the troposphere with derivatives for orbit determination: zeros of the wrong sign** among the derivatives by numbers that a delay does not depend on, with the mapping functions by Chao and some others, and in Vienna models without gradients. The comparison knew and did not count them (C4). | `DelayPartialsParity 4000` without the rule: 2,036 of 32,000 values for Chao | `DelayPartialsParity` |
+| P15 | An antenna file with `NaN` for the seconds in `VALID FROM` or `VALID UNTIL` was refused, though Orekit reads it, as the readers of all other files here do. Such an antenna is valid from after all dates, or without end. | `DamagedFilesParity 400 906 -Ddamaged.numbers=true`, antenna file 66 | `DamagedFilesParity`, "a date without seconds" |
 
 ## Faults of the comparisons and documents
 
@@ -36,3 +40,38 @@ All are fixed on this branch unless the table says otherwise. "Case" is what fai
 | C1 | `DamagedFilesParity` with `-Ddamaged.numbers=true` ran out of memory in series 902: a negative `INTERVAL` makes `bundleByDates` endless in Orekit like a missing one (F475), which the comparison did not know. | fixed |
 | C2 | `RelativeMotionParity` never saw P6, since `src/ffi/relative.rs` checked the arguments itself. The checks are in the library now. A search of `src/ffi` for other functions that refuse a number themselves (`if .. < .. { return`) found only limits of the bridge itself and P11. | fixed |
 | C3 | The README said that the client for casters and delays by the electron content of IGS messages are missing, though both are ported and compared, and that the interfaces with derivatives for control are. | fixed |
+| C4 | `DelayPartialsParity` added 0.0 to both sides, which hides the sign of zeros; no document said so. | the rule is gone, see P14 |
+| C5 | **`ForcePartialsParity`, and with it the partial derivatives in `ForceParametersParity` and `AllParametersParity`, do not count zeros of the other sign.** The README says "bit-identical unless stated otherwise" and nothing stated this. With `ForcePartialsParity 300` 33,828 of 129,300 values are such zeros for the de Sitter precession alone. The port leaves out products with derivatives that are always zero; to have all signs, each force would have to do every operation of Orekit, which is a large change. | open in the port; the comparison counts and shows them now, and the README says it |
+| C6 | `ForcedShiftParity` does not see the sign of zeros in positions alone: the port gives them without the change to the same frame that Orekit makes. With 200 cases these are 4 of 12,600 values, in one orbit in the plane of the equator. | left as it is, since the comparison says so |
+| C7 | `CalendarParity` left out exact times without a digit, which Orekit reads as zero and the port refused. | fixed: `TimeOffset::parse_any` reads them as Orekit does |
+| C8 | "takes well under a minute" (PORTING, for a comparison) and "rebuild in seconds" (README and PORTING, for `tools/quick.sh`) are not so with four cores: comparisons took up to 23 minutes with others beside them, quick builds 5 to 15 minutes. | corrected |
+| C9 | `DataPlacesParity` ended with a `NumberFormatException` of Orekit for a damaged file in a list of paths (series 1). The same error counts as "Orekit breaks off" elsewhere in it, but there the port was not even run. | fixed: it goes on, and the port has to come to an end in these cases |
+| C10 | `DelayPartialsParity` and `FieldIonosphereParity` end with a `NullPointerException` in series whose random IGS message has a number that means "no data" (F113; `DelayPartialsParity 2500 seed=2`). | fixed: they draw another message |
+
+## Known differences with strange numbers
+
+With `-Dorekit.odd=true` some comparisons fail for reasons that were looked at and judged to be no fault of the port. They need inputs that are infinite, not a number, or beyond about 1e150:
+
+- Both sides have no usable result but not the same one: NaN against an infinity after an overflow (clocks, `CollisionParity` with a satellite at 1.8e308 m, a line whose direction is too long to be squared, where Orekit refuses and
+  the port gives NaN). A two-line element with an infinite mean motion shows "inf" where Java writes "∞".
+- Derivatives next to infinite slopes: products with a derivative that is always zero are left out in the port, so a derivative can be a number, 0 or infinite where Orekit has NaN (`DelayPartialsParity`, 1 to 44 of 24,000 values for each model).
+- The port refuses the whole question where Orekit gives a part: signals to a second mover without a position give nothing, where Orekit has the first delay.
+- IONEX maps at such places: 0.0 where Orekit throws "cannot normalize a zero norm vector" (38 of 20,000).
+- Some comparisons stop in Java, as Orekit itself throws an error that they do not expect: `AirDensityParity`, `EarthModelsParity`, `DisplacementParity`, `RelativeMotionParity`, `FieldGroundParity`, and NeQuick in `DelayPartialsParity`
+  (`ArrayIndexOutOfBoundsException` in `ModipGrid`). They say nothing about what comes after.
+
+## What the comparisons leave out, counted
+
+| Rule | Where | How many |
+|---|---|---|
+| "take too long": more than so many events, impulses or steps in Orekit. The port is not asked for these. | `PropagatorEventParity 300 13` | 63 of 2,700 propagators of nine kinds: 22 of 300 with two-line elements, 16 with two bodies, 11 with Eckstein-Hechler, at most 7 for the others |
+| the same | `PropagatorParity 300 13` | 15 of 4,200, 12 of them numerical |
+| "only up to a failure of Orekit" | `PropagatorEventParity 300 13` | 12, all navigation messages |
+| | `PropagatorParity 300 13` | 25 of 4,200: 9 navigation, 7 numerical, 4 mean elements, 3 free motion, 2 stored |
+| "calls refused by both": the reason is not compared | `PropagatorParity 300 13` | 2,935 calls |
+| propagations that fail in both | `AttitudeFlightsParity`, laws of one's own after each other | 108 of 200; 59 to 84 of 200 for the other sets there |
+| objects in different inertial frames | `CollisionParity` | 176 of 2,039 messages; 327 more are refused by both |
+| "Orekit breaks off with ..." | `DataPlacesParity` | 68 of 5,000 places, 11 of 10,000 with damaged files. Rust was not run there before; now it is, and must come to an end |
+| states that are not numbers | `CovarianceParity` | 42 of 1,200 cases are refused by Orekit with two bodies, 33 of 776 with Brouwer-Lyddane |
+
+None of these rules hid a difference in a case that was looked at. The largest blind spot is that a failure on both sides counts as the same whatever its reason.

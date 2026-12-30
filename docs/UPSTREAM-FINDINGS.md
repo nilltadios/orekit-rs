@@ -1920,7 +1920,7 @@ days to go back is one too large if the time is a whole number of days before mi
 fails with "non pseudo-inertial frame". Files read from a CPF or an OEM find an inertial frame for this. The port interpolates such segments as well.
 
 **F475. `RinexObservation.bundleByDates` never ends for a file without `INTERVAL`.** The tolerance is a hundredth of the interval, NaN then, so that the iterator gives empty lists forever: 1000 of them for a file with one set
-of observations. In the port, sets belong together without an interval if they have the same date.
+of observations. In the port, sets belong together without an interval if they have the same date. An `INTERVAL` below zero has the same effect.
 
 **F476. `AbsoluteDate.toInstant` is ten days off before October 1582.** It takes the day by its name in the Julian calendar for a day of the Gregorian one, as `Instant` counts: 1582-10-04T12:00:00, the day before
 1582-10-15, gives the instant 1582-10-04T12:00:00Z, which is eleven days before that of 1582-10-15T12:00:00 and not one. `toDate` counts days and is right. The port copies this.
