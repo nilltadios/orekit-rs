@@ -151,6 +151,15 @@ public final class TogetherParity {
     /** Whether something in Orekit takes for ever or stops for another reason that the port does not have. */
     private static boolean endless(Throwable e) { return Stream.iterate(e, Objects::nonNull, Throwable::getCause).anyMatch(x -> x instanceof ManeuverParity.Endless || x instanceof EventParity.Stalled || x instanceof LocalizedException l && l.getSpecifier() == org.hipparchus.exception.LocalizedCoreFormats.MAX_COUNT_EXCEEDED); }
 
+    /** Whether a law had no attitude at a stage of an integration, where the port asks for none if nothing needs it. */
+    private static boolean unneeded(Throwable e, List<Script> all) {
+        return all.stream().anyMatch(s -> s.kind.integrates() && !s.laden()) && Stream.iterate(e, Objects::nonNull, Throwable::getCause).anyMatch(x -> {
+            String why = String.valueOf(x.getMessage());
+            return (why.contains("is larger than the maximum") || why.startsWith("unable to generate new data")) && Arrays.stream(x.getStackTrace()).anyMatch(c -> c.getMethodName().equals("computeDerivatives"))
+                && Arrays.stream(x.getStackTrace()).anyMatch(c -> c.getClassName().startsWith("org.orekit.attitudes."));
+        });
+    }
+
     private static List<SpacecraftState> together(List<Propagator> all, Onlooker o, double every, AbsoluteDate start, AbsoluteDate target) {
         if (all.size() == 1) return (every == 0 ? new PropagatorsParallelizer(all, o) : new PropagatorsParallelizer(all, every, Onlooker.fixed(o))).propagate(start, target);
         Gate gate = new Gate(every == 0 ? o : new MultisatStepNormalizer(every, Onlooker.fixed(o)), all.size(), Math.copySign(1, target.durationFrom(start)));
@@ -183,7 +192,7 @@ public final class TogetherParity {
             Onlooker o = new Onlooker(log, parts);
             String what = all.stream().map(s -> s.kind + (s.derives ? " with matrices" : s.data ? " with numbers" : "")).toList() + " from " + start + " over " + length + " s, every " + every + ", stops " + stops.stream().map(x -> x == start ? "-" : "" + x.durationFrom(start)).toList();
             if (EventParity.VERBOSE) System.out.println("case " + i + ": " + what);
-            boolean done = false;
+            boolean done = false, unneeded = false;
             try {
                 List<SpacecraftState> ends = together(propagators, o, every, start, target);
                 log.mark(1);
@@ -193,12 +202,15 @@ public final class TogetherParity {
                 if (EventParity.ONE >= 0) e.printStackTrace(System.out);
                 if (endless(e)) { met("left out: too long"); return null; }
                 log.mark(-1);
+                unneeded = unneeded(e, all);
             }
             met((n == 1 ? "alone" : n + " satellites") + (done ? "" : ", refused"));
             if (done && n > 1 && stops.stream().anyMatch(x -> x != start)) met("ended by an event");
             long[] want = log.all.array(), got = RustPropagator.together(w.ctx(), w.tree(), w.planets(), PropagatorParity.GROUND, ForceParity.earth, all.stream().map(s -> LongStream.concat(Arrays.stream(s.header), s.code.stream().flatMapToLong(Arrays::stream)).toArray()).toList(),
                 start, target, stops, every, parts);
             if (got == null) return what + ": Rust does not understand it";
+            // what Orekit gave before that is the same
+            if (unneeded && got.length >= want.length && got[want.length - 1] != -1) { met("Orekit alone lacks an attitude that nothing needs"); want = Arrays.copyOf(want, want.length - 1); got = Arrays.copyOf(got, want.length); }
             for (int k = 0; k < Math.max(want.length, got.length); k++) {
                 if (k < want.length && k < got.length && (want[k] == got[k] || Double.isNaN(Double.longBitsToDouble(want[k])) && Double.isNaN(Double.longBitsToDouble(got[k])))) continue;
                 if (EventParity.ONE >= 0) for (int j = Math.max(0, k - Integer.getInteger("before", 80)); j < k + 30; j++) System.out.println("  " + j + ": " + PropagatorParity.text(want, j) + " " + PropagatorParity.text(got, j));
