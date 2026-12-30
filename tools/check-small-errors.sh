@@ -7603,15 +7603,12 @@ CASES="497 9 GLONASS"
 try PropagatorEvent src/orbits/orbit.rs "if p == Vector3::ZERO && !(a.scale(p.norm_sq()).norm() < mu * 1e-9) { return None; }" ""
 CASES="306 8 MEAN"
 try PropagatorEvent src/propagation/ode.rs "if let Some(last) = self.pieces.last_mut() { last.1 = end; }" ""
-# (the attitude at the end of each step that has detectors is seen by a test in src/propagator/tests.rs)
 CASES="558 2 FREE"
 try PropagatorEvent src/propagation/observed.rs "is_none_or(|step| !step.is_point())" "is_none_or(|_| true)"
 CASES="503 2 NUMERICAL"
 try PropagatorEvent src/propagator/kept.rs "fn asked(&self, date: Epoch, near: &mut Option<usize>) -> Option<usize> { self.recording.asked(date.since(self.start), near) }" ""
 CASES="997 6 NUMERICAL"
 try PropagatorEvent src/propagation/mod.rs "        self.left_range |= self.watchers.iter().flatten().any(Watching::broken);" ""
-try PropagatorEvent src/propagation/observed.rs "    if motion.lost() { return Err(Error::Event(start)); }
-    motion.recording" "    motion.recording"
 CASES="570 7 MEAN"
 try PropagatorEvent src/dsst/observed.rs "averaged.short_periods_of(&[(from, mean, mass)], |_| x);" "averaged.short_periods(&[(from, mean, mass)]);"
 CASES="460 7 NAVIGATION"
@@ -9347,6 +9344,15 @@ CASES="300 0 NAVIGATION"
 try PropagatorMatrices $x "self.columns.iter().map(|&k| all[k]).collect()" "self.columns.iter().map(|&k| all[k.max(1) - 1]).collect()"
 # what only one of some thousand cases shows
 one() { checked=${checked// $2:$CASES / }; JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dcase=$1" try "${@:2}"; }
+CASES="6000 5071 NUMERICAL"
+# a direction without a length beside one that is no number
+one 3083 PropagatorEquations src/attitude/moving.rs " && a.norm() != 0.0" ""
+CASES="6000 5071 MEAN"
+# no quadrature is chosen where the drag fails
+one 2583 PropagatorEquations src/dsst/surface.rs "if none(&rates) { return rates; }" ""
+CASES="4000 5071 NUMERICAL"
+# detectors that need no rate of the attitude
+one 2851 PropagatorEvent src/propagation/observed.rs "show(if any { Turned::Whole } else { Turned::Still })" "show(Turned::Whole)"
 CASES="4000 21 MEAN"
 # short-period terms where the mean elements are no orbit any more
 one 2197 PropagatorData src/propagator/kept.rs "Some(short) => path(self.about, &y, Some(&slope)).map(|_| short.add_to(self.dated(date, near), &y)).ok_or(Error::Model(date))?," "Some(short) => short.add_to(self.dated(date, near), &y),"

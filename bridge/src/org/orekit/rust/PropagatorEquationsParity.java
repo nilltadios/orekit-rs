@@ -26,7 +26,9 @@ public final class PropagatorEquationsParity {
         SplittableRandom r = s.r;
         for (int n = r.nextInt(1, 4); n > 0; n--) {
             int k = s.extras++, what = r.nextInt(12) == 0 ? r.nextInt(7, 10) : r.nextInt(8) == 0 ? 3 : List.of(0, 1, 2, 4, 5, 6).get(r.nextInt(6));
-            int count = r.nextInt(10) == 0 ? r.nextInt(10, 90) : r.nextInt(1, 6);
+            int some = r.nextInt(10) == 0 ? r.nextInt(10, 90) : r.nextInt(1, 6);
+            // the port has room for 240, also with five more of each name
+            int count = some > 5 && some + s.beside.values().stream().mapToInt(x -> x).sum() > 220 ? 5 : some;
             String name = NAMES.get(r.nextInt(NAMES.size())), need = NAMES.get(r.nextInt(NAMES.size()));
             double x = r.nextDouble(-1e-3, 1e-3);
             AbsoluteDate from = what == 3 && r.nextInt(3) > 0 ? at.shiftedBy(3 * span + 1) : at.shiftedBy(r.nextDouble(-1, 1) * span);

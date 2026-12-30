@@ -42,6 +42,8 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
     fn lacks_terms(&self) -> bool { false }
     /// Whether the propagation goes on from its start, though the rates there are no numbers, since attitudes are none.
     fn goes_on(&self) -> bool { false }
+    /// Whether an event of its own looks at an attitude with its rate.
+    fn looks_at_rates(&self, _event: usize) -> bool { false }
 }
 
 /// What is integrated for a state: position and velocity, or elements, and mass.
@@ -210,10 +212,18 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     fn may_refuse(&self) -> bool { self.inner.may_refuse() }
     fn whole(&self) -> bool { self.inner.whole() }
     fn is_lost(&self) -> bool { self.inner.is_over() || self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) }
-    /// Detectors look at the whole state at the end of each step, so there must be one, also where an event cuts the step before.
+    /// Detectors look at the state at the end of each step, so there must be one, also where an event cuts the step before, and its attitude has a rate if one of them asks for that.
     fn stepped(&mut self, step: &mut Step<N>) {
         self.inner.stepped(step);
-        if !self.events().is_empty() && self.failed.is_none() && !self.inner.is_lost() { self.failed = (self.show)(step.t1, &step.y1, &step.slopes()[1], Turned::Whole).err(); }
+        let events = self.events().len();
+        if events > 0 && self.failed.is_none() && !self.inner.is_lost() {
+            let rates = |event: usize| match event.checked_sub(self.others()) { Some(own) => self.inner.looks_at_rates(own), None => self.watch.as_ref().is_some_and(|w| w.look.sees_rates(event)) };
+            let (first, any) = (rates(0), (0..events).any(rates));
+            let show = |turned| (self.show)(step.t1, &step.y1, &step.slopes()[1], turned).err();
+            self.failed = show(if any { Turned::Whole } else { Turned::Still });
+            // the first detector sees it first
+            if self.failed.is_some() && any && !first { show(Turned::Still); }
+        }
         self.step = Some(step.clone());
         (self.from, self.cut) = (End { t: step.t0, y: step.y0, slope: step.slopes()[0], inside: false }, false);
     }
