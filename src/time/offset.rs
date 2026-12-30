@@ -42,7 +42,7 @@ impl TimeOffset {
     pub fn to_f64(self) -> f64 {
         if self.attos < 0 { return self.special_to_f64(); }
         let up = (self.attos > ATTOS / 2) as i64;
-        (self.seconds + up) as f64 + (self.attos - up * ATTOS) as f64 / ATTOS as f64
+        self.seconds.wrapping_add(up) as f64 + (self.attos - up * ATTOS) as f64 / ATTOS as f64
     }
 
     #[cold]
@@ -152,5 +152,16 @@ impl Sub for TimeOffset {
     fn sub(self, o: Self) -> Self {
         if self.attos < 0 || o.attos < 0 { return self.add_special(-o); }
         Self::new(self.seconds.wrapping_sub(o.seconds), self.attos - o.attos)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closest_second_wraps_as_in_orekit() {
+        let offset = TimeOffset::new(i64::MAX, ATTOS / 2 + 1);
+        assert_eq!(offset.to_f64().to_bits(), (i64::MIN as f64).to_bits());
     }
 }
