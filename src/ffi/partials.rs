@@ -9,7 +9,7 @@ use crate::bodies::Body;
 use crate::events::{Limit, Watching};
 use crate::propagation::{propagate_from_partials, propagate_watching_with_partials, Beginning, Burner, Failure, Forces, Outcome, Parameter, MOST_PARAMETERS, State, Steps, Tangent, Variables};
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 /// What to differentiate for, and where to put it: for each satellite, the derivatives at its end and then those at each
 /// date, each as a matrix of 36 values by rows and 6 values for each parameter.

@@ -18,7 +18,7 @@ use crate::math::Vector3;
 use crate::propagation::field::FieldAttitude;
 use crate::propagation::Variables;
 use crate::time::{FieldEpoch, FieldScale, Scale};
-use std::slice;
+use super::slice;
 
 /// The satellite; two rotations, and the changes from the inertial frame, back, and to the other axes.
 const AXES: [usize; 2] = [9, 2 * 4 + 3 * 19];

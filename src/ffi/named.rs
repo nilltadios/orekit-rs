@@ -11,7 +11,7 @@ use crate::math::Vector3;
 use crate::measurements::{Clock, Found, Now, Participant, Role, Satellite, AMBIGUITY, PARAMETERS};
 use crate::parameters::{Driver, Drivers};
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 /// Which parameters are among the numbers that are to be found, and where.
 enum Sought {

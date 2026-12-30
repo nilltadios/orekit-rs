@@ -5,7 +5,7 @@ use crate::bodies::Ephemeris;
 use crate::frames::{Conventions, Earth};
 use crate::tides::{read_amplitudes, Load, Love, OceanTides, SolidTides, TideWork, Tides, Waves};
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 /// The tides chosen by the caller.
 pub struct TideModels { solid: Option<SolidTides>, ocean: Option<OceanTides> }

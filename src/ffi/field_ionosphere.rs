@@ -9,7 +9,7 @@ use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::ionosphere::{field_slant, Source};
 use crate::math::Vector3;
 use crate::troposphere::FieldArrival;
-use std::slice;
+use super::slice;
 
 /// A place (latitude, longitude and altitude) and what the date is shifted by, azimuth and elevation, the content of a layer, an Earth-fixed position, both ends of a signal seen from its base, a second place, and
 /// an ionization level with a third place.

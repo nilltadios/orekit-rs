@@ -3,7 +3,7 @@ use super::fields::{for_kind, Numbers, Results, Row};
 use crate::coordinates::{FieldPlace, FieldRotation, FieldTracking, FieldTurn, StampedPlace, StampedTurn, Triple};
 use crate::math::Convention::{FrameTransform, VectorOperator};
 use crate::time::{Epoch, FieldEpoch, TimeOffset};
-use std::slice;
+use super::slice;
 
 /// Numbers that are given for each item of [`orekit_rs_field_places`]: four places, four weights, a time and what the date is shifted by.
 const PLACES: usize = 42;

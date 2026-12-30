@@ -5,7 +5,7 @@ use crate::frames::dual::Timed;
 use crate::math::gradient::{Gradient, Real};
 use crate::math::plain::Plain;
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
-use std::slice;
+use super::slice;
 
 /// A number as doubles.
 pub(super) trait Row: Scalar {

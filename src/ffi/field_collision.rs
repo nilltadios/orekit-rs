@@ -16,7 +16,7 @@ use crate::orbits::field::{FieldElements, FieldOrbit};
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch, TimeOffset};
 use std::array::from_fn;
-use std::slice;
+use super::slice;
 
 /// Five inputs per encounter: xm, ym, sigmaX, sigmaY, radius.
 const GIVEN: usize = 5;

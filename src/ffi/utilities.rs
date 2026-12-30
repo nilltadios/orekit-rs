@@ -12,7 +12,7 @@ use crate::propagation::normalization;
 use crate::time::Epoch;
 use crate::trend::{Observed, Trend};
 use crate::waypoints::{Way, Waypoints};
-use std::slice;
+use super::slice;
 
 fn state(v: &[f64]) -> State { State { position: Vector3::new(v[0], v[1], v[2]), velocity: Vector3::new(v[3], v[4], v[5]), acceleration: Vector3::new(v[6], v[7], v[8]) } }
 

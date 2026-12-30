@@ -12,7 +12,7 @@ use crate::math::roots::Accuracy;
 use crate::math::scalar::Scalar;
 use crate::propagation::field::{ShortSeries, Whereabouts};
 use crate::time::{Epoch, FieldEpoch};
-use std::slice;
+use super::slice;
 
 /// Numbers of a change of frame.
 const CHANGE: usize = 19;

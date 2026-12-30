@@ -6,7 +6,7 @@ use crate::collision::{trapezoid, Conjunction, Encounter, Method, Passage, Plane
 use crate::covariance::{Place, Representation};
 use crate::math::matrix::Matrix6;
 use crate::math::Vector3;
-use std::slice;
+use super::slice;
 
 /// Position, velocity and acceleration of both satellites, their covariances by rows, and the sum of their radii.
 #[repr(C)]

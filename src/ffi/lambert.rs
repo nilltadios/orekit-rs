@@ -1,7 +1,7 @@
 //! Lambert's problem with all settings, and how its solutions change with the boundaries.
 use crate::lambert::{jacobian, Lambert, Path, Refused, Search, Shape};
 use crate::math::Vector3;
-use std::slice;
+use super::slice;
 
 /// Two positions (m), the time of flight (s) and how to look for solutions.
 #[repr(C)]

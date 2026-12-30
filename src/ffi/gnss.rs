@@ -5,7 +5,7 @@ use crate::gnss::{clocks, glonass, propagate, Broadcast, Messages, StateMessage,
 use crate::math::{Rotation, Vector3};
 use crate::reading::Reading;
 use crate::time::{Date, Epoch, Scale};
-use std::slice;
+use super::slice;
 
 /// Highest number of `gnss::Message`.
 const LAST_MESSAGE: i32 = 10;

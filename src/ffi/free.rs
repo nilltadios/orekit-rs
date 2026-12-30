@@ -10,7 +10,7 @@ use crate::events::{Search, Watching};
 use crate::math::Vector3;
 use crate::propagation::{propagate_free_watching, propagate_free_watching_with_epoch, propagate_free_watching_with_partials, Arc, Failure, Forces, Free, Parameter, Patch, Plane, Pull, Shooting, State, Steps, Tangent};
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 use std::sync::Mutex;
 
 /// An acceleration: 0 the restricted three-body problem, with the mass ratio as `value`; 1 attraction of a body, 2 with its acceleration, 3 less that on the

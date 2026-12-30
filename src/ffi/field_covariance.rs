@@ -8,7 +8,7 @@ use crate::covariance::{field_change_frame, field_shifted, Reference};
 use crate::lof::Lof;
 use crate::propagation::field::FieldPath;
 use crate::propagation::Variables;
-use std::slice;
+use super::slice;
 
 const RESULTS: usize = 2 + 2 * 36;
 

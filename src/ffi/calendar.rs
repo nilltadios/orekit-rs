@@ -5,7 +5,7 @@ use super::{scale, Context};
 use crate::gnss::{Calendar, GnssDate};
 use crate::math::sexagesimal::Sexagesimal;
 use crate::time::{duration_text, month_name, parse_month, zone_text, Date, DateTime, Epoch, FieldEpoch, Interpolation, Interval, Moving, TimeOffset, Unit};
-use std::slice;
+use super::slice;
 
 const UNITS: [Unit; 7] = [Unit::Nanoseconds, Unit::Microseconds, Unit::Milliseconds, Unit::Seconds, Unit::Minutes, Unit::Hours, Unit::Days];
 

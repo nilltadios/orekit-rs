@@ -8,7 +8,7 @@ use crate::ephemeris::{Cpf, EphemerisFile, Frame, Iirv, Oem, Point, Stk, Target}
 use crate::frames::Tree;
 use crate::math::{Rotation, Vector3};
 use crate::time::{Epoch, TimeOffset};
-use std::slice;
+use super::slice;
 
 pub enum Kind { Oem(Oem), Cpf(Cpf), Stk(Stk), Iirv(Iirv), Made(EphemerisFile) }
 

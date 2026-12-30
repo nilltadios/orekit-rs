@@ -16,7 +16,7 @@ use crate::relative::field_maneuver::{
     FieldRelativeProviderKind, FieldTearDropMotion,
 };
 use crate::time::{Epoch, FieldEpoch, TimeOffset};
-use std::slice;
+use super::slice;
 
 const MAN_GIVEN: usize = 56;
 const MAN_DATES: usize = 5;

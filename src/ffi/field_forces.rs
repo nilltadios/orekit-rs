@@ -16,7 +16,7 @@ use crate::propagation::field::{Air, AlongPath, Assumed, Attraction, Carried, Ca
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch};
 use std::cell::RefCell;
-use std::slice;
+use super::slice;
 use std::sync::Arc;
 
 /// Numbers of a state: what the date is shifted by, position, velocity, mass and a quaternion.

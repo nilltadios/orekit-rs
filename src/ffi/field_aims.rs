@@ -7,7 +7,7 @@ use crate::coordinates::FieldRotation;
 use crate::orbits::field::{FieldElements, FieldOrbit};
 use crate::propagation::{Cost, Variables};
 use crate::time::FieldEpoch;
-use std::slice;
+use super::slice;
 
 /// Numbers of each item: elements and their rates, the attraction, the shift of the date, mass, specific impulse, a rotation, and the change of velocity or the largest size and the wanted
 /// semi-major axis.

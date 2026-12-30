@@ -14,7 +14,7 @@ use crate::propagation::field::{place_by_date, velocity_by_date, AtOrigin, AtRes
 use crate::propagation::Variables;
 use crate::signal::{Close, Digits, FieldPoint, Point, Travel, Warm};
 use crate::time::{Epoch, FieldEpoch};
-use std::slice;
+use super::slice;
 
 /// What is asked: 0 the way from the first mover to the point, 1 from the point to it, 2 by the first one from the second, 3 from the second to the point and to the first one. Then whether there are guesses,
 /// whether the model starts warm, for each mover what it is (0 a point, 1 a motion with constant acceleration, 2 an orbit) and its frame, and the frame and the set and angle of orbits.

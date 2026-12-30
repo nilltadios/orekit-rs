@@ -4,7 +4,7 @@ use crate::clocks::{Clock, Offset};
 use crate::math::gradient::Gradient;
 use crate::math::hermite::FieldHermite;
 use crate::time::{time_parameter, Epoch, FieldEpoch, Interpolation, Paired, Stamped, TimeOffset};
-use std::slice;
+use super::slice;
 
 fn date([seconds, attos]: [i64; 2]) -> Epoch { Epoch(TimeOffset { seconds, attos }) }
 

@@ -5,7 +5,7 @@ use crate::frames::{Chain, FullTransform, StaticTransform};
 use crate::ground::{Station, Tracking};
 use crate::math::line::Line;
 use crate::math::Vector3;
-use std::slice;
+use super::slice;
 
 /// Takes values from the front of a row, and puts results in another.
 struct Row<'a> { input: &'a [f64], out: &'a mut [f64] }

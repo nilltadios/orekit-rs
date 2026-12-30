@@ -15,7 +15,7 @@ use crate::orbits::field::{FieldElements, FieldOrbit};
 use crate::propagation::field::{mean_state, osculating_state, AlongFrame, Celestial, Control, Extra, FieldAttitude, FieldPath, FieldState, MeanForce, Method, Numerical};
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch};
-use std::slice;
+use super::slice;
 
 /// Room for the names and the factors of one satellite.
 const TEXT: usize = 65536;

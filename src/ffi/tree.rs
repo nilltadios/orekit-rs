@@ -14,7 +14,7 @@ use crate::propagation::{Places, Seen};
 use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::fmt::Display;
-use std::slice;
+use super::slice;
 
 /// The data of the frames are borrowed, so they must outlive the tree.
 pub struct Growing {

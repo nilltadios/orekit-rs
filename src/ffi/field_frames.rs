@@ -5,7 +5,7 @@ use crate::frames::{Chain, Conditions, FieldKinematicTransform, FieldStaticTrans
 use crate::math::field_line::FieldLine;
 use crate::math::line::Line;
 use crate::time::{Epoch, FieldEpoch, TimeOffset};
-use std::slice;
+use super::slice;
 
 /// Numbers of a change of frame.
 const CHANGE: usize = 19;

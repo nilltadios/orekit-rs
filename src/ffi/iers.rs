@@ -4,7 +4,7 @@ use super::crd::Lines;
 use crate::frames::Conventions;
 use crate::iers::{Arguments, Columns, Compiled, NutationArguments, Polynomial, PolynomialUnit, PoissonSeries};
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 const UNITS: [PolynomialUnit; 6] = [PolynomialUnit::Radians, PolynomialUnit::Degrees, PolynomialUnit::ArcSeconds, PolynomialUnit::MilliArcSeconds, PolynomialUnit::MicroArcSeconds, PolynomialUnit::None];
 

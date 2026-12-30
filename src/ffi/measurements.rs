@@ -19,7 +19,7 @@ use crate::measurements::{measure_link_with_derivatives, measure_with_derivative
 use crate::time::{Epoch, TimeOffset};
 use crate::troposphere::ZenithDelay;
 use std::collections::hash_map::{Entry, HashMap};
-use std::slice;
+use super::slice;
 
 /// A correction of measurements, by number:
 /// 0 the `troposphere`;

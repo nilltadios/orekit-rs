@@ -6,7 +6,7 @@ use crate::ellipsoid::Geodetic;
 use crate::time::Epoch;
 use crate::troposphere::{Air, Arrival, Coefficients, Delay, Factors, Gpt, Gradients, Itu, Source, Table, Weather, Whole, Zenith, ZenithDelay};
 use std::ffi::c_void;
-use std::slice;
+use super::slice;
 
 /// Where weather comes from: `kind` 0 for constant `weather`, 1 for the same brought to the altitude of each place with `humidity` as for `orekit_rs_vapor_pressure`,
 /// 2 for a `source` from `orekit_rs_gpt_new` and 3 for one from `orekit_rs_itu_new`.

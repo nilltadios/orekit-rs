@@ -10,7 +10,7 @@ use crate::measurements::{Correction, Kind, Link, OneWay, Terms};
 use crate::propagation::Steps;
 use crate::random::{Correlated, Well};
 use crate::time::{Epoch, Scale};
-use std::slice;
+use super::slice;
 
 /// A part of a measurement: of the satellite with the number `satellites[0]`, seen as `direct` tells as for [`super::estimation::Observed`], or 2 for what it measures of a signal of the second one. The dates and states in `item` are not used,
 /// but the state of a sender on a known orbit. `noise` is the number of its noise, or -1.

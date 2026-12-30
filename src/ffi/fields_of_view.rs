@@ -5,7 +5,7 @@ use crate::events::{Beyond, FieldOfView};
 use crate::frames::StaticTransform;
 use crate::math::sphere::{Region, Unresolved};
 use crate::math::{Rotation, Vector3};
-use std::slice;
+use super::slice;
 
 fn give(field: Result<FieldOfView, Unresolved>) -> *mut FieldOfView { field.map_or(std::ptr::null_mut(), |z| Box::into_raw(Box::new(z))) }
 

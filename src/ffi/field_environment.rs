@@ -17,7 +17,7 @@ use crate::math::field_line::FieldLine;
 use crate::math::Vector3;
 use crate::propagation::GravityWork;
 use crate::time::FieldEpoch;
-use std::slice;
+use super::slice;
 
 /// What the date is shifted by, a position, a place, a modified Julian day with the longitude and latitude of the Sun, an hour angle, and two points of a line with one close to it.
 const GIVEN: usize = 1 + 3 + 3 + 3 + 1 + 9;

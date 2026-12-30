@@ -10,7 +10,7 @@ use crate::gnss::{ObsType, SatId};
 use crate::ground::Station;
 use crate::math::Vector3;
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 fn method(id: i32, least: f64) -> Method { match id { 0 => Method::Lambda, 1 => Method::ModifiedLambda, _ => Method::Bootstrapping(least) } }
 

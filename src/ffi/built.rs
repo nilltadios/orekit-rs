@@ -7,7 +7,7 @@ use crate::bodies::Ephemeris;
 use crate::ellipsoid::Ellipsoid;
 use crate::estimation::{fit_built, BuiltFilter, Guess};
 use crate::propagator::State;
-use std::slice;
+use super::slice;
 
 /// The numbers of the observations that are looked for, as in `Wanted`.
 unsafe fn guesses(others: *const [f64; 5], count: usize) -> Vec<Guess> {

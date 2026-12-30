@@ -12,7 +12,7 @@ use crate::propagation::{Steps, Variables};
 use crate::stored::{Adapted, Chain, Covariances, Flight, J2Effect, Stored, Table};
 use crate::time::Epoch;
 use std::ptr::null_mut;
-use std::slice;
+use super::slice;
 use std::sync::Arc;
 
 pub struct Handle(pub(super) Arc<dyn Stored + Send + Sync>);

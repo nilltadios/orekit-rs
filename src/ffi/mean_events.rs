@@ -6,7 +6,7 @@ use crate::dsst::{propagate_watching, propagate_with_equations, State, Watched};
 use crate::events::{Detector, Effect, Scene, Search, Watching};
 use crate::propagation::{Failure, Steps};
 use crate::time::Epoch;
-use std::slice;
+use super::slice;
 
 /// Gets the number of a satellite, a date, the mean elements with the mass and the numbers that follow them; writes as many: see [`crate::dsst::Equations`].
 type Rates = extern "C" fn(i64, &Epoch, *const f64, *mut f64);

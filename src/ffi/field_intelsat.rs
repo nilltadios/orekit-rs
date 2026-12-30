@@ -4,7 +4,7 @@ use super::fields::{for_kind, Numbers, Results, Row};
 use crate::analytical::intelsat::field::FieldElements;
 use crate::coordinates::FieldPlace;
 use crate::time::{Epoch, FieldEpoch};
-use std::slice;
+use super::slice;
 
 /// The elements, what the dates are shifted by, and a change of frame: a place that is added, a turn, and 1 if both frames are the same, so that nothing changes.
 const GIVEN: usize = 11 + 2 + 9 + 10 + 1;

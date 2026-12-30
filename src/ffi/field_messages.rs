@@ -3,7 +3,7 @@ use super::fields::{for_kind, Numbers, Row};
 use crate::gnss::{Broadcast, Details};
 use crate::propagation::field::FieldMessage;
 use crate::time::{Epoch, FieldEpoch};
-use std::slice;
+use super::slice;
 
 /// Words of a message and of its details.
 const WORDS: usize = (size_of::<Broadcast>() + size_of::<Details>()) / 8;

@@ -5,7 +5,7 @@ use super::Context;
 use crate::compress::uncompress;
 use crate::reading::Reading;
 use crate::time::{calendar_segmented, day_segmented, unsegmented, Date, DateTime, Epoch, Scale, Utc};
-use std::slice;
+use super::slice;
 
 /// Reads the history of TAI-UTC from files of format 0: `tai-utc.dat`, 1: `UTC-TAI.history`, 2: `LeapSecond.dat` or 3: Bulletins A, of which there may be several with zeros between
 /// them. Gives the parts of the history and the offsets of UTC from TAI at `n` dates, or an error, to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`.

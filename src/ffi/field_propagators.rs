@@ -29,7 +29,7 @@ use crate::propagation::field::{
 };
 use crate::time::{Dated, Epoch, FieldEpoch, Interpolation};
 use std::cell::{Cell, RefCell};
-use std::slice;
+use super::slice;
 use std::sync::Arc;
 
 const NAMES: [&str; 3] = ["one", "two", "three"];

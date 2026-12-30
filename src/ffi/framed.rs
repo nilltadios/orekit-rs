@@ -21,7 +21,7 @@ use crate::orbits::Anomaly;
 use crate::propagation::field::{Along, Analytical, AtOrigin, Control, Detector, Error, FieldLaw, FieldPath, FieldState, Interval, Measure, Method, Numerical, Step, StepHandler, Whereabouts};
 use crate::propagation::{Action, Variables};
 use crate::time::{Dated, Epoch, FieldEpoch};
-use std::slice;
+use super::slice;
 use std::sync::{Arc, Mutex};
 
 /// What the laws are read with.
