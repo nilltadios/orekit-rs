@@ -77,7 +77,7 @@ pub enum Threshold { /// Each scaled unknown.
 impl Threshold {
     fn reached<T>(self, before: &Sample<T>, now: &Sample<T>) -> bool {
         match self {
-            Self::Unknowns(most) => now.point.iter().zip(&before.point).fold(0.0, |max: f64, (a, b)| max.max((a - b).abs())) <= most,
+            Self::Unknowns(most) => now.point.iter().zip(&before.point).fold(0.0, |largest, (a, b)| crate::math::fast::max(largest, (a - b).abs())) <= most,
             Self::Rms(most) => {
                 let rms = |s: &Sample<T>| (s.residuals.iter().fold(0.0, |sum, r| sum + r * r) / s.residuals.len() as f64).sqrt();
                 (1.0 - rms(now) / rms(before)).abs() < most.abs()
@@ -299,6 +299,15 @@ mod tests {
 
     const MU: f64 = 3.986004415e14;
     const TRUE: State = [7e6, 1e5, 0.0, 0.0, 5e3, 5.6e3, 500.0];
+
+    #[test]
+    fn non_finite_change_does_not_mean_convergence() {
+        let sample = |x| Sample { point: vec![x], residuals: vec![], columns: vec![], more: () };
+        let threshold = Threshold::Unknowns(0.0);
+        assert!(threshold.reached(&sample(0.0), &sample(0.0)));
+        assert!(!threshold.reached(&sample(0.0), &sample(f64::NAN)));
+        assert!(!threshold.reached(&sample(f64::INFINITY), &sample(f64::INFINITY)));
+    }
 
     fn try_fit(measurements: usize, method: Method) -> Result<Fit, Unfit> {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
