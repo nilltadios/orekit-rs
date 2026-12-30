@@ -43,7 +43,9 @@ public final class ShapesParity {
         double[] in = new double[n * op.inputs], want = new double[n * op.results];
         int none = 0;
         for (int i = 0; i < n; i++) {
-            Case c = make.apply(i);
+            Case c = null;
+            // strange numbers that already Hipparchus does not take for an input are drawn again
+            while (c == null) try { c = make.apply(i); } catch (RuntimeException e) { if (!Seeds.ODD) throw e; }
             System.arraycopy(c.input, 0, in, i * op.inputs, op.inputs);
             Row row = new Row(op.results);
             if (c.want != null) row.put(c.want); else none++;
@@ -54,6 +56,13 @@ public final class ShapesParity {
         String first = "";
         for (int k = 0; k < want.length; k++) if (Double.doubleToLongBits(want[k]) != Double.doubleToLongBits(got[k]) && bad++ == 0)
             first = " case " + k / op.results + " value " + k % op.results + " java=" + want[k] + " rust=" + got[k];
+        // the cases themselves with -Dtell=5
+        for (int i = 0, left = Integer.getInteger("tell", 0); i < n && left > 0; i++) {
+            double[] w = Arrays.copyOfRange(want, i * op.results, (i + 1) * op.results), g = Arrays.copyOfRange(got, i * op.results, (i + 1) * op.results);
+            if (Arrays.equals(w, g)) continue;
+            left--;
+            System.out.println(op + " case " + i + " of " + Arrays.toString(Arrays.copyOfRange(in, i * op.inputs, (i + 1) * op.inputs)) + "\n  java " + Arrays.toString(w) + "\n  rust " + Arrays.toString(g));
+        }
         failures += bad;
         System.out.printf("%-4s %-15s %,9d cases (%,d without a result), %d values differ%s%n", bad == 0 ? "PASS" : "FAIL", op, n, none, bad, first);
     }
@@ -68,7 +77,9 @@ public final class ShapesParity {
         } catch (RuntimeException e) { return null; }
     }
 
-    static Vector3D unit(SplittableRandom r) {
+    static Vector3D unit(SplittableRandom r) { return Seeds.odd(r, direction(r)); }
+
+    private static Vector3D direction(SplittableRandom r) {
         Vector3D v = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5);
         return switch (r.nextInt(12)) { case 0 -> Vector3D.PLUS_K; case 1 -> Vector3D.MINUS_K; case 2 -> new Vector3D(v.getX(), v.getY(), 0).normalize(); case 3 -> Vector3D.MINUS_J;
             case 4 -> new Vector3D(1e-5, v, r.nextBoolean() ? 1 : -1, Vector3D.PLUS_K).normalize();
@@ -78,7 +89,7 @@ public final class ShapesParity {
 
     /** From the center to far away, mostly near the ground. */
     static Vector3D position(SplittableRandom r, double radius) {
-        return new Vector3D(radius * switch (r.nextInt(8)) { case 0 -> r.nextDouble(); case 1 -> 0.02 * r.nextDouble(); case 2 -> 1 + 30 * r.nextDouble(); default -> 1 + 0.2 * r.nextDouble(); }, unit(r));
+        return Seeds.odd(r, new Vector3D(radius * switch (r.nextInt(8)) { case 0 -> r.nextDouble(); case 1 -> 0.02 * r.nextDouble(); case 2 -> 1 + 30 * r.nextDouble(); default -> 1 + 0.2 * r.nextDouble(); }, unit(r)));
     }
 
     static PVCoordinates state(SplittableRandom r, double radius) {
@@ -88,7 +99,10 @@ public final class ShapesParity {
 
     static GeodeticPoint point(SplittableRandom r) {
         double lat = switch (r.nextInt(12)) { case 0 -> 0; case 1 -> Math.PI / 2; case 2 -> -Math.PI / 2; case 3 -> 1e-13; default -> (r.nextDouble() - 0.5) * Math.PI; };
-        return new GeodeticPoint(lat, r.nextInt(10) == 0 ? Math.PI : (r.nextDouble() - 0.5) * 7, r.nextInt(4) == 0 ? 0 : 1e6 * r.nextDouble());
+        double lon = r.nextInt(10) == 0 ? Math.PI : (r.nextDouble() - 0.5) * 7, h = r.nextInt(4) == 0 ? 0 : 1e6 * r.nextDouble();
+        GeodeticPoint p = new GeodeticPoint(Seeds.odd(r, lat), Seeds.odd(r, lon), Seeds.odd(r, h));
+        // Orekit has already brought these angles to their ranges, and the port does it again: that must not change them, as it does for what is left of angles beyond 1e15
+        return p.getLatitude() == new GeodeticPoint(p.getLatitude(), p.getLongitude(), 0).getLatitude() && p.getLongitude() == new GeodeticPoint(p.getLatitude(), p.getLongitude(), 0).getLongitude() ? p : point(r);
     }
 
     public static void main(String[] args) throws Throwable {
@@ -151,6 +165,8 @@ public final class ShapesParity {
             // in the frame of the ellipsoid, a minus zero stays one
             if (i % 100 == 50) { f = 0; from = new Vector3D(-0.5 * radius, -0.0, 0); target = new Vector3D(-1, -0.0, 0.1); close = from.negate(); }
             Vector3D along = new Vector3D(radius * 1.02, target).subtract(from), near = close;
+            // a direction so long that its square is infinite becomes zero, which Orekit refuses in the next change of frame only
+            if (Double.isInfinite(along.getNorm2Sq())) throw new IllegalArgumentException();
             Line line = Line.fromDirection(from, along, 1e-3);
             Frame frame = frames[f];
             Row in = row.apply(RustShapes.INTERSECTION).put(shapes[k], changes[f], from, along, close);
@@ -177,6 +193,8 @@ public final class ShapesParity {
             double h = shapes[k][0] * switch (i % 4) { case 0 -> 0; case 1 -> 5 * r.nextDouble(); default -> 0.2 * r.nextDouble(); };
             Vector3D p = position(r, 1.1 * shapes[k][0]), d = unit(r), close = position(r, 2 * shapes[k][0]);
             Line line = Line.fromDirection(p, d, 1e-3);
+            // the sign of what is not a number is not defined in Java
+            if (Double.isNaN(line.getAbscissa(close))) throw new IllegalArgumentException();
             return new Case(row.apply(RustShapes.AT_ALTITUDE).put(shapes[k], changes[f], p, d, close, h).v, results(() -> new Object[] {ellipsoids[k].pointAtAltitude(line, h, close, frames[f], DATE)}));
         });
         compare(RustShapes.LOXODROME, r, i -> {
