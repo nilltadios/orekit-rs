@@ -7371,8 +7371,8 @@ one 27 Propagator $m "const BEYOND: f64 = 1.0;" "const BEYOND: f64 = 0.7;"
 CASES="60000 12 STORED"
 one 31582 Propagator $m "last || self.table.reaches(date) }" "last || true }"
 CASES=$STORED
-CASES="2000 21 NUMERICAL"
-one 699 PropagatorEvent $m "        recording.ready(span[0].since(start), t);" ""
+CASES="4000 22 NUMERICAL"
+one 3070 PropagatorEvent $m "        recording.ready(span[0].since(start), t);" ""
 CASES=$STORED
 try Propagator $m "    type Memory = ();
     const ANEW: bool = true;" "    type Memory = ();"
@@ -7395,7 +7395,7 @@ try Propagator $m "for (name, values) in before.data.iter() { if after.data.get(
 try Propagator $m "(Adopted::Former, lock(&self.reference).reset(state))" "(Adopted::Given, lock(&self.reference).reset(state))"
 try Propagator $m "    fn initial(&self) -> Option<Option<State>> { Some(lock(&self.reference).initial()) }" ""
 CASES="2000 21 NUMERICAL"
-one 80 PropagatorEvent src/propagation/ode.rs "find_from(near.unwrap_or(self.near), t)" "find_from(self.near, t)"
+one 731 PropagatorEvent src/propagation/ode.rs "find_from(near.unwrap_or(self.near), t)" "find_from(self.near, t)"
 NUMERICAL="300 0 NUMERICAL" OTHERS="300 0 MEAN,FREE,INTEGRATED" CASES=$OTHERS
 m=src/propagator/integrated.rs
 try Propagator $m "        if from.date == target {" "        if false {"
@@ -7661,8 +7661,8 @@ try PropagatorData $m "        fill(&self.provided, state)" "        if self.pro
 try PropagatorData $m "self.others(&state.data)).map(" "state.data.iter()).map("
 m=src/propagator/formula.rs
 try PropagatorData $m "        self.common.announce(target)?;" ""
-CASES="400 0 NUMERICAL"
-one 90 PropagatorData src/propagator/kept.rs "for (name, values) in common.others(data) {" "for (name, values) in data.iter() {"
+CASES="3000 0 NUMERICAL"
+one 443 PropagatorData src/propagator/kept.rs "for (name, values) in common.others(data) {" "for (name, values) in data.iter() {"
 CASES="200 0 KEPLER,TLE,ADAPTED,NUMERICAL,FREE,INTEGRATED"
 try PropagatorData $m "&self.common.provided }" "&[] }"
 try PropagatorData $m "{ self.common.provided.retain(|p| p.name() != name); }" "{ _ = name; }"
