@@ -5579,6 +5579,8 @@ try Generation $m "turns.sort_by_key(|t| t.0);" ""
 try Generation src/measurements/correction.rs "Moment::new(case.date)" "Moment::new(case.date.shifted(3600.0))"
 try Generation src/measurements/correction.rs "axes.apply(ephemeris.velocity_in" "axes.apply_inverse(ephemeris.velocity_in"
 unset CASES
+# one: the only case to run, of some thousand, and then what try gets
+one() { checked=${checked// $2:$CASES / }; JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dcase=$1" try "${@:2}"; }
 # the last part says itself which kinds of propagators show an error
 FORMULA="1200 0 KEPLER,BROUWER,ECKSTEIN,TLE,NAVIGATION,SBAS,GLONASS,INTELSAT" STORED="1200 0 STORED,ADAPTED" CASES=$FORMULA
 m=src/propagator/common.rs
@@ -5597,7 +5599,9 @@ try Propagator $m "let first = usable(self.state(start)?)?;" "let first = self.s
 CASES=$FORMULA
 try Propagator $m "        self.last[1] = end.date;" ""
 try Propagator $m "        self.common.start = Some(end.date);" ""
-try Propagator $m "        usable(end)" "        Ok(end)"
+CASES="8000 1 STORED"
+one 598 Propagator $m "        usable(end)" "        Ok(end)"
+CASES=$FORMULA
 try Propagator $m "own: self.common.anew(Some(usable(self.initial()?).ok()?)), last: EVER" "own: self.common.clone(), last: EVER"
 try Propagator $m "own: self.common.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))" "own: self.common.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: [a, b] }))"
 try Propagator $m "        std::mem::swap(&mut self.of.last, &mut self.last);
@@ -5640,7 +5644,9 @@ try Propagator src/geodetic.rs "Second { v: again(longitude.v), ..longitude }" "
 CASES=$STORED
 m=src/propagator/kept.rs
 try Propagator $m "const BEYOND: f64 = 1.0;" "const BEYOND: f64 = 0.7;"
-try Propagator $m "last || self.table.reaches(date) }" "last || true }"
+CASES="3000 0 STORED"
+one 2667 Propagator $m "last || self.table.reaches(date) }" "last || true }"
+CASES=$STORED
 try Propagator $m "        recording.ready(span[0].since(start), t);" ""
 try Propagator $m "    type Memory = ();
     const ANEW: bool = true;" "    type Memory = ();"
@@ -5648,7 +5654,9 @@ try Propagator $m "Point { mass_rate: there.mass_rate," "Point { mass_rate: 0.0,
 try Propagator $m "attitude: self.turns.then_some(there.attitude)" "attitude: Some(there.attitude)"
 try Propagator $m "fn turned(&mut self) { self.turns = false; }" ""
 m=src/propagator/joined.rs
-try Propagator $m "partition_point(|p| p.0 <= date)" "partition_point(|p| p.0 < date)"
+CASES="3000 0 STORED"
+one 1342 Propagator $m "partition_point(|p| p.0 <= date)" "partition_point(|p| p.0 < date)"
+CASES=$STORED
 try Propagator $m "{ parts[i].1 = part; }" "{ }"
 try Propagator $m "if self.turned { Point { attitude: None, mass_rate: 0.0, ..there } }" "if self.turned { Point { mass_rate: 0.0, ..there } }"
 try Propagator $m "if self.turned { Point { attitude: None, mass_rate: 0.0, ..there } }" "if self.turned { Point { attitude: None, ..there } }"
@@ -5818,7 +5826,8 @@ try PropagatorEvent $m "{ After::Start } else { After::Numbers }" "{ After::Star
 CASES="150 1 STORED"
 try PropagatorEvent src/propagator/events.rs "self.look.broken().map_or(Ok(()), |date| Err(Error::Event(date)))" "Ok(())"
 try PropagatorEvent src/events/scene.rs "            (_, None) if is_fall(p, v) => None," ""
-try PropagatorEvent src/propagator/formula.rs "failed.or_else(|| watch.look.broken().map(Error::Event))" "failed"
+CASES="1500 5071 NAVIGATION"
+one 1218 PropagatorEvent src/propagator/formula.rs "failed.or_else(|| watch.look.broken().map(Error::Event))" "failed"
 CASES="417 0 KEPLER"
 try PropagatorEvent src/propagator/events.rs "if let Effect::Add { .. } = effect { &told } else { state }" "state"
 CASES="257 3 NUMERICAL"
@@ -5866,7 +5875,7 @@ try PropagatorEvent src/propagator/formula.rs "        if self.is_lost() { retur
 CASES="64 3 MEAN"
 try PropagatorEvent src/dsst/osculating.rs "if from != self.from { (self.from, self.before)" "{ (self.from, self.before)"
 CASES="40 1 MEAN"
-try PropagatorEvent src/dsst/observed.rs "if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { [f64::NAN; 7] } else { of_kind(date, y) }" "of_kind(date, y)"
+try PropagatorEvent src/dsst/observed.rs "if short && y[1] * y[1] + y[2] * y[2] >= 1.0 {" "if short && y[1] * y[1] + y[2] * y[2] >= 0.25 {"
 unset CASES
 # numbers that are computed for each state
 CASES="200 0 KEPLER,TLE,ADAPTED,NUMERICAL,FREE,INTEGRATED"
@@ -6020,7 +6029,6 @@ try PropagatorMatrices $m "{ open(one).flight = flight.clone(); }" "{ drop(open(
 CASES="300 0 NAVIGATION"
 try PropagatorMatrices $x "self.columns.iter().map(|&k| all[k]).collect()" "self.columns.iter().map(|&k| all[k.max(1) - 1]).collect()"
 # what only one of some thousand cases shows
-one() { checked=${checked// $2:$CASES / }; JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dcase=$1" try "${@:2}"; }
 CASES="6000 5071 NUMERICAL"
 # a direction without a length beside one that is no number
 one 3083 PropagatorEquations src/attitude/moving.rs " && a.norm() != 0.0" ""
