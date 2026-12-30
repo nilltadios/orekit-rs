@@ -15,6 +15,7 @@ use crate::events::Watching;
 use crate::forces::Force;
 use crate::frames::{Chain, Frame, FullTransform, StaticTransform, Tree};
 use crate::lof::Number;
+use crate::math::field_rotation::FieldRotation;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::{Rotation, Vector3};
 use crate::three_body::restricted;
@@ -220,7 +221,9 @@ pub(crate) fn inertial_partials(change: &FullTransform, p: Vector3, v: Vector3) 
     let (rate, acceleration) = (Triple::from(change.turn.rate), Triple::from(change.turn.acceleration));
     let (p, v) = (Triple::variables(0, p), Triple::variables(3, v));
     let parts = [rate.cross(v), rate.cross(rate.cross(p)), acceleration.cross(p)];
-    Triple::from(change.turn.rotation.apply(change.acceleration)) - Triple::weighted([2.0, 1.0, 1.0], parts)
+    // turned with the derivatives, which are zeros but not always positive ones
+    let Rotation { q0, q1, q2, q3 } = change.turn.rotation;
+    FieldRotation([q0, q1, q2, q3].map(Gradient::constant)).apply(Triple::from(change.acceleration)) - Triple::weighted([2.0, 1.0, 1.0], parts)
 }
 
 /// Change with time of the acceleration by a third body at `body`, because it moves.
