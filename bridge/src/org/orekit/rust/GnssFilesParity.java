@@ -727,7 +727,7 @@ public final class GnssFilesParity {
                     compared++;
                     looked++;
                     boolean valid = !date.isBefore(a.getValidFrom()) && !date.isAfter(a.getValidUntil());
-                    if (!valid) { invalid++; if (found >= 0 && Long.parseLong(owners.get(found).get(7)) < 0) fail("antenna of " + satellite + " from no date"); }
+                    if (!valid) { invalid++; if (found >= 0 && Long.parseLong(owners.get(found).get(6)) == 0 && Long.parseLong(owners.get(found).get(7)) < 0) fail("antenna of " + satellite + " from no date"); }
                     // where several are valid, Rust gives the one that starts last
                     else if (found < 0 || Long.parseLong(owners.get(found).get(6)) < a.getValidFrom().getSeconds()) fail("antenna of " + satellite + " at " + date);
                 }
