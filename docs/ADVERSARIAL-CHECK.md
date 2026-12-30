@@ -13,7 +13,7 @@ New tools for this:
 
 ## Faults of the port
 
-All are fixed on this branch unless the table says otherwise. "Case" is what fails without the fix and passes with it.
+All are fixed on this branch but P17 and P18. "Case" is what fails without the fix and passes with it.
 
 | No. | Fault | How to reproduce | Case |
 |---|---|---|---|
@@ -32,6 +32,9 @@ All are fixed on this branch unless the table says otherwise. "Case" is what fai
 | P13 | Lambert's problem with a negative time and a position of 1e100 m or more, where the time in Orekit's units vanishes: a number of revolutions that is too large was reported as a search that fails. Numbers of revolutions beyond 31 bits were counted further than Orekit does. | `LambertParity 30000 -Dorekit.odd=true`, case 959 | the same |
 | P14 | **Delays in the troposphere with derivatives for orbit determination: zeros of the wrong sign** among the derivatives by numbers that a delay does not depend on, with the mapping functions by Chao and some others, and in Vienna models without gradients. The comparison knew and did not count them (C4). | `DelayPartialsParity 4000` without the rule: 2,036 of 32,000 values for Chao | `DelayPartialsParity` |
 | P15 | An antenna file with `NaN` for the seconds in `VALID FROM` or `VALID UNTIL` was refused, though Orekit reads it, as the readers of all other files here do. Such an antenna is valid from after all dates, or without end. | `DamagedFilesParity 400 906 -Ddamaged.numbers=true`, antenna file 66 | `DamagedFilesParity`, "a date without seconds" |
+| P16 | **Events with derivatives in time: other times between the checks, and so other last digits of the event and all that follows.** Orekit divides the time left by the longest interval as a number with derivatives, and for first and second derivatives that is a product with the inverse: 240 s are 4 times 60 s there, but 5 times in the port, which divided plain numbers. In a flight across the edge of the Earth's shadow the event moved by 5e-12 s, the positions by 2e-9 m and their derivatives by 1e-9 of their size. | `FieldForceParity seed=2`, "sunlight with a cone in a propagation, second derivative", 17 of 432 values | unit test `checks_are_counted_as_numbers_with_derivatives`; the usual series do not show it |
+| P17 | **Open: the stack overflows and the process ends (SIGSEGV)** in propagations with many derivatives, with laws that follow each other in frames that hang on moving frames, on a thread of Java with its usual stack of 1 MB. One level of such frames takes about 220 kB with second derivatives for 20 parameters, so a longer chain needs more. Orekit has these numbers on the heap. With `-Xss4m` all bits match. A repair means that `FieldTree` and the laws no longer hand such transforms over by value, which is a large change. | `FieldSwitchingParity 12 seed=2`: exit status 139 in each of 4 runs, after "6 parameters"; quick build | none; the README names the option |
+| P18 | **Open: a state without a velocity where Orekit has an error.** An ephemeris of orbits with circular elements and derivatives, asked far outside its dates with a law in local axes: Orekit refuses the orbit whose semi-major axis is no number, the port gives a state with a position and NaN for velocity and attitude. | `FieldPropagatorParity 19 seed=4`, second derivative with 6 parameters, case 16 | none yet |
 
 ## Faults of the comparisons and documents
 
@@ -75,3 +78,28 @@ With `-Dorekit.odd=true` some comparisons fail for reasons that were looked at a
 | states that are not numbers | `CovarianceParity` | 42 of 1,200 cases are refused by Orekit with two bodies, 33 of 776 with Brouwer-Lyddane |
 
 None of these rules hid a difference in a case that was looked at. The largest blind spot is that a failure on both sides counts as the same whatever its reason.
+
+## What was tried
+
+Five and a half hours, about 340 runs, often four at the same time. "Passes" means that no value differs.
+
+- **All comparisons in other series.** Series 1 with the usual number of cases for the first 30 in alphabetical order, then series 2 and 3 with an eighth of it for the others. Differences: P1, P12 and P16, the crash P17, and C9
+  and C10. All others pass, or passed as far as they came in the time given (10 minutes): `AllParametersParity`, `EstimationParity`, `FlightMatricesParity`, `ForceEstimationParity`, `ForceFitParity`, `FrameFitParity`,
+  `FreePartialsParity`, `OtherFramesParity`, `ShortPeriodParity` and `DataSetParity`.
+- **Propagators**, 300 cases for each kind: `PropagatorParity` in series 13, 27, 37, 47 and 5007, `PropagatorMatricesParity` in 13, 27 and 47, `PropagatorEquationsParity` and `PropagatorDataParity` in 13, 27 and 37,
+  `StepHandlerParity` in 13 and 27, `PropagatorEventParity` in 27 and most kinds of 13 and 37. **Nothing was found.** `TogetherParity 200` in 3 series: nothing.
+- **Damaged files**, with bytes and with numbers changed: series 77 and 901 to 912, up to 1500 of each kind. P9, P10, P15 and C1; the last six series pass.
+- **Hostile numbers**: `HostileParity` (P2, P5, P8, P9) and `-Dorekit.odd=true` in the shapes, atmospheres, tropospheres, ionospheres, magnetic fields, signals, Lambert's problem (P13), initial orbits and collisions (nothing).
+- **Overflow checks and debug assertions**: 42 comparisons with fewer cases, among them files, messages, estimation, mean elements, tides, tessellation, events and any propagator. After P8 and P10 **no panic and no overflow**.
+- **Without the AVX2 copies** (`x86-64`, portable): `MathParity`, `HostileParity`, SGP4, Kepler's equation, analytical models, atmospheres, elements, frames, tides, ionospheres, SP3, geometry, displacements, forces and partial
+  derivatives. **Nothing was found.**
+- **Rust**: the bridge for null pointers (P10) and for checks that hide faults of the library (C2), sizes that come from files or arguments (P4, P11), shared state between calls (P2). All 273 unit tests pass.
+- `tools/check-small-errors.sh`: all 7,175 errors still find their text; 4 were adapted, and each is still caught.
+
+## Not reached
+
+- The full release build and the other x86-64 levels: everything here ran with quick builds.
+- `UpstreamFindings` as a whole, NTRIP against real casters, and other machines.
+- Most of "Code without results" in PORTING.md. Read were the lines of `LambertSolver`, `TimeOffset` and `NRLMSISE00`, of which only the reading of times without a digit was another (C7).
+- Series with the full number of cases for the comparisons after the first 30, and series beyond the first three for estimation. P7, P12 and P16 showed only with other series or numbers of cases, so more of them may find more.
+- Whether other threads or chains of frames than those in P17 come near the end of the stack.

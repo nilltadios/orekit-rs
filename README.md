@@ -320,7 +320,8 @@ From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `Rust
 `RustMeasurements`, `RustGeneration`, `RustRandom`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustFieldOfView`, `RustWeather`, `RustLambert`, `RustRelativeMotion`, `RustControl`, `RustSp3`, `RustOrbex`, `RustUnits`, `RustDates`, `RustData`, `RustDaf`, `RustEphemerisFile`, `RustCcsds`, `RustNames`, `RustMessageStream`, `RustGnss`, `RustTroposphere`, `RustIonosphere`, `RustEarthModels`, `RustDelayPartials`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDensityGradient`, `RustClock`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages`, `RustGpsSubFrames` and `RustUtilities` in `bridge/`, next to
 normal Orekit code.
-Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
+Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`. Add `-Xss4m` for propagations with derivatives for many parameters: with laws that
+follow each other in frames that hang on moving frames, the library can need more than the 1 MB of stack that a thread of Java usually has, and the process ends then.
 
 For direct checks even where a detector has no zero, run
 `JAVA_OPTS="-Xmx2g -Dsamples=true" tools/java.sh EventParity 20000 "extreme separation,radio,polygon,planet,adaptive,handlers"`.
