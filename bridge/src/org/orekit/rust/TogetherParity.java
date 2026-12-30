@@ -48,8 +48,8 @@ public final class TogetherParity {
 
     /**
      * Holds each propagator of Orekit in its step until all have looked at that. PropagatorsParallelizer itself does not wait, and then the thread of a propagator goes on with the next step while its states are
-     * made for the handler, with the same mapper, attitude provider and model, so that rates of attitudes or whole states are wrong now and then (F485). It waits in the handler that gives the step away,
-     * since an integrator tells each handler of the end, with a state made for that, right after its last step.
+     * made for the handler, with the same mapper, attitude provider and model, so that rates of attitudes or whole states are wrong now and then (F485). The end is given away only when the
+     * propagator is done, since it computes further states after it has told its handlers of the end.
      */
     private static final class Gate implements MultiSatStepHandler {
         private final MultiSatStepHandler handler;
@@ -77,8 +77,9 @@ public final class TogetherParity {
             } catch (ReflectiveOperationException none) { throw new IllegalStateException(none); }
         }
 
-        /** The propagator, for which the parallelizer's handler that gives its steps away waits after each. */
+        /** The propagator, for which the parallelizer's handler that gives its steps away waits after each, and hears of the end last. */
         Propagator hold(Propagator p, int k) {
+            Runnable[] end = {() -> { }};
             StepHandlerMultiplexer held = new StepHandlerMultiplexer() {
                 @Override public void add(OrekitStepHandler away) {
                     p.getMultiplexer().add(new OrekitStepHandler() {
@@ -88,13 +89,17 @@ public final class TogetherParity {
                             away.handleStep(i);
                             try { open[k].acquire(); } catch (InterruptedException e) { throw stopping(e); }
                         }
-                        @Override public void finish(SpacecraftState s) { away.finish(s); }
+                        @Override public void finish(SpacecraftState s) { end[0] = () -> away.finish(s); }
                     });
                 }
             };
             return (Propagator) java.lang.reflect.Proxy.newProxyInstance(Gate.class.getClassLoader(), new Class<?>[] {Propagator.class}, (proxy, method, args) -> {
                 if (method.getName().equals("getMultiplexer")) return held;
-                try { return method.invoke(p, args); } catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
+                try {
+                    Object result = method.invoke(p, args);
+                    if (method.getName().equals("propagate")) end[0].run();
+                    return result;
+                } catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
             });
         }
 
@@ -184,7 +189,7 @@ public final class TogetherParity {
                 log.mark(1);
                 ends.forEach(log::state);
                 done = true;
-            } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | MathRuntimeException | NullPointerException | ArrayIndexOutOfBoundsException e) {
+            } catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | NullPointerException | ArrayIndexOutOfBoundsException e) {
                 if (EventParity.ONE >= 0) e.printStackTrace(System.out);
                 if (endless(e)) { met("left out: too long"); return null; }
                 log.mark(-1);
