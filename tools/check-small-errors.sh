@@ -9863,4 +9863,24 @@ try FieldParameters $m "{ value } else { T::ZERO + most }" "{ value } else { T::
 try FieldParameters $m "if below.value() > least || below.value().is_nan() { below }" "if below.value() >= least || below.value().is_nan() { below }"
 try FieldParameters src/parameters/joined.rs "|to, from| to.reference_date.clone_from(&from.reference_date)" "|to, from| if to.reference_date.is_none() { to.reference_date.clone_from(&from.reference_date) }"
 unset CASES
+# what the adversarial check has found (docs/ADVERSARIAL-CHECK.md): numbers that are none, zeros of both signs, and states before an event. Its P16 shows only in minutes of FieldForceParity
+# with seed=2, for which there is a unit test, and its P3 only with -Dorekit.odd=true, with which TroposphereParity also has a known difference
+CASES=20000
+try Hostile src/propagation/gravity.rs "[&mut self.p0, &mut self.p1, &mut self.p2, &mut self.d] { v.fill" "[&mut self.p1, &mut self.p2] { v.fill"
+try Hostile src/orbits.rs "if m2 == 0.0 { return None; }" ""
+try Hostile src/orbits/circular.rs "if !(a > 0.0) { return None; }" "if a <= 0.0 { return None; }"
+try Hostile src/time/scales.rs "if !self.ordered || date.0.is_nan() {" "if !self.ordered {"
+try Hostile src/gnss/observation.rs "if self.header.interval < 0.0 {" "if false {"
+try RelativeMotion src/relative/mod.rs "if from == to { return (!s.position.x.is_nan()).then_some(s); }" ""
+try RelativeMotion src/relative/paths.rs "self.points < 1 || " ""
+unset CASES
+try MeanEvents src/dsst.rs ".showing(wanted, &shown)" ""
+try Units src/units.rs "if self.depth == DEEPEST { return None; }" ""
+try Control src/propagation/free.rs "FieldRotation([q0, q1, q2, q3].map(Gradient::constant)).apply(Triple::from(change.acceleration))" "Triple::from(Rotation { q0, q1, q2, q3 }.apply(change.acceleration))"
+try Calendar src/time/offset.rs "|| power.len() > 10 {" "|| power.len() > 10 || whole.is_empty() && part.is_empty() {"
+try DelayPartials src/troposphere/source.rs "h * G::constant(dry)" "h * dry"
+try DamagedFiles src/gnss/antenna.rs "!last(s.from) && " ""
+CASES=30000
+JAVA_OPTS="-Xmx2g -Dorekit.odd=true" try Lambert src/lambert.rs "crate::math::fast::min((tau / PI).floor(), i32::MAX as f64)" "(tau / PI).floor().min(i32::MAX as f64)"
+unset CASES
 exit $missed
