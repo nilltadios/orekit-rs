@@ -40,6 +40,7 @@ struct Loaded<'x, P, const N: usize> { inner: P, load: &'x mut dyn Load, count: 
 
 impl<P: Host<7>, const N: usize> Problem<N> for Loaded<'_, P, N> {
     const CONTROLLED: usize = 7;
+    const BESIDE: bool = true;
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
         if let Some(known) = self.ready.take() { return known; }
         if self.failed.is_some() { return [f64::NAN; N]; }

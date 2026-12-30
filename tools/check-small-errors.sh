@@ -6113,7 +6113,7 @@ one 2245 PropagatorEquations $e "Orbit::new(self.variables, std::array::from_fn(
 one 7225 PropagatorEquations src/propagation/events.rs "if track.is_lost() { return Err(Lost(to.0)); }" ""
 one 10455 PropagatorEquations src/propagator/formula.rs "        let date = self.formula.landing(date);" ""
 CASES="12000 5047 NUMERICAL"
-one 5517 PropagatorEquations $e "if self.variables.solved() && y[..6].iter().any(|y| y.is_nan())" "if false"
+one 5517 PropagatorEquations $e "if none && self.variables.solved() && y[..6].iter().any(|y| y.is_nan())" "if false"
 one 9128 PropagatorEquations src/propagation/maneuvers.rs "law.has_no_axes(q)) && !y.iter().any(|y| y.is_nan());" "law.has_no_axes(q));"
 CASES="5000 5052 NUMERICAL"
 one 88 PropagatorEvent src/events/scene.rs "o.angle_alone(kind)).unwrap_or_else(|| self.fail());" "o.angle(kind)).map_or_else(|| self.fail(), |x| x.0);"

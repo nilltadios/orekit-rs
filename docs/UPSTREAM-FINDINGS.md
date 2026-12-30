@@ -1514,6 +1514,10 @@ powers of the eccentricity count. They make their Hansen coefficients for the el
 0.5, with zonal harmonics up to degree 20: without matrices the propagation goes on, and with them it ends with "Index 5 out of bounds for length 5". Where nothing is out of bounds, the tesseral derivatives keep the truncation of the
 first orbit. The port copies the truncation, and refuses the orbits for which coefficients are missing.
 
+**NEW-21. `AdapterPropagator` loses the rates of integrated numbers behind an effect.** `basicPropagate` first adds the numbers of the reference state that an effect has left out, and then the rates of those numbers that the state does not have.
+By then it has them all, so no rate is ever added. An `AdapterPropagator` without effects gives the rate of the integrated seconds of an ephemeris, and one with a `J2DifferentialEffect` gives none. The numbers themselves are those of the
+first date for all dates in both, as in NEW-16: 0 seconds after a minute. The port copies this condition, but no comparison has integrated numbers behind effects.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

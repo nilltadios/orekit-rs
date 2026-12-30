@@ -4920,6 +4920,28 @@ public final class UpstreamFindings {
             harvester.getStateTransitionMatrix(one).getFrobeniusNorm(), other.getAdditionalState("seconds")[0], harvester.getStateTransitionMatrix(other).getFrobeniusNorm());
     }
 
+    /** Rates of numbers integrated beside the motion, behind effects that are added to a propagation. */
+    static void ratesBehindEffects() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new KeplerianOrbit(7.2e6, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 1000, 1e-6, 1e-6));
+        p.setInitialState(new SpacecraftState(orbit).addAdditionalData("seconds", 0.0));
+        p.addAdditionalDerivativesProvider(new org.orekit.propagation.integration.AdditionalDerivativesProvider() {
+            @Override public String getName() { return "seconds"; }
+            @Override public int getDimension() { return 1; }
+            @Override public org.orekit.propagation.integration.CombinedDerivatives combinedDerivatives(SpacecraftState s) { return new org.orekit.propagation.integration.CombinedDerivatives(new double[] {1}, null); }
+        });
+        var record = p.getEphemerisGenerator();
+        p.propagate(start.shiftedBy(100));
+        for (boolean effect : new boolean[] {false, true}) {
+            var adapter = new AdapterPropagator(record.getGeneratedEphemeris());
+            if (effect) adapter.addEffect(new J2DifferentialEffect(orbit, orbit, true, Constants.EIGEN5C_EARTH_EQUATORIAL_RADIUS, Constants.EIGEN5C_EARTH_MU, 1.0826e-3));
+            SpacecraftState s = adapter.propagate(start.shiftedBy(60));
+            System.out.printf("NEW-21 AdapterPropagator %s effect: %d rates of additional states, and %.0f integrated seconds after a minute%n", effect ? "with an" : "without", s.getAdditionalStatesDerivatives().size(),
+                s.getAdditionalState("seconds")[0]);
+        }
+    }
+
     /** Matrices that are asked for anew after they were cleared. */
     static void clearedMatrices() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -5134,6 +5156,7 @@ public final class UpstreamFindings {
         geodeticTrajectories();
         segmentWithoutData();
         numbersInEphemerides();
+        ratesBehindEffects();
         clearedMatrices();
         frozenAfterFailure();
         forgottenMassRate();

@@ -32,6 +32,8 @@ pub enum Failure {
 pub trait Problem<const N: usize> {
     /// How many components, from the first, decide the size of the steps; the others follow.
     const CONTROLLED: usize = N;
+    /// Whether there are numbers beside the motion of which infinite ones and the signs of zeros count too.
+    const BESIDE: bool = false;
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N];
     fn events(&self) -> Vec<Event> { Vec::new() }
     /// The function of event number `event`.
@@ -73,7 +75,9 @@ pub struct Outcome<const N: usize> {
 #[derive(Clone)]
 pub struct Step<const N: usize> { pub t0: f64, pub t1: f64, pub y0: [f64; N], pub y1: [f64; N], h: f64, k: [[f64; N]; 16], dense: bool,
     /// Whether it is a step of the classical Runge-Kutta method, with its four slopes first and that at the end where the other method has it.
-    classical: bool }
+    classical: bool,
+    /// [`Problem::BESIDE`]
+    beside: bool }
 
 type At<const N: usize> = (f64, [f64; N]);
 
@@ -109,7 +113,7 @@ impl<const N: usize> Step<N> {
     /// Computes what `at` needs.
     pub(crate) fn prepare(&mut self, problem: &mut impl Problem<N>) {
         for (s, row) in DENSE_A.iter().enumerate() {
-            self.k[13 + s] = problem.slope(self.t0 + self.h * DENSE_C[s], &weighted(&self.y0, self.h, row, &self.k, 13 + s));
+            self.k[13 + s] = problem.slope(self.t0 + self.h * DENSE_C[s], &weighted(&self.y0, self.h, row, &self.k, self.beside.then_some(13 + s)));
         }
         self.dense = true;
     }
@@ -118,7 +122,7 @@ impl<const N: usize> Step<N> {
     /// The step of the first numbers alone, prepared if this one is.
     pub(crate) fn of_first<const K: usize>(&self) -> Step<K> {
         let first = |y: &[f64; N]| std::array::from_fn(|i| y[i]);
-        Step { t0: self.t0, t1: self.t1, y0: first(&self.y0), y1: first(&self.y1), h: self.h, k: self.k.each_ref().map(first), dense: self.dense, classical: self.classical }
+        Step { t0: self.t0, t1: self.t1, y0: first(&self.y0), y1: first(&self.y1), h: self.h, k: self.k.each_ref().map(first), dense: self.dense, classical: self.classical, beside: false }
     }
     fn end_slope(&mut self, problem: &mut impl Problem<N>) {
         self.k[12] = problem.slope(self.t0 + self.h * C[11], &self.y1);
@@ -172,7 +176,7 @@ impl<const N: usize> Step<N> {
             let p = (1..7).fold(f[0] * d[0], |p, j| p + f[j] * d[j]);
             for (y, k) in y.iter_mut().zip(&self.k[*s]) { *y += p * k; }
         }
-        if N > MAIN { add_nothing(&mut y, &self.k[1..5], f[1..].iter().fold(f[0] * 0.0, |p, f| p + f * 0.0)); }
+        if self.beside { add_nothing(&mut y, &self.k[1..5], f[1..].iter().fold(f[0] * 0.0, |p, f| p + f * 0.0)); }
         (t, y)
     }
     /// Adds the slopes of the classical method, of which the two in the middle have the same weight.
@@ -198,7 +202,7 @@ impl<const N: usize> Step<N> {
             let q = (1..7).fold(d[0], |q, j| q + f[j - 1] * d[j]);
             for (r, k) in rates.iter_mut().zip(&self.k[*s]) { *r += q * k; }
         }
-        if N > MAIN { add_nothing(&mut rates, &self.k[1..5], 0.0); }
+        if self.beside { add_nothing(&mut rates, &self.k[1..5], 0.0); }
         rates
     }
 }
@@ -347,7 +351,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, forward, 0.0)).collect();
     let mut occurred = Vec::new();
     let first = problem.slope(0.0, y0);
-    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false, classical: false };
+    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false, classical: false, beside: P::BESIDE };
     step.k[0] = first;
     let mut next = first_step(&mut problem, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
     if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
@@ -360,14 +364,14 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             if past_end(step.t0 + h) { h = end - step.t0; }
             step.h = h;
             for (s, row) in A.iter().enumerate() {
-                step.y1 = weighted(&step.y0, h, row, &step.k, s + 1);
+                step.y1 = weighted(&step.y0, h, row, &step.k, P::BESIDE.then_some(s + 1));
                 // the last stage is the slope at the end of the step, only needed if it is accepted
                 if s < 11 { step.k[s + 1] = problem.slope(step.t0 + h * C[s], &step.y1); }
             }
             if every_point {
                 step.end_slope(&mut problem);
                 step.prepare(&mut problem);
-                if N > MAIN { step.y1 = weighted(&step.y0, h, A[11], &step.k, 16); }
+                if P::BESIDE { step.y1 = weighted(&step.y0, h, A[11], &step.k, Some(16)); }
             }
             // the reference adds the slopes after the step with a weight of zero, which only shows if they are no numbers
             let lost = every_point && step.k[12..].iter().flat_map(|k| &k[..P::CONTROLLED]).any(|r| !r.is_finite());
@@ -414,7 +418,7 @@ pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y
     if steps.is_nan() || steps > 1e8 || end.abs() < 1000.0 * ulp { return Err(Failure::StepTooSmall(end.abs())); }
     let past = |t: f64| if end > 0.0 { t >= end } else { t <= end };
     let mut problem = Counted { problem, calls: 0 };
-    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: length.copysign(end), k: [[0.0; N]; 16], dense: true, classical: true };
+    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: length.copysign(end), k: [[0.0; N]; 16], dense: true, classical: true, beside: P::BESIDE };
     if past(step.h) { step.h = end; }
     let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, end > 0.0, 0.0)).collect();
     let (mut occurred, mut started) = (Vec::new(), false);
@@ -439,6 +443,7 @@ struct Counted<'a, P> { problem: &'a mut P, calls: u32 }
 
 impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     const CONTROLLED: usize = P::CONTROLLED;
+    const BESIDE: bool = P::BESIDE;
     #[inline(always)]
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] { self.calls += 1; self.problem.slope(t, y) }
     fn events(&self) -> Vec<Event> { self.problem.events() }
@@ -463,12 +468,12 @@ fn add_nothing<'k, const N: usize>(sum: &mut [f64; N], left: impl IntoIterator<I
     for k in left { for (sum, k) in sum[MAIN..].iter_mut().zip(&k[MAIN..]) { *sum += weight * k; } }
 }
 
-/// y + h * (weighted sum of slopes), where the method has so many slopes before this one.
+/// y + h * (weighted sum of slopes). If there is something beside the motion, `beside` is how many slopes the method has before this one.
 #[inline(always)]
-fn weighted<const N: usize>(y: &[f64; N], h: f64, row: &[(usize, f64)], k: &[[f64; N]; 16], stages: usize) -> [f64; N] {
+fn weighted<const N: usize>(y: &[f64; N], h: f64, row: &[(usize, f64)], k: &[[f64; N]; 16], beside: Option<usize>) -> [f64; N] {
     let mut sum = k[row[0].0].map(|v| v * row[0].1);
     for &(s, w) in &row[1..] { for i in 0..N { sum[i] += k[s][i] * w; } }
-    if N > MAIN { add_nothing(&mut sum, (0..stages).filter(|s| row.iter().all(|r| r.0 != *s)).map(|s| &k[s]), 0.0); }
+    if let Some(stages) = beside { add_nothing(&mut sum, (0..stages).filter(|s| row.iter().all(|r| r.0 != *s)).map(|s| &k[s]), 0.0); }
     std::array::from_fn(|i| y[i] + h * sum[i])
 }
 

@@ -382,7 +382,9 @@ impl Motion<'_, '_> {
         if self.left_range { return [f64::NAN; 7]; }
         let date = self.start.shifted(t);
         if self.burns && y[6] <= 0.0 { self.ends(Fault::State); return [f64::NAN; 7]; }
-        let none = y.iter().any(|y| y.is_nan());
+        // nearly always all numbers are ordinary ones, which a single look tells
+        let odd = !y.iter().fold(true, |ordinary, y| ordinary & (y.abs() < IMMENSE));
+        let none = odd && y.iter().any(|y| y.is_nan());
         if self.guide.is_some() {
             self.work.turned = self.guided(y, None, |guide, orbit, world| guide.rotation(date, orbit, world));
             if self.work.turned.is_none() {
@@ -391,14 +393,15 @@ impl Motion<'_, '_> {
                 self.ends(if found { Fault::Force } else { Fault::State });
                 return [f64::NAN; 7];
             }
-        } else if y.iter().any(|y| !(y.abs() < IMMENSE)) && (self.refused(y) || self.fails_nowhere(date, y)) { self.ends(Fault::State); return [f64::NAN; 7]; }
+        } else if odd && (self.refused(y) || self.fails_nowhere(date, y)) { self.ends(Fault::State); return [f64::NAN; 7]; }
         // where the law has turned the satellite, Orekit solves Kepler's equation before it asks a force
-        if self.variables.solved() && y[..6].iter().any(|y| y.is_nan()) { self.ends(Fault::Force); return [f64::NAN; 7]; }
+        if none && self.variables.solved() && y[..6].iter().any(|y| y.is_nan()) { self.ends(Fault::Force); return [f64::NAN; 7]; }
         let trial = t != 0.0 && !std::mem::replace(&mut self.tried, t != 0.0);
         let rates = if self.variables == Variables::Cartesian { self.cartesian_slope(date, y, along) } else { self.element_rates(date, y, along) };
-        if self.fault != Some(Fault::Force) && rates.iter().any(|r| r.is_nan()) { self.fault = Some(self.fault_at(date, trial, none, y)); }
+        if !rates.iter().fold(false, |none, r| none | r.is_nan()) { return rates; }
+        if self.fault != Some(Fault::Force) { self.fault = Some(self.fault_at(date, trial, none, y)); }
         // from the start handlers still hear, and the first trial finds no state then
-        self.left_range |= t != 0.0 && rates.iter().any(|r| r.is_nan()) && match self.fault { Some(Fault::State) => true, Some(Fault::Force) => self.variables != Variables::Cartesian, _ => false };
+        self.left_range |= t != 0.0 && match self.fault { Some(Fault::State) => true, Some(Fault::Force) => self.variables != Variables::Cartesian, _ => false };
         rates
     }
 
