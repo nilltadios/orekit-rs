@@ -1269,7 +1269,7 @@ Nothing in Orekit takes or calls them (27 lines):
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random
-and edge-case inputs, exits with 0 only if every bit matches, and takes well under a minute. A new test should be shown
+and edge-case inputs, exits with 0 only if every bit matches, and takes from some seconds to several minutes, on four cores that also do other work up to half an hour. A new test should be shown
 to fail when the Rust code is deliberately made slightly wrong.
 
 ## Style
@@ -1283,7 +1283,7 @@ Hot loops allocate nothing. Portable code first: any AVX2 copy of a loop is chos
 one build and two Java runs go at a time (a full build needs 12 GB or more free and may take 14, a quick one 5; Java runs of `tools/parity.sh` are alone), so a command may pause before it starts. A time limit around a command counts
 that pause too; each script says on its error output when it starts waiting and how long it waited.
 
-While working, use `tools/quick.sh <Name>Parity`: it rebuilds in seconds and compares only the named parts with Java.
+While working, use `tools/quick.sh <Name>Parity`: it builds faster than the release and compares only the named parts with Java.
 Its library is slower, so never take timings with it. Before a part is finished, run `tools/build.sh`, its own
 comparison and the unit tests once with the full build. The full `tools/parity.sh` is for merging, or for a change to
 code that other parts share.

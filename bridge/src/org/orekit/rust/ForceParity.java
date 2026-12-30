@@ -64,6 +64,8 @@ public final class ForceParity {
     static RustEarthModels.Forecast rustPredictions;
 
     static void report(String name, long bad, long n, String more) {
+        long signs = ForcePartialsParity.SIGNS.sumThenReset();
+        if (signs > 0) more += String.format(", %,d zeros with the other sign in Orekit, which do not count", signs);
         failures += bad;
         System.out.printf("%-4s %s: %,d of %,d values differ%s%n", bad == 0 ? "PASS" : "FAIL", name, bad, n, more);
     }

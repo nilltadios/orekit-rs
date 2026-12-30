@@ -40,8 +40,14 @@ import static org.orekit.rust.ForceParity.*;
 public final class ForcePartialsParity {
     private static final int SAMPLES = 6;
 
-    /** Not the sign of zeros: where the derivatives of a force are zero, those of Orekit are often negative zeros. */
-    static boolean differ(double x, double y) { return x != y && !(Double.isNaN(x) && Double.isNaN(y)); }
+    /** Zeros that have the other sign in Orekit, since the last report. */
+    static final java.util.concurrent.atomic.LongAdder SIGNS = new java.util.concurrent.atomic.LongAdder();
+
+    /** Not the sign of zeros, which are counted: where the derivatives of a force are zero, those of Orekit are often negative zeros. */
+    static boolean differ(double x, double y) {
+        if (x == 0 && y == 0 && 1 / x != 1 / y) SIGNS.increment();
+        return x != y && !(Double.isNaN(x) && Double.isNaN(y));
+    }
 
     /** Whether Orekit lost the derivatives where an engine started or stopped, which it then divides by zero, though it goes on with the orbit. Rust refuses such a propagation. */
     static boolean lost(double[] row) { return !Double.isNaN(row[0]) && Double.isNaN(row[7]); }
