@@ -1113,7 +1113,8 @@ public final class PropagatorParity {
                     int cases = kind == Kind.NUMERICAL || kind == Kind.MEAN ? Math.max(1, given / fewer) : given;
                     // these come from one common source of random numbers
                     List<GNSSOrbitalElements<?>> messages = kind != Kind.NAVIGATION ? null : IntStream.range(0, cases).<GNSSOrbitalElements<?>>mapToObj(i -> GnssParity.random(i % 5, i % 3 == 0)).toList();
-                    IntStream all = IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1);
+                    // -Dfrom=2000 begins with that case, for long series in parts
+                    IntStream all = IntStream.range(only < 0 ? Math.min(cases, Integer.getInteger("from", 0)) : only, only < 0 ? cases : only + 1);
                     (focus == Focus.SPEED ? all.sequential() : all.parallel()).forEach(i -> {
                         // the first half is for the JVM to finish compiling
                         if (focus == Focus.SPEED && i == cases / 2) n.calls = n.orekit = n.rust = 0;
