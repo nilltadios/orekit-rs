@@ -304,7 +304,7 @@ public final class PropagatorParity {
         /** Whether there is a way from the initial state to a date. */
         boolean moves(AbsoluteDate target) {
             // what is computed for that state may fail, and then the propagation does too
-            try { return p.getInitialState() != null && !p.getInitialState().getDate().equals(target); } catch (OrekitException | NullPointerException e) { return !stateless(); }
+            try { return p.getInitialState() != null && !p.getInitialState().getDate().equals(target); } catch (OrekitException | MathRuntimeException | NullPointerException e) { return !stateless(); }
         }
         /** One that keeps the way. */
         void keep(AbsoluteDate target) {
