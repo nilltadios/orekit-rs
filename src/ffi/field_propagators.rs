@@ -10,6 +10,7 @@ use crate::dsst::term::Term;
 use crate::dsst::Kind;
 use crate::gnss::{Calendar, GnssDate, System};
 use crate::coordinates::{FieldPlace, Triple};
+use crate::frames::heap::{apart, boxed};
 use crate::frames::{FieldTree, Frame};
 use crate::lof::Lof;
 use crate::math::plain::Plain;
@@ -329,11 +330,10 @@ impl<T: Row> Equations<T> for More<'_, T> {
 }
 
 /// A propagator, or the part of one that it has just gone.
-#[allow(clippy::large_enum_variant)]
-enum Model<'t, 'l, T: Row> { Kepler(Analytical<'t, 'l, T, Kepler<T>>), Stored(Analytical<'t, 'l, T, Stored<T>>), KeplerPart(Analytical<'t, 'l, T, Between<Kepler<T>>>), StoredPart(Analytical<'t, 'l, T, Between<Stored<T>>>), Numerical(Numerical<'t, 'l, T>), NumericalPart(Analytical<'t, 'l, T, Integrated<'l, T>>),
-    Hechler(Analytical<'t, 'l, T, EcksteinHechler<T>>), HechlerPart(Analytical<'t, 'l, T, Between<EcksteinHechler<T>>>), Lyddane(Analytical<'t, 'l, T, BrouwerLyddane<T>>), LyddanePart(Analytical<'t, 'l, T, Between<BrouwerLyddane<T>>>),
-    Tle(Analytical<'t, 'l, T, Elements<T>>), TlePart(Analytical<'t, 'l, T, Between<Elements<T>>>), Intelsat(Analytical<'t, 'l, T, Intelsat<T>>), IntelsatPart(Analytical<'t, 'l, T, Between<Intelsat<T>>>),
-    Navigation(Analytical<'t, 'l, T, Navigation<T>>), NavigationPart(Analytical<'t, 'l, T, Between<Navigation<T>>>) }
+enum Model<'t, 'l, T: Row> { Kepler(Box<Analytical<'t, 'l, T, Kepler<T>>>), Stored(Box<Analytical<'t, 'l, T, Stored<T>>>), KeplerPart(Box<Analytical<'t, 'l, T, Between<Kepler<T>>>>), StoredPart(Box<Analytical<'t, 'l, T, Between<Stored<T>>>>), Numerical(Box<Numerical<'t, 'l, T>>), NumericalPart(Box<Analytical<'t, 'l, T, Integrated<'l, T>>>),
+    Hechler(Box<Analytical<'t, 'l, T, EcksteinHechler<T>>>), HechlerPart(Box<Analytical<'t, 'l, T, Between<EcksteinHechler<T>>>>), Lyddane(Box<Analytical<'t, 'l, T, BrouwerLyddane<T>>>), LyddanePart(Box<Analytical<'t, 'l, T, Between<BrouwerLyddane<T>>>>),
+    Tle(Box<Analytical<'t, 'l, T, Elements<T>>>), TlePart(Box<Analytical<'t, 'l, T, Between<Elements<T>>>>), Intelsat(Box<Analytical<'t, 'l, T, Intelsat<T>>>), IntelsatPart(Box<Analytical<'t, 'l, T, Between<Intelsat<T>>>>),
+    Navigation(Box<Analytical<'t, 'l, T, Navigation<T>>>), NavigationPart(Box<Analytical<'t, 'l, T, Between<Navigation<T>>>>) }
 
 macro_rules! with_model { ($model:expr, $m:ident => $then:expr) => { match $model { Model::Kepler($m) => $then, Model::Stored($m) => $then, Model::KeplerPart($m) => $then, Model::StoredPart($m) => $then, Model::Numerical($m) => $then, Model::NumericalPart($m) => $then,
     Model::Hechler($m) => $then, Model::HechlerPart($m) => $then, Model::Lyddane($m) => $then, Model::LyddanePart($m) => $then, Model::Tle($m) => $then, Model::TlePart($m) => $then, Model::Intelsat($m) => $then, Model::IntelsatPart($m) => $then, Model::Navigation($m) => $then, Model::NavigationPart($m) => $then } }; }
@@ -396,24 +396,25 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
     let harmonics = unsafe { case.averaged.field.as_ref().map(|f| f.harmonics()) };
     let made = (|| {
         let first = states[0].clone().ok_or(Error::Orbit)?;
-        Ok::<_, Error>(match (case.model, first.path) {
-            (0, FieldPath::Orbit(orbit, frame)) => Model::Kepler(Analytical::kepler(tree, orbit, frame)?),
-            (1, FieldPath::Orbit(orbit, frame)) => Model::Kepler(Analytical::kepler_with(tree, orbit, frame, laws[0].clone(), mu, mass)?),
-            (kind @ (5 | 6), FieldPath::Orbit(orbit, frame)) => {
+        // each in a function of its own, whose stack is free again before the propagation
+        match (case.model, first.path) {
+            (0, FieldPath::Orbit(orbit, frame)) => apart(|| Ok(Model::Kepler(Box::new(Analytical::kepler(tree, orbit, frame)?)))),
+            (1, FieldPath::Orbit(orbit, frame)) => apart(|| Ok(Model::Kepler(Box::new(Analytical::kepler_with(tree, orbit, frame, laws[0].clone(), mu, mass)?)))),
+            (kind @ (5 | 6), FieldPath::Orbit(orbit, frame)) => apart(|| {
                 let [radius, gm, c @ ..] = n.absolute;
                 let (field, m2, is_mean) = (Zonal { radius, mu: gm, c }, T::from(n.steps[0]), n.set == 1);
-                if kind == 5 { Model::Hechler(Analytical::averaged(tree, orbit, frame, laws[0].clone(), field, mu, m2, mass, is_mean)?) }
-                else { Model::Lyddane(Analytical::averaged(tree, orbit, frame, laws[0].clone(), field, mu, m2, mass, is_mean)?) }
-            }
-            (7, FieldPath::Orbit(orbit, _)) => Model::Tle(Analytical::tle_with(tree, FieldTle::from_orbit(&orbit, mu).ok_or(Error::Orbit)?, growing.frames[some(case.frame)], laws[0].clone(), mass)?),
+                Ok(if kind == 5 { Model::Hechler(Box::new(Analytical::averaged(tree, orbit, frame, laws[0].clone(), field, mu, m2, mass, is_mean)?)) }
+                else { Model::Lyddane(Box::new(Analytical::averaged(tree, orbit, frame, laws[0].clone(), field, mu, m2, mass, is_mean)?)) })
+            }),
+            (7, FieldPath::Orbit(orbit, _)) => apart(|| Ok(Model::Tle(Box::new(Analytical::tle_with(tree, FieldTle::from_orbit(&orbit, mu).ok_or(Error::Orbit)?, growing.frames[some(case.frame)], laws[0].clone(), mass)?)))),
             // the numbers are those of the providers, detectors, forces and equations: enough for eleven
-            (8, path) => {
+            (8, path) => apart(|| {
                 let c: Vec<T> = provided_numbers.iter().copied().chain(amounts.iter().flatten().copied()).chain(forces.iter().map(|f| f.c)).collect();
                 let small = |k: usize| c[k % c.len()] * n.relative[k % 7];
                 let elements = FieldEleven { at: path.at(), mean: [small(0) * 100.0, small(1), small(2) * 0.01], longitude: [[small(3), small(4) * 0.1], [small(5), small(6) * 0.1]], latitude: [[small(7), small(8) * 0.1], [small(9), small(10) * 0.1]] };
-                Model::Intelsat(Analytical::intelsat_with(tree, elements, growing.frames[some(case.frame)], growing.frames[some(case.points)], laws[0].clone(), mass)?)
-            }
-            (9, path) => {
+                Ok(Model::Intelsat(Box::new(Analytical::intelsat_with(tree, elements, growing.frames[some(case.frame)], growing.frames[some(case.points)], laws[0].clone(), mass)?)))
+            }),
+            (9, path) => apart(|| {
                 let c: Vec<T> = provided_numbers.iter().copied().chain(amounts.iter().flatten().copied()).chain(forces.iter().map(|f| f.c)).collect();
                 let small = |k: usize, size: f64| c[k % c.len()] * (n.relative[k % 7] * size);
                 let system = System::from_id(n.set).expect("one of five");
@@ -423,19 +424,19 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
                     system, toe, mu, elements: [T::ZERO; 6], rates: [small(0, 1.0e-5), small(3, 1.0e-13), small(4, 1.0e-13)], motion: [small(1, 1.0e-13), small(2, 1.0e-17)],
                     harmonics: [[small(5, 1.0e-6), small(6, 1.0e-6)], [small(7, 1.0e-2), small(8, 1.0e-2)], [small(9, 1.0e-6), small(10, 1.0e-6)]],
                 };
-                if n.angle == 1 {
+                Ok(if n.angle == 1 {
                     let state = states[0].as_ref().ok_or(Error::Orbit)?;
-                    Model::Navigation(Analytical::navigation_from(tree, state, &message, fixed, laws[0].clone())?)
+                    Model::Navigation(Box::new(Analytical::navigation_from(tree, state, &message, fixed, laws[0].clone())?))
                 } else {
                     let FieldPath::Orbit(orbit, _) = path else { return Err(Error::Path) };
                     let k = orbit.convert(Variables::Keplerian(Anomaly::Eccentric)).ok_or(Error::Orbit)?;
                     let [a, e, i, pa, raan, _] = k.elements().values;
                     (message.mu, message.elements) = (k.mu, [a, e, i, pa, raan, k.angle(Anomaly::Mean).ok_or(Error::Orbit)?]);
-                    Model::Navigation(Analytical::navigation_with(tree, message, growing.frames[some(case.frame)], fixed, laws[0].clone(), mass)?)
-                }
-            }
+                    Model::Navigation(Box::new(Analytical::navigation_with(tree, message, growing.frames[some(case.frame)], fixed, laws[0].clone(), mass)?))
+                })
+            }),
             (0 | 1 | 5..=7, _) => return Err(Error::Path),
-            (4 | 10, _) => {
+            (4 | 10, _) => apart(|| {
                 let [min, max, first, fixed, most] = n.steps;
                 let method = if n.method == 8 { Method::DormandPrince853(Control { min, max, absolute: n.absolute.to_vec(), relative: n.relative.to_vec(), first: (first > 0.0).then_some(first) }) } else { Method::RungeKutta4(fixed) };
                 let initial = states[0].clone().ok_or(Error::Orbit)?;
@@ -465,15 +466,15 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
                 model.goes_on = n.goes_on == 1;
                 model.stores = true;
                 if case.model == 4 { for force in &forces[..some(n.first_forces)] { act(&mut model, force, &growing.frames, &laws[1]); } }
-                Model::Numerical(model)
-            }
-            (model, _) => {
+                Ok(Model::Numerical(Box::new(model)))
+            }),
+            (model, _) => apart(|| {
                 let how = Interpolator::new(Interpolation { points: some(case.points), threshold: case.threshold }, growing.frames[some(case.frame)]);
                 // the last state is for events
                 let known: Vec<_> = states[..states.len() - 1].iter().cloned().collect::<Option<_>>().ok_or(Error::Orbit)?;
-                Model::Stored(if model == 2 { Analytical::stored(tree, known, how)? } else { Analytical::stored_with(tree, known, how, laws[0].clone())? })
-            }
-        })
+                Ok(Model::Stored(Box::new(if model == 2 { Analytical::stored(tree, known, how)? } else { Analytical::stored_with(tree, known, how, laws[0].clone())? })))
+            }),
+        }
     })();
     let Ok(mut model) = made else { failed(&log); return log.rows.take() };
 
@@ -500,25 +501,20 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
                 let detectors: Vec<Detector<T>> = used.iter().map(|&d| Detector { measure: Measure::Of(Box::new(function(plans[d][0], amounts[d][0], log.from, &asked))), interval: intervals[d].into(), threshold: amounts[d][1], max_calls: plans[d][1] as u32 }).collect();
                 let mut watcher = Watcher { log: &log, kick: Some((tree, &laws[1])), plans: used.iter().map(|&d| plans[d]).collect(), amounts: used.iter().map(|&d| amounts[d][0]).collect(), seen: vec![0; used.len()], states: &states };
                 let along = Along { steps: if handlers == 0 { None } else { Some(&mut steps) }, events: if used.is_empty() { None } else { Some(Events { detectors: &detectors, handler: &mut watcher }) } };
-                let end = with_model!(&mut model, m => if what == 0 { m.go(&date, along) } else { m.run(start, &date, along) });
+                let end = with_model!(&mut model, m => boxed(|| if what == 0 { m.go(&date, along) } else { m.run(start, &date, along) }));
                 drop(steps);
                 for state in &recorder.states { let _ = log.note(60.0, state); }
-                log.whole(end.as_ref());
+                log.whole((*end).as_ref());
                 // the propagator may be left halfway
-                if let Err(Error::Endless(_) | Error::Lost(_)) = end { log.mark(-7.0); return log.rows.take(); }
+                if let Err(Error::Endless(_) | Error::Lost(_)) = *end { log.mark(-7.0); return log.rows.take(); }
             }
-            2 => match &model { Model::Numerical(m) => log.whole(m.initial().as_ref()), Model::Kepler(m) => log.whole(m.initial().as_ref()), Model::Stored(m) => log.whole(m.initial().as_ref()),
-                Model::KeplerPart(m) => log.whole(m.initial().as_ref()), Model::StoredPart(m) => log.whole(m.initial().as_ref()), Model::NumericalPart(m) => log.whole(m.initial().as_ref()),
-                Model::Hechler(m) => log.whole(m.initial().as_ref()), Model::HechlerPart(m) => log.whole(m.initial().as_ref()), Model::Lyddane(m) => log.whole(m.initial().as_ref()), Model::LyddanePart(m) => log.whole(m.initial().as_ref()),
-                Model::Tle(m) => log.whole(m.initial().as_ref()), Model::TlePart(m) => log.whole(m.initial().as_ref()),
-                Model::Intelsat(m) => log.whole(m.initial().as_ref()), Model::IntelsatPart(m) => log.whole(m.initial().as_ref()),
-                Model::Navigation(m) => log.whole(m.initial().as_ref()), Model::NavigationPart(m) => log.whole(m.initial().as_ref()) },
-            3 => match &model { Model::Numerical(_) => log.whole(Err(&Error::Fixed)), Model::Kepler(m) => log.whole(m.state(&date).as_ref()), Model::Stored(m) => log.whole(m.state(&date).as_ref()),
-                Model::KeplerPart(m) => log.whole(m.state(&date).as_ref()), Model::StoredPart(m) => log.whole(m.state(&date).as_ref()), Model::NumericalPart(m) => log.whole(m.state(&date).as_ref()),
-                Model::Hechler(m) => log.whole(m.state(&date).as_ref()), Model::HechlerPart(m) => log.whole(m.state(&date).as_ref()), Model::Lyddane(m) => log.whole(m.state(&date).as_ref()), Model::LyddanePart(m) => log.whole(m.state(&date).as_ref()),
-                Model::Tle(m) => log.whole(m.state(&date).as_ref()), Model::TlePart(m) => log.whole(m.state(&date).as_ref()),
-                Model::Intelsat(m) => log.whole(m.state(&date).as_ref()), Model::IntelsatPart(m) => log.whole(m.state(&date).as_ref()),
-                Model::Navigation(m) => log.whole(m.state(&date).as_ref()), Model::NavigationPart(m) => log.whole(m.state(&date).as_ref()) },
+            2 => with_model!(&model, m => apart(|| log.whole(m.initial().as_ref()))),
+            3 => match &model { Model::Numerical(_) => log.whole(Err(&Error::Fixed)), Model::Kepler(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::Stored(m) => apart(|| log.whole(m.state(&date).as_ref())),
+                Model::KeplerPart(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::StoredPart(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::NumericalPart(m) => apart(|| log.whole(m.state(&date).as_ref())),
+                Model::Hechler(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::HechlerPart(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::Lyddane(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::LyddanePart(m) => apart(|| log.whole(m.state(&date).as_ref())),
+                Model::Tle(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::TlePart(m) => apart(|| log.whole(m.state(&date).as_ref())),
+                Model::Intelsat(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::IntelsatPart(m) => apart(|| log.whole(m.state(&date).as_ref())),
+                Model::Navigation(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::NavigationPart(m) => apart(|| log.whole(m.state(&date).as_ref())) },
             11 => {
                 let Model::Numerical(m) = &mut model else { continue };
                 let (name, count, waits, pushes, c) = equations[which];
@@ -526,25 +522,25 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
             }
             12 => { let Model::Numerical(m) = &mut model else { continue }; act(m, &forces[which], &growing.frames, &laws[1]); }
             13 => { let Model::Numerical(m) = &mut model else { continue }; m.set_attraction(mu); }
-            4 => match with_model!(&mut model, m => m.position(&date, frame)) { Ok(p) => log.all(p.0), Err(_) => failed(&log) },
-            5 => match with_model!(&mut model, m => m.place(&date, frame)) { Ok(s) => { log.date(&s.at); for v in [s.place.position, s.place.velocity, s.place.acceleration] { log.all(v.0); } } Err(_) => failed(&log) },
+            4 => match with_model!(&mut model, m => apart(|| m.position(&date, frame))) { Ok(p) => log.all(p.0), Err(_) => failed(&log) },
+            5 => match *with_model!(&mut model, m => boxed(|| m.place(&date, frame))) { Ok(ref s) => { log.date(&s.at); for v in [s.place.position, s.place.velocity, s.place.acceleration] { log.all(v.0); } } Err(_) => failed(&log) },
             6 => if with_model!(&mut model, m => m.provide(provided[which].clone())).is_err() { failed(&log) },
             7 => { let name = if which == 3 { "" } else { NAMES[which] }; with_model!(&mut model, m => m.withdraw(name)); }
             8 => with_model!(&mut model, m => m.set_law(laws[which].clone())),
             9 => {
-                let done = states[which].clone().ok_or(Error::Orbit).and_then(|state| with_model!(&mut model, m => m.reset(&state)));
+                let done = states[which].clone().ok_or(Error::Orbit).and_then(|state| with_model!(&mut model, m => apart(|| m.reset(&state))));
                 if done.is_err() { failed(&log); }
             }
             _ => {
                 let part = match &model {
-                    Model::Kepler(m) => m.ephemeris().map(Model::KeplerPart),
-                    Model::Stored(m) => m.ephemeris().map(Model::StoredPart),
-                    Model::Hechler(m) => m.ephemeris().map(Model::HechlerPart),
-                    Model::Lyddane(m) => m.ephemeris().map(Model::LyddanePart),
-                    Model::Tle(m) => m.ephemeris().map(Model::TlePart),
-                    Model::Intelsat(m) => m.ephemeris().map(Model::IntelsatPart),
-                    Model::Navigation(m) => m.ephemeris().map(Model::NavigationPart),
-                    Model::Numerical(m) => m.ephemeris().map(Model::NumericalPart),
+                    Model::Kepler(m) => apart(|| m.ephemeris().map(Box::new)).map(Model::KeplerPart),
+                    Model::Stored(m) => apart(|| m.ephemeris().map(Box::new)).map(Model::StoredPart),
+                    Model::Hechler(m) => apart(|| m.ephemeris().map(Box::new)).map(Model::HechlerPart),
+                    Model::Lyddane(m) => apart(|| m.ephemeris().map(Box::new)).map(Model::LyddanePart),
+                    Model::Tle(m) => apart(|| m.ephemeris().map(Box::new)).map(Model::TlePart),
+                    Model::Intelsat(m) => apart(|| m.ephemeris().map(Box::new)).map(Model::IntelsatPart),
+                    Model::Navigation(m) => apart(|| m.ephemeris().map(Box::new)).map(Model::NavigationPart),
+                    Model::Numerical(m) => apart(|| m.ephemeris().map(Box::new)).map(Model::NumericalPart),
                     _ => continue,
                 };
                 match part {

@@ -99,14 +99,14 @@ impl<T: Scalar> FieldLaw<T> for AlongPath {
         self.check(tree)?;
         let place = path.stamped_at(tree, at, self.inertial)?.place;
         let axes = self.axes.field_transform(&place).ok_or(Error::Attitude)?;
-        let FieldTurn { rotation, rate, acceleration } = tree.transform::<FieldTransform<T>>(frame, self.inertial, at)?.then(&axes).turn;
+        let FieldTurn { rotation, rate, acceleration } = tree.transform_boxed::<FieldTransform<T>>(frame, self.inertial, at)?.then(&axes).turn;
         let turn = FieldTurn { rotation: rotation.turned_by(self.offset), rate: self.offset.apply_to(rate), acceleration: self.offset.apply_to(acceleration) };
         Ok(FieldAttitude { frame, stamped: turn.at(*at) })
     }
     fn rotation(&self, tree: &FieldTree<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, frame: Frame) -> Result<FieldRotation<T>, Error> {
         self.check(tree)?;
         let axes = self.axes.field_rotation(&path.stamped_at(tree, at, self.inertial)?.place).ok_or(Error::Attitude)?;
-        let turned = tree.transform::<FieldStaticTransform<T>>(frame, self.inertial, at)?.rotation;
+        let turned = tree.transform_boxed::<FieldStaticTransform<T>>(frame, self.inertial, at)?.rotation;
         Ok(turned.compose(axes, Convention::FrameTransform).turned_by(self.offset))
     }
 }

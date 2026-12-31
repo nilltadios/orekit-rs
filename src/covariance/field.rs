@@ -1,6 +1,7 @@
 //! Covariances with derivatives between any frames of a tree, and at another date by two-body motion: the parts of `FieldStateCovariance` that go beyond the frame of the orbit.
 use super::Reference;
 use crate::collision::field::encounter::{transform_covariance, FieldStateCovariance};
+use crate::frames::heap::boxed_some;
 use crate::frames::{Chain, FieldKinematicTransform, FieldTree, Frame};
 use crate::lof::Lof;
 use crate::math::field_gradient::FieldGradient;
@@ -55,9 +56,10 @@ pub fn field_shifted<T: Scalar>(tree: &FieldTree<'_, T>, covariance: &Matrix<T>,
 fn transition<T: Scalar>(orbit: &FieldOrbit<T>, variables: Variables, dt: T) -> Option<Matrix<T>> {
     let known = FieldGradient::<T::Part, 6>::fixed;
     let values = array(orbit, variables)?;
-    let varied = FieldElements { variables, values: from_fn(|i| FieldGradient::variable(i, values[i].part())) };
-    let at = FieldEpoch::from(orbit.at.date);
-    let later = array(&FieldOrbit::new(varied, at, known(orbit.mu.part()))?.shifted_by(known(dt.part()))?, variables)?;
+    let varied = || FieldElements { variables, values: from_fn(|i| FieldGradient::variable(i, values[i].part())) };
+    let varied = boxed_some(|| FieldOrbit::new(varied(), FieldEpoch::from(orbit.at.date), known(orbit.mu.part())))?;
+    let later = boxed_some(|| varied.shifted_by(known(dt.part())))?;
+    let later = boxed_some(|| array(&later, variables))?;
     Some(later.map(|x| x.d.map(T::whole)))
 }
 

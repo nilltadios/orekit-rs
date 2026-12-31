@@ -2,7 +2,7 @@
 //! `ShiftingTransformProvider`. The dates start at the first one that is asked for, so the results depend a little on it, and
 //! on the order of the later ones, exactly as in Orekit.
 mod field;
-pub(super) use field::{FieldInterpolating, FieldShifting};
+pub(super) use field::{FieldInterpolating, FieldShifting, Make};
 use super::tree::Level;
 use super::FullTransform;
 use crate::ccsds::{Motion, Sample, MOST_CONDITIONS};
