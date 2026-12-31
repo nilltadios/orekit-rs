@@ -7,7 +7,6 @@ use crate::math::plain::Plain;
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
 
 /// A number that the averaged equations take.
-#[expect(private_bounds)]
 pub trait Term: Real {
     /// The variable with number `i` if there are such.
     fn variable(i: usize, v: f64) -> Self;

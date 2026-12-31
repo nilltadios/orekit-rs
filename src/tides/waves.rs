@@ -120,7 +120,7 @@ impl Waves {
     fn whole(self) -> Result<Self, String> { if self.ends_at(self.degree, self.order) { Ok(self) } else { Err("no ocean tides for this degree and order".into()) } }
 
     /// Doodson number and coefficients (C+, S+, C-, S-) by degree and order of each wave.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (i32, impl Fn(usize, usize) -> Option<[f64; 4]> + '_)> {
+    pub fn iter(&self) -> impl Iterator<Item = (i32, impl Fn(usize, usize) -> Option<[f64; 4]> + '_)> {
         let rows = self.order + 1;
         self.waves.iter().map(move |w| (w.doodson, move |n, m| (n <= w.degree && m <= w.order).then(|| w.terms[n * rows + m])))
     }

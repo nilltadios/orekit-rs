@@ -16,7 +16,8 @@ mod integration;
 pub use integration::Method;
 mod shooting;
 pub use aim::{field::{FieldAim, FieldImpulse}, Aim, Mean, Theory};
-pub(crate) use aim::Site;
+#[doc(hidden)]
+pub use aim::Site;
 pub use corrector::{Corrected, Correction, Lost};
 pub(crate) use shooting::Lu;
 pub use shooting::{Shooting, Shot};

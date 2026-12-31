@@ -133,7 +133,7 @@ impl Orbit {
     }
 
     /// The orbit with these elements even where Orekit refuses to make one from them: it can still get there from other orbits.
-    pub(crate) fn accept(variables: Variables, values: [f64; 6], rates: [f64; 6], mu: f64) -> Self {
+    pub fn accept(variables: Variables, values: [f64; 6], rates: [f64; 6], mu: f64) -> Self {
         let (position, velocity) = with_elements!(variables, values, k => k.position_velocity(mu), split(values));
         let forced = rates[..5].iter().any(|&r| r != 0.0) || (rates[5] - kepler_rate(variables, &values, mu)).abs() > 1e-15;
         Self { mu, variables, values, rates, position, velocity, acceleration: None, memory: None, forced }
@@ -185,7 +185,7 @@ impl Orbit {
     }
 
     /// A Cartesian orbit that was made from equinoctial elements remembers these ex, ey and true longitude argument, and their rates.
-    pub(crate) fn remembering(self, [values, rates]: [[f64; 3]; 2]) -> Self { Self { memory: Some((values, rates, Anomaly::True)), ..self } }
+    pub fn remembering(self, [values, rates]: [[f64; 3]; 2]) -> Self { Self { memory: Some((values, rates, Anomaly::True)), ..self } }
 
     /// Whether position, velocity and elements do not say everything about it: it has rates that are not those of two-body motion, or remembers the
     /// elements it was made from.
@@ -218,7 +218,7 @@ impl Orbit {
         turn(self.variables, self.values[0] < 0.0, [dual(1), dual(1), dual(2)], dual(5), kind)
     }
 
-    pub(crate) fn angle_alone(&self, kind: Anomaly) -> Option<f64> {
+    pub fn angle_alone(&self, kind: Anomaly) -> Option<f64> {
         let x = with_elements!(self.variables, self.values, k => k.angle(kind), return None);
         (!x.is_nan() || self.variables.angle() == Some(kind) || self.converges()).then_some(x)
     }
@@ -247,7 +247,7 @@ impl Orbit {
     /// Two-body mean motion (rad/s).
     pub fn mean_motion(&self) -> f64 { mean_motion(self.semi_major_axis(), self.mu) }
 
-    pub(crate) fn semi_major_axis(&self) -> f64 {
+    pub fn semi_major_axis(&self) -> f64 {
         if self.variables != Variables::Cartesian { return self.values[0]; }
         let r = self.position.norm();
         r / (2.0 - r * self.velocity.norm_sq() / self.mu)

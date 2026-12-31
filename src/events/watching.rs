@@ -104,7 +104,7 @@ impl<'a> Watching<'a> {
         (View { scene, sky: &self.skies[k][rough.is_some() as usize], date, own: self.own, seen: self.seen.as_ref(), mu: self.mu, at, facing: None, whole: None, frozen: false, turned: self.turned, alone: self.alone, rough: rough.is_some(), broken }, &mut self.live)
     }
 
-    pub(crate) fn limit_zeros(&mut self, limit: usize) {
+    pub fn limit_zeros(&mut self, limit: usize) {
         self.zeros = Some((limit, vec![0; self.detectors.len()]));
     }
 

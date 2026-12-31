@@ -127,7 +127,8 @@ pub(crate) fn keplerian_jerk(p: Vector3, v: Vector3, a: Vector3) -> Vector3 {
 }
 
 /// Plain numbers and numbers with their time derivative.
-pub(crate) trait Number: Copy + Add<Output = Self> + Sub<Output = Self> + Neg<Output = Self> + Mul<Output = Self> + Mul<f64, Output = Self> {
+#[doc(hidden)]
+pub trait Number: Copy + Add<Output = Self> + Sub<Output = Self> + Neg<Output = Self> + Mul<Output = Self> + Mul<f64, Output = Self> {
     const ZERO: Self;
     const ONE: Self;
     fn value(self) -> f64;

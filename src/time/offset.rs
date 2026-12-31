@@ -97,7 +97,7 @@ impl TimeOffset {
 
     /// The same for numbers that may be too large for a duration: like Orekit, which has an infinite one for some and digits that are not those of the number for others. A sign,
     /// a point or an exponent on its own is zero.
-    pub(crate) fn parse_any(s: &str) -> Option<Self> {
+    pub fn parse_any(s: &str) -> Option<Self> {
         let (negative, body) = match s.as_bytes().first()? { b'-' => (true, &s[1..]), b'+' => (false, &s[1..]), _ => (false, s) };
         let (mantissa, power) = body.split_once(['e', 'E']).unwrap_or((body, ""));
         let (whole, part) = mantissa.split_once('.').unwrap_or((mantissa, ""));

@@ -49,7 +49,7 @@ pub enum Theory { BrouwerLyddane(Zonal), EcksteinHechler(Zonal),
 
 /// Where a satellite is when an impulse happens.
 #[derive(Clone, Copy)]
-pub(crate) struct Site<'a> {
+pub struct Site<'a> {
     pub date: Epoch,
     /// The position alone, and together with the velocity, which Orekit does not round alike for all orbits.
     pub position: Vector3, pub motion: [Vector3; 2],
@@ -65,7 +65,7 @@ fn limited(v: Vector3, most: f64) -> Vector3 { let most = most.abs(); if v.norm(
 
 impl Aim {
     /// The change of velocity in the satellite frame, already undone if that is wanted. `None` where Orekit throws.
-    pub(crate) fn at(&self, site: &Site, forward: bool) -> Option<Vector3> {
+    pub fn at(&self, site: &Site, forward: bool) -> Option<Vector3> {
         match *self {
             Self::Fixed(delta_v) => Some(if forward { delta_v } else { -delta_v }),
             Self::Chaser { .. } => Some(Vector3::ZERO),
@@ -126,7 +126,7 @@ impl Mean {
     pub fn new(theory: Theory) -> Self { Self { theory, search: Search { tolerance: 1.0e-12, limit: 100 }, damping: 1.0 } }
 
     /// The mean semi-major axis at the site with this speed (m/s) in the same direction, and how it changes with the speed.
-    pub(crate) fn for_speed(&self, speed: f64, site: &Site) -> Option<[f64; 2]> {
+    pub fn for_speed(&self, speed: f64, site: &Site) -> Option<[f64; 2]> {
         let a = self.at_speed(Derivative1::variable(speed), unit(site.motion[1])?, site, &Frames::new(site))?;
         Some([a.v, a.d])
     }

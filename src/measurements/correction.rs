@@ -61,7 +61,7 @@ pub struct Corrections<'a> { pub all: &'a [Correction<'a>], pub others: &'a [f64
 
 impl Correction<'_> {
     /// Whether all numbers to be found in it are among the first `count`.
-    pub(crate) fn fits(&self, count: usize) -> bool {
+    pub fn fits(&self, count: usize) -> bool {
         match self { Self::Zenith(spans) => spans.iter().all(|s| s.found.is_none_or(|i| i < count)), Self::Ionosphere(_, _, found) => found.is_none_or(|i| i < count), _ => true }
     }
 

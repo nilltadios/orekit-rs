@@ -22,7 +22,6 @@ use std::fmt::Debug;
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
 /// A number that code with derivatives is written for.
-#[expect(private_bounds)]
 pub trait Scalar: Real + Timed + Add<f64, Output = Self> + Sub<f64, Output = Self> + From<f64> + PartialEq + Debug + Send + Sync + 'static {
     /// Zero with the derivatives of this number, as `getAddendum`. Of a [`Derivative1`] or [`Derivative2`] only the derivatives by its own variable stay.
     fn addendum(self) -> Self;

@@ -256,7 +256,7 @@ impl Seen<'_> {
     }
 
     /// Whether a law can be used with these frames.
-    pub(crate) fn fits(&self, law: &Attitude) -> bool {
+    pub fn fits(&self, law: &Attitude) -> bool {
         match (law, self.world) {
             (Attitude::Fixed(_), _) => true,
             (Attitude::Nadir(_) | Attitude::Centre(_), World::Bodies(_)) => self.laws == self.gcrf(),
@@ -264,7 +264,7 @@ impl Seen<'_> {
         }
     }
     /// Whether the law is also known together with its rate: for the point right below that needs changes of frame with derivatives, which only the way from GCRF to the Earth has.
-    pub(crate) fn fits_with_rate(&self, law: &Attitude) -> bool { self.fits(law) && (!matches!(law, Attitude::Nadir(_)) || self.laws == self.gcrf() && self.ground == Node::Earth) }
+    pub fn fits_with_rate(&self, law: &Attitude) -> bool { self.fits(law) && (!matches!(law, Attitude::Nadir(_)) || self.laws == self.gcrf() && self.ground == Node::Earth) }
 
     /// Why an orbit cannot be propagated here with these forces, if it cannot; Orekit refuses most of that too.
     pub(crate) fn refuses(&self, forces: &Forces) -> Option<&'static str> {

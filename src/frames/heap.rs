@@ -3,11 +3,11 @@
 
 /// Computes something in a function of its own. It must not go on to another frame or law, whose stack would come on top.
 #[inline(never)]
-pub(crate) fn apart<R>(compute: impl FnOnce() -> R) -> R { compute() }
+pub fn apart<R>(compute: impl FnOnce() -> R) -> R { compute() }
 
 /// The same for something that stays on the heap.
 #[inline(never)]
-pub(crate) fn boxed<R>(compute: impl FnOnce() -> R) -> Box<R> { Box::new(compute()) }
+pub fn boxed<R>(compute: impl FnOnce() -> R) -> Box<R> { Box::new(compute()) }
 
 /// The same for something that there may not be.
 #[inline(never)]

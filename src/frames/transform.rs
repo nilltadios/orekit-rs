@@ -171,7 +171,7 @@ fn common<F: Copy + PartialEq>(from: F, to: F, parent: impl Fn(F) -> Option<F>) 
 }
 
 /// The change between two frames of a tree. `parent` gives the frame above, and `step` the change from there.
-pub(crate) fn between<F: Copy + PartialEq, T: Chain>(from: F, to: F, parent: impl Fn(F) -> Option<F>, step: impl Fn(F) -> T) -> T {
+pub fn between<F: Copy + PartialEq, T: Chain>(from: F, to: F, parent: impl Fn(F) -> Option<F>, step: impl Fn(F) -> T) -> T {
     let common = common(from, to, &parent);
     let down = |mut frame: F| {
         let mut change = T::IDENTITY;

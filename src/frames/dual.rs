@@ -49,7 +49,7 @@ impl Mul for Dual {
 }
 
 /// Numbers with one or more time derivatives, and the functions that geodetic coordinates need.
-pub(crate) trait Timed: Number {
+pub trait Timed: Number {
     fn constant(v: f64) -> Self;
     /// self / b
     fn over(self, b: Self) -> Self;

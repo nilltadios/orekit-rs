@@ -407,7 +407,7 @@ impl<T: Scalar> Interval<'_, T> {
         Self::Dates { dates, gap }
     }
 
-    pub(crate) fn at(&self, tree: &FieldTree<'_, T>, state: &FieldState<T>, forward: bool) -> Result<f64, Error> {
+    pub fn at(&self, tree: &FieldTree<'_, T>, state: &FieldState<T>, forward: bool) -> Result<f64, Error> {
         let orbit = || match state.plain(tree.plain())?.path { PlainPath::Orbit(orbit) => Ok(orbit), PlainPath::Free(_) => Err(Error::Path) };
         Ok(match self {
             Self::Constant(limit) => *limit,
@@ -478,7 +478,7 @@ enum Memory {
 }
 
 /// A measure in use, with what it remembers during one propagation.
-pub(crate) struct Live<'c, 'd, T: Scalar> { measure: &'c Measure<'d, T>, memory: Memory, parts: Vec<Self> }
+pub struct Live<'c, 'd, T: Scalar> { measure: &'c Measure<'d, T>, memory: Memory, parts: Vec<Self> }
 
 impl<'c, 'd, T: Scalar> Live<'c, 'd, T> {
     pub fn new(measure: &'c Measure<'d, T>, forward: bool) -> Self {

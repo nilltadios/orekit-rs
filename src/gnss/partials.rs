@@ -82,7 +82,7 @@ impl Inertial {
     }
 
     /// The way from the Earth-fixed frame.
-    pub(crate) fn from_earth(self, earth: &Earth, date: Epoch) -> Spin {
+    pub fn from_earth(self, earth: &Earth, date: Epoch) -> Spin {
         let up = earth.gcrf_to_itrf(date, None).inverse();
         self.below_gcrf().map_or(up, |down| up.then(&down))
     }

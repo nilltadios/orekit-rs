@@ -10,7 +10,7 @@ pub(crate) use whole::consistent;
 pub use whole::{propagate_from_partials, Beginning, Burner};
 pub(crate) use beside::Varied;
 pub(super) use forces::Along;
-pub(crate) use forces::of_force;
+pub use forces::of_force;
 use forces::Partials;
 
 use super::{integrate, Action, Event, Failure, Forces, Maneuvers, Motion, Occurrence, Outcome, Problem, Seen, Source, State, Steps, Sunlight, Variables, Work};
@@ -266,7 +266,7 @@ fn add_jump((jump, gradient): &([f64; 4], [f64; 6]), rows: usize, old: &[f64], w
 
 impl Maneuvers<'_> {
     /// Whether Orekit's derivatives of the attitudes during thrust are known in a frame.
-    pub(crate) fn differentiable(&self, seen: &Seen) -> bool { self.burns.iter().filter_map(|b| b.attitude.as_ref()).all(|law| seen.differentiable(law)) }
+    pub fn differentiable(&self, seen: &Seen) -> bool { self.burns.iter().filter_map(|b| b.attitude.as_ref()).all(|law| seen.differentiable(law)) }
 }
 
 /// Derivative of the Lagrange coefficient g at the start of a motion along a Kepler orbit. It is 1 but for rounding, and Orekit multiplies the velocity by it to find

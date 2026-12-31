@@ -204,7 +204,7 @@ impl Data {
     }
 
     /// A search by someone who has enough already. Like Orekit, it opens the places that are archives nevertheless, so that a damaged one is an error.
-    pub(crate) fn nothing(&self, how: &mut Reading) -> Result<(), Stop> {
+    pub fn nothing(&self, how: &mut Reading) -> Result<(), Stop> {
         if how.is_strict() { return Ok(()); }
         Search { wanted: |_: &str| false, parse: |_: &DataFile| Ok(()), keep: |_, ()| false, how, done: true, dead: Vec::new(), data: self }.places(&self.places)
     }
@@ -227,7 +227,7 @@ fn orientation(name: &str, conventions: Conventions) -> Option<EopFormat> {
 }
 
 /// Why a file or place is left out. Orekit has two kinds of exceptions: one leaves out the file, one also those that would follow in its place or archive.
-pub(crate) enum Stop {
+pub enum Stop {
     File(String),
     Place(String),
     /// Nothing is read any more.
@@ -248,7 +248,7 @@ impl Stop {
         read.map_err(|why| if how.ends() { Self::All(why) } else { Self::File(why) })
     }
 
-    pub(crate) fn why(self) -> String { match self { Self::File(why) | Self::Place(why) | Self::All(why) => why, Self::Unfit | Self::Enough => String::new() } }
+    pub fn why(self) -> String { match self { Self::File(why) | Self::Place(why) | Self::All(why) => why, Self::Unfit | Self::Enough => String::new() } }
 }
 
 struct Search<'h, W, P, K> { wanted: W, parse: P, keep: K, how: &'h mut Reading, done: bool, /// The paths of the archives that end too early.

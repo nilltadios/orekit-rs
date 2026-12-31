@@ -18,14 +18,18 @@ pub use events::{Action, Event, Occurrence};
 pub use free::{propagate_free, propagate_free_watching, propagate_free_watching_with_epoch, propagate_free_watching_with_partials, propagate_free_with_epoch, propagate_free_with_partials, Arc, Free, Patch, Places, Plane, Pull, Seen, Shooting};
 pub use gravity::{Gravity, GravityWork, HessianWork};
 pub use icgem::{GravityFile, GravityFormat, TideSystem};
-pub(crate) use maneuvers::{attitude_in, G0};
+pub(crate) use maneuvers::G0;
+#[doc(hidden)]
+pub use maneuvers::attitude_in;
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 pub use named::Named;
 pub(crate) use ode::{classical, first_step, integrate_evenly};
 pub use partials::MOST_PARAMETERS;
 pub use ode::{integrate, Adaptive, Even, Failure, Outcome, Problem, Recording, Scheme, Step, Steps, MOST_REMEMBERED};
 pub use partials::{propagate_from_partials, propagate_watching_with_partials, propagate_with_partials, Beginning, Burner, Parameter, Tangent};
-pub(crate) use partials::{air, consistent, follow, of_force, pass_with_partials, pointing, reach, Snapshot};
+pub(crate) use partials::{air, consistent, follow, pass_with_partials, pointing, reach, Snapshot};
+#[doc(hidden)]
+pub use partials::of_force;
 pub use sunlight::Sunlight;
 pub use variables::Variables;
 

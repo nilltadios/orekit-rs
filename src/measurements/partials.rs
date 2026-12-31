@@ -237,7 +237,7 @@ impl<const N: usize> Orbit<N> {
 
 /// Position and velocity of a satellite on elements that other forces change, moved by some `steps` (s) one after the other, with derivatives for the position and velocity at first, and then its position after the first
 /// of them alone. Each number has its value and its derivatives, and so has each step. Not numbers if Kepler's equation cannot be solved.
-pub(crate) fn after_steps(p: Vector3, v: Vector3, a: Vector3, mu: f64, steps: &[[f64; 7]]) -> [[f64; 7]; 9] {
+pub fn after_steps(p: Vector3, v: Vector3, a: Vector3, mu: f64, steps: &[[f64; 7]]) -> [[f64; 7]; 9] {
     let start = <crate::orbits::Equinoctial as crate::orbits::Elements>::from_cartesian_orbit(p, v, mu, crate::orbits::Anomaly::True).map(|around|
         Orbit::<6>::of(&Satellite { position: p, velocity: v, acceleration: a, ..Satellite::on(around, Epoch::J2000, mu, super::Clock::PERFECT) }, 0));
     let step = |&[v, ref d @ ..]: &[f64; 7]| Gradient { v, d: *d };

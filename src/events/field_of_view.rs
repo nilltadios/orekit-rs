@@ -40,7 +40,7 @@ fn points(line: &[Edge], step: f64) -> Vec<Vector3> {
 impl FieldOfView {
     pub fn new(region: &Region, margin: f64) -> Result<Self, Unresolved> { Self::with_cap(region, region.cap()?, margin) }
 
-    pub(crate) fn with_cap(region: &Region, cap: Cap, margin: f64) -> Result<Self, Unresolved> {
+    pub fn with_cap(region: &Region, cap: Cap, margin: f64) -> Result<Self, Unresolved> {
         let boundary = region.boundary()?;
         Ok(Self { lines: boundary.loops(), boundary, cap, margin })
     }

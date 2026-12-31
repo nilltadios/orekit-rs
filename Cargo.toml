@@ -12,6 +12,17 @@ crate-type = ["rlib", "cdylib"]
 # No dependencies, by design.
 [dependencies]
 
+[features]
+# the C interface for the Java bridge (tools/build.sh)
+bridge = []
+
+# Tests run the recorded comparisons, which take too long without optimization. The same bits.
+[profile.test]
+opt-level = 1
+debug = false
+debug-assertions = false
+overflow-checks = true
+
 [profile.release]
 opt-level = 3
 lto = "fat"

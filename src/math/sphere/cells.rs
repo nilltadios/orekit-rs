@@ -84,7 +84,7 @@ fn center(tree: &Tree, leaf: usize) -> Result<Vector3, Unresolved> {
 
 impl Region {
     /// The middle of one of the cells inside, `None` for an empty region. The point of a very thin cell can turn out to be outside.
-    pub(crate) fn inside_point(&self) -> Result<Option<Point>, Unresolved> {
+    pub fn inside_point(&self) -> Result<Option<Point>, Unresolved> {
         let mut doubtful = None;
         let mut waiting = vec![self.root];
         while let Some(n) = waiting.pop() {

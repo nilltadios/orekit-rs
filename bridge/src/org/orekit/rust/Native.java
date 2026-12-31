@@ -23,6 +23,6 @@ public final class Native {
     private Native() { }
 
     static MethodHandle bind(String name, FunctionDescriptor d, Linker.Option... options) {
-        return LINKER.downcallHandle(LIB.find(name).orElseThrow(() -> new IllegalStateException("missing " + name)), d, options);
+        return Tape.watch(name, LINKER.downcallHandle(LIB.find(name).orElseThrow(() -> new IllegalStateException("missing " + name)), d, options), d);
     }
 }

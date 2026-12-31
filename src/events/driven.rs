@@ -8,7 +8,7 @@ use crate::time::Epoch;
 pub enum Limit { Start, Stop, Median, Duration }
 
 impl Limit {
-    pub(crate) const ALL: [Self; 4] = [Self::Start, Self::Stop, Self::Median, Self::Duration];
+    pub const ALL: [Self; 4] = [Self::Start, Self::Stop, Self::Median, Self::Duration];
 
     /// What a change of this one moves, if it is selected, and by how much.
     pub(crate) fn moves(self, delta: f64) -> [(Self, f64); 2] {

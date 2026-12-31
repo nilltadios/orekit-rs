@@ -163,7 +163,7 @@ impl<'a> Averaged<'a> {
     pub(crate) fn angles(&self) -> Option<Vec<(i32, i32)>> { self.tesseral.as_ref().map(Tesseral::angles) }
 
     /// The terms near a mean orbit, with derivatives. The equations must be made for short-period terms.
-    pub(crate) fn changing_terms(&mut self, date: Epoch, state: &State, parameters: &[Parameter]) -> ChangingTerms<'a> {
+    pub fn changing_terms(&mut self, date: Epoch, state: &State, parameters: &[Parameter]) -> ChangingTerms<'a> {
         let mut groups = parameters.chunks(8);
         let first = groups.next().unwrap_or(&[]);
         ChangingTerms(std::iter::once(first).chain(groups).map(|some| match some.len() {
@@ -228,7 +228,7 @@ impl<'a> Averaged<'a> {
 type Changing<'a> = Box<dyn Fn(Epoch, &State, Option<&[(i32, i32)]>) -> (Partials, bool) + Send + 'a>;
 
 /// The terms of each force with derivatives, for some parameters after the others.
-pub(crate) struct ChangingTerms<'a>(Vec<Changing<'a>>);
+pub struct ChangingTerms<'a>(Vec<Changing<'a>>);
 
 impl ChangingTerms<'_> {
     /// Derivatives of the differences between osculating and mean elements at a date with respect to the mean ones and to the parameters. Not numbers if the orbit is not an ellipse.

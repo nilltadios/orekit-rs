@@ -97,7 +97,7 @@ impl EarthShift {
     }
 
     /// From GCRF to the real frame of the Earth, or to the known one without a shift.
-    pub(crate) fn from_gcrf(shift: Option<&Self>, earth: &Earth, date: Epoch) -> Spin {
+    pub fn from_gcrf(shift: Option<&Self>, earth: &Earth, date: Epoch) -> Spin {
         let known = earth.gcrf_to_itrf(date, None);
         shift.map_or(known, |s| known.then(&s.spin(date)))
     }

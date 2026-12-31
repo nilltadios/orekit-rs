@@ -9,7 +9,8 @@ pub mod fast;
 pub mod field_gradient;
 pub mod field_line;
 pub mod field_lu;
-pub(crate) mod field_roots;
+#[doc(hidden)]
+pub mod field_roots;
 pub mod field_rotation;
 pub mod field_vector;
 pub mod eigen;
@@ -20,7 +21,8 @@ pub mod lanes;
 pub mod line;
 pub mod levenberg_marquardt;
 pub mod matrix;
-pub(crate) mod quaternion;
+#[doc(hidden)]
+pub mod quaternion;
 pub mod polynomial;
 pub mod roots;
 pub mod rotation;
@@ -28,7 +30,8 @@ pub mod plain;
 pub mod scalar;
 pub mod sexagesimal;
 pub mod special;
-pub(crate) mod second;
+#[doc(hidden)]
+pub mod second;
 pub mod sphere;
 pub(crate) mod taylor;
 mod tables;

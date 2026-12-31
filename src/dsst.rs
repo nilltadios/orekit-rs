@@ -12,7 +12,8 @@ mod push;
 mod quadrature;
 mod roots;
 pub(crate) mod surface;
-pub(crate) mod term;
+#[doc(hidden)]
+pub mod term;
 pub(crate) mod tesseral;
 pub(crate) mod third_body;
 pub(crate) mod zonal;
@@ -47,7 +48,8 @@ pub use course::{Equations, Watched};
 use osculating::Terms;
 use push::{parameter, Pushed};
 use surface::{Place, Surface};
-pub(crate) use term::Term;
+#[doc(hidden)]
+pub use term::Term;
 
 /// Mean equinoctial elements: semi-major axis (m), eccentricity vector (k along ex, h along ey), inclination vector (q along hx, p along
 /// hy) and mean longitude argument (rad), in this order.

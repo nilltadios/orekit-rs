@@ -84,7 +84,7 @@ pub enum Force<'a> {
 
 /// The additional forces on one satellite, and what their detectors see, with the attitude of the satellite.
 #[derive(Clone)]
-pub struct More<'a> { pub(crate) forces: Vec<Force<'a>>, pub scene: Scene<'a>,
+pub struct More<'a> { #[doc(hidden)] pub forces: Vec<Force<'a>>, pub scene: Scene<'a>,
     /// Gives the attitude instead of the scene, also to all that watch the propagation.
     pub guidance: Option<Arc<Guidance>>,
     /// See [`Self::by_name`].
@@ -177,10 +177,10 @@ impl<'a> More<'a> {
     }
 
     /// Whether Orekit's derivatives of all forces are known here.
-    pub(crate) fn differentiable(&self) -> bool { self.guidance.is_none() }
+    pub fn differentiable(&self) -> bool { self.guidance.is_none() }
 
     /// Whether any force depends on the orientation of the Earth.
-    pub(crate) fn turns(&self) -> bool {
+    pub fn turns(&self) -> bool {
         self.forces.iter().any(|f| self.turns_with(f))
     }
 
@@ -205,7 +205,7 @@ impl<'a> More<'a> {
 }
 
 /// The Earth at the date of a satellite, only as a force needs it.
-pub(crate) struct Ground<'a> { pub earth: &'a Earth, /// From GCRF to Earth-fixed.
+pub struct Ground<'a> { pub earth: &'a Earth, /// From GCRF to Earth-fixed.
     pub spin: Spin,
     /// The same if the satellite is in another frame.
     pub near: Near }
@@ -313,7 +313,7 @@ impl Force<'_> {
     }
 
     /// Acceleration in the frame of the satellite. `seasons` is kept between calls.
-    pub(crate) fn acceleration(&self, s: &Satellite, ground: &Ground, seasons: &mut Seasons) -> Vector3 {
+    pub fn acceleration(&self, s: &Satellite, ground: &Ground, seasons: &mut Seasons) -> Vector3 {
         let earth = ground.spin.rotation;
         match self {
             Self::LenseThirring { gm } => gravity::lense_thirring(*gm, s, ground.pole()),

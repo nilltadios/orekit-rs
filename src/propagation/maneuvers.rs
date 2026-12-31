@@ -238,7 +238,7 @@ impl Work {
 }
 
 /// Rotation from the frame of a state to the satellite, computed together with its rate or alone.
-pub(crate) fn attitude_in(seen: Option<&Seen>, law: &Attitude, with_rate: bool, date: Epoch, [p, v]: [Vector3; 2], earth: &Earth) -> Rotation {
+pub fn attitude_in(seen: Option<&Seen>, law: &Attitude, with_rate: bool, date: Epoch, [p, v]: [Vector3; 2], earth: &Earth) -> Rotation {
     let still = || earth.gcrf_to_itrf(date, None).rotation;
     let ways: [&dyn Fn() -> Rotation; 2] = [&|| earth.turning_to_itrf(false, date).now(), &still];
     match (seen, with_rate) {

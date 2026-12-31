@@ -67,7 +67,7 @@ fn air<'a>(ctx: &'a Context, at: &Places, force: &Plain<'a>, looks: Looks, diffe
 #[expect(clippy::arc_with_non_send_sync)] // as all forces of a propagation with derivatives
 pub(super) fn averaged<'a>(ctx: &'a Context, set: &'a Settings<'static>, growing: &mut Growing, ephemeris: &'static crate::bodies::Ephemeris, ground: i32) -> Option<impl Fn() -> MeanForce<'a> + use<'a>> {
     let own = unsafe { forces::read(ctx, set, 1) }?.into_iter().next()?;
-    let force = own.more.forces.first()?.clone();
+    let force = own.more.forces().first()?.clone();
     let places = Places::new(growing, ephemeris, growing.frames[ground as usize], Some(&force));
     Some(move || {
         let looks = places.bodies.clone();

@@ -47,7 +47,7 @@ pub enum Law {
 }
 
 /// What a law can look at, at one date; everything is computed only for laws that need it.
-pub(crate) trait Around {
+pub trait Around {
     fn satellite(&mut self) -> Option<State>;
     /// From GCRF to the Earth-fixed frame.
     fn earth(&mut self) -> Spin;
@@ -90,7 +90,7 @@ impl Law {
     }
 
     /// The attitude as Orekit computes it with its rate; `None` where Orekit has none.
-    pub(crate) fn motion(&self, date: Epoch, around: &mut dyn Around) -> Option<Motion> {
+    pub fn motion(&self, date: Epoch, around: &mut dyn Around) -> Option<Motion> {
         if let Self::Towards(..) | Self::Aligned { .. } = self && let Some(seen) = around.elsewhere(self, date) { return seen; }
         Some(match self {
             Self::Fixed(q) => Motion::still(*q),

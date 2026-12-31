@@ -197,7 +197,7 @@ impl Track for Flight<'_, '_> {
 
 impl Response {
     /// What to do about an event of this direction.
-    pub(crate) fn to(self, increasing: bool) -> Action {
+    pub fn to(self, increasing: bool) -> Action {
         match self {
             Self::Stop => Action::Stop,
             Self::StopIncreasing | Self::StopIncreasingElseRestart if increasing => Action::Stop,
@@ -269,7 +269,7 @@ impl Search<'_> {
     }
 
     /// Whether tables of the frames, ten dates and then one for every three hours, save more than they cost.
-    pub(crate) fn quick(earth: &Earth, dates: usize, span: f64) -> bool {
+    pub fn quick(earth: &Earth, dates: usize, span: f64) -> bool {
         earth.eop.conventions == Conventions::Iers2010 && dates as f64 > 30.0 + span.abs() / 5000.0
     }
 

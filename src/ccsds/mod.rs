@@ -33,7 +33,8 @@ pub use names::{Center, FrameKind, FrameName};
 pub use ndm::{File, Ndm, ROOTS};
 pub use ocm::{History, Ocm};
 pub use odm::{Defaults, Omm, Opm, Segment, User};
-pub(crate) use token::{frame_text, uppercase};
+#[doc(hidden)]
+pub use token::{frame_text, uppercase};
 pub use stream::{mapped_frame, Source, Span, Stream};
 pub use tdm::{Tdm, Track, KINDS};
 pub use times::{Filter, Times, Units};

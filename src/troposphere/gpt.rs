@@ -135,7 +135,7 @@ impl Gpt {
         date.since(Scale::Utc(utc).to_epoch(&DateTime { date: Date { year: year - 1, month: 12, day: 31 }, hour: 0, minute: 0, second: TimeOffset::ZERO }))
     }
 
-    pub(crate) fn has_gradients(&self) -> bool { GRADIENTS < self.version.count() }
+    pub fn has_gradients(&self) -> bool { GRADIENTS < self.version.count() }
 
     /// `None` south of the first line of the grid, where Orekit fails. The longitude is in the range of the grid.
     fn cell(&self, latitude: f64, longitude: f64) -> Option<Cell<'_>> {

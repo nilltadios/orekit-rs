@@ -114,7 +114,7 @@ impl<'a, const P: usize> Partials<'a, P> {
 
 /// Derivatives of the acceleration by one less common force with respect to position and velocity, a row for each component, and then with respect
 /// to each parameter.
-pub(crate) fn of_force(parameters: &[Parameter], number: usize, force: &Force, s: &Satellite, attitude: &Attitude, ground: &Ground, seasons: &mut Seasons) -> ([[f64; 6]; 3], [[f64; 3]; super::MOST_PARAMETERS]) {
+pub fn of_force(parameters: &[Parameter], number: usize, force: &Force, s: &Satellite, attitude: &Attitude, ground: &Ground, seasons: &mut Seasons) -> ([[f64; 6]; 3], [[f64; 3]; super::MOST_PARAMETERS]) {
     let mut partials = Partials::<{ super::MOST_PARAMETERS }>::new(parameters, false);
     partials.more(number, force, s, attitude, ground, seasons);
     (partials.factor, partials.columns)

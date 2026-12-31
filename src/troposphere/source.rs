@@ -271,7 +271,7 @@ impl Source<'_> {
     }
 
     /// The whole delay along the line of sight with its derivatives, which come from the azimuth and elevation.
-    pub(crate) fn slant_with_derivatives(&self, a: &Arrival, azimuth: G, elevation: G) -> G {
+    pub fn slant_with_derivatives(&self, a: &Arrival, azimuth: G, elevation: G) -> G {
         let a = &a.still();
         let (zenith, factors, gradients) = match self {
             Self::Whole(whole) => return whole.with_derivatives(a, elevation),
@@ -296,7 +296,7 @@ impl ZenithDelay<'_> {
     }
 
     /// The whole delay along the line of sight with its derivatives, and that with respect to the delay at zenith.
-    pub(crate) fn slant_with_derivatives(&self, a: &Arrival, elevation: G) -> (G, f64) {
+    pub fn slant_with_derivatives(&self, a: &Arrival, elevation: G) -> (G, f64) {
         let a = &a.still();
         let dry = self.hydrostatic.field_at(a).map_or(UNKNOWN, |[dry, _]| dry.v);
         let [h, w] = self.factors.with_derivatives(a, elevation);

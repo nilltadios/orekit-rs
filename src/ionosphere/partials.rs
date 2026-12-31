@@ -73,7 +73,7 @@ impl<'a> Source<'a> {
     }
 
     /// The same with its derivatives, and that with respect to the content of a layer. The second end stays where it is.
-    pub(crate) fn delay_with_derivatives(&self, earth: &Ellipsoid, date: Epoch, moving: Triple<Gradient<6>>, fixed: Vector3, frequency: f64) -> Option<(Gradient<6>, f64)> {
+    pub fn delay_with_derivatives(&self, earth: &Ellipsoid, date: Epoch, moving: Triple<Gradient<6>>, fixed: Vector3, frequency: f64) -> Option<(Gradient<6>, f64)> {
         if let Self::Layer { .. } = self {
             let wider = Triple(moving.0.map(|c| Gradient { v: c.v, d: from_fn(|i| if i < 6 { c.d[i] } else { 0.0 }) }));
             let Gradient { v, d } = self.with(|content| Gradient::<7>::variable(6, content)).field_delay(earth, &date.into(), wider, fixed, frequency)?;

@@ -13,7 +13,8 @@ pub use free::{FieldTorqueFree, Inertia, TorqueFree};
 pub use guidance::{Blend, Change, Dated, Duration, Guidance, Listener, Path, Turning};
 pub(crate) use guidance::{Course, Guide, World};
 pub use law::{Law, Yaw};
-pub(crate) use law::Around;
+#[doc(hidden)]
+pub use law::Around;
 pub use moving::{aligned, celestial, compensated, facing, seen, sight_shifts, spinning, steered, Direction, State, Target};
 use moving::span;
 pub use sequence::{Failed, Sequence, Switch, Timeline};

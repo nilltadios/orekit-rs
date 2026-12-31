@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 lock build all; jobs=4; if [ "${OREKIT_RS_PROFILE:-}" = quick ]; then jobs=2; else export BUILD_GB="${BUILD_GB:-14}"; fi
 dir=target
 if [ -n "${OREKIT_RS_CPU:-}" ]; then export RUSTFLAGS="-C target-cpu=$OREKIT_RS_CPU ${OREKIT_RS_FLAGS:-}"; dir=target/$OREKIT_RS_CPU; fi
-capped cargo build --profile "${OREKIT_RS_PROFILE:-release}" -j $jobs --target-dir "$dir" "$@"
+capped cargo build --features bridge --profile "${OREKIT_RS_PROFILE:-release}" -j $jobs --target-dir "$dir" "$@"
 [ -n "${SKIP_JAVA:-}" ] && exit 0
 rm -rf bridge/out && mkdir -p bridge/out
 javac -d bridge/out -cp "$OREKIT_CP" $(find bridge/src -name '*.java')

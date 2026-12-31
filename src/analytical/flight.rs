@@ -150,7 +150,7 @@ impl Flight {
     /// Whether the states are in TEME.
     pub(crate) fn in_teme(&self) -> bool { match &self.theory { Theory::Tle(_) => true, Theory::Joined(parts) => parts.first.in_teme(), _ => false } }
     pub(crate) fn in_eme2000(&self) -> bool { match &self.theory { Theory::Navigation(_, frame) => *frame == Inertial::Eme2000, Theory::Joined(parts) => parts.first.in_eme2000(), _ => false } }
-    pub(crate) fn has_effects(&self) -> bool { self.effects.is_some() }
+    pub fn has_effects(&self) -> bool { self.effects.is_some() }
 
     pub fn theory(&self) -> &Theory { &self.theory }
 

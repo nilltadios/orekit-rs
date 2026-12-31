@@ -6,7 +6,8 @@
 //! (at most 3.3e-16 rad, see `examples/frames.rs`) for speed.
 mod accelerated;
 mod conventions;
-pub(crate) mod dual;
+#[doc(hidden)]
+pub mod dual;
 mod earth;
 mod eop;
 mod eop_c04;
@@ -14,7 +15,8 @@ mod eop_files;
 mod equinox;
 mod field;
 mod grid;
-pub(crate) mod heap;
+#[doc(hidden)]
+pub mod heap;
 mod interpolated;
 pub mod prediction;
 pub(crate) mod poisson;
@@ -42,7 +44,9 @@ pub use sidereal::earth_rotation_angle;
 pub use transform::{Chain, FullTransform, StaticTransform, Transform};
 pub(crate) use tree::Track;
 pub use tree::{FieldLevel, FieldProvider, FieldTree, Frame, FrameError, Hanging, Level, ElementsPath, Mover, OrbitPath, Orphan, Path, Provider, Tree, on_elements, on_orbit};
-pub(crate) use transform::{between, between_boxed};
+pub(crate) use transform::between_boxed;
+#[doc(hidden)]
+pub use transform::between;
 
 use crate::ccsds::Motion;
 use crate::math::fast::{atan2, sin_cos, TWO_PI};

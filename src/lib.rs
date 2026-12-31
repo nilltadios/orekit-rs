@@ -25,6 +25,8 @@ pub mod ellipsoid;
 pub mod ephemeris;
 pub mod estimation;
 pub mod events;
+#[cfg(feature = "bridge")]
+#[path = "../tests/replay/ffi/mod.rs"]
 pub mod ffi;
 pub mod forces;
 pub mod frames;

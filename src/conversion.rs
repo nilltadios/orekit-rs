@@ -4,7 +4,8 @@ mod navigation;
 mod parameters;
 pub use least_squares::{mean_elements, Mean, Theory};
 pub use parameters::M2;
-pub(crate) use least_squares::with_derivatives;
+#[doc(hidden)]
+pub use least_squares::with_derivatives;
 
 use crate::analytical::flight::{self, Flight, Theory as Path};
 use crate::analytical::{BrouwerLyddane, Circular, EcksteinHechler, Zonal};

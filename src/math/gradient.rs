@@ -99,24 +99,24 @@ impl<const N: usize> Gradient<N> {
     pub(crate) fn log(self) -> Self { self.compose(fast::log(self.v), 1.0 / self.v) }
     pub(crate) fn log10(self) -> Self { self.compose(fast::log10(self.v), 1.0 / (self.v * fast::log(10.0))) }
     /// This number to a power that is constant.
-    pub(crate) fn pow(self, p: f64) -> Self {
+    pub fn pow(self, p: f64) -> Self {
         if p == 0.0 { return Self::ONE; }
         let less = fast::pow(self.v, p - 1.0);
         self.compose(less * self.v, p * less)
     }
     pub(crate) fn to_degrees(self) -> Self { Self { v: fast::to_degrees(self.v), d: self.d.map(fast::to_degrees) } }
-    pub(crate) fn tan(self) -> Self { let t = fast::tan(self.v); self.compose(t, 1.0 + t * t) }
-    pub(crate) fn powi(self, n: i64) -> Self {
+    pub fn tan(self) -> Self { let t = fast::tan(self.v); self.compose(t, 1.0 + t * t) }
+    pub fn powi(self, n: i64) -> Self {
         if n == 0 { return Self::ONE; }
         let p = fast::powi(self.v, n - 1);
         self.compose(p * self.v, n as f64 * p)
     }
-    pub(crate) fn sinh(self) -> Self { self.compose(fast::sinh(self.v), fast::cosh(self.v)) }
-    pub(crate) fn sinh_cosh(self) -> (Self, Self) {
+    pub fn sinh(self) -> Self { self.compose(fast::sinh(self.v), fast::cosh(self.v)) }
+    pub fn sinh_cosh(self) -> (Self, Self) {
         let (s, c) = fast::sinh_cosh(self.v);
         (self.compose(s, c), self.compose(c, s))
     }
-    pub(crate) fn asinh(self) -> Self { self.compose(fast::asinh(self.v), 1.0 / (self.v * self.v + 1.0).sqrt()) }
+    pub fn asinh(self) -> Self { self.compose(fast::asinh(self.v), 1.0 / (self.v * self.v + 1.0).sqrt()) }
     /// Whether the value and all derivatives are small compared with those of another number.
     pub(crate) fn is_small(self, base: Self, threshold: f64) -> bool {
         let small = |x: f64, y: f64| x.abs() <= (y * threshold).abs();
@@ -127,7 +127,7 @@ impl<const N: usize> Gradient<N> {
 }
 
 /// Numbers with the functions that forces need.
-pub(crate) trait Real: Number + Div<Output = Self> + Div<f64, Output = Self> {
+pub trait Real: Number + Div<Output = Self> + Div<f64, Output = Self> {
     /// Whether it has derivatives.
     const VARIES: bool;
     fn constant(v: f64) -> Self;
@@ -213,7 +213,6 @@ impl<const N: usize> Triple<Gradient<N>> {
     }
 }
 
-#[expect(private_bounds)]
 impl<T: Real> Triple<T> {
     #[inline(always)] pub fn scale(self, a: T) -> Self { Self(self.0.map(|c| c * a)) }
     #[inline(always)] pub fn norm_sq(self) -> T { let [x, y, z] = self.0; x.square() + y.square() + z.square() }
