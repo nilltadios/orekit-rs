@@ -1,14 +1,23 @@
 package org.orekit.rust;
 
-import java.io.*;
+import java.io.ByteArrayInputStream;
+import java.lang.foreign.Arena;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.orekit.bodies.*;
+import org.orekit.data.DataSource;
 import org.orekit.frames.*;
+import org.orekit.models.earth.ionosphere.GlobalIonosphereMapModel;
+import org.orekit.time.*;
 import org.orekit.rust.RustEphemerisFile.Format;
 import org.orekit.utils.IERSConventions;
 
-/** Positions, velocities, covariance and Earth orientation across the end of 2016. */
+import static java.lang.foreign.ValueLayout.JAVA_DOUBLE;
+import static org.orekit.rust.IonosphereParity.*;
+
+/** Orbit files, Earth orientation and ionospheric delay across the end of 2016. */
 public final class LeapFilesParity {
     private static byte[] bytes(String text) { return text.getBytes(StandardCharsets.US_ASCII); }
 
@@ -86,6 +95,71 @@ public final class LeapFilesParity {
         }
     }
 
+    /** A coarse grid including both poles, with a missing TEC cell and a separate RMS map. */
+    private static void ionosphere(RustContext ctx) throws Exception {
+        StringBuilder s = new StringBuilder();
+        java.util.function.BiConsumer<String, String> line = (v, k) -> s.append("%-60s%s%n".formatted(v, k));
+        line.accept("     1.0            IONOSPHERE MAPS     GPS", "IONEX VERSION / TYPE");
+        line.accept("TEST                TEST                01-JAN-17 01:00", "PGM / RUN BY / DATE");
+        String[] times = {"  2016    12    31    23     0     0", "  2017     1     1     0     0     0"};
+        line.accept(times[0], "EPOCH OF FIRST MAP");
+        line.accept(times[1], "EPOCH OF LAST MAP");
+        line.accept("  3600", "INTERVAL");
+        line.accept("     2", "# OF MAPS IN FILE");
+        line.accept("  NONE", "MAPPING FUNCTION");
+        line.accept("     0.0", "ELEVATION CUTOFF");
+        line.accept("", "OBSERVABLES USED");
+        line.accept("  6371.0", "BASE RADIUS");
+        line.accept("     2", "MAP DIMENSION");
+        line.accept("   350.0 350.0   0.0", "HGT1 / HGT2 / DHGT");
+        line.accept("    90.0 -90.0 -90.0", "LAT1 / LAT2 / DLAT");
+        line.accept("  -180.0 180.0  90.0", "LON1 / LON2 / DLON");
+        line.accept("    -2", "EXPONENT");
+        line.accept("", "END OF HEADER");
+        for (String kind : List.of("TEC", "RMS")) for (int i = 0; i < 2; i++) {
+            String number = "     " + (i + 1);
+            line.accept(number, "START OF " + kind + " MAP");
+            line.accept(times[i], "EPOCH OF CURRENT MAP");
+            for (String lat : List.of("  90.0", "   0.0", " -90.0")) {
+                line.accept("  " + lat + "-180.0 180.0  90.0 350.0", "LAT/LON1/LON2/DLON/H");
+                int x = kind.equals("RMS") ? 25 : (i + 1) * 500;
+                s.append("%5d%5d%5d%5d%5d%n".formatted(x, x, lat.equals("   0.0") && i == 0 ? 9999 : x, x, x));
+            }
+            line.accept(number, "END OF " + kind + " MAP");
+        }
+        line.accept("", "END OF FILE");
+        byte[] file = bytes(s.toString());
+        var utc = TimeScalesFactory.getUTC();
+        var end = new AbsoluteDate(2017, 1, 1, utc);
+        var earth = new OneAxisEllipsoid(AE, F, new Frame(FramesFactory.getGCRF(), new ExactEarth(false), "exact ITRF"));
+        List<AbsoluteDate> dates = new ArrayList<>();
+        List<IonosphereParity.Signal> paths = new ArrayList<>();
+        for (int lat : new int[]{-90, 0, 90}) for (int lon : new int[]{-180, -90, 0, 90, 180}) {
+            var point = new GeodeticPoint(Math.toRadians(lat), Math.toRadians(lon), 0);
+            var frame = new TopocentricFrame(earth, point, "receiver");
+            for (double dt : new double[]{-3601, -1800.5, -1, -0.5, 0, -1, -3601}) {
+                dates.add(end.shiftedBy(dt));
+                paths.add(new IonosphereParity.Signal(frame, Vector3D.ZERO, new Vector3D(0, 0, 2e7)));
+            }
+        }
+        try (var arena = Arena.ofConfined(); var maps = new RustIonosphere.Maps(ctx, null, file)) {
+            var rows = arena.allocateFrom(JAVA_DOUBLE, paths.stream().flatMapToDouble(p -> Arrays.stream(p.row())).toArray());
+            var out = arena.allocate(JAVA_DOUBLE, dates.size());
+            for (var how : RustIonosphere.Interpolation.values()) {
+                var model = new GlobalIonosphereMapModel(earth, utc, GlobalIonosphereMapModel.TimeInterpolator.valueOf(how.name()),
+                    new DataSource("leap.16i", () -> new ByteArrayInputStream(file)));
+                maps.delay(AE, F, how, L1, dates.size(), RustTles.epochs(arena, dates), rows, out, 1);
+                for (int i = 0; i < dates.size(); i++) {
+                    double want = paths.get(i).delay(model, dates.get(i));
+                    double got = out.getAtIndex(JAVA_DOUBLE, i);
+                    if (Double.doubleToLongBits(want) != Double.doubleToLongBits(got))
+                        throw new AssertionError(how + " " + i + " Java " + want + " Rust " + got);
+                }
+                System.out.println("PASS IONEX " + how + " " + dates.size() + " delays");
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path data = Setup.orekitData();
         GroundParity.frames();
@@ -95,6 +169,7 @@ public final class LeapFilesParity {
             EphemerisFileParity.tidalItrf = new Frame(FramesFactory.getGCRF(), new ExactEarth(true), "exact ITRF with tides");
             orbits();
             orientation(data);
+            ionosphere(ctx);
         }
         System.out.println("ALL BIT-IDENTICAL");
     }
