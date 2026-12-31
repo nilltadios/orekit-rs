@@ -67,6 +67,7 @@ impl Formula for Kept<'_> {
     type Memory = Option<usize>;
     const SEARCHES: bool = true;
     const ANEW: bool = true;
+    const TURNS: bool = true;
     fn start(&self) -> Epoch { self.span[0] }
     fn asked(&self, date: Epoch, near: &mut Option<usize>) -> Option<usize> { self.recording.asked(date.since(self.start), near) }
     fn after(place: usize) -> Option<usize> { Some(place) }
@@ -129,6 +130,7 @@ pub struct Listed { table: Arc<dyn Stored + Send + Sync>, turns: bool }
 impl Formula for Listed {
     type Memory = ();
     const ANEW: bool = true;
+    const TURNS: bool = true;
     fn start(&self) -> Epoch { self.table.span().0 }
     fn at(&self, date: Epoch, _: World, _: Frame, _: &mut ()) -> Result<Point, Error> {
         let there = self.table.at(date).ok_or(Error::Outside(date))?;

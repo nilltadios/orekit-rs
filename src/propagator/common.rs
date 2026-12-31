@@ -124,7 +124,7 @@ impl<'a> Common<'a> {
 }
 
 /// The attitude that a law gives in a frame to a satellite that is on this path at this date.
-fn attitude(law: &Law, world: World, frame: Frame, date: Epoch, path: &Path) -> Result<Motion, Error> {
+pub(super) fn attitude(law: &Law, world: World, frame: Frame, date: Epoch, path: &Path) -> Result<Motion, Error> {
     law.motion(date, &mut Here { world, frame, date, path }).ok_or(Error::Attitude(date))
 }
 

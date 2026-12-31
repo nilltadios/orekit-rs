@@ -2039,7 +2039,7 @@ try Impulse $m "exp(-sign * cost.of(delta_v) / (G0 * isp))" "exp(-cost.of(delta_
 try Impulse $m "mass: old.mass + mass, " ""
 try Impulse $m "rotation.apply_inverse(delta_v)" "rotation.apply(delta_v)"
 try Impulse $m "frozen: true, " ""
-try Impulse $m "at: at()?, " ""
+try Impulse $m "turned: None, at, " "turned: None, "
 try Impulse $m "        self.recent = [const { None }; 4];
 " ""
 try Impulse $m "for l in &mut self.live { l.restart(); }" ""
@@ -2113,7 +2113,7 @@ try Effects $f "facing: Some(plain.orbit)" "facing: None"
 try Effects $f "parts.iter().rev().min_by_key" "parts.iter().min_by_key"
 try Effects $f "if dates[0] >= last[0]" "if dates[0] > last[0]"
 try Effects $f "spans.change(dates[0], flight.clone(), true);" "spans.change(dates[1], flight.clone(), true);"
-try Effects src/events/flying.rs "facing: None, turned: None, at:" "turned: None, at:"
+try Effects src/events/flying.rs "facing: None, turned: None, at," "turned: None, at,"
 try Effects src/events/scene.rs "g.is_nan() && !self.at.p.x.is_nan()" "g.is_nan()"
 try Effects src/events/flying.rs "!scene.attitude.is_defined(p, v)" "false"
 try Effects src/ffi/flights.rs "if !self.equinoctial[0][0].is_nan()" "if false"
@@ -6131,5 +6131,17 @@ one 6756 PropagatorMatrices src/dsst/osculating.rs "else { return (sum, false) }
 CASES="10000 604 MEAN"
 # a shifted detector at a state with fewer numbers than rates
 one 9119 PropagatorEquations src/events/lookout.rs "self.detectors[k].measure.shifts() && !s.numbers_shift()" "false"
+CASES="4000 45 NUMERICAL"
+# a kept orbit of a kept orbit with another law, where the former law ends
+one 1524 Propagator src/propagator/formula.rs "if F::TURNS {" "if false {"
+CASES="60000 51 STORED"
+# the same for a table with a law
+one 13704 Propagator src/propagator/kept.rs "    type Memory = ();
+    const ANEW: bool = true;
+    const TURNS: bool = true;" "    type Memory = ();
+    const ANEW: bool = true;"
+CASES="1500 42 KEPLER"
+# an impulse along axes that an orbit exactly above the equator does not have
+one 959 PropagatorMatrices src/events/flying.rs "if !attitude.is_defined(p, v) { return None; }" ""
 unset CASES
 exit $missed
