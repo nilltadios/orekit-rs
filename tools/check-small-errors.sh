@@ -7509,7 +7509,7 @@ CASES="4000 32 NUMERICAL"
 one 1515 PropagatorEvent src/propagator/integrated.rs "norm_sq() > FAR * FAR" "norm_sq() > f64::INFINITY"
 CASES="6000 21 MEAN"
 one 5327 PropagatorEvent src/propagator/integrated.rs "const TILTED: f64 = 1.0e6;" "const TILTED: f64 = f64::INFINITY;"
-one 2496 PropagatorEvent src/dsst.rs ">= 0.9 || low <= 2.0 * (high - low)" ">= 0.9"
+one 2496 PropagatorEvent src/dsst.rs "e2 >= 0.9 || e2.sqrt() + reach >= 1.0" "e2 >= 0.9"
 CASES=$WAY
 try PropagatorEvent $m "effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, self.forward)" "effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, true)"
 try PropagatorEvent $m "self.detectors[k].interval.at(view, self.target >= s.date)" "self.detectors[k].interval.at(view, true)"
@@ -7646,7 +7646,7 @@ try PropagatorEvent src/propagation/observed.rs "self.inner.gives_state(own)" "f
 # an engine that starts by an eclipse, on an orbit into the Earth: one case
 # a step that ends on no ellipse, and would be rejected: one case
 CASES="1500 7 MEAN"
-try PropagatorData src/dsst.rs "y[1] * y[1] + y[2] * y[2] >= 0.9 || low <= 2.0 * (high - low)" "false"
+try PropagatorData src/dsst.rs "e2 >= 0.9 || e2.sqrt() + reach >= 1.0" "false"
 unset CASES
 CASES="100 0 NAVIGATION,SBAS,STORED"
 try Propagator src/propagator/common.rs "filter(|(of, _)| *of == key)" "filter(|(of, _)| of.0 == key.0)"

@@ -50,7 +50,7 @@ impl<'a> Averaged<'a> {
             let osculating = |date: Epoch, y: &[f64; N]| if short { near.borrow().add_to(date, &first(y)) } else { first(y) };
             let times: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
             let span = end.since(start);
-            let mut motion = Motion { averaged: self, start, short: short.then(|| near.clone()), parameters, margins: super::NO_MARGINS };
+            let mut motion = Motion { averaged: self, start, short: short.then(|| near.clone()), parameters, seen: super::Points::NONE };
             let done = integrate(&mut motion, &y, span, &wide(steps), &times, |i, y, slope| {
                 let (date, slope) = (start.shifted(times[i]), slope());
                 output(i, Passing { date, state: osculating(date, y), rates: first(&slope), changes: [y, &slope] });

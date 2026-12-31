@@ -54,7 +54,7 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
         Rc::new(RefCell::new(terms))
     });
     let of_kind = |date: Epoch, y: &State| terms.as_ref().map_or(*y, |t| t.borrow().add_to(date, y));
-    let mut motion = Motion { averaged: place.take().expect("it was made above"), start: from, short: terms.clone(), parameters: &[], margins: super::NO_MARGINS };
+    let mut motion = Motion { averaged: place.take().expect("it was made above"), start: from, short: terms.clone(), parameters: &[], seen: super::Points::NONE };
     let done = {
         let mut course = Course::<7>::new(&mut motion, None, None, end);
         course.recording = keep.then(Recording::default);

@@ -330,24 +330,32 @@ pub enum Kind { Mean, Osculating }
 
 struct Motion<'a, 's> {
     averaged: Averaged<'a>, start: Epoch, short: Option<Rc<RefCell<Terms<'a>>>>, parameters: &'s [Parameter],
-    /// The least and the greatest distance from a parabola, 1 - e^2, among the points of a step.
-    margins: [f64; 2],
+    /// What the points of a step had in common.
+    seen: Points,
 }
 
-const NO_MARGINS: [f64; 2] = [f64::INFINITY, f64::NEG_INFINITY];
+/// The least and the greatest time at points of a step, and rate of both components of the eccentricity there.
+struct Points([[f64; 2]; 3]);
 
-impl Motion<'_, '_> {
-    fn margins_with<const N: usize>(&self, y: &[f64; N]) -> [f64; 2] { let m = 1.0 - (y[1] * y[1] + y[2] * y[2]); [self.margins[0].min(m), self.margins[1].max(m)] }
+impl Points {
+    const NONE: Self = Self([[f64::INFINITY, f64::NEG_INFINITY]; 3]);
+    fn add(&mut self, now: [f64; 3]) { for ([low, high], x) in self.0.iter_mut().zip(now) { (*low, *high) = (low.min(x), high.max(x)); } }
+    /// How far the eccentricity can get at the other points from where it is at the start: the weights of the slopes add up to less than 1, but without their signs to 29.4 for the last point.
+    fn reach(&self) -> f64 {
+        let [time, x, y] = self.0;
+        let far = |[low, high]: [f64; 2]| low.abs().max(high.abs()) + 30.0 * (high - low);
+        1.1 * (time[1] - time[0]) * far(x).hypot(far(y))
+    }
 }
 
 /// The elements and the mass, and then perhaps by rows how the elements change with those at the start, and by columns how they change with the parameters.
 impl<const N: usize> Problem<N> for Motion<'_, '_> {
     const CONTROLLED: usize = 7;
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
-        self.margins = self.margins_with(y);
         let (date, state) = (self.start.shifted(t), first(y));
         let mut slope = [0.0; N];
         slope[..6].copy_from_slice(&self.averaged.rates(date, &state));
+        self.seen.add([t, slope[1], slope[2]]);
         if let Some(change) = matrix(y) {
             let partials = self.averaged.partials(date, &state, self.parameters);
             slope[7..FIXED].copy_from_slice(multiply(&partials.elements, &change).as_flattened());
@@ -361,9 +369,8 @@ impl<const N: usize> Problem<N> for Motion<'_, '_> {
     fn every_point(&self) -> bool { self.averaged.surface.iter().any(Surface::undecided) }
     /// Close to a parabola, or where the step is much too long, some point of it may not be on an ellipse.
     fn doubts(&mut self, y: &[f64; N]) -> bool {
-        let [low, high] = self.margins_with(y);
-        self.margins = NO_MARGINS;
-        y[1] * y[1] + y[2] * y[2] >= 0.9 || low <= 2.0 * (high - low)
+        let (e2, reach) = (y[1] * y[1] + y[2] * y[2], std::mem::replace(&mut self.seen, Points::NONE).reach());
+        e2 >= 0.9 || e2.sqrt() + reach >= 1.0
     }
     fn stepped(&mut self, step: &mut Step<N>) {
         if self.short.is_none() { return; }
@@ -479,7 +486,7 @@ impl<'a, const N: usize> Mean<'a, N> {
         // changes start from none
         let mut all = std::array::from_fn(|i| if (7..FIXED).contains(&i) && (i - 7) % 7 == 0 { 1.0 } else { 0.0 });
         all[..7].copy_from_slice(&first.state(mass));
-        Ok(Self { motion: Motion { averaged, start: date, short: None, parameters, margins: NO_MARGINS }, state: all })
+        Ok(Self { motion: Motion { averaged, start: date, short: None, parameters, seen: Points::NONE }, state: all })
     }
 
     pub fn state(&self) -> &[f64; N] { &self.state }
@@ -523,7 +530,7 @@ impl<'a, const N: usize> Mean<'a, N> {
     pub fn walk(self, end: Epoch, steps: &Steps<7>, see: impl FnMut(&mut Seen<'_, 'a, N>) -> bool) -> Result<(), Failure> {
         let Motion { averaged, start, parameters, .. } = self.motion;
         let averaged = averaged.again(start, &first(&self.state), false).ok_or(Failure::Singular)?;
-        let mut walk = Walk { motion: Motion { averaged, start, short: None, parameters, margins: NO_MARGINS }, see, begun: false, stopped: false };
+        let mut walk = Walk { motion: Motion { averaged, start, short: None, parameters, seen: Points::NONE }, see, begun: false, stopped: false };
         match integrate(&mut walk, &self.state, end.since(start), &wide(steps), &[], |_, _, _| ()) { Err(e) if !walk.stopped => Err(e), _ => Ok(()) }
     }
 }
