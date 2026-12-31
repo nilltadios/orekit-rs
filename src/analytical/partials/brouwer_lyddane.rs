@@ -134,7 +134,8 @@ impl<T: Varying> Model<T> {
         let dt = T::from(dt);
         let (turn, dt_m2) = (dt * self.n0, dt * m2);
         let a = dt_m2 * self.drag[0] + mean.a;
-        let e = (dt_m2 * self.drag[1] + mean.e).at_most(MAX_ECCENTRICITY).at_least(0.0);
+        let e = dt_m2 * self.drag[1] + mean.e;
+        let e = if e.value() >= MAX_ECCENTRICITY { T::from(MAX_ECCENTRICITY) } else if e.value() <= 0.0 { T::ZERO } else { e };
         let g = normalized(mean.perigee + self.rates[1] * turn, 0.0);
         let h = normalized(mean.node + self.rates[2] * turn, 0.0);
         let l = normalized(self.mean_anomaly + (self.rates[0] + one) * turn + dt * dt_m2, 0.0);
@@ -198,3 +199,36 @@ fn inverse_critical<T: Varying>(ci: T) -> T {
     let product = (0..=10).fold(T::ONE, |p, i| { let y = xb * -f64::from(1 << i); p * y.exp().plus(1.0) });
     x * BETA * sum * product
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{brouwer_lyddane, Start};
+    use crate::analytical::Zonal;
+    use crate::orbits::{Anomaly, Elements, Keplerian};
+    use crate::time::Epoch;
+
+    #[test]
+    fn brouwer_lyddane_clamps_derivatives_at_max_eccentricity() {
+        let field = Zonal {
+            radius: f64::from_bits(0x415854a61d70a3d7),
+            mu: f64::from_bits(0x42f6a8665b911600),
+            c: [
+                f64::from_bits(0xbf51bcdd0c227407),
+                f64::from_bits(0x3ec53ec99ea45c6e),
+                f64::from_bits(0x3ebb2da75426a595),
+                f64::from_bits(0x3e8e970a7912462c),
+                0.0,
+            ],
+        };
+        let mu = 3.986004415e14;
+        let orbit = Keplerian { a: 1.0e13, e: 0.70001, i: 0.5, perigee: 0.2, node: 0.3, anomaly: 0.4, kind: Anomaly::Mean };
+        let (position, velocity) = orbit.position_velocity(mu);
+        let start = Start { date: Epoch::J2000, position, velocity, mu };
+        let m2 = f64::from_bits(0xbcbbffe9d3ea8098);
+        let mut out = [[[0.0; 7]; 6]];
+        brouwer_lyddane(&field, m2, &start, &[Epoch::J2000.shifted(1024.0)], &mut out).unwrap();
+        assert_eq!(out[0][0][0].to_bits(), 0x400da1bdf606636c);
+        assert_eq!(out[0][0][6].to_bits(), 0x45c9240df99c06e9);
+    }
+}
+
