@@ -912,7 +912,9 @@ public class FieldPropagatorParity {
             for (int i = 0; i < 5; i++) for (int m = 0; m <= i; m++) { c[i][m] = harmonics.getUnnormalizedCnm(i, m); s[i][m] = harmonics.getUnnormalizedSnm(i, m); }
             p.harmonics = GravityFieldFactory.getUnnormalizedProvider(field.getAe(), field.getMu() * (1 - 3e-7), field.getTideSystem(), c, s);
         }
-        try (World world = new World(data, start, start.shiftedBy(p.kinds == 10 ? 40 * 86400 : 86400)); RustFrameTree tree = new RustFrameTree(world.context(IERSConventions.IERS_2010, false))) {
+        // events that shift the state again and again can take a satellite with mean elements far from where it started, and Orekit knows the Sun and the Moon there too
+        double span = p.kinds == 10 ? 10 * Constants.JULIAN_YEAR : 0;
+        try (World world = new World(data, start.shiftedBy(-span), start.shiftedBy(span + 86400)); RustFrameTree tree = new RustFrameTree(world.context(IERSConventions.IERS_2010, false))) {
             List<Known> known = world.earth();
             List<Pair> frames = new ArrayList<>(List.of(known.getFirst().in(tree), known.getLast().in(tree)));
             for (int i = 1; i < known.size(); i += 5) { Pair f = known.get(i).in(tree); if (frames.stream().noneMatch(g -> g.rust() == f.rust() || g.orekit() == f.orekit())) frames.add(f); }

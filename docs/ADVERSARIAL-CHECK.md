@@ -77,6 +77,7 @@ What one more frame of a chain takes, where each is found by a change of frame t
 | C8 | "takes well under a minute" (PORTING, for a comparison) and "rebuild in seconds" (README and PORTING, for `tools/quick.sh`) are not so with four cores: comparisons took up to 23 minutes with others beside them, quick builds 5 to 15 minutes. | corrected |
 | C9 | `DataPlacesParity` ended with a `NumberFormatException` of Orekit for a damaged file in a list of paths (series 1). The same error counts as "Orekit breaks off" elsewhere in it, but there the port was not even run. | fixed: it goes on, and the port has to come to an end in these cases |
 | C10 | `DelayPartialsParity` and `FieldIonosphereParity` end with a `NullPointerException` in series whose random IGS message has a number that means "no data" (F113; `DelayPartialsParity 2500 seed=2`). | fixed: they draw another message |
+| C11 | `FieldDsstPropagatorParity` gave the port the Sun and the Moon for 40 days only. In series 2 events shift the state of a satellite again and again, back to December 2014, where Orekit goes on and the port had nothing: 59,871 of 110,266 values "differ" (`FieldDsstPropagatorParity 10 seed=2`, first derivative, case 6). Now it has them for ten years before and after, and all values agree. | fixed |
 
 ## Known differences with strange numbers
 
