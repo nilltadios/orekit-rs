@@ -217,13 +217,17 @@ pub(super) fn state(common: &Common, about: Option<(Variables, f64)>, date: Epoc
 /// Farther away than this (m) the derivatives of an orbit can overflow or vanish.
 const FAR: f64 = 1.0e30;
 
+/// With an equinoctial element of the plane larger than this, a step far too long for the motion, they can depend on each other.
+const TILTED: f64 = 1.0e6;
+
 /// The same without any further numbers, and without rates where these are not known.
 pub(super) fn alone(common: &Common, about: Option<(Variables, f64)>, date: Epoch, y: &[f64; 7], slope: Option<&[f64; 7]>, turned: Turned) -> Result<State, Error> {
     if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }
     let path = path(about, y, slope).ok_or(Error::Model(date))?;
     let attitude = match turned { Turned::Whole => common.attitude_alone(date, path)?, Turned::Still => Motion::still(common.rotation_alone(date, path)?), Turned::Not => {
-            // Orekit asks the law all the same, which can fail that far away because there is no acceleration for such an orbit
-            if path.position().norm_sq() > FAR * FAR { common.rotation_alone(date, path)?; }
+            // Orekit asks the law all the same, which can fail that far away or tilted because there is no acceleration for such an orbit
+            let tilted = matches!(about, Some((Variables::Equinoctial(_), _))) && (y[3].abs() > TILTED || y[4].abs() > TILTED);
+            if path.position().norm_sq() > FAR * FAR || tilted { common.rotation_alone(date, path)?; }
             Motion::still(Rotation::IDENTITY)
         }
     };

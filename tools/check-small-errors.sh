@@ -7507,6 +7507,8 @@ CASES="4000 30 NUMERICAL"
 one 1290 PropagatorEvent src/propagator/formula.rs "if end.date == target && self.formula.reaches(target)" "if self.formula.reaches(target)"
 CASES="4000 32 NUMERICAL"
 one 1515 PropagatorEvent src/propagator/integrated.rs "norm_sq() > FAR * FAR" "norm_sq() > f64::INFINITY"
+CASES="6000 21 MEAN"
+one 5327 PropagatorEvent src/propagator/integrated.rs "const TILTED: f64 = 1.0e6;" "const TILTED: f64 = f64::INFINITY;"
 CASES=$WAY
 try PropagatorEvent $m "effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, self.forward)" "effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, true)"
 try PropagatorEvent $m "self.detectors[k].interval.at(view, self.target >= s.date)" "self.detectors[k].interval.at(view, true)"
