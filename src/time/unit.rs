@@ -35,12 +35,23 @@ impl TimeOffset {
     pub fn rounded(self, unit: Unit) -> i64 {
         if self.attos < 0 { return if self.is_nan() || self.seconds >= 0 { i64::MAX } else { i64::MIN }; }
         match unit.size() {
-            Ok(1) => self.seconds + i64::from(self.attos >= ATTOS / 2),
+            Ok(1) => self.seconds.wrapping_add(i64::from(self.attos >= ATTOS / 2)),
             Ok(size) => {
                 let sign = if self.seconds < 0 { -1_i64 } else { 1 };
                 sign * (sign.wrapping_mul(self.seconds).wrapping_add(size / 2) / size)
             }
             Err(parts) => self.seconds.wrapping_mul(parts).wrapping_add((self.attos + ATTOS / parts / 2) / (ATTOS / parts)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seconds_wrap_at_half_a_second() {
+        let offset = TimeOffset::new(i64::MAX, ATTOS / 2);
+        assert_eq!(offset.rounded(Unit::Seconds), i64::MIN);
     }
 }

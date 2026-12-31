@@ -5,7 +5,7 @@ use crate::attitude::Attitude;
 use crate::control::{Aim, Site};
 use crate::forces::{Force, Satellite};
 use crate::frames::Earth;
-use crate::math::fast::{exp, normalize_angle};
+use crate::math::fast::{exp, max, normalize_angle};
 use crate::math::{Rotation, Vector3};
 use crate::orbits::{Anomaly, Circular, Elements, Equinoctial, Keplerian};
 use crate::time::Epoch;
@@ -26,7 +26,7 @@ impl Cost {
             Self::Nothing => 0.0,
             Self::SumOfComponents => v.x.abs() + v.y.abs() + v.z.abs(),
             Self::Norm => v.norm(),
-            Self::LargestComponent => v.x.abs().max(v.y.abs().max(v.z.abs())),
+            Self::LargestComponent => max(max(v.x.abs(), v.y.abs()), v.z.abs()),
         }
     }
 }
@@ -333,4 +333,18 @@ fn near<E: Elements>(y: &State, kind: Anomaly, compared: Anomaly, angles: &[usiz
     if new.refused() { return None; }
     let [a, b, c, d, e, _] = new.elements();
     Some([a, b, c, d, e, new.angle(kind)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn largest_component_includes_nan() {
+        let cost = Cost::LargestComponent;
+        assert_eq!(cost.of(Vector3::new(-3.0, 2.0, 1.0)), 3.0);
+        for v in [[f64::NAN, 0.0, 0.0], [0.0, f64::NAN, 0.0], [0.0, 0.0, f64::NAN]] {
+            assert!(cost.of(Vector3::new(v[0], v[1], v[2])).is_nan());
+        }
+    }
 }

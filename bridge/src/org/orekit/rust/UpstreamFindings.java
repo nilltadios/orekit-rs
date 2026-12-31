@@ -6824,12 +6824,25 @@ public final class UpstreamFindings {
             timer.computeDelay(emission, sent.shiftedBy(guess)), timer.computeReceptionCondition(emission, sent.shiftedBy(guess)).receptionDate().durationFrom(sent));
     }
 
+    static void crdHumidity() {
+        var block = new org.orekit.files.ilrs.CRD.CRDDataBlock();
+        var t = AbsoluteDate.J2000_EPOCH;
+        double[] h = {Double.NaN, 80, 90};
+        for (int k = 0; k < h.length; k++) block.addMeteoData(new org.orekit.files.ilrs.CRD.MeteorologicalMeasurement(t.shiftedBy(10 * k), 1, 290, h[k]));
+        var weather = block.getMeteoData();
+        for (int dt : new int[]{5, 10, 15, 10}) {
+            var date = t.shiftedBy(dt);
+            System.out.println("NEW-1 humidity at " + dt + " s, same reader " + weather.getMeteo(date).getHumidity() + ", fresh reader " + block.getMeteoData().getMeteo(date).getHumidity());
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
         if (args.length > 0) System.exit(0);
+        crdHumidity();
         impulsePlanning();
         shootingBuilders();
         zeroApsideInterval();

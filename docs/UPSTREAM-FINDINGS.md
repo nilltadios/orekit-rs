@@ -2006,3 +2006,9 @@ first date for all dates in both, as in NEW-16: 0 seconds after a minute. The po
 
 `FastMath` sin, cos, tan, atan, exp, log and cbrt stay within 1 ulp of `StrictMath` on 3 million random arguments per
 case. A suspected null pointer in `TODProvider.getNonInterpolatingProvider` cannot be reached: the caller checks first.
+
+## Weather in laser ranging data
+
+**NEW-1. Humidity at a CRD record depends on the preceding query.** Give `CRD.Meteo` three records ten seconds apart with humidity missing, 80 and 90. Ask for the humidity at 5 s and then 10 s.
+The second result is NaN. A fresh reader at 10 s gives 80, as does the first reader after a query at 15 s. `bracketDate` reuses a pair up to and including its upper endpoint.
+The missing value still contributes NaN when multiplied by zero. The port copies this with `Pass::meteo`. Run `tools/java.sh UpstreamFindings crdHumidity`.

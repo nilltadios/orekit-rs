@@ -41,16 +41,21 @@ public final class BodyParity {
 
     /** Compares all bodies at some dates, for which Rust reads the file between two others. */
     static long compare(Path data, AbsoluteDate from, AbsoluteDate to, List<AbsoluteDate> dates) throws Throwable {
+        return compare(Setup.ephemeris(data), from, to, dates, CelestialBodyFactory::getBody);
+    }
+
+    static long compare(Path file, AbsoluteDate from, AbsoluteDate to, List<AbsoluteDate> dates,
+                        java.util.function.Function<String, CelestialBody> bodies) throws Throwable {
         TimeScale tdb = TimeScalesFactory.getTDB();
         long failures = 0;
-        try (RustEphemeris rust = new RustEphemeris(Setup.ephemeris(data), EnumSet.allOf(RustEphemeris.Body.class), from, to); Arena arena = Arena.ofConfined()) {
+        try (RustEphemeris rust = new RustEphemeris(file, EnumSet.allOf(RustEphemeris.Body.class), from, to); Arena arena = Arena.ofConfined()) {
             int n = dates.size();
             MemorySegment e = RustTles.epochs(arena, dates), out = arena.allocate(JAVA_DOUBLE, 6L * n);
             Frame gcrf = FramesFactory.getGCRF();
             String[] names = {CelestialBodyFactory.MERCURY, CelestialBodyFactory.VENUS, CelestialBodyFactory.EARTH_MOON, CelestialBodyFactory.MARS, CelestialBodyFactory.JUPITER,
                 CelestialBodyFactory.SATURN, CelestialBodyFactory.URANUS, CelestialBodyFactory.NEPTUNE, CelestialBodyFactory.PLUTO, CelestialBodyFactory.MOON, CelestialBodyFactory.SUN};
             for (var body : RustEphemeris.Body.values()) {
-                CelestialBody b = CelestialBodyFactory.getBody(names[body.ordinal()]);
+                CelestialBody b = bodies.apply(names[body.ordinal()]);
                 double gm = rust.states(body, n, e, out);
                 long bad = gm == b.getGM() ? 0 : 1;
                 String first = bad == 0 ? "" : " GM java=" + b.getGM() + " rust=" + gm;

@@ -26,11 +26,19 @@ impl Lines {
 /// `text` must point to `len` bytes and `dates` to `n` dates.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_crd(ctx: &Context, text: *const u8, len: usize, n: usize, dates: *const Epoch) -> *mut Text {
-    let (bytes, dates) = unsafe { (slice::from_raw_parts(text, len), slice::from_raw_parts(dates, n)) };
-    Box::into_raw(Box::new(Crd::parse(&String::from_utf8_lossy(bytes), &ctx.earth.utc).and_then(|crd| write(&crd, dates, &ctx.earth.utc))))
+    unsafe { orekit_rs_crd_weather(ctx, text, len, n, dates, false) }
 }
 
-fn write(crd: &Crd, dates: &[Epoch], utc: &Utc) -> Result<String, String> {
+/// As in [`orekit_rs_crd`], optionally keeping a weather reader for each pass.
+/// # Safety
+/// The same pointers and lengths as in [`orekit_rs_crd`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_crd_weather(ctx: &Context, text: *const u8, len: usize, n: usize, dates: *const Epoch, reuse: bool) -> *mut Text {
+    let (bytes, dates) = unsafe { (slice::from_raw_parts(text, len), slice::from_raw_parts(dates, n)) };
+    Box::into_raw(Box::new(Crd::parse(&String::from_utf8_lossy(bytes), &ctx.earth.utc).and_then(|crd| write(&crd, dates, &ctx.earth.utc, reuse))))
+}
+
+fn write(crd: &Crd, dates: &[Epoch], utc: &Utc, reuse: bool) -> Result<String, String> {
     let mut out = Lines::default();
     for c in &crd.comments { out.line("comment").text(c); }
     for p in &crd.passes {
@@ -55,7 +63,9 @@ fn write(crd: &Crd, dates: &[Epoch], utc: &Utc) -> Result<String, String> {
             };
         }
         for s in &p.supplements { out.line("supplement").date(s.date).text(&s.system).number(&s.values); }
-        for w in p.weather.iter().copied().chain(dates.iter().filter_map(|&d| p.weather_at(d))) { out.line("weather").date(w.date).number(&[w.pressure, w.temperature, w.humidity]).whole(&[w.origin]); }
+        let mut reader = p.meteo();
+        let requests = dates.iter().filter_map(|&d| if reuse { reader.at(d) } else { p.weather_at(d) });
+        for w in p.weather.iter().copied().chain(requests) { out.line("weather").date(w.date).number(&[w.pressure, w.temperature, w.humidity]).whole(&[w.origin]); }
         for a in &p.angles { out.line("angles").date(a.date).number(&[a.azimuth, a.elevation]).whole(&[a.direction, a.origin]).text(a.refraction_corrected).number(&a.rates); }
         for c in &p.calibrations { out.calibration("calibration", c); }
         for c in &p.calibration_details { out.calibration("detail", c); }

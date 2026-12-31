@@ -48,7 +48,7 @@ impl<T: Clone> Timeline<T> {
     pub fn get(&mut self, date: Epoch) -> &T { self.locate(date); &self.spans[self.at].1 }
 
     /// The same, or none if a value for that date has been given up.
-    pub fn find(&mut self, date: Epoch) -> Option<&T> { if date < self.known[0] || date > self.known[1] { None } else { Some(self.get(date)) } }
+    pub fn find(&mut self, date: Epoch) -> Option<&T> { if date.0.is_nan() || date < self.known[0] || date > self.known[1] { None } else { Some(self.get(date)) } }
 
     /// Gives up values from now on when there are too many. What was given up before counts as known again, as in Orekit (`configureExpunge`).
     pub fn limit(&mut self, limits: Limits) { (self.limits, self.known) = (limits, ALWAYS); }
@@ -147,6 +147,21 @@ mod tests {
     use crate::time::TimeOffset;
 
     fn at(seconds: i64) -> Epoch { Epoch(TimeOffset::new(seconds, 0)) }
+
+    #[test]
+    fn unknown_date_is_beyond_the_known_span() {
+        let mut t = Timeline::always(1);
+        t.after(at(1000), 2, false);
+        assert_eq!(t.find(Epoch(TimeOffset::NAN)), None);
+        assert_eq!(t.find(Epoch::FUTURE_INFINITY), Some(&2));
+    }
+
+    #[test]
+    fn unknown_field_date_is_beyond_the_known_span() {
+        let t = crate::time::FieldSpans::<_, f64>::always(1);
+        assert_eq!(t.find(&Epoch(TimeOffset::NAN).into()), None);
+        assert_eq!(t.find(&Epoch::FUTURE_INFINITY.into()), Some(&1));
+    }
 
     #[test]
     fn changes() {
