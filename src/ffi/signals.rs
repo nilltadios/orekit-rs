@@ -55,7 +55,7 @@ impl Moves {
             1 => { let (dt, s) = (date.since(self.date), &self.state); if dt == 0.0 { s.position } else { Vector3::combine([1.0, dt, 0.5 * dt * dt], [s.position, s.velocity, s.acceleration]) } }
             _ => crate::frames::Path::position(&on_orbit(self.frame, self.orbit?, self.date).path, date),
         };
-        Some(if self.frame == to { p } else { tree.position(self.frame, to, date, p) }).filter(|p| !p.x.is_nan())
+        Some(if self.frame == to { p } else { tree.position(self.frame, to, date, p) })
     }
     fn field_position<T: Row>(&self, tree: &FieldTree<'_, T>, to: Frame, date: &FieldEpoch<T>) -> Option<Triple<T>> {
         match self.what {
