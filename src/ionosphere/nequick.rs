@@ -314,13 +314,13 @@ impl NeQuick {
 
     /// Modified dip latitude (degrees), by interpolation of third order in a grid.
     pub fn modip(&self, latitude: f64, longitude: f64) -> f64 {
-        // not an angle
-        if !(latitude.abs() < 10.0 && longitude.abs() < 10.0) { return f64::NAN; }
         let (columns, rows) = self.cells();
         let x = (latitude + FRAC_PI_2) / (PI / rows) + 1.0;
+        // at the poles Orekit does not look at the longitude
         if x < 1.0 { return -90.0; }
         if x >= rows + 1.0 { return 90.0; }
         let mut y = (longitude + PI) / (TWO_PI / columns) + 1.0;
+        if x.is_nan() || !(y.abs() < 1.0e5) { return f64::NAN; }
         while y < 1.0 { y += columns; }
         while y >= columns + 1.0 { y -= columns; }
         let (i, j) = (x.floor(), y.floor());
@@ -481,3 +481,23 @@ impl Ray {
             atan2(sin * self.azimuth.0 * cp, cos - sp * sin_latitude) + self.longitude, height)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::gradient::Gradient;
+
+    #[test]
+    fn modip_handles_unwrapped_angles_and_poles() {
+        let model = NeQuick(Version::Galileo([0.0; 3]));
+        assert_eq!(model.modip(0.5, 10.5).to_bits(), 0x404688aa633a1a71);
+        assert_eq!(model.modip(10.5, 0.5), 90.0);
+        assert_eq!(model.modip(-2.0, 10.5), -90.0);
+        assert_eq!(model.modip(-2.0, f64::INFINITY), -90.0);
+        assert!(model.modip(0.5, f64::INFINITY).is_nan());
+        assert!(model.modip(f64::NAN, 0.5).is_nan());
+        let f = model.field_modip(Gradient::<1>::constant(0.5), Gradient::<1>::constant(10.5));
+        assert_eq!(f.v.to_bits(), 0x404688aa633a1a71);
+    }
+}
+

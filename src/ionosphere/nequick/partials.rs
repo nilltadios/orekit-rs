@@ -261,15 +261,14 @@ impl NeQuick {
         ha / ((x * 0.041163 - 0.183981) * x + 1.424472)
     }
 
-    fn field_modip<T: Scalar>(&self, latitude: T, longitude: T) -> T {
+    pub(super) fn field_modip<T: Scalar>(&self, latitude: T, longitude: T) -> T {
         let (columns, rows) = self.cells();
         let x = (latitude + FRAC_PI_2) / (PI / rows) + 1.0;
         // at the poles Orekit does not look at the longitude
         if x.value() < 1.0 { return T::from(-90.0); }
         if x.value() >= rows + 1.0 { return T::from(90.0); }
-        // not an angle
-        if x.value().is_nan() || !(longitude.value().abs() < 10.0) { return T::from(f64::NAN); }
         let mut y = (longitude + PI) / (TWO_PI / columns) + 1.0;
+        if x.value().is_nan() || !(y.value().abs() < 1.0e5) { return T::from(f64::NAN); }
         while y.value() < 1.0 { y = y + columns; }
         while y.value() >= columns + 1.0 { y = y - columns; }
         let (i, j) = (x.value().floor(), y.value().floor());
