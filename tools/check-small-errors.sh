@@ -395,7 +395,7 @@ try Correction $m "spans.iter().any(|s| s.found.is_some())" "spans.iter().all(|s
 try Correction $m "Arrival { utc: &self.earth.utc, date, point }" "Arrival { utc: &self.earth.utc, date: date.shifted(43200.0), point }"
 try Correction $m "source.needs_azimuth() { azimuth(local) }" "false { azimuth(local) }"
 try Correction $m "source.needs_azimuth() { Tracking::new(local).azimuth }" "false { Tracking::new(local).azimuth }"
-try Correction src/measurements/correction/links.rs "unknowns.add(3, &mut value, 0.0 * change.v);" "for k in 3..6 { unknowns.add(k, &mut value, 0.0 * change.v); }"
+try Correction src/measurements/correction/links.rs "unknowns.add(3, &mut value, none(change.v));" "for k in 3..6 { unknowns.add(k, &mut value, none(change.v)); }"
 try Correction $m ".or(spans.first())" ""
 try Correction src/measurements/passage.rs "let there = given.after(self.steps[0])?;" "return given.after(self.steps[0] + self.steps[1]); let there = *given;"
 try Correction src/ellipsoid/lines.rs "solve(|k| climb(&at(k)), 0.0, 1.0, 1e-14, 1000).map(at)" "Some(at(0.5))"
@@ -8316,7 +8316,7 @@ try NamedMeasurement $m 'Role::Observer => [6, 16], Role::Second => [12, 22]' 'R
 try NamedMeasurement $m 'found[offset + k] = number(&all[*id]);' 'found[offset + 2 - k] = number(&all[*id]);'
 try NamedMeasurement $m 'station.with_clock(self.clock()).within(&self.limits)' 'station.within(&self.limits)'
 m=src/measurements/correction/atmosphere.rs
-try NamedMeasurement $m "if let Clock::Model(model, _) = station.clock { collect(numbers, model.bias?.found, 0.0 * slope.v); }" "for number in station.clock.variables() { collect(numbers, Some(number), 0.0 * slope.v); }"
+try NamedMeasurement $m "if let Clock::Model(model, _) = station.clock { collect(numbers, model.bias?.found, sign * none(slope.v)); }" "for number in station.clock.variables() { collect(numbers, Some(number), sign * none(slope.v)); }"
 m=src/measurements.rs
 try NamedMeasurement $m "Self::Model(model, _) => Self::Model(model, now.others)" "Self::Model(model, others) => Self::Model(model, others)"
 try NamedMeasurement $m "Self::Model(..) => self.modelled(date).map(|o| o.rate)" "Self::Model(..) => self.modelled(date).map(|o| o.bias)"

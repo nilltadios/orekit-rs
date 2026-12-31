@@ -369,9 +369,11 @@ struct Turn<const N: usize> { rotation: [Gradient<N>; 4], rate: V<N> }
 impl<const N: usize> Turn<N> {
     /// About one of the axes, by an angle.
     fn about(axis: usize, angle: Gradient<N>, rate: Gradient<N>) -> Self {
-        let ((s, c), mut q, mut w) = ((angle * 0.5).sin_cos(), [Gradient::ZERO; 4], [Gradient::ZERO; 3]);
-        (q[0], q[1 + axis], w[axis]) = (c, s, rate);
-        Self { rotation: q, rate: Triple(w) }
+        let (s, c) = (angle * 0.5).sin_cos();
+        // the length of the axis and its zeros count for the signs of zeros
+        let s = s / Gradient::ONE;
+        let [x, y, z] = from_fn(|k| s * if k == axis { Gradient::ONE } else { Gradient::ZERO });
+        Self { rotation: [c, x, y, z], rate: Triple(from_fn(|k| if k == axis { rate } else { Gradient::ZERO })) }
     }
     fn then(self, next: Self) -> Self {
         Self { rotation: compose(next.rotation, self.rotation), rate: next.rate + Triple(apply(next.rotation, self.rate.0)) }

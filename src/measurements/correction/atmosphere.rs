@@ -225,12 +225,12 @@ pub(super) fn derivatives<const N: usize>(case: &Case, medium: Medium, chosen: u
         if let Kind::TurnAroundRange { .. } = kind { whole = if first == 6 { slope } else { whole + slope }; } else { add(&mut rows[0], sign, slope); }
         // Orekit does not look for the place of the sender here, and of its clock only at the bias, for which there must be just one parameter with such a name
         if let Kind::OneWay(_) = kind {
-            if let Clock::Model(model, _) = station.clock { collect(numbers, model.bias?.found, 0.0 * slope.v); }
+            if let Clock::Model(model, _) = station.clock { collect(numbers, model.bias?.found, sign * none(slope.v)); }
             continue;
         }
         let Vector3 { x, y, z } = station.offset;
-        constant(&mut rows[0], 3 + first, chosen >> (first - 3), slope.v);
-        for number in station.clock.variables() { collect(numbers, Some(number), 0.0 * slope.v); }
+        constant(&mut rows[0], 3 + first, chosen >> (first - 3), sign * none(slope.v));
+        for number in station.clock.variables() { collect(numbers, Some(number), sign * none(slope.v)); }
         for k in 0..3 {
             if chosen >> (first + k) & 1 == 0 { continue; }
             let moved = |at: f64| { let mut o = [x, y, z]; o[k] = within(at, station.limits.offset[k]); station.with_offset(Vector3::new(o[0], o[1], o[2])) };
@@ -249,10 +249,13 @@ pub(super) fn derivatives<const N: usize>(case: &Case, medium: Medium, chosen: u
     Some(Some(value))
 }
 
-/// Orekit also takes differences for the three numbers of a clock, from derivative `first` on, which a delay does not depend on: zero, or not a number if the delay is none.
-pub(super) fn constant<const N: usize>(row: &mut Gradient<N>, first: usize, chosen: u32, delay: f64) {
-    for k in 0..3 { if chosen >> k & 1 != 0 { row.d[first + k] += 0.0 * delay; } }
+/// Orekit also takes differences for the three numbers of a clock, from derivative `first` on, which a delay does not depend on: see [`none`].
+fn constant<const N: usize>(row: &mut Gradient<N>, first: usize, chosen: u32, none: f64) {
+    for k in 0..3 { if chosen >> k & 1 != 0 { row.d[first + k] += none; } }
 }
+
+/// The difference between equal delays: positive zero for negative ones too, or not a number if the delay is none.
+pub(super) fn none(delay: f64) -> f64 { 0.0 * delay.abs() }
 
 /// The nearest value that a parameter can have.
 fn within(x: f64, [least, most]: [f64; 2]) -> f64 { max(min(x, most), least) }

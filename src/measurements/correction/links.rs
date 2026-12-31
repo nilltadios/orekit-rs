@@ -4,7 +4,7 @@ use super::super::oneway::{self, OneWay};
 use super::super::partials::{chosen, distinct, terms, Columns, Orbit, Unknowns, AMBIGUITY, PARAMETERS};
 use super::super::passage::End;
 use super::super::{Clock, Found, Satellite};
-use super::atmosphere::{collect, ionosphere, ionosphere_with_derivatives, ByNumber, Medium};
+use super::atmosphere::{collect, none, ionosphere, ionosphere_with_derivatives, ByNumber, Medium};
 use super::ends::{longer, Sort};
 use super::{add, Correction, Corrections};
 use crate::ellipsoid::Ellipsoid;
@@ -100,7 +100,7 @@ fn estimate_from<'s, const N: usize>((earth, ellipsoid): (&Earth, &Ellipsoid), k
             add(&mut value, 1.0, change);
             collect(&mut numbers, found, by_content);
             // of the parameters of the clock, Orekit only looks at the bias here, for which there must be just one with such a name
-            if let Clock::Model(model, _) = clock { collect(&mut numbers, model.bias?.found, 0.0 * change.v); } else { unknowns.add(3, &mut value, 0.0 * change.v); }
+            if let Clock::Model(model, _) = clock { collect(&mut numbers, model.bias?.found, none(change.v)); } else { unknowns.add(3, &mut value, none(change.v)); }
         }
     }
     value.v = correct_from((earth, ellipsoid), kind, sender, satellite, ends, corrections, value.v)?;
