@@ -33,14 +33,15 @@ const RANK: f64 = f64::MIN_POSITIVE;
 
 /// Coefficients of the polynomial of a degree closest to `values` at `times`. There must be at least one.
 pub fn fit_polynomial(times: &[f64], values: &[f64], degree: usize) -> Result<Vec<f64>, Stopped> {
-    if times.is_empty() { return Err(Stopped::NotFinite); }
-    let powers: Vec<Vec<f64>> = std::iter::successors(Some(vec![1.0; times.len()]), |last| Some(last.iter().zip(times).map(|(p, t)| p * t).collect())).take(degree + 1).collect();
+    if times.is_empty() || times.len() != values.len() { return Err(Stopped::NotFinite); }
+    let Some(terms) = degree.checked_add(1) else { return Err(Stopped::NotFinite); };
+    let powers: Vec<Vec<f64>> = std::iter::successors(Some(vec![1.0; times.len()]), |last| Some(last.iter().zip(times).map(|(p, t)| p * t).collect())).take(terms).collect();
     let sample = |_, p: &[f64]| {
         let curve = Polynomial::new(p.to_vec());
         let residuals = values.iter().zip(times).map(|(v, &t)| v - curve.value(t)).collect();
         Ok(Sample { point: p.to_vec(), residuals, columns: powers.clone(), more: () })
     };
-    minimize(&vec![0.0; degree + 1], Rule { iterations: usize::MAX, evaluations: usize::MAX, one_matrix: false }, sample, |_, _| false).map(|o| o.sample.point)
+    minimize(&vec![0.0; terms], Rule { iterations: usize::MAX, evaluations: usize::MAX, one_matrix: false }, sample, |_, _| false).map(|o| o.sample.point)
 }
 
 /// The Jacobian, made triangular by `decompose`; its rows are not permuted, but the columns are to be taken in the order `order`.
@@ -50,6 +51,7 @@ struct Triangle { columns: Vec<Vec<f64>>, order: Vec<usize>, rank: usize, diagon
 pub fn minimize<T, E: From<Stopped>>(start: &[f64], rule: Rule, mut evaluate: impl FnMut(usize, &[f64]) -> Result<Sample<T>, E>,
     converged: impl Fn(&Sample<T>, &Sample<T>) -> bool) -> Result<Optimum<T>, E> {
     let width = start.len();
+    if width == 0 { return Err(Stopped::NotFinite.into()); }
     let mut evaluations = 0;
     let mut sample = |iteration, point: &[f64]| {
         evaluations += 1;
@@ -57,6 +59,7 @@ pub fn minimize<T, E: From<Stopped>>(start: &[f64], rule: Rule, mut evaluate: im
     };
     let cost = |s: &Sample<T>| s.residuals.iter().fold(0.0, |sum, r| sum + r * r).sqrt();
     let mut current = sample(0, start)?;
+    if current.point.len() != width || current.columns.len() != width || current.columns.iter().any(|c| c.len() != current.residuals.len()) { return Err(Stopped::NotFinite.into()); }
     let solved = width.min(current.residuals.len());
     let (mut parameter, mut radius, mut norm, mut scale) = (0.0, 0.0, 0.0, vec![0.0; width]);
     let mut direction = vec![0.0; width];
@@ -104,6 +107,9 @@ pub fn minimize<T, E: From<Stopped>>(start: &[f64], rule: Rule, mut evaluate: im
             let length = sum.sqrt();
             if first { radius = min(radius, length); }
             let mut next = sample(iterations, &point)?;
+            if next.point.len() != width || next.residuals.len() != current.residuals.len() || next.columns.len() != width || next.columns.iter().any(|c| c.len() != next.residuals.len()) {
+                return Err(Stopped::NotFinite.into());
+            }
             let next_cost = cost(&next);
             let actual = if 0.1 * next_cost < current_cost { let r = next_cost / current_cost; 1.0 - r * r } else { -1.0 };
 
@@ -339,5 +345,17 @@ mod tests {
         let rule = Rule { iterations: 1, evaluations: 10_000, one_matrix: false };
         assert_eq!(minimize(&[0.0], rule, sample, |_, _| false).err(), Some(Stopped::NotFinite));
         assert!(last.is_nan());
+    }
+
+    #[test]
+    fn rejects_invalid_inputs() {
+        assert_eq!(fit_polynomial(&[], &[], 1), Err(Stopped::NotFinite));
+        assert_eq!(fit_polynomial(&[0.0], &[1.0, 2.0], 1), Err(Stopped::NotFinite));
+        assert_eq!(fit_polynomial(&[0.0], &[1.0], usize::MAX), Err(Stopped::NotFinite));
+        let rule = Rule { iterations: 10, evaluations: 10, one_matrix: false };
+        let empty = |_, _: &[f64]| Ok(Sample { point: vec![], residuals: vec![], columns: vec![], more: () });
+        assert_eq!(minimize(&[], rule, empty, |_, _| false).err(), Some(Stopped::NotFinite));
+        let mismatch = |_, p: &[f64]| Ok(Sample { point: p.to_vec(), residuals: vec![1.0, 2.0], columns: vec![vec![1.0]], more: () });
+        assert_eq!(minimize(&[0.0], rule, mismatch, |_, _| false).err(), Some(Stopped::NotFinite));
     }
 }

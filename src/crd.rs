@@ -250,9 +250,10 @@ impl Pass {
     /// Weather at a date, linear between two records and constant before the first and after the last.
     pub fn weather_at(&self, date: Epoch) -> Option<Weather> {
         let (first, last) = (self.weather.first()?, self.weather.last()?);
-        if date.since(first.date) <= 0.0 { return Some(*first); }
-        if date.since(last.date) > 0.0 { return Some(*last); }
+        if date <= first.date || date.since(first.date) <= 0.0 { return Some(*first); }
+        if date > last.date || date.since(last.date) > 0.0 { return Some(*last); }
         let i = self.weather.partition_point(|w| w.date <= date).min(self.weather.len() - 1);
+        if i == 0 { return Some(*first); }
         let (a, b) = (&self.weather[i - 1], &self.weather[i]);
         let dt = b.date.since(a.date);
         let (before, after) = (b.date.since(date) / dt, date.since(a.date) / dt);
@@ -377,6 +378,13 @@ H9
         let between = pass.weather_at(a.date.shifted(0.5)).unwrap();
         assert!((between.temperature - 282.2).abs() < 1e-12 && between.humidity == 40.0);
         assert_eq!(pass.weather_at(a.date.shifted(-1e4)), Some(pass.weather[0]));
+        assert_eq!(pass.weather_at(Epoch::PAST_INFINITY), Some(pass.weather[0]));
+        assert_eq!(pass.weather_at(Epoch::FUTURE_INFINITY), Some(*pass.weather.last().unwrap()));
+        let mut inf = pass.clone();
+        inf.weather = vec![Weather { date: Epoch::FUTURE_INFINITY, ..pass.weather[0] }];
+        assert_eq!(inf.weather_at(Epoch::FUTURE_INFINITY), Some(inf.weather[0]));
+        inf.weather = vec![Weather { date: Epoch::PAST_INFINITY, ..pass.weather[0] }];
+        assert_eq!(inf.weather_at(Epoch::PAST_INFINITY), Some(inf.weather[0]));
     }
 
     #[test]

@@ -45,10 +45,18 @@ impl Shooting<'_> {
     /// Moves the patches, of which there is one more than arcs, and their dates. As in Orekit they come back as they are after the last iteration, close enough or not. Singular equations are
     /// an error here, while Orekit goes on with what is not a number.
     pub fn correct(&self, patches: &mut [Patch]) -> Result<(), Error> {
+        if patches.len() < 2 || self.arcs.len() != patches.len() - 1 { return Err(Error::Unsolvable); }
         let mut free = vec![true; 6 * patches.len()];
-        for &(patch, component) in self.fixed { free[6 * patch + component] = false; }
+        for &(patch, component) in self.fixed {
+            if patch >= patches.len() || component >= 6 { return Err(Error::Unsolvable); }
+            free[6 * patch + component] = false;
+        }
         let mut dated = vec![true; patches.len()];
-        for &patch in self.fixed_dates { dated[patch] = false; }
+        for &patch in self.fixed_dates {
+            if patch >= patches.len() { return Err(Error::Unsolvable); }
+            dated[patch] = false;
+        }
+        if self.wanted.iter().any(|&(patch, component, _)| patch >= patches.len() || component >= 6) { return Err(Error::Unsolvable); }
         let wanted = in_order(self.wanted);
         let speed = self.length / self.time;
         let mut times: Vec<f64> = patches.windows(2).map(|p| p[1].date.since(p[0].date)).collect();
@@ -125,5 +133,32 @@ impl Shooting<'_> {
             out[7 * arcs + k][key] = 1.0;
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn patch(date: f64) -> Patch {
+        Patch { date: Epoch::J2000.shifted(date), position: Vector3::new(7e6, 0.0, 0.0), velocity: Vector3::new(0.0, 7500.0, 0.0), mass: 1000.0 }
+    }
+
+    #[test]
+    fn rejects_invalid_inputs() {
+        use crate::bodies::{tests::file, BodyFrame, Ephemeris};
+        use crate::propagation::Forces;
+        let ephemeris = Ephemeris::parse(&file(3, 1, 1), &[], None).unwrap();
+        let free = Free::new(&ephemeris, BodyFrame::GCRF, vec![], Forces::default(), None).unwrap();
+        let steps = Steps { min: 1e-3, max: 100.0, absolute: [1e-3; 7], relative: [0.0; 7] };
+        let arcs = [Arc { motion: &free, steps }];
+        let base = Shooting { arcs: &arcs, fixed: &[], fixed_dates: &[], wanted: &[], length: 1e6, time: 1e3, tolerance: 1e-8, iterations: 1 };
+        assert_eq!(base.correct(&mut []), Err(Error::Unsolvable));
+        assert_eq!(base.correct(&mut [patch(0.0)]), Err(Error::Unsolvable));
+        let mut two = [patch(0.0), patch(10.0)];
+        assert_eq!(Shooting { arcs: &[], ..base.clone() }.correct(&mut two), Err(Error::Unsolvable));
+        assert_eq!(Shooting { fixed: &[(0, 6)], ..base.clone() }.correct(&mut two), Err(Error::Unsolvable));
+        assert_eq!(Shooting { fixed_dates: &[2], ..base.clone() }.correct(&mut two), Err(Error::Unsolvable));
+        assert_eq!(Shooting { wanted: &[(2, 0, 0.0)], ..base }.correct(&mut two), Err(Error::Unsolvable));
     }
 }
