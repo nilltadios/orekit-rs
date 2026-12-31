@@ -159,7 +159,7 @@ impl<const N: usize> Moment<N> {
     /// The same without the derivatives.
     pub fn fixed(self) -> Self { Self::still(self.date) }
     pub fn later(self, dt: Gradient<N>) -> Self { Self { date: self.date.shifted(dt.v), shift: self.shift + Gradient { v: 0.0, ..dt } } }
-    pub fn since(self, b: Self) -> Gradient<N> { self.shift - b.shift + number(self.date.since(b.date)) }
+    pub fn since(self, b: Self) -> Gradient<N> { self.shift - b.shift + self.date.since(b.date) }
 }
 
 pub(super) fn value<const N: usize>(v: V<N>) -> Vector3 { let [x, y, z] = v.0; Vector3::new(x.v, y.v, z.v) }
@@ -250,11 +250,10 @@ pub(crate) fn after_steps(p: Vector3, v: Vector3, a: Vector3, mu: f64, steps: &[
 
 /// See [`crate::orbits::cartesian::shifted`].
 fn two_body<const N: usize>(p: V<N>, v: V<N>, mu: Gradient<N>, dt: Gradient<N>) -> Option<(V<N>, V<N>)> {
-    let one = Gradient::ONE;
     let r = p.norm();
-    let a = r / (-(r * v.norm_sq() / mu) + number(2.0));
+    let a = r / (-(r * v.norm_sq() / mu) + 2.0);
     let sigma = p.dot(v) / mu.sqrt();
-    let c0 = -(r / a) + one;
+    let c0 = -(r / a) + 1.0;
     let (size, s, c) = if a.v >= 0.0 {
         let (s, c) = ellipse(sigma / a.sqrt(), c0, (mu / (a * a * a)).sqrt() * dt)?.sin_cos();
         (a, s, c)
@@ -263,12 +262,12 @@ fn two_body<const N: usize>(p: V<N>, v: V<N>, mu: Gradient<N>, dt: Gradient<N>) 
         let (s, c) = hyperbola(sigma / size.sqrt(), c0, (mu / (size * size * size)).sqrt() * dt)?.sinh_cosh();
         (size, s, c)
     };
-    let less = -c + one;
-    let f = -(a / r * less) + one;
+    let less = -c + 1.0;
+    let f = -(a / r * less) + 1.0;
     let g = a * sigma / mu.sqrt() * less + r * (size / mu).sqrt() * s;
     let q = V::combine([f, g], [p, v]);
     let r1 = q.norm();
-    let (df, dg) = (-((mu * size).sqrt() / (r1 * r) * s), -(a / r1 * less) + one);
+    let (df, dg) = (-((mu * size).sqrt() / (r1 * r) * s), -(a / r1 * less) + 1.0);
     Some((q, V::combine([df, dg], [p, v])))
 }
 
@@ -284,7 +283,7 @@ fn solve<const N: usize>(mut x: Gradient<N>, step: impl Fn(Gradient<N>) -> Gradi
 fn ellipse<const N: usize>(s0: Gradient<N>, c0: Gradient<N>, mean: Gradient<N>) -> Option<Gradient<N>> {
     solve(mean, |x| {
         let (s, c) = x.sin_cos();
-        (x + s0 * (-c + Gradient::ONE) - c0 * s - mean) / (s0 * s - c0 * c + Gradient::ONE)
+        (x + s0 * (-c + 1.0) - c0 * s - mean) / (s0 * s - c0 * c + 1.0)
     })
 }
 
@@ -292,8 +291,8 @@ fn hyperbola<const N: usize>(s0: Gradient<N>, c0: Gradient<N>, mean: Gradient<N>
     let start = mean.sinh();
     let start = if start.v.abs() > 1.0e3 { number(1.0e3f64.copysign(mean.v)) } else { start };
     Some(solve(start, |s| {
-        let c = (s * s + Gradient::ONE).sqrt();
-        (s.asinh() + s0 * (-c + Gradient::ONE) - c0 * s + mean) / (c.inverse() - s0 * s / c - c0)
+        let c = (s * s + 1.0).sqrt();
+        (s.asinh() + s0 * (-c + 1.0) - c0 * s + mean) / (c.inverse() - s0 * s / c - c0)
     })?.asinh())
 }
 
@@ -497,10 +496,15 @@ pub(crate) fn estimate<const N: usize>(kind: Kind, earth: &Earth, observer: &Obs
     // Orekit has the emitter before the receiver, and the order of the derivatives decides about the last bit of their sum, which ends the iterations
     let emitter_first = N > 6 && matches!(kind, Kind::BistaticRange { .. } | Kind::BistaticRangeRate { .. });
     if N == 6 + PARAMETERS { return with_shift(kind, earth, observer, satellite, date, chosen, emitter_first); }
-    if !emitter_first { return in_order(kind, earth, observer, satellite, date, Unknowns::bits(6, chosen), Order { stations: [3, 9], shift: None, ambiguity: 15 }); }
-    let swapped = chosen & 0x8007 | chosen >> 6 & 0x1f8 | (chosen & 0x1f8) << 6;
-    let (mut rows, passage) = in_order(kind, earth, observer, satellite, date, Unknowns::bits(6, swapped), Order { stations: [9, 3], shift: None, ambiguity: 15 })?;
-    for row in &mut rows { row.d[9..21].rotate_left(6); }
+    let (mut rows, passage) = if !emitter_first {
+        in_order(kind, earth, observer, satellite, date, Unknowns::bits(6, chosen), Order { stations: [3, 9], shift: None, ambiguity: 15 })?
+    } else {
+        let swapped = chosen & 0x8007 | chosen >> 6 & 0x1f8 | (chosen & 0x1f8) << 6;
+        let (mut rows, passage) = in_order(kind, earth, observer, satellite, date, Unknowns::bits(6, swapped), Order { stations: [9, 3], shift: None, ambiguity: 15 })?;
+        for row in &mut rows { row.d[9..21].rotate_left(6); }
+        (rows, passage)
+    };
+    for row in &mut rows { for j in 6..N { if chosen >> (j - 6) & 1 == 0 { row.d[j] = 0.0; } } }
     Some((rows, passage))
 }
 
@@ -564,7 +568,7 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
     let to = |there: Moment<N>| there.date.since(satellite.date);
     let one = |x: Gradient<N>, sent: Moment<N>| Some(([x, Gradient::ZERO], Passage::new(to(sent), [satellite.stamp(sent.date), date.date], true)));
     let relay = |x: Gradient<N>, date: Moment<N>, transit: Moment<N>, up: Gradient<N>| Some(([x, Gradient::ZERO], Passage::new(to(transit), [transit.later(-up).date, satellite.stamp(transit.date), date.date], true)));
-    let angles = |a: Gradient<N>, near: f64, b: Gradient<N>, sent: Moment<N>| Some(([a + number(normalize_angle(a.v, near) - a.v), b], Passage::new(to(sent), [sent.date, date.date], true)));
+    let angles = |a: Gradient<N>, near: f64, b: Gradient<N>, sent: Moment<N>| Some(([a + (normalize_angle(a.v, near) - a.v), b], Passage::new(to(sent), [sent.date, date.date], true)));
     match kind {
         Kind::Range { two_way: false } => {
             let time = signal.first()?;
@@ -603,11 +607,11 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
             angles(azimuth, near, Real::asin(along([cl * cp, sl * cp, sp]) / sight.norm()), emission)
         }
         Kind::RaDec { near, axes } => {
-            let axes = quaternion(axes);
+            let turn = |m: Moment<N>, v: V<N>| if axes == Rotation::IDENTITY && m.shift.d.iter().any(|&d| d != 0.0) { v } else { Triple(apply(quaternion(axes), v.0)) };
             // Orekit takes the satellite in the other frame here but not the station; the result is an estimate only
-            let guess = delay(receiver, date, Gradient::ZERO, false, |d| Some(Triple(apply(axes, orbit.position(d)?.0))))?;
+            let guess = delay(receiver, date, Gradient::ZERO, false, |d| Some(turn(d, orbit.position(d)?)))?;
             let emission = date.later(-guess);
-            let sight = Triple(apply(axes, signal.sight(emission)?.normalize().0));
+            let sight = turn(date, signal.sight(emission)?.normalize());
             let [x, y, z] = sight.0;
             angles(y.atan2(x), near, Real::asin(z / sight.norm()), emission)
         }
