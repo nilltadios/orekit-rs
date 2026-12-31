@@ -24,7 +24,7 @@ pub fn solve_to(f: impl FnMut(f64) -> f64, (min, max): (f64, f64), accuracy: Acc
 /// Two points around a zero of `f` between `limits`, looked for on both sides of `start` in equal steps, as Hipparchus's
 /// `UnivariateSolverUtils.bracket` does. `None` if there is none.
 pub fn surround(mut f: impl FnMut(f64) -> f64, start: f64, [lower, upper]: [f64; 2], step: f64, max_steps: u32) -> Option<[f64; 2]> {
-    if lower >= start || start >= upper { return None; }
+    if !(lower < start && start < upper) || !(step > 0.0) { return None; }
     let (mut a, mut b, mut reach) = ((start, f64::NAN), (start, f64::NAN), 0.0);
     for i in 0..max_steps {
         if !(a.0 > lower || b.0 < upper) { break; }
@@ -54,7 +54,7 @@ fn bracket(mut f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy: Accuracy
     let mut calls = 0;
     let mut f = |x: f64| { calls += 1; (calls <= max_calls).then(|| f(x)) };
     let start = min + 0.5 * (max - min);
-    if min >= max || start < min || max < start { return None; }
+    if !(min < max && min <= start && start <= max) { return None; }
     let (mut x, mut y) = ([0.0; SIZE], [0.0; SIZE]);
     (x[0], x[1], x[2]) = (min, start, max);
     for i in [1, 0] {
@@ -76,7 +76,7 @@ fn bracket(mut f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy: Accuracy
     let (mut age_a, mut age_b) = (0, 0);
     loop {
         let width = accuracy.absolute + accuracy.relative * a.0.abs().max(b.0.abs());
-        if b.0 - a.0 <= width || a.1.abs().max(b.1.abs()) < accuracy.value || a.0.next_up() >= b.0 { return Some((a, b)); }
+        if b.0 - a.0 <= width || (a.1.abs() < accuracy.value && b.1.abs() < accuracy.value) || a.0.next_up() >= b.0 { return Some((a, b)); }
         // aim beyond zero to move an end that has not moved for a while
         let target = if age_a >= 2 {
             let p = age_a - 2;
@@ -203,3 +203,27 @@ fn guess_of<T: Scalar>(target: T, mut x: [T; SIZE], y: &[T; SIZE], from: usize, 
     }
     (from..to).rev().fold(T::ZERO, |v, j| x[j] + v * (target - y[j]))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roots_do_not_swallow_nan() {
+        // surround must reject NaN step and NaN bounds
+        assert_eq!(surround(|x| x - 0.5, 0.5, [0.0, 1.0], f64::NAN, 10), None);
+        assert_eq!(surround(|x| x - 0.5, 0.5, [0.0, 1.0], 0.0, 10), None);
+        assert_eq!(surround(|x| x - 0.5, f64::NAN, [0.0, 1.0], 0.1, 10), None);
+        // bracket must reject NaN bounds
+        assert_eq!(bracket_root(|_| 0.0, f64::NAN, 1.0, 1e-9, 10), None);
+        // bracket must not treat NaN at one endpoint as < accuracy.value
+        let mut n = 0u32;
+        let g = |x: f64| {
+            n += 1;
+            if x <= 0.0 { -1.0 } else if x >= 1.0 { 1.0e-20 } else if x == 0.5 { -1.0 } else { f64::NAN }
+        };
+        let r = solve_to(g, (0.0, 1.0), Accuracy { absolute: 1e-12, relative: 0.0, value: 1e-15 }, 100);
+        assert!(n > 10, "stopped too early on NaN endpoint after {n} calls: {r:?}");
+    }
+}
+
