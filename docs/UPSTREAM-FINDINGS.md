@@ -1518,6 +1518,10 @@ first orbit. The port copies the truncation, and refuses the orbits for which co
 By then it has them all, so no rate is ever added. An `AdapterPropagator` without effects gives the rate of the integrated seconds of an ephemeris, and one with a `J2DifferentialEffect` gives none. The numbers themselves are those of the
 first date for all dates in both, as in NEW-16: 0 seconds after a minute. The port copies this condition, but no comparison has integrated numbers behind effects.
 
+**NEW-22. An ephemeris of an ephemeris still needs the attitude law that was replaced.** The propagator that `getEphemerisGenerator` of an `IntegratedEphemeris` or `Ephemeris` gives takes its orbits from there with `propagateOrbit`, which makes
+a whole state with an attitude by the law of the first ephemeris. After `setAttitudeProvider` that attitude is thrown away, but where there is none the propagation still fails. In the example the first law is a table for five minutes: with
+another law for both, the first ephemeris gives a state after 500 s, and the one made from it ends with "unable to generate new data". The port copies this.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the
