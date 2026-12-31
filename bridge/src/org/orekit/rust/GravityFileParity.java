@@ -28,7 +28,7 @@ public final class GravityFileParity {
                 long t2 = System.nanoTime();
                 if (size[0] == 240) { bestJava = Math.min(bestJava, t1 - t0); best = Math.min(best, t2 - t1); }
                 long bad = want.ae() != got.ae() || want.mu() != got.mu() || want.degree() != got.degree() || want.order() != got.order() ? 1 : 0;
-                for (int i = 0; i < want.cs().length; i++) if (want.cs()[i] != got.cs()[i]) bad++;
+                for (int i = 0; i < want.cs().length; i++) if (!MathParity.same(want.cs()[i], got.cs()[i])) bad++;
                 failures += bad;
                 if (round == 0) System.out.printf("%-4s %dx%d, %.1f years from 2000: %,d coefficients, %,d differ%n", bad == 0 ? "PASS" : "FAIL", size[0], size[1], years, want.cs().length, bad);
             }

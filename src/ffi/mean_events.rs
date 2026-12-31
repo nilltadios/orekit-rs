@@ -20,7 +20,7 @@ pub struct Beside { rates: Rates, count: usize, state: *mut f64, sampled: *mut f
 
 /// Propagates mean elements like `orekit_rs_propagate_mean` while the detectors in `watcher` look for events. Its list holds them for one satellite after the other, as for
 /// `orekit_rs_flights_run`. The end of a job becomes the date where it ended. Returns the events by satellite, to be freed with `orekit_rs_events_free`; null if something is
-/// not understood or cannot be used here. A satellite that fails has only an event for that.
+/// not understood or cannot be used here. The last event of a satellite that fails says that it does.
 /// # Safety
 /// As for `orekit_rs_propagate_mean` and `orekit_rs_events_find`; `beside` must point to `count` numbers for each satellite, and for each date.
 #[unsafe(no_mangle)]
@@ -72,11 +72,10 @@ pub unsafe extern "C" fn orekit_rs_propagate_mean_events(ctx: &Context, set: &Se
             (done, watching.found)
         });
         let event = |detector, date, change| EventRow { satellite: i as i64, detector, date, change };
+        // also those before a failure
+        rows.extend(found.iter().map(|&(k, date, change)| event(k as i64, date, change as i64)));
         match done {
-            Ok(end) => {
-                (job.end, job.state) = end;
-                rows.extend(found.iter().map(|&(k, date, change)| event(k as i64, date, change as i64)));
-            }
+            Ok(end) => (job.end, job.state) = end,
             Err(failure) => {
                 let since = match failure { Failure::NotANumber(t) | Failure::Event(t) => t, _ => 0.0 };
                 rows.push(event(0, job.start.shifted(since), -1));

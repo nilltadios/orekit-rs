@@ -133,7 +133,7 @@ public final class PropagationParity {
                 for (int i = 0; i < sats; i++) for (int k = 0; k < want[i].length; k++) for (int j = 0; j < 6; j++) {
                     int kind = k == 0 ? 0 : 1;
                     double w = want[i][k][j], v = k == 0 ? batch.last()[i][j] : got[i].sampled()[0][k - 1][j];
-                    if (w != v || k == 0 && got[i].last()[0][j] != w) { bad[kind]++; worst[kind] = Math.max(worst[kind], Math.abs(w - v)); }
+                    if (!MathParity.same(w, v) || k == 0 && !MathParity.same(got[i].last()[0][j], w)) { bad[kind]++; worst[kind] = Math.max(worst[kind], Math.abs(w - v)); }
                 }
                 failures += bad[0] + bad[1];
                 System.out.printf("%-4s %s: %d satellites forward and backward, %,d force evaluations; %,d final and %,d of %,d intermediate values differ%s%n",

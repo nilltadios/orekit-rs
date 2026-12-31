@@ -78,11 +78,11 @@ public final class ManeuverParity {
             Rotation[] got = RustManeuvers.attitudes(ctx, Law.of(law), RADIUS, FLATTENING, dates, states);
             for (int i = 0; i < n; i++) {
                 double[] v = values(got[i]), a = values(law.getAttitudeRotation(orbits.get(i), dates.get(i), GCRF));
-                for (int j = 0; j < 4; j++) if (v[j] != a[j]) bad++;
+                for (int j = 0; j < 4; j++) if (!MathParity.same(v[j], a[j])) bad++;
                 // the rotation that comes with a rate, where Orekit can compute it
                 if (ground || i % 500 == 0) continue;
                 double[] b = values(law.getAttitude(orbits.get(i), dates.get(i), GCRF).getRotation());
-                for (int j = 0; j < 4; j++) if (v[j] != b[j]) full++;
+                for (int j = 0; j < 4; j++) if (!MathParity.same(v[j], b[j])) full++;
             }
             count += 4L * n;
         }

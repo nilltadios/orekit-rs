@@ -49,7 +49,7 @@ public final class MeasurementParity {
             // where Orekit throws, no value may be a number; what does not depend on it may be
             for (int j = 0; j < width * each; j += expected == null ? each : 1) {
                 double x = expected == null ? Double.NaN : expected[j], y = got[i][j];
-                if (x != y && !(Double.isNaN(x) && Double.isNaN(y)) && bad++ < 3) out.printf("  %s %d, value %d: Orekit %s, Rust %s%n", name, i, j, x, y);
+                if (!MathParity.same(x, y) && bad++ < 3) out.printf("  %s %d, value %d: Orekit %s, Rust %s%n", name, i, j, x, y);
             }
         }
         out.printf("%-4s %s: %,d values, %,d differ (Orekit throws for %d of %,d)%n", bad == 0 ? "PASS" : "FAIL", name, (long) width * each * got.length, bad, none, got.length);

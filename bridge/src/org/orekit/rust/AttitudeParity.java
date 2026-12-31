@@ -94,7 +94,7 @@ public final class AttitudeParity {
                     Arrays.fill(b, Double.NaN);
                 }
                 for (int j = 0; j < 10; j++) if (Double.isNaN(b[j])) undefined++;
-                for (int j = 0; j < 10; j++) if (a[j] != b[j] && !(Double.isNaN(a[j]) && Double.isNaN(b[j]))) {
+                for (int j = 0; j < 10; j++) if (!MathParity.same(a[j], b[j])) {
                     if (bad++ < 3) System.out.printf("  %s, law %d, state %d, value %d: Orekit %s, Rust %s%n", name, k, i, j, b[j], a[j]);
                 }
             }
@@ -113,7 +113,7 @@ public final class AttitudeParity {
                 double b = java == null ? Double.NaN : java[j];
                 values++;
                 if (Double.isNaN(b)) undefined++;
-                if (rust[j] != b && !(Double.isNaN(rust[j]) && Double.isNaN(b)) && (bad++ < 3 || ONE >= 0)) System.out.printf("  %s, %s, value %d: Orekit %s, Rust %s%n", name, what, j, b, rust[j]);
+                if (!MathParity.same(rust[j], b) && (bad++ < 3 || ONE >= 0)) System.out.printf("  %s, %s, value %d: Orekit %s, Rust %s%n", name, what, j, b, rust[j]);
             }
         }
         void end(String more) {

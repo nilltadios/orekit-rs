@@ -624,7 +624,7 @@ public final class EstimationParity {
     static void check(long[][] counts, int k, double w, double v, StringBuilder text, Supplier<String> what) {
         counts[k][0]++;
         if (Double.isNaN(w)) counts[k][2]++;
-        if (w != v && !(Double.isNaN(w) && Double.isNaN(v)) && counts[k][1]++ < 3) text.append("  %s: Orekit %s, Rust %s%n".formatted(what.get(), w, v));
+        if (!MathParity.same(w, v) && counts[k][1]++ < 3) text.append("  %s: Orekit %s, Rust %s%n".formatted(what.get(), w, v));
     }
 
     static Result compared(RustContext ctx, RustPropagation.Settings settings, Case c, String name, int i, double area, Supplier<List<ForceModel>> forces) {

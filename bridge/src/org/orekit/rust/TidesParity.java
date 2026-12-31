@@ -159,8 +159,8 @@ public final class TidesParity {
                 for (int i = 0; i < sats; i++) {
                     var one = RustPropagation.run(ctx, settings, List.of(jobs.get(i)), dates.get(i));
                     for (int j = 0; j < 6; j++) {
-                        if (want[i][40][j] != batch.last()[i][j] || want[i][40][j] != one.last()[0][j]) bad[0]++;
-                        for (int k = 0; k < 40; k++) if (want[i][k][j] != one.sampled()[0][k][j]) bad[1]++;
+                        if (!MathParity.same(want[i][40][j], batch.last()[i][j]) || !MathParity.same(want[i][40][j], one.last()[0][j])) bad[0]++;
+                        for (int k = 0; k < 40; k++) if (!MathParity.same(want[i][k][j], one.sampled()[0][k][j])) bad[1]++;
                     }
                     for (int j = 0; j < 3; j++) effect = Math.max(effect, Math.abs(without.last()[i][j] - batch.last()[i][j]));
                 }

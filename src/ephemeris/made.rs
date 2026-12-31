@@ -57,7 +57,9 @@ pub struct AttitudeSegment {
 }
 
 impl AttitudeSegment {
+    /// Panics without points, which `add_segment` refuses.
     pub fn start(&self) -> Epoch { self.points[0].0 }
+    /// Panics without points, which `add_segment` refuses.
     pub fn stop(&self) -> Epoch { self.points[self.points.len() - 1].0 }
 
     /// The attitudes in between; `None` if there are too few of them.

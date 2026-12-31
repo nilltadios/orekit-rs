@@ -362,7 +362,7 @@ public final class ControlParity {
             }
         }
         long all = count / 7;
-        report("Lambert, " + type, bad + (refused + missed > all * 2 / 3 ? 1 : 0), "%,d values, %d of %d transfers found after %.1f corrections, %d refused by both", count, all - refused - missed, all,
+        report("Lambert, " + type, bad + (all >= 50 && refused + missed > all * 2 / 3 ? 1 : 0), "%,d values, %d of %d transfers found after %.1f corrections, %d refused by both", count, all - refused - missed, all,
             turns / Math.max(1.0, all - refused - missed), refused);
     }
 

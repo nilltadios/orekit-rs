@@ -322,7 +322,7 @@ public final class BuiltEstimationParity {
         long bad = 0, values = 0;
         String first = "";
         if (none || Double.isNaN(rust[0])) { values++; if (!none || !Double.isNaN(rust[0])) { bad++; first = none ? "only Rust has a result" : "only Orekit has a result, Rust says " + (rust.length > 1 ? rust[1] : Double.NaN); } }
-        else for (int j = 0; j < java.length; j++) { values++; if (Double.doubleToLongBits(java[j]) != Double.doubleToLongBits(rust[j]) && !(java[j] == 0 && rust[j] == 0)) { if (bad++ == 0) first = "value " + j + " of " + java.length + ": Orekit " + java[j] + ", Rust " + rust[j]; } }
+        else for (int j = 0; j < java.length; j++) { values++; if (!MathParity.same(java[j], rust[j])) { if (bad++ == 0) first = "value " + j + " of " + java.length + ": Orekit " + java[j] + ", Rust " + rust[j]; } }
         synchronized (n) {
             n.values += values; n.bad += bad;
             if (none) n.none++; else n.found++;

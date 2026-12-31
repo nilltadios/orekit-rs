@@ -266,7 +266,7 @@ public final class MeanEstimationParity {
             for (int j = 0; j < rust.after()[k].length; j++) {
                 double w = java.after()[k] == null ? Double.NaN : java.after()[k][j], v = rust.after()[k][j];
                 values++;
-                if (w != v && !(Double.isNaN(w) && Double.isNaN(v)) && bad++ < 3) text.append("  %s %d, measurement %d of %d, value %d: Orekit %s, Rust %s%n".formatted(name, i, k, c.rust.size(), j, w, v));
+                if (!MathParity.same(w, v) && bad++ < 3) text.append("  %s %d, measurement %d of %d, value %d: Orekit %s, Rust %s%n".formatted(name, i, k, c.rust.size(), j, w, v));
             }
         }
         if ((java.code() == 0) != (rust.code() == 0)) { bad++; text.append("  %s %d: Orekit %s, Rust %d%n".formatted(name, i, java.code() == 0 ? "finds an orbit" : "throws", rust.code())); }

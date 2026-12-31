@@ -145,6 +145,12 @@ public final class MeanEventsParity {
         boolean failed = !got.events().isEmpty() && got.events().getLast().change() == Change.FAILED;
         if (error != null || failed) {
             if (error == null || !failed) n.bad(story + "\n  java: " + (error == null ? "fine" : error) + ", rust: " + (failed ? "failed at " + got.events().getLast().date().durationFrom(start.date()) : "fine"));
+            else {
+                // what both have met before they failed
+                var before = got.events().subList(0, got.events().size() - 1);
+                synchronized (n) { n.events += log.size(); }
+                if (!log.equals(before)) n.bad(story + "\n  before the failure:" + EventParity.describe(log, before));
+            }
             return;
         }
         if (!log.equals(got.events())) { n.bad(story + EventParity.describe(log, got.events())); return; }

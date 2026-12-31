@@ -254,7 +254,9 @@ final class FieldDateCases {
                 T shift = kind.field.getZero().add(kind.read(p.numbers(kind.size, 1, 0), 0).getAddendum());
                 shifts[i] = new double[kind.size];
                 kind.write(shift, shifts[i], 0);
-                offsets[i] = new double[] {i % 2 == 0 ? 32.184 : c.uniform(-38, -10)};
+                // strange numbers cannot be the offset of a scale without being rounded
+                double offset = i % 2 == 0 ? 32.184 : c.uniform(-38, -10);
+                offsets[i] = new double[] {new TimeOffset(offset).toDouble() == offset ? offset : 32.184};
                 dates.add(new FieldAbsoluteDate<>(kind.field, d).shiftedBy(shift));
             }
             MemorySegment epochs = RustTles.epochs(c.arena, dates.stream().map(FieldAbsoluteDate::toAbsoluteDate).toList()), s = c.rows(n, i -> shifts[i]), o = c.rows(n, i -> offsets[i]);
