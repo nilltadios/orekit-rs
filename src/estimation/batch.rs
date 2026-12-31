@@ -77,7 +77,7 @@ pub enum Threshold { /// Each scaled unknown.
 impl Threshold {
     fn reached<T>(self, before: &Sample<T>, now: &Sample<T>) -> bool {
         match self {
-            Self::Unknowns(most) => now.point.iter().zip(&before.point).fold(0.0, |max: f64, (a, b)| max.max((a - b).abs())) <= most,
+            Self::Unknowns(most) => now.point.iter().zip(&before.point).fold(0.0, |max, (a, b)| crate::math::fast::max(max, (a - b).abs())) <= most,
             Self::Rms(most) => {
                 let rms = |s: &Sample<T>| (s.residuals.iter().fold(0.0, |sum, r| sum + r * r) / s.residuals.len() as f64).sqrt();
                 (1.0 - rms(now) / rms(before)).abs() < most.abs()
@@ -355,4 +355,13 @@ mod tests {
 
     #[test]
     fn nothing_observed() { assert!(matches!(try_fit(0, Method::GaussNewton), Err(Unfit::NoMeasurements))); }
+
+    #[test]
+    fn threshold_unknowns_rejects_nan() {
+        let sample = |point: Vec<f64>| Sample { point, residuals: vec![0.0], columns: vec![], more: () };
+        assert!(!Threshold::Unknowns(1.0).reached(&sample(vec![1.0, 2.0]), &sample(vec![1.0, f64::NAN])));
+        assert!(!Threshold::Unknowns(1.0).reached(&sample(vec![f64::NAN]), &sample(vec![0.0])));
+        assert!(Threshold::Unknowns(1.0).reached(&sample(vec![1.0, 2.0]), &sample(vec![1.5, 2.5])));
+    }
 }
+
