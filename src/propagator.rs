@@ -137,7 +137,12 @@ pub trait Propagator<'a>: Send {
     /// Position in a frame at a date, to which it goes.
     fn position(&mut self, date: Epoch, frame: Frame) -> Result<Vector3, Error> { Ok(self.propagate(date)?.position_in(self.world().tree, frame)) }
     /// Position and velocity in a frame at a date, to which it goes.
-    fn position_velocity(&mut self, date: Epoch, frame: Frame) -> Result<(Vector3, Vector3), Error> { Ok(self.propagate(date)?.position_velocity_in(self.world().tree, frame)) }
+    fn position_velocity(&mut self, date: Epoch, frame: Frame) -> Result<(Vector3, Vector3), Error> {
+        let there = self.propagate(date)?;
+        // Orekit asks for the acceleration too
+        there.motion().ok_or(Error::Model(date))?;
+        Ok(there.position_velocity_in(self.world().tree, frame))
+    }
 }
 
 /// A propagator that knows the motion only between two dates (`BoundedPropagator`).

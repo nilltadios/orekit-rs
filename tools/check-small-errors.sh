@@ -9909,5 +9909,8 @@ one 13704 Propagator src/propagator/kept.rs "    type Memory = ();
 CASES="1500 42 KEPLER"
 # an impulse along axes that an orbit exactly above the equator does not have
 one 959 PropagatorMatrices src/events/flying.rs "if !attitude.is_defined(p, v) { return None; }" ""
+CASES="8000 61 NUMERICAL"
+# the velocity from a kept orbit so far outside of it that the elements give no acceleration
+one 1248 Propagator src/propagator/formula.rs "        there.motion().ok_or(Error::Model(date))?;" ""
 unset CASES
 exit $missed

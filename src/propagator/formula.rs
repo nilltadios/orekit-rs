@@ -482,7 +482,10 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
     }
     fn position_velocity(&mut self, date: Epoch, frame: Frame) -> Result<(Vector3, Vector3), Error> {
         if let Some(there) = self.formula.aside(date, frame, true) { return there; }
-        Ok(self.propagate(date)?.position_velocity_in(self.common.world.tree, frame))
+        let there = self.propagate(date)?;
+        // Orekit asks for the acceleration too
+        there.motion().ok_or(Error::Model(date))?;
+        Ok(there.position_velocity_in(self.common.world.tree, frame))
     }
 
     /// Between the dates of the last propagation, or without limits before the first one. It gives states outside of its span too.
