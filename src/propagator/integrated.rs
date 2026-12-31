@@ -265,8 +265,12 @@ impl<'a> Integrated<'a, Numerical<'a>> {
     pub fn numerical(world: World<'a>, forces: Forces<'a>, variables: Variables, steps: impl Into<Scheme<7>>, law: Law) -> Self { Self::of(world, Tree::GCRF, Numerical { forces, variables, steps: steps.into() }, law) }
 }
 
-/// What a numerical propagator says of its matrices, whoever owns its forces.
+/// What a numerical propagator says of its start and its matrices, whoever owns its forces.
 impl<'a> Numerical<'a> {
+    /// By the elements that are integrated: only Cartesian ones keep a satellite exactly above a pole.
+    pub(crate) fn first_of(about: (Variables, f64), from: &State) -> Option<Path> {
+        numbers(from, Some(about.0)).and_then(|y| path(Some(about), &y, None)).or_else(|| from.path.without_rates())
+    }
     pub(crate) fn harvester_of(variables: Variables, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Ok(Box::new(Numerically { name: wanted.name.as_str().into(), names: wanted.names(), variables: Some(variables) })) }
     pub(crate) fn first_matrix_of(variables: Variables, from: &State, first: &Matrix6) -> Result<Matrix6, Error> { matrix_by_place(from, Some(variables), first) }
     pub(crate) fn first_column_of(variables: Variables, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Error> { column_by_place(from, Some(variables), first) }
@@ -282,10 +286,7 @@ impl<'a> Dynamics<'a> for Numerical<'a> {
     fn first_matrix(&self, from: &State, first: &Matrix6) -> Result<Matrix6, Error> { Self::first_matrix_of(self.variables, from, first) }
     fn first_column(&self, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Error> { Self::first_column_of(self.variables, from, first) }
 
-    /// By the elements that are integrated: only Cartesian ones keep a satellite exactly above a pole.
-    fn first(&self, from: &State) -> Option<Path> {
-        numbers(from, Some(self.variables)).and_then(|y| path(Some((self.variables, self.forces.mu)), &y, None)).or_else(|| from.path.without_rates())
-    }
+    fn first(&self, from: &State) -> Option<Path> { Self::first_of((self.variables, self.forces.mu), from) }
 
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> { leg.by(&self.forces, self.variables, &self.steps) }
 }

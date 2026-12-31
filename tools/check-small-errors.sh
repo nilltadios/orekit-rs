@@ -9915,5 +9915,8 @@ one 959 PropagatorMatrices src/events/flying.rs "if !attitude.is_defined(p, v) {
 CASES="8000 61 NUMERICAL"
 # the velocity from a kept orbit so far outside of it that the elements give no acceleration
 one 1248 Propagator src/propagator/formula.rs "        there.motion().ok_or(Error::Model(date))?;" ""
+CASES="64 0 NUMERICAL"
+# a propagator from a builder that starts above a pole
+one 49 PropagatorBuilder src/builders/named.rs "Numerical::first_of((self.variables, self.forces.forces().mu), from)" "from.path.without_rates()"
 unset CASES
 exit $missed
