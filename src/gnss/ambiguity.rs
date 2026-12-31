@@ -86,11 +86,30 @@ impl Ambiguity {
     /// The name that Orekit gives to the parameter: it ends with the frequency in units of 10.23 MHz.
     pub fn name(&self) -> String {
         let f = crate::measurements::C / (self.wavelength * F0);
-        // halves of the shortest digits are rounded up
-        let digits = f.to_string();
-        let half = digits.split_once('.').is_some_and(|(_, d)| d.len() == 3 && d.ends_with('5'));
-        format!("ambiguity-{}-{}-{:.2}", self.emitter, self.receiver, if half { f + f64::copysign(1e-3, f) } else { f })
+        format!("ambiguity-{}-{}-{}", self.emitter, self.receiver, format_two_decimals(f))
     }
+}
+
+/// Formats `f` as Java's `String.format(Locale.US, "%.2f", f)`: shortest decimal rounded half-up away from zero.
+fn format_two_decimals(f: f64) -> String {
+    if f.is_nan() { return "NaN".into(); }
+    if f.is_infinite() { return if f.is_sign_negative() { "-Infinity" } else { "Infinity" }.into(); }
+    let s = f.to_string();
+    let (sign, rest) = s.strip_prefix('-').map_or(("", s.as_str()), |r| ("-", r));
+    let (int, frac) = rest.split_once('.').unwrap_or((rest, ""));
+    if frac.len() <= 2 { return format!("{sign}{int}.{frac:0<2}"); }
+    let mut digits: Vec<u8> = int.bytes().chain(frac.bytes().take(2)).collect();
+    if frac.as_bytes()[2] >= b'5' {
+        let mut carry = true;
+        for d in digits.iter_mut().rev() {
+            if !carry { break; }
+            if *d == b'9' { *d = b'0'; } else { *d += 1; carry = false; }
+        }
+        if carry { digits.insert(0, b'1'); }
+    }
+    let split = digits.len() - 2;
+    let out = String::from_utf8(digits).unwrap();
+    format!("{sign}{}.{}", &out[..split], &out[split..])
 }
 
 /// All ambiguities of some measurements, each of them once, as Orekit's `AmbiguityCache`: those of wavelengths that differ in the last digit are not the same.
@@ -574,4 +593,16 @@ mod tests {
         }
         assert_eq!(fix(Method::Lambda, 0.5, &[0.1], |_, _| 1e-11), Err(Failure::Singular));
     }
+
+    #[test]
+    fn ambiguity_name_matches_java() {
+        let named = |wavelength| Ambiguity { emitter: "G01".into(), receiver: "ST1".into(), wavelength, value: 0.0 }.name();
+        assert_eq!(named(0.0), "ambiguity-G01-ST1-Infinity");
+        assert_eq!(named(-0.0), "ambiguity-G01-ST1--Infinity");
+        assert_eq!(named(f64::from_bits(0x3d7d4e234400ec57)), "ambiguity-G01-ST1-17592186044416.13");
+        assert_eq!(named(-f64::from_bits(0x3d7d4e234400ec57)), "ambiguity-G01-ST1--17592186044416.13");
+        assert_eq!(named(1.0e-23), "ambiguity-G01-ST1-2930522561094819000000000.00");
+        assert_eq!(named(f64::NAN), "ambiguity-G01-ST1-NaN");
+    }
 }
+
