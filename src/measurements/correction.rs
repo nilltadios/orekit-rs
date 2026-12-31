@@ -11,7 +11,7 @@ pub use wind_up::{Dipoles, WindUp};
 pub(crate) use links::{estimate_from_found, estimate_link_found};
 pub use links::{measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 
-use super::partials::{chosen, estimate, estimate_modelled, G, PARAMETERS, WITHOUT_SHIFT};
+use super::partials::{chosen, estimate, estimate_modelled, AMBIGUITY, G, PARAMETERS, WITHOUT_SHIFT};
 use super::passage::{passage, Case, Passage};
 use super::{Clock, Found, Kind, Observer, Satellite};
 use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
@@ -148,18 +148,40 @@ pub fn measure_corrected_with_parameters(kind: Kind, earth: &Earth, observer: &O
 
 /// [`estimate_corrected`] with no more variables than these need.
 fn estimate_chosen(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<Estimated<{ 6 + PARAMETERS }>> {
-    if chosen >> WITHOUT_SHIFT != 0 { return estimate_corrected(kind, earth, observer, satellite, date, corrections, chosen); }
     fn wider<const N: usize>((rows, steps, numbers): Estimated<N>) -> Estimated<{ 6 + PARAMETERS }> { (rows.map(Gradient::wider), steps, numbers) }
-    if chosen == 0 { return estimate_corrected::<6>(kind, earth, observer, satellite, date, corrections, 0).map(wider); }
-    estimate_corrected::<{ 6 + WITHOUT_SHIFT }>(kind, earth, observer, satellite, date, corrections, chosen).map(wider)
+    let idle = idle(&kind, &corrections);
+    let all = if idle.is_empty() { chosen } else { chosen | 1 << AMBIGUITY };
+    let found = if all >> WITHOUT_SHIFT != 0 { estimate_corrected(kind, earth, observer, satellite, date, corrections, all) }
+        else if all == 0 { estimate_corrected::<6>(kind, earth, observer, satellite, date, corrections, 0).map(wider) }
+        else { estimate_corrected::<{ 6 + WITHOUT_SHIFT }>(kind, earth, observer, satellite, date, corrections, all).map(wider) };
+    found.map(|e| with_idle(e, &idle, chosen >> AMBIGUITY & 1 != 0))
 }
 
 /// The same for the [`PARAMETERS`] that are to be `found`, and also for the numbers of clock models.
 pub(crate) fn estimate_found(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, found: &Found) -> Option<Estimated<{ 6 + PARAMETERS }>> {
     let is_known = |clock: &Clock| clock.variables().is_empty();
     if is_known(&satellite.clock) && is_known(&observer.clock) && kind.second().is_none_or(|o| is_known(&o.clock)) { return estimate_chosen(kind, earth, observer, satellite, date, corrections, chosen(found)); }
-    let (rows, numbers, passage) = estimate_modelled(kind, earth, observer, satellite, date, found)?;
-    correct((kind, earth, observer, satellite, date), corrections, chosen(found), (rows, passage), numbers)
+    let idle = idle(&kind, &corrections);
+    let mut all = *found;
+    all[AMBIGUITY] = found[AMBIGUITY].or(idle.first().copied());
+    let (rows, numbers, passage) = estimate_modelled(kind, earth, observer, satellite, date, &all)?;
+    let estimated = correct((kind, earth, observer, satellite, date), corrections, chosen(&all), (rows, passage), numbers)?;
+    Some(with_idle(estimated, &idle, found[AMBIGUITY].is_some()))
+}
+
+/// The numbers of an ionosphere that are to be found though Orekit has no derivatives for them, as angles do not get any. What it gives is what becomes of a variable that nothing depends on:
+/// zeros whose signs follow from the other factors. The ambiguity is such a variable for angles.
+fn idle(kind: &Kind, corrections: &Corrections) -> Vec<usize> {
+    let Kind::AzimuthElevation { .. } = kind else { return Vec::new() };
+    corrections.all.iter().filter_map(|c| if let Correction::Ionosphere(_, _, found) = c { *found } else { None }).collect()
+}
+
+fn with_idle((mut rows, steps, mut numbers): Estimated<{ 6 + PARAMETERS }>, idle: &[usize], ambiguity: bool) -> Estimated<{ 6 + PARAMETERS }> {
+    if idle.is_empty() { return (rows, steps, numbers); }
+    let zeros = rows.map(|r| r.d[6 + AMBIGUITY]);
+    for &n in idle { if numbers.iter().all(|one| one.0 != n) { numbers.push((n, zeros)); } }
+    if !ambiguity { for row in &mut rows { row.d[6 + AMBIGUITY] = 0.0; } }
+    (rows, steps, numbers)
 }
 
 /// The values with the derivatives by the state and the [`PARAMETERS`], the seconds from the date of the satellite's state to when it sent or returned the signal, in two steps, and the derivatives by other numbers.

@@ -607,7 +607,13 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
             angles(azimuth, near, Real::asin(along([cl * cp, sl * cp, sp]) / sight.norm()), emission)
         }
         Kind::RaDec { near, axes } => {
-            let turn = |m: Moment<N>, v: V<N>| if axes == Rotation::IDENTITY && m.shift.d.iter().any(|&d| d != 0.0) { v } else { Triple(apply(quaternion(axes), v.0)) };
+            // where the date varies, Orekit composes the changes of frame with derivatives, starting from none at both ends, which matters for the signs of zeros
+            let (still, one) = (quaternion(axes), quaternion(Rotation::IDENTITY));
+            let moving = compose(compose(one, still), one);
+            let turn = |m: Moment<N>, v: V<N>| {
+                let varies = m.shift.d.iter().any(|&d| d != 0.0);
+                if axes == Rotation::IDENTITY && varies { v } else { Triple(apply(if varies { moving } else { still }, v.0)) }
+            };
             // Orekit takes the satellite in the other frame here but not the station; the result is an estimate only
             let guess = delay(receiver, date, Gradient::ZERO, false, |d| Some(turn(d, orbit.position(d)?)))?;
             let emission = date.later(-guess);

@@ -133,6 +133,8 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
     fn every_point(&self) -> bool { Problem::<N>::every_point(self.motion) }
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(y) }
     fn whole(&self) -> bool { self.equations.is_some() }
+    /// Events that come after a detector failed are none in Orekit either.
+    fn is_lost(&self) -> bool { self.lost || self.watched.as_ref().is_some_and(|w| w.watching.broken()) }
     fn stepped(&mut self, step: &mut Step<N>) {
         self.latest = None;
         if self.motion.short.is_none() { return; }
