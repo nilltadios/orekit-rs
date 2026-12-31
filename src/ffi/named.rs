@@ -153,7 +153,7 @@ pub unsafe extern "C" fn orekit_rs_named(code: *const i64, n: usize) -> *mut Nam
 /// # Safety
 /// It must come from `orekit_rs_named` and not be used again.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_named_free(named: *mut Named) { drop(unsafe { Box::from_raw(named) }); }
+pub unsafe extern "C" fn orekit_rs_named_free(named: *mut Named) { if !named.is_null() { drop(unsafe { Box::from_raw(named) }); } }
 
 /// Writes what [`Named::tell`] says as far as there is `room`, and returns how many numbers there are.
 /// # Safety

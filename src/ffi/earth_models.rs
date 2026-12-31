@@ -29,7 +29,7 @@ pub unsafe extern "C" fn orekit_rs_itu_new(text: *const u8, lengths: &[usize; 17
 /// # Safety
 /// `itu` must come from `orekit_rs_itu_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_itu_free(itu: *mut Itu) { drop(unsafe { Box::from_raw(itu) }); }
+pub unsafe extern "C" fn orekit_rs_itu_free(itu: *mut Itu) { if !itu.is_null() { drop(unsafe { Box::from_raw(itu) }); } }
 
 /// Weather, mapping factors (hydrostatic, wet) and delays.
 #[repr(C)]
@@ -58,7 +58,7 @@ pub unsafe extern "C" fn orekit_rs_delay_table_new(text: *const u8, len: usize) 
 /// # Safety
 /// `table` must come from `orekit_rs_delay_table_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_delay_table_free(table: *mut Table) { drop(unsafe { Box::from_raw(table) }); }
+pub unsafe extern "C" fn orekit_rs_delay_table_free(table: *mut Table) { if !table.is_null() { drop(unsafe { Box::from_raw(table) }); } }
 
 /// Delays from a table, NaN outside it.
 /// # Safety
@@ -177,7 +177,7 @@ pub extern "C" fn orekit_rs_forecast_new(strength: i32) -> *mut Forecast {
 /// # Safety
 /// `forecast` must come from `orekit_rs_forecast_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_forecast_free(forecast: *mut Forecast) { drop(unsafe { Box::from_raw(forecast) }); }
+pub unsafe extern "C" fn orekit_rs_forecast_free(forecast: *mut Forecast) { if !forecast.is_null() { drop(unsafe { Box::from_raw(forecast) }); } }
 
 /// Adds a file. Returns 0, else the number of the bad line, or -1 if there is nothing in the file.
 /// # Safety

@@ -42,7 +42,7 @@ pub(super) fn last_day(ctx: &Context) -> Option<i32> {
 /// # Safety
 /// `file` must come from `orekit_rs_gnss_read` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_gnss_free(file: *mut Messages) { drop(unsafe { Box::from_raw(file) }); }
+pub unsafe extern "C" fn orekit_rs_gnss_free(file: *mut Messages) { if !file.is_null() { drop(unsafe { Box::from_raw(file) }); } }
 
 /// Number of messages of one kind: 0 Keplerian elements, 1 GLONASS, 2 SBAS. Copies them to `out` unless it is null.
 /// # Safety

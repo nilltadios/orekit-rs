@@ -37,7 +37,7 @@ pub unsafe extern "C" fn orekit_rs_names_new(ctx: *const Context, ephemeris: *co
 /// # Safety
 /// `names` must come from `orekit_rs_names_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_names_free(names: *mut Names<'static>) { drop(unsafe { Box::from_raw(names) }); }
+pub unsafe extern "C" fn orekit_rs_names_free(names: *mut Names<'static>) { if !names.is_null() { drop(unsafe { Box::from_raw(names) }); } }
 
 /// The frame of a name as in a file, around a center if `around` is not 0. The bits of `allowed` stand for celestial, orbital and spacecraft frames.
 /// # Safety

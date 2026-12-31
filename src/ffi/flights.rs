@@ -93,7 +93,7 @@ pub unsafe extern "C" fn orekit_rs_flights_of_messages(n: usize, messages: *cons
 /// # Safety
 /// `flights` must come from one of the functions above and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_flights_free(flights: *mut Vec<Flight>) { drop(unsafe { Box::from_raw(flights) }); }
+pub unsafe extern "C" fn orekit_rs_flights_free(flights: *mut Vec<Flight>) { if !flights.is_null() { drop(unsafe { Box::from_raw(flights) }); } }
 
 /// A small effect on a satellite. `kind` is 0 for an impulse `delta_v` (m/s, in the frame of the state) with a specific impulse (s) at `state`, in the
 /// elements with the number `elements` of [`Variables::from_ids`] or, if it is negative, those that Orekit chooses; 1 for the drift by J2 that follows from the change of

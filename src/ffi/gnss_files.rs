@@ -99,7 +99,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_file_read(ctx: &Context, kind: i32, byte
 /// # Safety
 /// `file` must come from `orekit_rs_gnss_file_read` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_gnss_file_free(file: *mut GnssFile) { drop(unsafe { Box::from_raw(file) }); }
+pub unsafe extern "C" fn orekit_rs_gnss_file_free(file: *mut GnssFile) { if !file.is_null() { drop(unsafe { Box::from_raw(file) }); } }
 
 /// Writes the contents of the file apart from its tables as text, see `gnss::Records`, cut to `room` bytes. Returns the length of the whole text.
 /// # Safety
@@ -195,7 +195,7 @@ pub(super) unsafe fn hand_over(text: Result<String, String>, length: &mut i64, r
 /// # Safety
 /// `text` must be a text of `length` bytes from this library and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_text_free(text: *mut u8, length: usize) { drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(text, length)) }); }
+pub unsafe extern "C" fn orekit_rs_text_free(text: *mut u8, length: usize) { if !text.is_null() { drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(text, length)) }); } }
 
 /// Writes numbers with the quick formatters, a line for each: in `width` characters with `precision` digits after the point, or with an
 /// exponent if `precision` is negative (`-` if that is not possible). Returns the length of the text, of which `room` bytes are written.

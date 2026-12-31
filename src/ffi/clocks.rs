@@ -84,7 +84,7 @@ pub unsafe extern "C" fn orekit_rs_clock_combined(kind: i32, n: usize, clocks: *
 /// # Safety
 /// `clock` must come from one of the functions above and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_clock_free(clock: *mut Clocks) { drop(unsafe { Box::from_raw(clock) }); }
+pub unsafe extern "C" fn orekit_rs_clock_free(clock: *mut Clocks) { if !clock.is_null() { drop(unsafe { Box::from_raw(clock) }); } }
 
 /// First and last date of a clock, 1 if there is none.
 #[unsafe(no_mangle)]

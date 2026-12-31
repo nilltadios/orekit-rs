@@ -129,4 +129,4 @@ pub unsafe extern "C" fn orekit_rs_stored_covariances(stored: &Handle, n: usize,
 /// # Safety
 /// `stored` must come from one of the functions above and not be freed yet.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_stored_free(stored: *mut Handle) { drop(unsafe { Box::from_raw(stored) }); }
+pub unsafe extern "C" fn orekit_rs_stored_free(stored: *mut Handle) { if !stored.is_null() { drop(unsafe { Box::from_raw(stored) }); } }

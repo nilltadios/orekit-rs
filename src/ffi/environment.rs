@@ -160,7 +160,7 @@ pub unsafe extern "C" fn orekit_rs_gpt_new(version: i32, text: *const u8, len: u
 /// # Safety
 /// `gpt` must come from `orekit_rs_gpt_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_gpt_free(gpt: *mut Gpt) { drop(unsafe { Box::from_raw(gpt) }); }
+pub unsafe extern "C" fn orekit_rs_gpt_free(gpt: *mut Gpt) { if !gpt.is_null() { drop(unsafe { Box::from_raw(gpt) }); } }
 
 /// Weather, Vienna coefficients (hydrostatic, wet) and gradients (north and east hydrostatic, north and east wet): 12
 /// doubles, NaN for those the version lacks and all NaN for places south of the grid.
@@ -184,7 +184,7 @@ pub unsafe extern "C" fn orekit_rs_vienna_new(kind: i32, text: *const u8, len: u
 /// # Safety
 /// `grid` must come from `orekit_rs_vienna_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_vienna_free(grid: *mut ViennaGrid) { drop(unsafe { Box::from_raw(grid) }); }
+pub unsafe extern "C" fn orekit_rs_vienna_free(grid: *mut ViennaGrid) { if !grid.is_null() { drop(unsafe { Box::from_raw(grid) }); } }
 
 /// Vienna coefficients (hydrostatic, wet) and zenith delays (hydrostatic, wet).
 /// # Safety
@@ -232,7 +232,7 @@ pub extern "C" fn orekit_rs_ionex_new() -> *mut Ionex { Box::into_raw(Box::defau
 /// # Safety
 /// `maps` must come from `orekit_rs_ionex_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_ionex_free(maps: *mut Ionex) { drop(unsafe { Box::from_raw(maps) }); }
+pub unsafe extern "C" fn orekit_rs_ionex_free(maps: *mut Ionex) { if !maps.is_null() { drop(unsafe { Box::from_raw(maps) }); } }
 
 /// Adds the maps of an IONEX file. Returns 0, else the number of the bad line, or -1 for the file as a whole; nothing is
 /// added then.
@@ -342,7 +342,7 @@ pub unsafe extern "C" fn orekit_rs_magnetic_new(text: *const u8, len: usize, how
 /// # Safety
 /// `models` must come from `orekit_rs_magnetic_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_magnetic_free(models: *mut MagneticModels) { drop(unsafe { Box::from_raw(models) }); }
+pub unsafe extern "C" fn orekit_rs_magnetic_free(models: *mut MagneticModels) { if !models.is_null() { drop(unsafe { Box::from_raw(models) }); } }
 
 /// The field in one year (with decimals); null if the models do not cover it.
 #[unsafe(no_mangle)]
@@ -351,7 +351,7 @@ pub extern "C" fn orekit_rs_magnetic_field(models: &MagneticModels, year: f64) -
 /// # Safety
 /// `field` must come from `orekit_rs_magnetic_field` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_magnetic_field_free(field: *mut Field) { drop(unsafe { Box::from_raw(field) }); }
+pub unsafe extern "C" fn orekit_rs_magnetic_field_free(field: *mut Field) { if !field.is_null() { drop(unsafe { Box::from_raw(field) }); } }
 
 /// The field at points above the WGS84 ellipsoid: vector (T; north, east, down), inclination, declination, total and
 /// horizontal intensity.
@@ -397,7 +397,7 @@ pub unsafe extern "C" fn orekit_rs_geoid_new(reference: &Reference, degree: usiz
 /// # Safety
 /// `geoid` must come from `orekit_rs_geoid_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_geoid_free(geoid: *mut Geoid) { drop(unsafe { Box::from_raw(geoid) }); }
+pub unsafe extern "C" fn orekit_rs_geoid_free(geoid: *mut Geoid) { if !geoid.is_null() { drop(unsafe { Box::from_raw(geoid) }); } }
 
 /// Heights (m) of the geoid above the ellipsoid at points, whose altitudes do not matter.
 /// # Safety
@@ -436,7 +436,7 @@ pub unsafe extern "C" fn orekit_rs_solar_indices_new(ctx: &Context, fluxes: *con
 /// # Safety
 /// `indices` must come from `orekit_rs_solar_indices_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_solar_indices_free(indices: *mut SolarIndices) { drop(unsafe { Box::from_raw(indices) }); }
+pub unsafe extern "C" fn orekit_rs_solar_indices_free(indices: *mut SolarIndices) { if !indices.is_null() { drop(unsafe { Box::from_raw(indices) }); } }
 
 /// Indices of JB2008 at `n` dates: F10, S10, M10 and Y10, each followed by its mean, and the change of temperature by
 /// magnetic storms. NaN outside the files.
@@ -643,7 +643,7 @@ pub unsafe extern "C" fn orekit_rs_ocean_loading_new(text: *const u8, len: usize
 /// # Safety
 /// `sites` must come from `orekit_rs_ocean_loading_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_ocean_loading_free(sites: *mut Vec<Loading>) { drop(unsafe { Box::from_raw(sites) }); }
+pub unsafe extern "C" fn orekit_rs_ocean_loading_free(sites: *mut Vec<Loading>) { if !sites.is_null() { drop(unsafe { Box::from_raw(sites) }); } }
 
 /// Place of a site as given in the file, and its name (UTF-8), of which at most `len` bytes are copied. Returns the
 /// length of the name, or -1 if there is no such site.

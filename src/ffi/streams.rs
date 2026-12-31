@@ -36,7 +36,7 @@ pub unsafe extern "C" fn orekit_rs_stream_new(ctx: &'static Context, template: &
 /// # Safety
 /// `stream` must come from `orekit_rs_stream_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_stream_free(stream: *mut Stream<'static>) { drop(unsafe { Box::from_raw(stream) }); }
+pub unsafe extern "C" fn orekit_rs_stream_free(stream: *mut Stream<'static>) { if !stream.is_null() { drop(unsafe { Box::from_raw(stream) }); } }
 
 /// Dates of a segment, points for one interpolation, negative if the data do not come from a file, and gravitational parameter (m³/s²).
 #[repr(C)]
@@ -79,7 +79,10 @@ pub extern "C" fn orekit_rs_stream_take(stream: &mut Stream<'static>) -> *mut Te
 /// # Safety
 /// `stream` must come from `orekit_rs_stream_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_stream_close(stream: *mut Stream<'static>) -> *mut Text { boxed(unsafe { Box::from_raw(stream) }.close()) }
+pub unsafe extern "C" fn orekit_rs_stream_close(stream: *mut Stream<'static>) -> *mut Text {
+    if stream.is_null() { return std::ptr::null_mut(); }
+    boxed(unsafe { Box::from_raw(stream) }.close())
+}
 
 /// A whole message like the template with the data of its satellite in an OEM or AEM, or else in the ephemeris file `other`.
 #[unsafe(no_mangle)]
