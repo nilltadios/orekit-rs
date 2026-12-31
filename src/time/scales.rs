@@ -191,7 +191,7 @@ impl<'a> Scale<'a> {
                 let tc = date.since(ut1.to_epoch(&noon)) / JULIAN_CENTURY;
                 let gmst = 24110.54841 + tc * (8640184.812866 + tc * (0.093104 + tc * -0.0000062));
                 let o = TimeOffset::from_f64(gmst) + ut1.offset_from_tai(date);
-                let mut s = if o.seconds < 0 { (o.seconds - 43200) % 86400 + 43200 } else { (o.seconds + 43200) % 86400 - 43200 };
+                let mut s = if o.seconds < 0 { o.seconds.wrapping_sub(43200) % 86400 + 43200 } else { o.seconds.wrapping_add(43200) % 86400 - 43200 };
                 if s == 43200 && o.attos > 0 { s -= 86400; }
                 TimeOffset { seconds: s, attos: o.attos }
             }
@@ -262,3 +262,19 @@ impl<'a> Scale<'a> {
     /// Length of the minute (s) at a date, or of the next one if that begins in less than a minute and has a leap second.
     pub fn minute_duration(self, date: Epoch) -> i64 { self.leaps().map_or(60, |utc| utc.minute_duration(date)) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gmst_offset_from_tai_wraps_on_infinite_epochs() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let gmst = Scale::Gmst(&utc, &|_| 0.0);
+        let past = gmst.offset_from_tai(Epoch::PAST_INFINITY);
+        let future = gmst.offset_from_tai(Epoch::FUTURE_INFINITY);
+        assert_eq!(past.seconds, -55809);
+        assert_eq!(future.seconds, 55808);
+    }
+}
+
