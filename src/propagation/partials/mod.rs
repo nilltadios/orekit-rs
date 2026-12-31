@@ -422,12 +422,20 @@ pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: V
     run_sized(motion, state, first, parameters, end.since(start), steps, &wanted, None, output, last)
 }
 
+/// Initial Cartesian state transition matrix as Orekit's `QRDecomposition(I).solve(I)` produces it: +1 on the diagonal and -0 off it.
+const INITIAL_STM: Matrix6 = {
+    let mut m = [[-0.0; 6]; 6];
+    let mut i = 0;
+    while i < 6 { m[i][i] = 1.0; i += 1; }
+    m
+};
+
 /// The same in Cartesian coordinates from the identity, for fits to states: what is `wanted` at the date of an event comes from before it, as Orekit shows it on the way, and what is wanted before the start from the first step.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pass_with_partials<'a>(forces: &'a Forces<'a>, start: Epoch, state: &State, parameters: &'a [Parameter], end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State, Tangent), mut watching: Option<&mut Watching<'a>>) -> Result<(), Failure> {
     if timed(parameters) {
         if watching.is_some() { return Err(Failure::NoDerivatives); }
-        let first = Beginning::of_cartesian(IDENTITY, &IDENTITY, parameters.len());
+        let first = Beginning::of_cartesian(IDENTITY, &INITIAL_STM, parameters.len());
         return whole::pass(true, forces, Variables::Cartesian, start, state, &first, parameters, end, steps, wanted, |i, y, t| output(i, y, Tangent(t)), |_, _| {}).map(|_| ());
     }
     if !forces.differentiable() { return Err(Failure::NoDerivatives); }
@@ -436,7 +444,7 @@ pub(crate) fn pass_with_partials<'a>(forces: &'a Forces<'a>, start: Epoch, state
     if let Some(w) = &mut watching { w.begin(forces.mu, start, end >= start); }
     let mut motion = Motion::new(forces, Variables::Cartesian, start, end >= start, watching)?;
     motion.begin(state);
-    run_sized(motion, state, &IDENTITY, parameters, end.since(start), steps, &seconds, Some(shown), output, |_, _| {}).map(|_| ())
+    run_sized(motion, state, &INITIAL_STM, parameters, end.since(start), steps, &seconds, Some(shown), output, |_, _| {}).map(|_| ())
 }
 
 /// The same for a motion without a central body.
@@ -500,7 +508,7 @@ struct Course<'a, const N: usize> { forces: &'a Forces<'a>, parameters: &'a [Par
 
 impl<'a, const N: usize> Course<'a, N> {
     fn new(forces: &'a Forces<'a>, parameters: &'a [Parameter], date: Epoch, state: &State, steps: &Steps<7>) -> Self {
-        Self { forces, parameters, limits: widened(steps), date, y: with_derivatives(state, &IDENTITY), slope: [0.0; N] }
+        Self { forces, parameters, limits: widened(steps), date, y: with_derivatives(state, &INITIAL_STM), slope: [0.0; N] }
     }
 
     /// Goes on to `end`, starting with the first step anew as Orekit does.
@@ -636,3 +644,35 @@ fn in_variables<const N: usize>(variables: Variables, mu: f64, epoch: bool, y: &
     }
     Some(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initial_cartesian_stm_matches_qr_identity() {
+        let forces = Forces { mu: 3.986004418e14, ..Forces::default() };
+        let state = [7.0e6, 0.0, 0.0, 0.0, 7500.0, 0.0, 1000.0];
+        let steps = Steps { min: 1e-3, max: 100.0, absolute: [1e-5; 7], relative: [1e-10; 7] };
+        let mut stm = [[0.0; 6]; 6];
+        reach(&forces, &[], Epoch::J2000, &state, Epoch::J2000, &steps, |_, snap| {
+            stm = snap.tangent.matrix();
+        }).unwrap();
+        for i in 0..6 {
+            for j in 0..6 {
+                assert_eq!(stm[i][j].to_bits(), (if i == j { 1.0_f64 } else { -0.0_f64 }).to_bits());
+            }
+        }
+        let many = [Parameter::CentralAttraction; 9];
+        let mut stm_many = [[0.0; 6]; 6];
+        reach(&forces, &many, Epoch::J2000, &state, Epoch::J2000, &steps, |_, snap| {
+            stm_many = snap.tangent.matrix();
+        }).unwrap();
+        for i in 0..6 {
+            for j in 0..6 {
+                assert_eq!(stm_many[i][j].to_bits(), (if i == j { 1.0_f64 } else { -0.0_f64 }).to_bits());
+            }
+        }
+    }
+}
+

@@ -438,7 +438,7 @@ fn in_any_frame(forces: &Forces, parameters: &[Parameter]) -> bool {
 pub(super) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, ends: &[Epoch], steps: &Steps<7>, wanted: Option<&[Epoch]>,
     mut output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
     if !forces.differentiable() || forces.seen.is_some_and(|seen| seen.in_tree()) { return Err(Failure::NoDerivatives); }
-    let matrix = crate::math::matrix::identity(7).concat();
+    let matrix: Vec<f64> = (0..7).flat_map(|i| (0..7).map(move |j| if i == j { 1.0 } else { -0.0 })).collect();
     let burns = super::burns_alone(forces);
     let calm = Forces { maneuvers: burns.as_ref().or(forces.maneuvers), ..*forces };
     let (mut date, mut forward) = (start, true);
