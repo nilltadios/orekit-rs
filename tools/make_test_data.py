@@ -93,5 +93,8 @@ write("Potential/eigen-6s.gfc", text + "\n" + "\n".join(more) + "\n")
 # ocean tides up to degree 30
 text = read("tides/fes2004_Cnm-Snm-8x8.dat").rstrip("\n")
 waves = list(dict.fromkeys(l[:12] for l in text.splitlines() if re.match(r"[ \d]{3}\.\d{3} ", l)))
-rows = [w + "%4d%4d" % (n, m) + "".join("%10.5f" % (0.5 * invented(w, n, m, k) / n) for k in range(2)) + "  " + "".join("%10.5f" % (0.5 * invented(w, n, m, k) / n) for k in (2, 3)) for w in waves for n in range(9, 31) for m in range(n + 1)]
+has = {(l[:12], *map(int, l[12:].split()[:2])) for l in text.splitlines() if l[:12] in waves}
+# all degrees and orders of a wave, since a wave with gaps gives no numbers
+rows = [w + "%4d%4d" % (n, m) + "".join("%10.5f" % (0.5 * invented(w, n, m, k) / n) for k in range(2)) + "  " + "".join("%10.5f" % (0.5 * invented(w, n, m, k) / n) for k in (2, 3))
+        for w in waves for n in range(1, 31) for m in range(n + 1) if (w, n, m) not in has]
 write("fes2004_Cnm-Snm.dat", text + "\n" + "\n".join(rows) + "\n")

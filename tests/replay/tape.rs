@@ -1,5 +1,6 @@
 //! Reads a tape and asks everything on it again. A tape is made by `Tape.java` while a comparison with Java runs, see `docs/PURE-RUST.md`.
 use crate::{own, table};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -17,20 +18,31 @@ impl<'a> Bytes<'a> {
     fn text(&mut self) -> &'a str { let n = self.number(); std::str::from_utf8(self.take(n)).unwrap() }
 }
 
+/// The folder that the tapes name, and the one that this run uses in its place. The names have the same length.
+const FOLDER: &str = "/tmp/orekit-rs-tape/00000000";
+fn own_folder() -> String {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("/tmp/orekit-rs-tape/{:08}", (std::process::id() as u64 * 1000 + n as u64) % 100_000_000)
+}
+
 /// Where the tapes are.
 pub fn folder() -> PathBuf { PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/tapes") }
 
-/// A file of new bytes and copies of earlier ones, inside of gzip.
+/// A file of new bytes and copies of earlier ones, inside of gzip. It may name a piece whose bytes come before its own.
 fn unpacked(folder: &Path, path: &str) -> Vec<u8> {
     let file = std::fs::read(folder.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
     let packed = orekit_rs::inflate::gunzip(&file).unwrap_or_else(|e| panic!("{path}: {e}"));
     let mut from = Bytes(&packed);
-    let size = from.number();
-    let mut out: Vec<u8> = Vec::with_capacity(size);
+    let base = from.text();
+    let mut out = if base.is_empty() { Vec::new() } else { unpacked(folder, &format!("pieces/{base}.gz")) };
+    let before = out.len();
+    let size = before + from.number();
+    out.reserve(size);
     loop {
         let n = from.number();
         out.extend_from_slice(from.take(n));
-        if out.len() >= size { return out; }
+        if out.len() >= size { return out.split_off(before); }
         let (n, back) = (from.number(), from.number());
         for _ in 0..n { out.push(out[out.len() - back]); }
     }
@@ -81,11 +93,15 @@ impl Region {
 #[derive(Clone, Copy)]
 enum Place { Same(*mut u8), New(usize) }
 
-struct Piece<'a> { at: usize, bytes: std::borrow::Cow<'a, [u8]> }
+struct Piece<'a> { at: usize, bytes: Cow<'a, [u8]> }
 
 struct Player<'a> {
     folder: &'a Path,
+    /// The files of the tape are here.
+    files: String,
     tape: Bytes<'a>,
+    /// All of it, for pieces that come again.
+    all: &'a [u8],
     /// Functions of the user.
     functions: Vec<own::Function>,
     /// The results that the comparison with Java does not look at: a function, a slash and the place, see `Tape.java`; all of it, or some bytes of rows with a width.
@@ -95,9 +111,15 @@ struct Player<'a> {
     places: BTreeMap<usize, usize>,
     /// What Rust has given: the addresses of this run.
     handles: Vec<*mut u8>,
+    /// Their numbers.
+    numbers: HashMap<*mut u8, usize>,
+    trace: bool,
     /// Which functions have given them, with their first number of 32 bits.
     givers: Vec<String>,
     giver: String,
+    /// The fingerprint of the call that comes, if the tape has them, and of those that have led to what it gives.
+    fingerprints: Vec<u64>,
+    led: Vec<Vec<u64>>,
     long: HashMap<&'a str, std::rc::Rc<Vec<u8>>>,
     names: Vec<&'a str>,
     counts: Vec<usize>,
@@ -105,14 +127,18 @@ struct Player<'a> {
     differences: usize,
 }
 
+fn word(b: &[u8], at: usize) -> u64 { u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) }
+
 fn same(a: u64, b: u64) -> bool { a == b || f64::from_bits(a).is_nan() && f64::from_bits(b).is_nan() }
 
 impl<'a> Player<'a> {
     /// Notes the number of an address that Rust gives.
     fn give(&mut self, number: usize, address: *mut u8) {
-        if self.handles.len() <= number { self.handles.resize(number + 1, std::ptr::null_mut()); self.givers.resize(number + 1, String::new()); }
+        if self.handles.len() <= number { self.handles.resize(number + 1, std::ptr::null_mut()); self.givers.resize(number + 1, String::new()); self.led.resize(number + 1, vec![]); }
         self.handles[number] = address;
+        self.numbers.insert(address, number);
         self.givers[number] = self.giver.clone();
+        self.led[number] = self.fingerprints.clone();
     }
 
     fn reference(&mut self, tag: u8) -> Place {
@@ -126,25 +152,40 @@ impl<'a> Player<'a> {
         }
     }
 
+    /// So many bytes: new ones, a long piece, or some that were on the tape before. The name of the folder in them becomes that of this run.
+    fn bytes(&mut self, n: usize) -> Cow<'a, [u8]> {
+        let bytes: Cow<'a, [u8]> = match self.tape.byte() {
+            0 => self.tape.take(n).into(),
+            1 => {
+                let name = self.tape.text();
+                let long = self.long.entry(name).or_insert_with(|| unpacked(self.folder, &format!("pieces/{name}.gz")).into());
+                assert_eq!(long.len(), n);
+                long.to_vec().into()
+            }
+            _ => { let at = self.tape.number(); self.all[at..at + n].into() }
+        };
+        let places: Vec<usize> = bytes.windows(FOLDER.len()).enumerate().filter(|(_, w)| *w == FOLDER.as_bytes()).map(|(i, _)| i).collect();
+        if places.is_empty() { return bytes; }
+        let mut bytes = bytes.into_owned();
+        for i in places { bytes[i..i + FOLDER.len()].copy_from_slice(self.files.as_bytes()); }
+        bytes.into()
+    }
+
     /// The pieces of a change and the addresses in it.
     fn change(&mut self) -> (Vec<Piece<'a>>, Vec<(usize, Place)>) {
         let mut at = 0;
         let pieces = (0..self.tape.number()).map(|_| {
             at += 8 * self.tape.number();
             let n = self.tape.number();
-            let bytes = if self.tape.byte() == 0 { self.tape.take(n).into() } else {
-                let name = self.tape.text();
-                let long = self.long.entry(name).or_insert_with(|| unpacked(self.folder, &format!("pieces/{name}.gz")).into());
-                assert_eq!(long.len(), n);
-                long.to_vec().into()
-            };
-            Piece { at, bytes }
+            Piece { at, bytes: self.bytes(n) }
         }).collect();
         let addresses = (0..self.tape.number()).map(|_| { let at = 8 * self.tape.number(); let tag = self.tape.byte(); (at, self.reference(tag)) }).collect();
         (pieces, addresses)
     }
 
     fn differs(&mut self, what: String) {
+        // for tools/choose_calls.py: the calls that show it
+        if !self.fingerprints.is_empty() { self.tell("CHOSEN"); std::process::exit(9); }
         self.differences += 1;
         if self.wrong.len() < if std::env::var_os("TAPES").is_some() { 100000 } else { 20 } { self.wrong.push(what); }
     }
@@ -154,7 +195,6 @@ impl<'a> Player<'a> {
         let (pieces, addresses) = self.change();
         for p in pieces { want[p.at..p.at + p.bytes.len()].copy_from_slice(&p.bytes); }
         let got = unsafe { std::slice::from_raw_parts(at, want.len()) }.to_vec();
-        let word = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
         for (at, place) in addresses {
             let there = word(&got, at) as *mut u8;
             match place { Place::New(number) => self.give(number, there), Place::Same(p) => if p != there { self.differs(format!("{}, address at byte {at}", what())); } }
@@ -174,6 +214,31 @@ impl<'a> Player<'a> {
         }
         unsafe { std::ptr::copy_nonoverlapping(want.as_ptr(), at, want.len()); }
     }
+
+    /// Compares only a checksum of memory after a call, without the addresses in it.
+    fn compare_checksum(&mut self, at: *mut u8, before: &[u8], what: &dyn Fn() -> String) {
+        let checksum = self.tape.word();
+        let got = unsafe { std::slice::from_raw_parts(at, before.len()) }.to_vec();
+        let mut hidden = vec![false; got.len() / 8];
+        for _ in 0..self.tape.number() {
+            let i = self.tape.number();
+            let tag = self.tape.byte();
+            let there = word(&got, 8 * i) as *mut u8;
+            hidden[i] = true;
+            match self.reference(tag) { Place::New(number) => self.give(number, there), Place::Same(p) => if p != there { self.differs(format!("{}, address at byte {}", what(), 8 * i)); } }
+        }
+        let known = |w: u64| self.numbers.contains_key(&(w as *mut u8)) || self.places.range(..=w as usize).next_back().is_some_and(|(at, id)| w as usize <= at + self.regions[*id].as_ref().unwrap().size);
+        let mut h = 0xCBF2_9CE4_8422_2325_u64;
+        let mut add = |w: u64| h = ((h ^ w).wrapping_mul(0x9E37_79B9_7F4A_7C15)).rotate_left(29);
+        for (i, hidden) in hidden.into_iter().enumerate() {
+            let w = word(&got, 8 * i);
+            add(if hidden || w > 1 << 32 && w < 1 << 47 && w % 8 == 0 && w == word(before, 8 * i) && known(w) { 0 } else if f64::from_bits(w).is_nan() { 0x7FF8 << 48 } else { w });
+        }
+        for b in &got[got.len() & !7..] { add(*b as u64); }
+        if h != checksum { self.differs(format!("{}: not the checksum of what Orekit gives, in {} bytes", what(), got.len())); }
+    }
+
+    fn tell(&self, word: &str) { eprintln!("{word}{}", self.fingerprints.iter().map(|f| format!(" {f:016x}")).collect::<String>()); }
 
     fn call(&mut self) {
         let f = self.tape.number();
@@ -195,6 +260,16 @@ impl<'a> Player<'a> {
         }
         self.giver = short.map_or(name.to_string(), |n| format!("{name}({n})"));
         let mut reached = self.reached(&arguments);
+        if let Some(own) = self.fingerprints.pop() {
+            let used: Vec<usize> = arguments.iter().filter_map(|a| if let Value::Address(p) = a { Some(*p) } else { None })
+                .chain(reached.values().flat_map(|r| r.as_chunks::<8>().0.iter().map(|w| u64::from_le_bytes(*w)).filter(|w| *w > 1 << 32 && *w < 1 << 47).map(|w| w as *mut u8)))
+                .filter_map(|p| self.numbers.get(&p).copied()).collect();
+            self.fingerprints = used.into_iter().flat_map(|k| self.led[k].clone()).collect();
+            self.fingerprints.sort_unstable();
+            self.fingerprints.dedup();
+            self.fingerprints.push(own);
+            if self.trace { self.tell("CALL"); }
+        }
         // the place of memory is the last argument that leads to it
         let place = |at: *mut u8, size: usize| arguments.iter().rposition(|a| matches!(a, Value::Address(p) if (at.addr()..=at.addr() + size).contains(&p.addr()))).map_or("deep".to_string(), |k| k.to_string());
         let places: HashMap<usize, String> = reached.keys().map(|id| { let r = self.regions[*id].as_ref().unwrap(); (*id, place(r.at(), r.size)) }).collect();
@@ -203,12 +278,12 @@ impl<'a> Player<'a> {
         let what = |more: &str| format!("{name}, call {k}{more}");
         match self.tape.byte() {
             8 => {}
-            0 => { let want = self.tape.signed(); if result_checked && !matches!(got, Value::Whole(n) if n == want) { self.differs(format!("{}: Orekit {want}, here {got:?}", what(", result"))); } }
+            0 => { let want = self.tape.signed(); if result_checked && !matches!(got, Value::Whole(n) if n == want) { let what = what(", result"); self.differs(format!("{what}: Orekit {want}, here {got:?}")); panic!("{what}"); } }
             1 => { let want = self.tape.word(); if result_checked && !matches!(got, Value::Number(x) if same(x.to_bits(), want)) { self.differs(format!("{}: Orekit {}, here {got:?}", what(", result"), f64::from_bits(want))); } }
             tag => {
                 let Value::Address(p) = got else { panic!("{name}: {got:?}") };
                 match self.reference(tag) {
-                    Place::New(number) => { if p.is_null() { panic!("{}: nothing, but something with Orekit", what("")); } self.give(number, p) }
+                    Place::New(number) => { if p.is_null() { let what = format!("{}: nothing, but something with Orekit", what("")); self.differs(what.clone()); panic!("{what}"); } self.give(number, p) }
                     Place::Same(want) => if p != want { self.differs(what(", address")); },
                 }
             }
@@ -218,6 +293,7 @@ impl<'a> Player<'a> {
             let at = self.regions[id].as_ref().unwrap().at();
             let want = reached.remove(&id).unwrap_or_else(|| panic!("{name}: memory {id} was not reached"));
             let place = &places[&id];
+            if self.tape.byte() == 1 { self.compare_checksum(at, &want, &|| what(&format!(", memory {id} at argument {place}"))); continue; }
             self.compare(at, want, &format!("{name}/{place}"), &|| what(&format!(", memory {id} at argument {place}")));
         }
         // what stays as it was with Java stays here too
@@ -275,10 +351,23 @@ impl<'a> Player<'a> {
                 5 => {
                     let tag = self.tape.byte();
                     let Place::Same(at) = self.reference(tag) else { panic!() };
-                    let giver = self.handles.iter().rposition(|h| *h == at).map_or("", |k| &self.givers[k]).to_string();
+                    let giver = self.numbers.get(&at).map_or("", |k| &self.givers[*k]).to_string();
+                    if let Some(k) = self.numbers.get(&at) && !self.led[*k].is_empty() { self.fingerprints = self.led[*k].clone(); }
                     let size = self.tape.number();
                     self.compare(at, vec![0; size], &format!("{giver}/view"), &|| format!("memory from {giver}, {size} bytes"));
                 }
+                9 => { let p = self.tape.text(); std::fs::create_dir_all(format!("{}/{p}", self.files)).unwrap(); }
+                10 => {
+                    let p = format!("{}/{}", self.files, self.tape.text());
+                    let n = self.tape.number();
+                    let content = self.bytes(n);
+                    std::fs::write(p, content).unwrap();
+                }
+                11 => {
+                    let p = format!("{}/{}", self.files, self.tape.text());
+                    if Path::new(&p).is_dir() { std::fs::remove_dir(p).unwrap(); } else { std::fs::remove_file(p).unwrap(); }
+                }
+                12 => self.fingerprints = vec![self.tape.word()],
                 other => panic!("a mark {other} on the tape"),
             }
         }
@@ -289,13 +378,18 @@ impl<'a> Player<'a> {
 pub fn play(folder: &Path, name: &str) {
     let tape = unpacked(folder, &format!("{name}.tape.gz"));
     let list = std::fs::read_to_string(folder.join("unchecked.txt")).unwrap_or_default();
-    let unchecked = list.lines().filter_map(|l| {
-        let (place, bytes) = l.strip_prefix(name)?.strip_prefix(' ')?.split_once('@').map_or_else(|| (l[name.len() + 1..].trim(), None), |(place, bytes)| (place, Some(bytes)));
-        let bytes = bytes.map(|b| { let (width, bytes) = b.split_once(':').unwrap(); (width.parse().unwrap(), bytes.split(',').map(|n| n.trim().parse().unwrap()).collect()) });
-        Some((place, bytes))
+    let unchecked = list.lines().filter(|l| !l.starts_with('#')).filter_map(|l| {
+        let (of, place) = l.split_once(' ')?;
+        if of != name && of != "*" { return None; }
+        let Some((place, bytes)) = place.split_once('@') else { return Some((place, None)) };
+        let (width, bytes) = bytes.split_once(':')?;
+        Some((place, Some((width.parse().ok()?, bytes.split(',').map(|n| n.parse().unwrap()).collect()))))
     }).collect();
-    let mut player = Player { folder, tape: Bytes(&tape), functions: vec![], unchecked, regions: vec![], places: BTreeMap::new(), handles: vec![], givers: vec![], giver: String::new(), long: HashMap::new(), names: vec![], counts: vec![], wrong: vec![], differences: 0 };
-    player.play();
+    let mut player = Player { folder, files: own_folder(), tape: Bytes(&tape), all: &tape, functions: vec![], unchecked, regions: vec![], places: BTreeMap::new(), handles: vec![], numbers: HashMap::new(), trace: std::env::var_os("TRACE").is_some(), fingerprints: vec![], led: vec![], givers: vec![], giver: String::new(), long: HashMap::new(), names: vec![], counts: vec![], wrong: vec![], differences: 0 };
+    // it stops where what comes back does not fit any more, since later calls would use memory that does not fit either
+    let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| player.play()));
+    if Path::new(&player.files).exists() { std::fs::remove_dir_all(&player.files).unwrap(); }
+    if played.is_err() { panic!("{name} stops\n{}", player.wrong.join("\n")); }
     for f in &player.functions { if let Some(why) = f.surprise() { player.differences += 1; player.wrong.push(why); } }
     assert!(player.differences == 0, "{name}: {} differences\n{}", player.differences, player.wrong.join("\n"));
 }

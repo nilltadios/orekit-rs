@@ -36,6 +36,20 @@ final class Tape {
     private static final List<Answer> ANSWERS = Collections.synchronizedList(new ArrayList<>());
     private record Answer(int stub, byte[] question, byte[] answer, int result) { }
     private static int regions = 0, handles = 0;
+    /** How many bytes the calls of a function with the same numbers of 32 bits may take on the tape before only every second of them is kept, and each quarter more before it is every fourth, eighth...
+     * Calls with which something of Rust begins, changes or ends are always kept. */
+    private static final long QUOTA = Long.getLong("orekit.tape.quota", Long.MAX_VALUE);
+    private static final Map<String, long[]> TAKEN = new HashMap<>();
+    /** Places that a comparison does not check, as in tests/tapes/unchecked.txt. */
+    private static final Set<String> UNCHECKED = new HashSet<>();
+    /** Function, slash and argument for all arguments that Rust may write to, see tools/gen_replay_table.py. */
+    private static final Set<String> MUTABLE = new HashSet<>();
+    /** Fingerprints of the calls that the tape needs, see tools/choose_calls.py; -Dorekit.tape.names=true writes them on the tape. */
+    private static final Set<Long> CHOSEN = new HashSet<>();
+    private static final boolean FINGERPRINTS = Boolean.getBoolean("orekit.tape.names");
+    private static long left = 0;
+    private static final Map<String, long[]> BY_FUNCTION = new HashMap<>();
+    private static final Set<String> PIECES = new HashSet<>();
     private static boolean broken = false;
 
     /** Memory that Java has given: `known` is what the tape says about it. */
@@ -53,6 +67,10 @@ final class Tape {
     private Tape() { }
 
     static {
+        if (System.getProperty("orekit.tape.chosen") != null) try { for (String l : Files.readAllLines(Path.of(System.getProperty("orekit.tape.chosen")))) CHOSEN.add(Long.parseUnsignedLong(l.trim(), 16)); } catch (IOException e) { throw new UncheckedIOException(e); }
+        if (FILE != null) try { MUTABLE.addAll(Files.readAllLines(Path.of("target/tape/mutable.txt"))); } catch (IOException e) { throw new UncheckedIOException(e); }
+        // all lines, whichever comparison they are for: more is written in full then
+        if (FILE != null) try (var lines = Files.lines(Path.of("tests/tapes/unchecked.txt"))) { lines.forEach(l -> { if (l.contains(" ")) UNCHECKED.add(l.split(" ")[1].replaceAll("@.*", "")); }); } catch (IOException e) { throw new UncheckedIOException(e); }
         if (FILE != null) Runtime.getRuntime().addShutdownHook(new Thread(Tape::finish));
         // with -Dorekit.spoil=list only the kinds are counted
         if ("list".equals(SPOIL)) Runtime.getRuntime().addShutdownHook(new Thread(() -> KINDS.forEach((k, n) -> System.out.println("KIND " + k + " " + n[0]))));
@@ -142,7 +160,53 @@ final class Tape {
         else { OUT.write(5); number(address); System.err.println("TAPE: an address from nowhere " + Long.toHexString(address)); broken = true; }
     }
 
-    private static int given(long address) { HANDLES.put(address, handles); return handles++; }
+    /** Bytes whose number is known: 0 and the bytes, 1 and the name of a file, 2 and where on the tape the same bytes have been. */
+    private static void content(byte[] b) {
+        if (b.length >= LONG) { OUT.write(1); text(keep(b)); return; }
+        if (b.length >= 256) {
+            Integer before = WRITTEN.get(name(b));
+            if (before != null) { OUT.write(2); number(before); return; }
+        }
+        OUT.write(0);
+        if (b.length >= 256) WRITTEN.put(name(b), OUT.size());
+        OUT.writeBytes(b);
+    }
+    /** Long pieces that this run has written without another one. */
+    private static final Map<String, byte[]> WHOLE = new LinkedHashMap<>();
+    private static final Map<String, Integer> WRITTEN = new HashMap<>();
+
+    private static String name(byte[] b) {
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(b)).substring(0, 16); } catch (java.security.GeneralSecurityException e) { throw new IllegalStateException(e); }
+    }
+
+    /** The checksum of memory after a call, without the addresses in it, and these. */
+    private static void checksum(byte[] from, byte[] to) {
+        byte[] all = to.clone();
+        List<Integer> addresses = new ArrayList<>();
+        for (int at = 0; at + 8 <= all.length; at += 8) {
+            long w = word(to, at);
+            if (address(w)) { LONGS.set(all, at, 0L); if (w != word(from, at)) addresses.add(at); }
+            else if (Double.isNaN(Double.longBitsToDouble(w))) LONGS.set(all, at, 0x7FF8000000000000L);
+        }
+        long h = 0xCBF29CE484222325L;
+        for (int at = 0; at + 8 <= all.length; at += 8) h = Long.rotateLeft((h ^ word(all, at)) * 0x9E3779B97F4A7C15L, 29);
+        for (int at = all.length & ~7; at < all.length; at++) h = Long.rotateLeft((h ^ all[at] & 0xFF) * 0x9E3779B97F4A7C15L, 29);
+        raw(h);
+        number(addresses.size());
+        for (int at : addresses) {
+            number(at / 8);
+            long w = word(to, at);
+            if (region(w) == null) { OUT.write(6); number(given(w)); } else reference(w);
+        }
+    }
+
+    private static String place(Region r, Object[] arguments) {
+        int place = -1;
+        for (int k = 0; k < arguments.length; k++) if (arguments[k] instanceof MemorySegment s && region(s.address()) == r) place = k;
+        return place < 0 ? "deep" : String.valueOf(place);
+    }
+
+    private static int given(long address) { LOST.remove(address); HANDLES.put(address, handles); return handles++; }
 
     /** What differs between two states of a region: pieces, each with its place and content, then the addresses among them.
      * Addresses that Rust has written get a number. */
@@ -175,7 +239,7 @@ final class Tape {
                 addresses.add(p[0] + at);
                 LONGS.set(piece, at, 0L);
             }
-            if (piece.length >= LONG) { OUT.write(1); text(keep(piece)); } else { OUT.write(0); OUT.writeBytes(piece); }
+            content(piece);
         }
         number(addresses.size());
         for (int at : addresses) {
@@ -204,6 +268,31 @@ final class Tape {
         return new ArrayList<>(all);
     }
 
+    // ------------------------------------------------------------------ files
+
+    /** The only folder whose files go to the tape. A test puts its own number in the place of the zeros. */
+    static final Path FOLDER = Path.of("/tmp/orekit-rs-tape/00000000");
+    private static final Map<String, byte[]> FILES = new TreeMap<>();
+
+    /** Writes down which files and folders are there that were not, or have other contents, and which are gone. */
+    private static void files() throws IOException {
+        Map<String, byte[]> now = new TreeMap<>();
+        if (Files.isDirectory(FOLDER)) try (var all = Files.walk(FOLDER)) {
+            for (Path p : all.toList()) if (!p.equals(FOLDER)) now.put(FOLDER.relativize(p).toString(), Files.isDirectory(p) ? null : Files.readAllBytes(p));
+        }
+        List<String> gone = new ArrayList<>(FILES.keySet());
+        gone.removeIf(p -> now.containsKey(p) && (now.get(p) == null) == (FILES.get(p) == null));
+        // what is in a folder goes before it
+        for (String p : gone.reversed()) { OUT.write(11); text(p); FILES.remove(p); }
+        now.forEach((p, content) -> {
+            if (FILES.containsKey(p) && Arrays.equals(FILES.get(p), content)) return;
+            FILES.put(p, content);
+            if (content == null) { OUT.write(9); text(p); return; }
+            OUT.write(10); text(p); number(content.length);
+            content(content);
+        });
+    }
+
     // ------------------------------------------------------------------ calls
 
     static MethodHandle watch(String name, MethodHandle handle, FunctionDescriptor type) {
@@ -217,7 +306,38 @@ final class Tape {
     private static synchronized Object call(Function f, Object[] arguments) throws Throwable {
         List<Region> all = reached(arguments);
         List<byte[]> before = new ArrayList<>();
+        String kind = null;
+        long fingerprint = FILE != null && (FINGERPRINTS || !CHOSEN.isEmpty()) ? fingerprint(f, arguments, all) : 0;
+        int start = OUT.size();
+        if (FILE != null && QUOTA < Long.MAX_VALUE) {
+            StringBuilder text = new StringBuilder(f.name);
+            // what ends something on the tape is needed there, and what uses something that is not on it cannot be
+            boolean needed = CHOSEN.contains(fingerprint) || f.name.matches(".*_(free|take|close)"), lost = uses(arguments, all);
+            for (int k = 0; k < arguments.length; k++) {
+                if (arguments[k] instanceof Integer n) text.append(' ').append(n);
+                if (arguments[k] instanceof MemorySegment s && HANDLES.containsKey(s.address()) && MUTABLE.contains(f.name + "/" + k)) needed = true;
+            }
+            if (!needed || lost) {
+                kind = text.toString();
+                // bytes, calls, and how many of these are kept: one in so many
+                long[] taken = TAKEN.computeIfAbsent(kind, k -> new long[] {0, 0, 1});
+                while (taken[2] < 1 << 20 && taken[0] >= QUOTA * (4 + Long.numberOfTrailingZeros(taken[2])) / 4) taken[2] *= 2;
+                Set<Long> given = words(all);
+                if (lost || taken[1]++ % taken[2] != 0) {
+                    left++;
+                    Object result = f.handle.invokeWithArguments(arguments);
+                    ANSWERS.clear();
+                    if (result instanceof MemorySegment s && s.address() != 0 && region(s.address()) == null) lose(s.address());
+                    for (Region r : all) if (r.size < 4096) for (long at = 0; at + 8 <= r.size; at += 8) {
+                        long w = r.all.get(JAVA_LONG_UNALIGNED, at);
+                        if (address(w) && region(w) == null && !STUBS.containsKey(w) && !holds(r, at, w) && (!HANDLES.containsKey(w) || !given.contains(w))) lose(w);
+                    }
+                    return result;
+                }
+            }
+        }
         if (FILE != null) {
+            files();
             for (Region r : all) if (r.id < 0) { r.id = regions++; r.known = new byte[(int) r.size]; OUT.write(1); number(r.size); }
             for (Region r : all) {
                 byte[] now = r.now();
@@ -227,6 +347,7 @@ final class Tape {
         Object result = f.handle.invokeWithArguments(arguments);
         givers(f, arguments, all, result);
         if (SPOIL != null) return spoil(f, arguments, all, before, result);
+        if (FINGERPRINTS) { OUT.write(12); raw(fingerprint); }
         List<Answer> answers = List.copyOf(ANSWERS);
         ANSWERS.clear();
         if (!answers.isEmpty()) {
@@ -254,6 +375,7 @@ final class Tape {
             case Number n -> { OUT.write(0); signed(n.longValue()); }
             default -> throw new IllegalStateException(result.getClass().getName());
         }
+        boolean short_ = kind != null && TAKEN.get(kind)[0] * 4 >= QUOTA;
         List<Region> changed = new ArrayList<>();
         List<byte[]> news = new ArrayList<>();
         for (Region r : all) { byte[] now = r.now(); if (!Arrays.equals(now, r.known)) { changed.add(r); news.add(now); } }
@@ -261,12 +383,49 @@ final class Tape {
         for (int i = 0; i < changed.size(); i++) {
             Region r = changed.get(i);
             number(r.id);
-            change(r.known, news.get(i), true);
+            // results of which the tape has enough in full are there as a checksum
+            if (short_ && r.size >= 64 && !UNCHECKED.contains(f.name + "/" + place(r, arguments))) { OUT.write(1); checksum(r.known, news.get(i)); }
+            else { OUT.write(0); change(r.known, news.get(i), true); }
             r.known = news.get(i);
         }
+        BY_FUNCTION.merge(f.name, new long[] {1, OUT.size() - start}, (a, b) -> new long[] {a[0] + b[0], a[1] + b[1]});
+        if (kind != null) TAKEN.get(kind)[0] += OUT.size() - start;
         if (OUT.size() > 600_000_000) { System.err.println("TAPE: too long"); broken = true; Runtime.getRuntime().halt(3); }
         return result;
     }
+
+    /** Addresses that calls have given which are not on the tape. */
+    private static final Set<Long> LOST = new HashSet<>();
+    private static void lose(long address) { LOST.add(address); HANDLES.remove(address); }
+
+    /** The addresses of Rust that are in memory now. */
+    private static Set<Long> words(List<Region> all) {
+        Set<Long> found = new HashSet<>();
+        for (Region r : all) for (long at = 0; at + 8 <= r.size && r.size < 65536; at += 8) { long w = r.all.get(JAVA_LONG_UNALIGNED, at); if (address(w) && region(w) == null) found.add(w); }
+        return found;
+    }
+
+    private static boolean uses(Object[] arguments, List<Region> all) {
+        if (LOST.isEmpty()) return false;
+        for (Object a : arguments) if (a instanceof MemorySegment s && LOST.contains(s.address()) && region(s.address()) == null) return true;
+        return words(all).stream().anyMatch(LOST::contains);
+    }
+
+    /** What a call asks, whatever the addresses are and whenever it comes: the function, the numbers, and the memory without addresses. */
+    private static long fingerprint(Function f, Object[] arguments, List<Region> all) {
+        long h = f.name.hashCode();
+        for (Object a : arguments) h = mix(h, switch (a) { case MemorySegment s -> 0; case Double d -> Double.doubleToRawLongBits(d); case Boolean b -> b ? 1 : 0; case Number n -> n.longValue(); default -> 0; });
+        for (Region r : all) {
+            byte[] b = r.now();
+            for (int at = 0; at + 8 <= b.length; at += 8) { long w = word(b, at); h = mix(h, address(w) ? 0 : w); }
+            for (int at = b.length & ~7; at < b.length; at++) h = mix(h, b[at]);
+        }
+        return h;
+    }
+    private static long mix(long h, long w) { return Long.rotateLeft((h ^ w) * 0x9E3779B97F4A7C15L, 29); }
+
+    /** Whether the tape has this word already. */
+    private static boolean holds(Region r, long at, long w) { return r.known != null && word(r.known, (int) at) == w; }
 
     private static void givers(Function f, Object[] arguments, List<Region> all, Object result) {
         String label = f.name + Arrays.stream(arguments).filter(Integer.class::isInstance).findFirst().map(n -> "(" + n + ")").orElse("");
@@ -284,6 +443,7 @@ final class Tape {
         if (SPOIL != null) {
             return note(GIVERS.get(s.address()) + "/view", size) ? Arena.global().allocateFrom(JAVA_BYTE, flipped(all.toArray(JAVA_BYTE), null)) : all;
         }
+        if (!HANDLES.containsKey(s.address()) && region(s.address()) == null) return all;
         OUT.write(5);
         reference(s.address());
         number(size);
@@ -322,9 +482,7 @@ final class Tape {
             Region r = all.get(i);
             byte[] now = r.now();
             if (Arrays.equals(now, before.get(i))) continue;
-            int place = -1;
-            for (int k = 0; k < arguments.length; k++) if (arguments[k] instanceof MemorySegment s && region(s.address()) == r) place = k;
-            if (note(f.name + "/" + (place < 0 ? "deep" : place), 1)) MemorySegment.copy(flipped(now, before.get(i)), 0, r.all, JAVA_BYTE, 0, now.length);
+            if (note(f.name + "/" + place(r, arguments), 1)) MemorySegment.copy(flipped(now, before.get(i)), 0, r.all, JAVA_BYTE, 0, now.length);
         }
         if (result instanceof Double d && note(f.name + "/result", 1)) return Double.longBitsToDouble(Double.doubleToRawLongBits(d) ^ 1);
         if (result instanceof Integer n && note(f.name + "/result", 1)) return n + 1;
@@ -337,23 +495,33 @@ final class Tape {
     /** Keeps a long piece in a file that has its checksum as its name. */
     private static String keep(byte[] piece) {
         try {
-            String name = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(piece)).substring(0, 16);
+            String name = name(piece);
             Path file = Path.of(FILE).resolveSibling("pieces").resolve(name + ".gz");
-            if (!Files.exists(file)) { Files.createDirectories(file.getParent()); Files.write(file, packed(piece)); }
+            if (PIECES.add(name)) System.err.printf("TAPE: piece %s of %d bytes%n", name, piece.length);
+            if (!Files.exists(file)) { Files.createDirectories(file.getParent()); 
+                // a changed copy of an earlier one is written as what differs from that
+                String base = WHOLE.entrySet().stream().filter(e -> Math.abs(e.getValue().length - piece.length) * 20L < piece.length).map(Map.Entry::getKey).findFirst().orElse("");
+                byte[] alone = packed(piece, "", new byte[0]), short_ = base.isEmpty() ? alone : packed(piece, base, WHOLE.get(base));
+                Files.write(file, short_.length * 2 < alone.length ? short_ : alone);
+                if (short_.length * 2 >= alone.length) WHOLE.put(name, piece);
+            }
             return name;
-        } catch (IOException | java.security.GeneralSecurityException e) { throw new IllegalStateException(e); }
+        } catch (IOException e) { throw new UncheckedIOException(e); }
     }
 
-    /** Copies of what came earlier, however far away, then gzip, which looks back 32 kB only: how many bytes are new, these, how many to copy and from how far back. */
-    private static byte[] packed(byte[] in) throws IOException {
+    /** Copies of what came earlier, however far away, then gzip, which looks back 32 kB only: how many bytes are new, these, how many to copy and from how far back.
+     * Before that the name of a long piece, or none, whose content comes before the first byte. */
+    private static byte[] packed(byte[] content, String base, byte[] before) throws IOException {
+        byte[] in = Arrays.copyOf(before, before.length + content.length);
+        System.arraycopy(content, 0, in, before.length, content.length);
         final int block = 32;
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (GZIPOutputStream zip = new GZIPOutputStream(out) { { def.setLevel(9); } }) {
             BiNumber number = n -> { while ((n & ~127L) != 0) { zip.write((int) (n & 127 | 128)); n >>>= 7; } zip.write((int) n); };
-            number.write(in.length);
+            number.write(base.length()); zip.write(base.getBytes()); number.write(content.length);
             Map<Long, Integer> seen = new HashMap<>();
-            int from = 0, indexed = 0;
-            for (int i = 0; i + block <= in.length; ) {
+            int from = before.length, indexed = 0;
+            for (int i = before.length; i + block <= in.length; ) {
                 for (; indexed + block <= i; indexed += block) seen.put(hash(in, indexed), indexed);
                 Integer there = seen.get(hash(in, i));
                 if (there == null || Arrays.mismatch(in, there, there + block, in, i, i + block) >= 0) { i++; continue; }
@@ -374,9 +542,11 @@ final class Tape {
     private static synchronized void finish() {
         try {
             if (broken) { System.err.println("TAPE: not kept"); Runtime.getRuntime().halt(4); }
+            BY_FUNCTION.entrySet().stream().sorted((a, b) -> Long.compare(b.getValue()[1], a.getValue()[1])).limit(4)
+                .forEach(e -> System.err.printf("TAPE: %s, %d calls, %d bytes%n", e.getKey(), e.getValue()[0], e.getValue()[1]));
             OUT.write(0);
-            Files.write(Path.of(FILE), packed(OUT.toByteArray()));
-            System.err.printf("TAPE: %d bytes, %d before packing, %d functions%n", Files.size(Path.of(FILE)), OUT.size(), NAMES.size());
+            Files.write(Path.of(FILE), packed(OUT.toByteArray(), "", new byte[0]));
+            System.err.printf("TAPE: %d bytes, %d before packing, %d functions, %d calls left out%n", Files.size(Path.of(FILE)), OUT.size(), NAMES.size(), left);
         } catch (Throwable e) { e.printStackTrace(); Runtime.getRuntime().halt(5); }
     }
 }

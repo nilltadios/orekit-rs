@@ -14,7 +14,7 @@ tapes! {
     geometry "GeometryParity"
 }
 
-/// Tapes of another folder, for trying them: `TAPES=folder` plays all that are there.
+/// Tapes of another folder, for trying them: `TAPES=folder` plays all that are there, with `TAPE=name` only one.
 #[test]
 fn others() {
     let Some(folder) = std::env::var_os("TAPES").map(std::path::PathBuf::from) else { return };
@@ -22,7 +22,7 @@ fn others() {
     names.sort();
     let only = std::env::var("TAPE").unwrap_or_default();
     let mut bad = 0;
-    for name in names.iter().filter(|n| n.contains(&only)) {
+    for name in names.iter().filter(|n| only.is_empty() || **n == only) {
         let start = std::time::Instant::now();
         let done = std::panic::catch_unwind(|| tape::play(&folder, name));
         println!("{} {name} {:.2} s", if done.is_ok() { "PASS" } else { "FAIL" }, start.elapsed().as_secs_f64());
