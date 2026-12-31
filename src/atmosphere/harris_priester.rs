@@ -25,6 +25,6 @@ pub fn density(earth: &Ellipsoid, exponent: f64, sun: Vector3, p: Vector3) -> f6
     let (low, high) = (&ALT_RHO[i], &ALT_RHO[i + 1]);
     let part = (low[0] - altitude) / (low[0] - high[0]);
     let night = low[1] * pow(high[1] / low[1], part);
-    if day == 0.0 { return night; }
+    if day.abs() <= f64::from_bits(1) { return night; }
     night + (low[2] * pow(high[2] / low[2], part) - night) * day
 }

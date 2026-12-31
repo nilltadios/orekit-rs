@@ -158,9 +158,9 @@ pub fn harris_priester<T: Scalar>(earth: &Ellipsoid, exponent: f64, sun: Triple<
     let altitude = r - ((cl2 * -e2 + 1.0).inverse() * (1.0 - e2)).sqrt() * earth.radius;
     let height = altitude.value();
     if height > ALT_RHO[ALT_RHO.len() - 1][0] { return Some(T::ZERO); }
-    if !(height >= ALT_RHO[0][0]) { return None; }
-    // around the Sun itself Orekit finds no direction
-    if sun.norm().value() == 0.0 { return None; }
+    if height < ALT_RHO[0][0] { return None; }
+    // around the Sun or the center of the Earth Orekit finds no direction
+    if sun.norm().value() == 0.0 || r.value() == 0.0 { return None; }
     let (sin_lag, cos_lag) = sin_cos(to_radians(30.0));
     let [x, y, z] = sun.normalize().0;
     let bulge = Triple([x * cos_lag - y * sin_lag, x * sin_lag + y * cos_lag, z]);
@@ -172,7 +172,7 @@ pub fn harris_priester<T: Scalar>(earth: &Ellipsoid, exponent: f64, sun: Triple<
     let part = (-altitude + low[0]) / (low[0] - high[0]);
     let between = |k: usize| T::from(high[k] / low[k]).power(part) * low[k];
     let night = between(1);
-    if day.value() == 0.0 { return Some(night); }
+    if day.value().abs() <= f64::from_bits(1) { return Some(night); }
     Some(night + (between(2) - night) * day)
 }
 
@@ -187,4 +187,31 @@ mod tests {
         assert_eq!(at(1.0e11).map(|rho| rho.v), Some(5.02190637214091e-12));
         assert!(at(0.0).is_none());
     }
+
+    #[test]
+    fn harris_priester_cos_pow_min_subnormal_and_nan_position() {
+        let earth = Ellipsoid { radius: 6378137.0, flattening: 0.0 };
+        let sun = Triple([1.0e11, 0.0, 0.0].map(Gradient::<1>::constant));
+        let (sl, cl) = sin_cos(to_radians(30.0));
+        let bulge = [cl, sl, 0.0];
+        let perp = [-sl, cl, 0.0];
+        let r = earth.radius + 300_000.0;
+        let alpha = 2.0e-8_f64;
+        let dir = [-bulge[0] * alpha.cos() + perp[0] * alpha.sin(), -bulge[1] * alpha.cos() + perp[1] * alpha.sin(), 0.0];
+        let norm = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+        let u = [dir[0] / norm, dir[1] / norm, 0.0];
+        let tangent = [-u[1] * 1.0e15, u[0] * 1.0e15, 0.0];
+        let c2 = (u[0] * bulge[0] + u[1] * bulge[1] + 1.0) / 2.0;
+        let c = c2.sqrt();
+        let exponent = (f64::from_bits(1) / c2).ln() / c.ln() + 2.0;
+        let p = Triple(std::array::from_fn(|k| Gradient { v: u[k] * r, d: [tangent[k]] }));
+        let rho = harris_priester(&earth, exponent, sun, p).unwrap();
+        assert_eq!(rho.d[0].to_bits(), 0);
+        // NaN position yields Some(NaN) without throwing, while zero position returns None
+        let nan_p = Triple([f64::NAN, 0.0, 0.0].map(Gradient::<1>::constant));
+        assert!(harris_priester(&earth, 4.0, sun, nan_p).is_some_and(|x| x.v.is_nan()));
+        let zero_p = Triple([0.0, 0.0, 0.0].map(Gradient::<1>::constant));
+        assert!(harris_priester(&earth, 4.0, sun, zero_p).is_none());
+    }
 }
+
