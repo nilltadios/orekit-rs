@@ -245,7 +245,7 @@ pub(super) fn derivatives<const N: usize>(case: &Case, medium: Medium, chosen: u
             rows[0].d[6 + first + k] += sign * difference(shift[k], 10.0 * EarthShift::SCALE, |at| Path { medium, earth, observer: &moved(at) }.change(kind, &satellite))?;
         }
     }
-    add(&mut rows[0], 1.0, whole);
+    if let Kind::TurnAroundRange { .. } = kind { add(&mut rows[0], 1.0, whole); }
     Some(Some(value))
 }
 

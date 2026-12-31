@@ -292,6 +292,13 @@ public final class PropagatorEventParity {
         return d instanceof EventSlopeFilter<?> f && (Double.isNaN(f.getDetector().g(s)) || mute(f.getDetector(), s)) || d instanceof DetectorModifier m && mute(m.getDetector(), s);
     }
 
+    /** Refuses velocities that are not numbers. Orekit computes the acceleration with them and may fail there, which only counts for a detector that needs one of them. */
+    static void moves(SpacecraftState s) {
+        Vector3D v;
+        try { v = s.getVelocity(); } catch (RuntimeException e) { return; }
+        Script.numbers(v);
+    }
+
     /** GLONASS almanacs have velocities that are not numbers at some dates, which the port does not let detectors look at. */
     static EventDetector moving(EventDetector d, Runnable asked) {
         EventFunction inner = d.getEventFunction();
@@ -300,7 +307,7 @@ public final class PropagatorEventParity {
             @Override public org.orekit.propagation.events.handlers.EventHandler getHandler() { return FreeEventParity.handler(d); }
             @Override public EventFunction getEventFunction() {
                 return new EventFunction() {
-                    @Override public double value(SpacecraftState s) { asked.run(); Script.numbers(s.getVelocity()); return inner.value(s); }
+                    @Override public double value(SpacecraftState s) { asked.run(); moves(s); return inner.value(s); }
                     @Override public <T extends CalculusFieldElement<T>> T value(FieldSpacecraftState<T> s) { return inner.value(s); }
                     @Override public boolean dependsOnTimeOnly() { return inner.dependsOnTimeOnly(); }
                     @Override public boolean dependsOnMainVariablesOnly() { return inner.dependsOnMainVariablesOnly(); }

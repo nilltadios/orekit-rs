@@ -136,6 +136,8 @@ pub(crate) trait Number: Copy + Add<Output = Self> + Sub<Output = Self> + Neg<Ou
     fn square(self) -> Self;
     fn sqrt(self) -> Self;
     fn inverse(self) -> Self;
+    /// This number and one, as Hipparchus adds a constant: a derivative that is -0 stays that.
+    fn and_one(self) -> Self { -(-self - Self::ONE) }
 }
 
 impl Number for f64 {
@@ -239,7 +241,7 @@ pub(crate) fn from_axes<T: Number>(axes: [[T; 3]; 3]) -> [T; 4] { from_axes_with
 pub(crate) fn from_axes_with<T: Number>([x, y, z]: [[T; 3]; 3], root: impl Fn(T) -> T) -> [T; 4] {
     // the largest component is found first, so that nothing is divided by a small number
     let large = |s: T| {
-        let q = root(s + T::ONE) * 0.5;
+        let q = root(s.and_one()) * 0.5;
         (q, q.inverse() * 0.25)
     };
     let s = x[0] + y[1] + z[2];

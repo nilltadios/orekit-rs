@@ -55,8 +55,8 @@ pub(super) fn parallactic_refraction(case: &Case, height: f64, index: f64, value
 pub(in crate::measurements) fn at_rest<T: Real>([alpha, delta]: [T; 2], v: Triple<T>, sin_cos: impl Fn(T) -> (T, T), quotient: impl Fn(T, T) -> T) -> Triple<T> {
     let ((sa, ca), (sd, cd)) = (sin_cos(alpha), sin_cos(delta));
     let direction = Triple([ca * cd, sa * cd, sd]);
-    let slower = (-v.norm_sq() + T::ONE).sqrt();
-    let along = quotient(direction.dot(v), slower + T::ONE) + T::ONE;
+    let slower = (-v.norm_sq()).and_one().sqrt();
+    let along = quotient(direction.dot(v), slower.and_one()).and_one();
     direction.scale(slower) + v.scale(along)
 }
 
@@ -71,12 +71,12 @@ pub(super) fn aberration(case: &Case, barycenter: Vector3, near: f64, axes: Rota
 pub(super) fn aberration_with_derivatives<const N: usize>(case: &Case, barycenter: Vector3, near: f64, axes: Rotation, chosen: u32, rows: &mut [Gradient<N>; 2]) {
     let place = Place::new(case.observer, case.earth, Unknowns::bits(6, chosen), 3, Some(std::array::from_fn(|k| WITHOUT_SHIFT + k)));
     let velocity = place.moving_seen_from(case.date, axes).1;
-    let v: V<N> = (V::from(barycenter) - velocity).scale(number(1.0 / C));
+    let v: V<N> = (V::from(barycenter) - velocity).times(1.0 / C);
     let seen = at_rest(rows.map(|r| number(r.v)), v, Timed::sin_cos, |a, b| a / b);
     let [x, y, z] = seen.0;
     let (alpha, delta) = (y.atan2(x), Real::asin(z / seen.norm()));
-    for (row, new) in rows.iter_mut().zip([alpha + number(normalize_angle(alpha.v, near) - alpha.v), delta]) {
+    for (row, new) in rows.iter_mut().zip([alpha + (normalize_angle(alpha.v, near) - alpha.v), delta]) {
         row.v = new.v;
-        for (d, n) in row.d.iter_mut().zip(new.d) { *d += n; }
+        for j in 6..N { if chosen >> (j - 6) & 1 != 0 { row.d[j] += new.d[j]; } }
     }
 }

@@ -418,8 +418,8 @@ try Correction $m "let turned = case.earth.gcrf_to_itrf(case.date, None).rotatio
 try Correction $m "case.observer.known_at(case.earth, s.date)?.station" "case.observer.known_at(case.earth, case.date)?.station"
 try Correction $m "observer.at_date(case.earth, case.date).station.after" "observer.station.after"
 try Correction $m "itrf(observer.clock.correct(case.date)?)" "itrf(case.date)"
-try Correction $m "quotient(direction.dot(v), slower + T::ONE) + T::ONE" "quotient(direction.dot(v), slower + slower) + T::ONE"
-try Correction $m "(V::from(barycenter) - velocity).scale" "(V::from(barycenter) - velocity - velocity).scale"
+try Correction $m "quotient(direction.dot(v), slower.and_one()).and_one()" "quotient(direction.dot(v), slower + slower).and_one()"
+try Correction $m "(V::from(barycenter) - velocity).times" "(V::from(barycenter) - velocity - velocity).times"
 m=src/measurements/correction/links.rs
 try Correction $m "Some(traced.turn.since(s.date))" "None"
 try Correction $m "[at(0, first)?, at(1, second)?]" "[at(0, second)?, at(1, first)?]"
