@@ -79,7 +79,7 @@ pub unsafe extern "C" fn orekit_rs_place_new(tree: *mut Growing, ephemeris: Opti
 /// # Safety
 /// `place` must come from `orekit_rs_place_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_place_free(place: *mut Place) { drop(unsafe { Box::from_raw(place) }); }
+pub unsafe extern "C" fn orekit_rs_place_free(place: *mut Place) { if !place.is_null() { drop(unsafe { Box::from_raw(place) }); } }
 
 /// A tree with GCRF only, with the leap seconds of a context.
 #[unsafe(no_mangle)]
@@ -90,7 +90,7 @@ pub extern "C" fn orekit_rs_tree_new(ctx: &Context) -> *mut Growing {
 /// # Safety
 /// `tree` must come from `orekit_rs_tree_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_tree_free(tree: *mut Growing) { drop(unsafe { Box::from_raw(tree) }); }
+pub unsafe extern "C" fn orekit_rs_tree_free(tree: *mut Growing) { if !tree.is_null() { drop(unsafe { Box::from_raw(tree) }); } }
 
 /// A frame of the Earth with the data of a context, by the number of [`EarthFrame::from_id`]. Returns -1 for an unknown one.
 #[unsafe(no_mangle)]

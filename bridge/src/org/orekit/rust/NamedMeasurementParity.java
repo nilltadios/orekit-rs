@@ -207,7 +207,7 @@ public final class NamedMeasurementParity {
                 for (int q = 0; q < want.size(); q++) for (int j = 0; j < have.get(q).length; j++) {
                     double a = want.get(q) == null ? Double.NaN : want.get(q)[j], b = have.get(q)[j];
                     values++;
-                    if (a == b || Double.isNaN(a) && Double.isNaN(b)) continue;
+                    if (MathParity.same(a, b)) continue;
                     if (bad == 0 && show && refused != null) refused.printStackTrace(System.out);
                     if (bad++ == 0 && show) System.out.printf("  case %d, %s%s%s, %s: want %s got %s%n", i, kind, h.twoWay() ? " (two-way)" : "", h.sorts().isEmpty() ? "" : " with " + h.sorts(),
                         (q == 0 ? "value " : q == 1 ? "value with derivatives " : q < want.size() - names.size() ? "by the state " : "by " + names.get(q - want.size() + names.size()) + " ") + j, a, b);

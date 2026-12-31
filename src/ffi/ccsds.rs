@@ -51,7 +51,7 @@ pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, 
 /// # Safety
 /// `file` must come from `orekit_rs_ccsds_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_ccsds_free(file: *mut File) { drop(unsafe { Box::from_raw(file) }); }
+pub unsafe extern "C" fn orekit_rs_ccsds_free(file: *mut File) { if !file.is_null() { drop(unsafe { Box::from_raw(file) }); } }
 
 /// Message number `i` in an NDM, usable as long as the NDM exists and not to be freed; null if there are not so many.
 #[unsafe(no_mangle)]
@@ -95,8 +95,9 @@ pub extern "C" fn orekit_rs_ccsds_text_length(text: &Text) -> i64 { match text {
 /// `text` must come from one of the functions above and not be used afterwards, `out` must have room for it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ccsds_text_take(text: *mut Text, out: *mut u8) {
+    if text.is_null() { return; }
     let text = match *unsafe { Box::from_raw(text) } { Ok(t) | Err(t) => t };
-    unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) };
+    if !text.is_empty() && !out.is_null() { unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) }; }
 }
 
 /// Table of a message: `rows` dates, `rows` kinds if there are any, and `rows` times `width` values.

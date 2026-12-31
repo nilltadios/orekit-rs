@@ -11,6 +11,7 @@ pub struct Polynomial(Vec<f64>);
 impl Polynomial {
     pub fn new(mut coefficients: Vec<f64>) -> Self {
         while coefficients.len() > 1 && coefficients.last() == Some(&0.0) { coefficients.pop(); }
+        if coefficients.is_empty() { coefficients.push(0.0); }
         Self(coefficients)
     }
     pub fn constant(c: f64) -> Self { Self(vec![c]) }
@@ -149,5 +150,15 @@ mod tests {
         // (x - 1) (x - 2) (x^2 + 1)
         let found = roots([2.0, -3.0, 3.0, -3.0, 1.0], 5.0, 1e-10).unwrap();
         for (re, im) in [(1.0, 0.0), (2.0, 0.0), (0.0, 1.0), (0.0, -1.0)] { assert!(found.iter().any(|z| (*z - Complex { re, im }).norm() < 1e-8), "{found:?}"); }
+    }
+
+    #[test]
+    fn empty_coefficients_become_zero() {
+        let p = Polynomial::new(vec![]);
+        assert_eq!(p.coefficients(), &[0.0]);
+        assert_eq!(p.value(3.0), 0.0);
+        let q = Polynomial::new(vec![1.0, 2.0]);
+        assert_eq!(p.plus(&q), q);
+        assert_eq!(p.times(&q), Polynomial::constant(0.0));
     }
 }

@@ -18,4 +18,4 @@ pub unsafe extern "C" fn orekit_rs_reading_problems(how: &Reading, out: *mut u8,
 /// # Safety
 /// `how` must come from `orekit_rs_reading_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_reading_free(how: *mut Reading) { drop(unsafe { Box::from_raw(how) }); }
+pub unsafe extern "C" fn orekit_rs_reading_free(how: *mut Reading) { if !how.is_null() { drop(unsafe { Box::from_raw(how) }); } }

@@ -41,6 +41,7 @@ fn in_blocks(rows: usize, columns: usize) -> bool { rows * columns > 4096 }
 
 /// The smallest change that would make up for what is missing if all were linear, given the slopes by rows.
 pub(crate) fn least_change(slopes: &[Vec<f64>], mut missing: Vec<f64>) -> Result<Vec<f64>, Error> {
+    if slopes.is_empty() || slopes[0].is_empty() { return Err(Error::Unsolvable); }
     let dot = if in_blocks(slopes.len(), slopes[0].len()) { dot_in_blocks } else { dot };
     if !solve_by_lu(&mut by_transposed(slopes, slopes, dot), &mut missing) { return Err(Error::Singular); }
     Ok(transposed(slopes).into_iter().map(|column| dot(&column, &missing)).collect())
@@ -62,9 +63,14 @@ impl Shooting<'_> {
     /// Moves the patches and their dates; the first date stays. As in Orekit they come back as they are after the last iteration, close enough or not.
     /// Singular equations are an error here, while Orekit goes on with what is not a number.
     pub fn correct(&self, patches: &mut [Patch]) -> Result<(), Error> {
+        if patches.len() < 2 || self.steps.len() < patches.len() - 1 { return Err(Error::Unsolvable); }
         let arcs = patches.len() - 1;
         let mut free = vec![true; 6 * patches.len()];
-        for &(patch, component) in self.fixed { free[6 * patch + component] = false; }
+        for &(patch, component) in self.fixed {
+            if patch >= patches.len() || component >= 6 { return Err(Error::Unsolvable); }
+            free[6 * patch + component] = false;
+        }
+        if self.wanted.iter().any(|&(patch, component, _)| patch >= patches.len() || component >= 6) { return Err(Error::Unsolvable); }
         let wanted = in_order(self.wanted);
         let mut times: Vec<f64> = patches.windows(2).map(|p| p[1].date.since(p[0].date)).collect();
         for _ in 0..self.iterations {
@@ -128,5 +134,27 @@ impl Shooting<'_> {
             out[row + k][key] = 1.0;
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn patch(date: f64) -> Patch {
+        Patch { date: Epoch::J2000.shifted(date), position: Vector3::new(1.0, 0.0, 0.0), velocity: Vector3::new(0.0, 1.0, 0.0) }
+    }
+
+    #[test]
+    fn rejects_invalid_inputs() {
+        let steps = [Steps { min: 1e-6, max: 1.0, absolute: [1e-10; 7], relative: [1e-10; 7] }];
+        let base = Shooting { mu: 0.012, steps: &steps, fixed: &[], wanted: &[], closed: false, tolerance: 1e-8, iterations: 1 };
+        assert_eq!(base.correct(&mut []), Err(Error::Unsolvable));
+        assert_eq!(base.correct(&mut [patch(0.0)]), Err(Error::Unsolvable));
+        let mut two = [patch(0.0), patch(1.0)];
+        let bad_fixed = Shooting { fixed: &[(0, 6)], ..base.clone() };
+        assert_eq!(bad_fixed.correct(&mut two), Err(Error::Unsolvable));
+        let bad_wanted = Shooting { wanted: &[(2, 0, 0.0)], ..base };
+        assert_eq!(bad_wanted.correct(&mut two), Err(Error::Unsolvable));
     }
 }

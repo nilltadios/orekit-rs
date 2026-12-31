@@ -69,7 +69,8 @@ impl Clock<Term> {
     /// Adds the numbers of all terms for which there are derivatives, in Orekit's order; those that are there more than once also here.
     pub(crate) fn variables(&self, to: &mut Vec<usize>) {
         match self {
-            Self::Constant(_) | Self::Sampled(_) => {}
+            Self::Constant(t) => to.extend(t.found),
+            Self::Sampled(_) => {}
             Self::Polynomial { terms, .. } => to.extend(terms.iter().filter_map(Term::variable)),
             Self::Aggregated(spans) => for clock in spans.iter().filter_map(|s| s.1.as_ref()) { clock.variables(to); },
             Self::Sum(pair) | Self::Difference(pair) => for clock in pair.iter() { clock.variables(to); },

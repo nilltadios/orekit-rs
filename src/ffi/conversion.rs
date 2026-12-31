@@ -133,8 +133,9 @@ pub unsafe extern "C" fn orekit_rs_fit_numerical(ctx: &Context, set: &Settings, 
 /// `places` must point to `n` places.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_fit_places_from(tree: &Growing, own: i32, other: i32, n: usize, places: *mut Place) {
-    let [own, other] = [own, other].map(|i| tree.frames[i as usize]);
-    for p in unsafe { std::slice::from_raw_parts_mut(places, n) } { *p = p.seen_from(&tree.tree, own, other); }
+    let frame = |i: i32| usize::try_from(i).ok().and_then(|i| tree.frames.get(i).copied());
+    let (Some(own), Some(other)) = (frame(own), frame(other)) else { return };
+    for p in unsafe { super::slice::from_raw_parts_mut(places, n) } { *p = p.seen_from(&tree.tree, own, other); }
 }
 
 /// How many dates `sample_dates` gives, of which `dates` gets as many as there is room for, or -1 if there is no end of them.
@@ -197,4 +198,30 @@ fn theory<'a>(ctx: &'a Context, kind: i32, &[radius, mu, c @ ..]: &[f64; 7], sha
         (3, ..) => return None,
         _ => Theory::Sgp4(&ctx.earth.utc),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ffi::{ccsds, events, gnss_files, orekit_rs_context_free, reading, streams, tessellation, tree};
+
+    #[test]
+    fn ffi_handles_null_frees_and_empty_or_invalid_fit_places() {
+        unsafe {
+            orekit_rs_context_free(std::ptr::null_mut());
+            reading::orekit_rs_reading_free(std::ptr::null_mut());
+            events::orekit_rs_events_free(std::ptr::null_mut(), -1);
+            gnss_files::orekit_rs_text_free(std::ptr::null_mut(), 0);
+            ccsds::orekit_rs_ccsds_text_take(std::ptr::null_mut(), std::ptr::null_mut());
+            tessellation::orekit_rs_numbers_take(std::ptr::null_mut(), std::ptr::null_mut());
+            assert!(streams::orekit_rs_stream_close(std::ptr::null_mut()).is_null());
+            let utc = crate::time::Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+            let earth = crate::frames::Earth { utc, eop: crate::frames::Eop::EMPTY };
+            let ctx = Context { earth };
+            let growing = tree::orekit_rs_tree_new(&ctx);
+            orekit_rs_fit_places_from(&*growing, 0, 0, 0, std::ptr::null_mut());
+            orekit_rs_fit_places_from(&*growing, -1, 999, 0, std::ptr::null_mut());
+            tree::orekit_rs_tree_free(growing);
+        }
+    }
 }

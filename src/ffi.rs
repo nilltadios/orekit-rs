@@ -223,7 +223,7 @@ pub unsafe extern "C" fn orekit_rs_context_new(text: *const u8, len: usize, eop:
 /// # Safety
 /// `ctx` must come from `orekit_rs_context_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_context_free(ctx: *mut Context) { drop(unsafe { Box::from_raw(ctx) }); }
+pub unsafe extern "C" fn orekit_rs_context_free(ctx: *mut Context) { if !ctx.is_null() { drop(unsafe { Box::from_raw(ctx) }); } }
 
 fn scale<'a>(ctx: &'a Context, id: i32, dut1: &'a dyn Fn(Epoch) -> f64) -> Option<Scale<'a>> {
     Some(match id {
@@ -329,7 +329,7 @@ pub unsafe extern "C" fn orekit_rs_tles_fields(tles: &Vec<Sgp4>, out: *mut [f64;
 /// # Safety
 /// `tles` must come from `orekit_rs_tles_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_tles_free(tles: *mut Vec<Sgp4>) { drop(unsafe { Box::from_raw(tles) }); }
+pub unsafe extern "C" fn orekit_rs_tles_free(tles: *mut Vec<Sgp4>) { if !tles.is_null() { drop(unsafe { Box::from_raw(tles) }); } }
 
 /// Propagates every element set to every date; writes 6 doubles per point (TEME, m and m/s), dates varying
 /// fastest. Points where the model breaks down are NaN; their count is returned.
@@ -391,7 +391,7 @@ pub unsafe extern "C" fn orekit_rs_gravity_new(degree: usize, order: usize, ae: 
 /// # Safety
 /// `gravity` must come from `orekit_rs_gravity_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_gravity_free(gravity: *mut Gravity) { drop(unsafe { Box::from_raw(gravity) }); }
+pub unsafe extern "C" fn orekit_rs_gravity_free(gravity: *mut Gravity) { if !gravity.is_null() { drop(unsafe { Box::from_raw(gravity) }); } }
 
 /// Non-central accelerations at `n` Earth-fixed positions.
 /// # Safety
@@ -420,7 +420,7 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_new(bytes: *const u8, len: usize, b
 /// # Safety
 /// `ephemeris` must come from `orekit_rs_ephemeris_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_ephemeris_free(ephemeris: *mut Ephemeris) { drop(unsafe { Box::from_raw(ephemeris) }); }
+pub unsafe extern "C" fn orekit_rs_ephemeris_free(ephemeris: *mut Ephemeris) { if !ephemeris.is_null() { drop(unsafe { Box::from_raw(ephemeris) }); } }
 
 /// Position and velocity of a body in GCRF at `n` dates; returns its gravitational coefficient.
 /// # Safety
@@ -694,7 +694,7 @@ pub unsafe extern "C" fn orekit_rs_varying_gravity_new(format: i32, text: *const
 /// # Safety
 /// `file` must come from `orekit_rs_varying_gravity_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_varying_gravity_free(file: *mut Arc<GravityFile>) { drop(unsafe { Box::from_raw(file) }); }
+pub unsafe extern "C" fn orekit_rs_varying_gravity_free(file: *mut Arc<GravityFile>) { if !file.is_null() { drop(unsafe { Box::from_raw(file) }); } }
 
 /// Reads a gravity field file; `format` is 0: ICGEM, 1: SHM, 2: GRGS, 3: EGM, 4: EGM with the constants of WGS 84, 5: SHA. `size` holds the wanted degree and order and gets those found; `constants` gets
 /// the reference radius and mu; of the bits of `options` the first one lets coefficients be zero that the file does not have, which are an error without it, and the second one gives them without normalization; the file is read as `how` says if that is not null; `cs` gets (C, S) at `date`, by order and then degree from max(2, order), and must have
@@ -731,7 +731,7 @@ pub unsafe extern "C" fn orekit_rs_weather_new(ctx: &Context, text: *const u8, l
 /// # Safety
 /// `weather` must come from `orekit_rs_weather_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_weather_free(weather: *mut SpaceWeather) { drop(unsafe { Box::from_raw(weather) }); }
+pub unsafe extern "C" fn orekit_rs_weather_free(weather: *mut SpaceWeather) { if !weather.is_null() { drop(unsafe { Box::from_raw(weather) }); } }
 
 /// Air density at `n` dates and Earth-fixed positions: NRLMSISE-00 if there is space weather, else Harris-Priester.
 /// NaN where the model does not apply. Returns 1 if both sources are null.
@@ -812,7 +812,7 @@ pub unsafe extern "C" fn orekit_rs_sp3_new(ctx: &Context, text: *const u8, len: 
 /// # Safety
 /// `file` must come from `orekit_rs_sp3_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_sp3_free(file: *mut Sp3) { drop(unsafe { Box::from_raw(file) }); }
+pub unsafe extern "C" fn orekit_rs_sp3_free(file: *mut Sp3) { if !file.is_null() { drop(unsafe { Box::from_raw(file) }); } }
 
 /// Joins files that follow each other; null if they do not fit.
 /// # Safety

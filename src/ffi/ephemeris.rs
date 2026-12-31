@@ -66,7 +66,7 @@ pub unsafe extern "C" fn orekit_rs_iirv_new(ctx: &Context, like: &Kind, points: 
 /// # Safety
 /// `file` must come from `orekit_rs_ephemeris_file_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_ephemeris_file_free(file: *mut Kind) { drop(unsafe { Box::from_raw(file) }); }
+pub unsafe extern "C" fn orekit_rs_ephemeris_file_free(file: *mut Kind) { if !file.is_null() { drop(unsafe { Box::from_raw(file) }); } }
 
 /// Text `what` of the file, returning its length (-1 if there is none): 0: name of satellite `i`, 1: numbers of its
 /// segments, 2: frame of segment `i`, 3: header of a CPF, version of an STK file or settings and satellite of an IIRV,

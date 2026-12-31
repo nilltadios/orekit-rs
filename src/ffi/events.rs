@@ -421,5 +421,5 @@ pub unsafe extern "C" fn orekit_rs_propagate_events(ctx: &Context, set: &Setting
 /// `rows` and `count` must come from one call of `orekit_rs_events_find` or `orekit_rs_propagate_events` and not be used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_events_free(rows: *mut EventRow, count: i64) {
-    drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(rows, count as usize)) });
+    if !rows.is_null() && count >= 0 { drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(rows, count as usize)) }); }
 }

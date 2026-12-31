@@ -142,14 +142,27 @@ impl Daf {
     /// The file, with all summary records but the last one full, each followed by the values of its arrays.
     pub fn write(&self, order: Order) -> Outcome<Vec<u8>> {
         if self.arrays.is_empty() { return Err("there are no arrays".into()); }
+        if !(0..=NUMBERS as i32).contains(&self.doubles) || !(2..=2 * NUMBERS as i32).contains(&self.integers) {
+            return Err("wrong size of the summaries".into());
+        }
+        let (nd, ni) = (self.doubles as usize, (self.integers - 2) as usize);
+        if self.arrays.iter().any(|a| a.doubles.len() != nd || a.integers.len() < ni) {
+            return Err("array does not match the summary size".into());
+        }
         let summaries = usize::try_from(self.summary()).ok().filter(|size| (1..=NUMBERS - 3).contains(size)).map(|size| (NUMBERS - 3) / size).ok_or("wrong size of the summaries")?;
         let first = usize::try_from(self.first_summary_record).ok().filter(|n| *n > 1).ok_or("wrong place of the first summary")?;
         let batches: Vec<&[Array]> = self.arrays.chunks(summaries).collect();
         let mut places = vec![first];
-        for batch in &batches { places.push(places.last().unwrap() + 2 + batch.iter().map(|a| a.values.len()).sum::<usize>().div_ceil(NUMBERS)); }
-        let mut out = Vec::with_capacity(RECORD * places.last().unwrap());
+        for batch in &batches {
+            let add = 2usize.checked_add(batch.iter().map(|a| a.values.len()).sum::<usize>().div_ceil(NUMBERS)).ok_or("file is too large")?;
+            places.push(places.last().unwrap().checked_add(add).ok_or("file is too large")?);
+        }
         let last = batches.len() - 1;
-        let free = NUMBERS * (places[last] + 1) + batches[last].iter().map(|a| a.values.len()).sum::<usize>() + 1;
+        let free = places[last].checked_add(1).and_then(|r| r.checked_mul(NUMBERS)).and_then(|n| n.checked_add(batches[last].iter().map(|a| a.values.len()).sum::<usize>())).and_then(|n| n.checked_add(1))
+            .filter(|&n| n <= i32::MAX as usize).ok_or("file is too large")?;
+        let bytes = RECORD.checked_mul(*places.last().unwrap()).ok_or("file is too large")?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(bytes).map_err(|_| "file is too large")?;
         self.write_head(&mut out, order, places[last], free);
         self.write_comments(&mut out)?;
         for (i, batch) in batches.iter().enumerate() {
@@ -246,5 +259,22 @@ mod tests {
         }
         for n in (0..file.len()).step_by(97) { assert!(Daf::read(&file[..n]).is_err() || n > file.len() - RECORD); }
         assert!(Daf { first_summary_record: 3, ..sample() }.write(Order { big_endian: true }).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_write_inputs() {
+        let mut d = sample();
+        d.integers = 0;
+        assert!(d.write(Order { big_endian: false }).is_err());
+        let mut d = sample();
+        d.doubles = (1 << 30) + 1;
+        d.integers = i32::MAX;
+        assert!(d.write(Order { big_endian: false }).is_err());
+        let mut d = sample();
+        d.arrays[0].integers.truncate(1);
+        assert!(d.write(Order { big_endian: false }).is_err());
+        let mut d = sample();
+        d.first_summary_record = i32::MAX;
+        assert!(d.write(Order { big_endian: false }).is_err());
     }
 }

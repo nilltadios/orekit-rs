@@ -77,7 +77,7 @@ pub unsafe extern "C" fn orekit_rs_tides_new(o: &TideOptions, ocean: *const u8, 
 /// # Safety
 /// `tides` must come from `orekit_rs_tides_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_tides_free(tides: *mut TideModels) { drop(unsafe { Box::from_raw(tides) }); }
+pub unsafe extern "C" fn orekit_rs_tides_free(tides: *mut TideModels) { if !tides.is_null() { drop(unsafe { Box::from_raw(tides) }); } }
 
 /// Changes of the gravity field at `n` dates: for each date, 12 pairs (C, S) for solid tides, if any and if there is an
 /// ephemeris, then those for ocean tides, if any. `place` is the frame of the body on which the tides act, or null for the Earth; it needs an ephemeris. Within each, orders go from the highest to 0 and then degrees from

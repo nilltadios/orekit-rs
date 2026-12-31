@@ -27,7 +27,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_factory(ctx: &Context, message: *const B
 /// # Safety
 /// `factory` must come from `orekit_rs_gnss_factory` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_gnss_factory_free(factory: *mut Factory) { drop(unsafe { Box::from_raw(factory) }); }
+pub unsafe extern "C" fn orekit_rs_gnss_factory_free(factory: *mut Factory) { if !factory.is_null() { drop(unsafe { Box::from_raw(factory) }); } }
 
 /// Writes the first value of parameter `k`, the size of a small change and its limits, and its name, which has at most 32 bytes. Returns the length of the name, or -1 if there is no such parameter.
 #[unsafe(no_mangle)]

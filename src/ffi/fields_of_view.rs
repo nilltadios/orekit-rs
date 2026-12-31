@@ -65,4 +65,4 @@ pub extern "C" fn orekit_rs_field_of_view_footprint(field: &FieldOfView, transla
 /// # Safety
 /// `field` must come from one of the functions above and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_field_of_view_free(field: *mut FieldOfView) { drop(unsafe { Box::from_raw(field) }); }
+pub unsafe extern "C" fn orekit_rs_field_of_view_free(field: *mut FieldOfView) { if !field.is_null() { drop(unsafe { Box::from_raw(field) }); } }

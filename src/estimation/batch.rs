@@ -364,4 +364,12 @@ mod tests {
 
     #[test]
     fn nothing_observed() { assert!(matches!(try_fit(0, Method::GaussNewton), Err(Unfit::NoMeasurements))); }
+
+    #[test]
+    fn threshold_unknowns_rejects_nan() {
+        let sample = |point: Vec<f64>| Sample { point, residuals: vec![0.0], columns: vec![], more: () };
+        assert!(!Threshold::Unknowns(1.0).reached(&sample(vec![1.0, 2.0]), &sample(vec![1.0, f64::NAN])));
+        assert!(!Threshold::Unknowns(1.0).reached(&sample(vec![f64::NAN]), &sample(vec![0.0])));
+        assert!(Threshold::Unknowns(1.0).reached(&sample(vec![1.0, 2.0]), &sample(vec![1.5, 2.5])));
+    }
 }

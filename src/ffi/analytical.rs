@@ -73,7 +73,7 @@ fn build<M: Clone + Send>(orbits: &[Orbit], threads: i32, model: impl Fn(&Orbit,
 /// # Safety
 /// `models` must come from `orekit_rs_analytical_new` and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_analytical_free(models: *mut Models) { drop(unsafe { Box::from_raw(models) }); }
+pub unsafe extern "C" fn orekit_rs_analytical_free(models: *mut Models) { if !models.is_null() { drop(unsafe { Box::from_raw(models) }); } }
 
 /// States (x, y, z, vx, vy, vz) of every orbit at `m` dates, all dates of the first orbit first. Returns how many
 /// states are NaN: those of rejected orbits, and those where the model has left its range.

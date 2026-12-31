@@ -258,6 +258,8 @@ impl Meteo<'_> {
         // The upper endpoint belongs to the cached pair. Missing values matter even with zero weight.
         let i = self.next.filter(|&i| date.since(self.records[i - 1].date) > 0.0 && date.since(self.records[i].date) <= 0.0)
             .unwrap_or_else(|| self.records.partition_point(|w| w.date <= date).min(self.records.len() - 1));
+        // the only record, infinitely far away like the date
+        if i == 0 { return Some(*first); }
         self.next = Some(i);
         let (a, b) = (&self.records[i - 1], &self.records[i]);
         let dt = b.date.since(a.date);
@@ -391,6 +393,13 @@ H9
         let between = pass.weather_at(a.date.shifted(0.5)).unwrap();
         assert!((between.temperature - 282.2).abs() < 1e-12 && between.humidity == 40.0);
         assert_eq!(pass.weather_at(a.date.shifted(-1e4)), Some(pass.weather[0]));
+        assert_eq!(pass.weather_at(Epoch::PAST_INFINITY), Some(pass.weather[0]));
+        assert_eq!(pass.weather_at(Epoch::FUTURE_INFINITY), Some(*pass.weather.last().unwrap()));
+        let mut inf = pass.clone();
+        inf.weather = vec![Weather { date: Epoch::FUTURE_INFINITY, ..pass.weather[0] }];
+        assert_eq!(inf.weather_at(Epoch::FUTURE_INFINITY), Some(inf.weather[0]));
+        inf.weather = vec![Weather { date: Epoch::PAST_INFINITY, ..pass.weather[0] }];
+        assert_eq!(inf.weather_at(Epoch::PAST_INFINITY), Some(inf.weather[0]));
     }
 
     #[test]

@@ -195,7 +195,7 @@ pub unsafe extern "C" fn orekit_rs_known_from_covariance(n: usize, covariance: *
 /// # Safety
 /// `known` must come from here, and must not be used any more.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_known_free(known: *mut Known) { drop(unsafe { Box::from_raw(known) }); }
+pub unsafe extern "C" fn orekit_rs_known_free(known: *mut Known) { if !known.is_null() { drop(unsafe { Box::from_raw(known) }); } }
 
 /// The orbits that fit measurements best: replaces the states of the jobs of `count` satellites, whose ends and tolerances are not used. With k coordinates to be found, p parameters of forces with different names, in the order in
 /// which they first appear, and numbers of the observations, `summary` gets the root mean square of the residuals, these p numbers, and the covariance by rows, which is

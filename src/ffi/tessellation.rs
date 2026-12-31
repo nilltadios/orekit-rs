@@ -25,8 +25,9 @@ pub(super) fn keep(numbers: Option<Numbers>, length: &mut i64) -> *mut Numbers {
 /// `numbers` must come from one of the functions below and `out` must have room for its length.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_numbers_take(numbers: *mut Numbers, out: *mut f64) {
+    if numbers.is_null() { return; }
     let numbers = unsafe { Box::from_raw(numbers) };
-    unsafe { slice::from_raw_parts_mut(out, numbers.len()) }.copy_from_slice(&numbers);
+    if !numbers.is_empty() && !out.is_null() { unsafe { slice::from_raw_parts_mut(out, numbers.len()) }.copy_from_slice(&numbers); }
 }
 
 /// A region from others: 0 from azimuths and angles from the z axis of its vertices, 1 union, 2 intersection, 3 difference, 4 complement of
@@ -157,7 +158,7 @@ pub unsafe extern "C" fn orekit_rs_aiming_directions(aiming: &Aiming, body: &Ell
 /// # Safety
 /// `aiming` must come from one of the functions above and not be used afterwards.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_aiming_free(aiming: *mut Aiming) { drop(unsafe { Box::from_raw(aiming) }); }
+pub unsafe extern "C" fn orekit_rs_aiming_free(aiming: *mut Aiming) { if !aiming.is_null() { drop(unsafe { Box::from_raw(aiming) }); } }
 
 /// Covers a zone with tiles or, if `sampled`, with points. The result has the length of each list, then latitude, longitude and altitude of every corner
 /// or point. Without a result `length` is -1 if there is no direction somewhere, -2 if the zone has too many parts and -3 if it cannot be resolved.
