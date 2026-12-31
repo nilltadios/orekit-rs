@@ -5970,7 +5970,7 @@ try FieldFrame $b "rate: whole(turning.rate), acceleration: whole(turning.accele
 try FieldFrame $b "rotation: e.field_equator(frame.center, m)?, rate: whole(turning.rate) })" "rotation: e.field_equator(frame.center, m)?, rate: Triple::ZERO })"
 try FieldFrame $b "translation: -e.position_at(center, above(center), m)?, rotation" "translation: -e.state_at(center, above(center), m)?.position.times(1.0000000000000002), rotation"
 try FieldFrame $b "rotation: e.field_equator(center, m)? }" "rotation: FieldRotation::fixed(e.field_equator(center, m)?.plain()) }"
-try FieldFrame $b "e.field_libration(center, other, true, m)?" "e.field_libration(center, other, false, m)?"
+try FieldFrame $b "e.field_libration(center, other, true, m)" "e.field_libration(center, other, false, m)"
 try FieldFrame $b "cbrt(ratio / 3.0)" "(ratio / 3.0).cbrt() * 1.0000000001"
 try FieldFrame $b "let square = (distance * distance).inverse();" "let square = distance.inverse() * distance.inverse();"
 try FieldFrame $b "((r * r).inverse() + (d * d).inverse() * ratio) - (square" "((r * r).inverse() + (d * d).inverse() * ratio * 1.0000000000000002) - (square"
@@ -6018,7 +6018,7 @@ try FieldFrame $t "boxed(|| FieldMoment::new(*date))" "boxed(|| FieldMoment::new
 try FieldFrame $b "-place.position.times(self.mass_ratio(primary, secondary))" "-place.position.times(self.mass_ratio(secondary, primary))"
 # seen only where a frame is not defined and one after it has samples
 CASES="300 moving"
-try FieldFrame $t "let above = step(frame)?;" "let above = step(frame).inspect_err(|_| if let Some(next) = self.tree.parent(frame).filter(|&f| f != common) { let _ = step(next); })?;"
+try FieldFrame src/frames/transform.rs "let above = step(frame)?;" "let above = step(frame).inspect_err(|_| if let Some(next) = parent(frame).filter(|&f| f != common) { let _ = step(next); })?;"
 try FieldFrame src/frames/tree.rs "if change.is_undefined() {" "if false {"
 try FieldFrame src/frames/tree/moving.rs "if motion.iter().all(|v| v.x.is_nan()) { motion } else {" "{"
 CASES="100 missing"

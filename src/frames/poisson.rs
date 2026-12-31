@@ -174,8 +174,12 @@ impl<const K: usize> Series<K> {
             // SAFETY: AVX2 support was just checked
             return unsafe { self.value_avx2::<N>(a) };
         }
-        self.value_impl::<N>(a)
+        self.value_anywhere::<N>(a)
     }
+
+    /// Without the instructions of newer processors. A function of its own, or its tables would take stack beside those of the other one.
+    #[inline(never)]
+    fn value_anywhere<const N: usize>(&self, a: &Arguments) -> [f64; K] { self.value_impl::<N>(a) }
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
@@ -192,7 +196,8 @@ impl<const K: usize> Series<K> {
 
     #[inline(always)]
     fn value_impl<const N: usize>(&self, a: &Arguments) -> [f64; K] {
-        let (mut sin, mut cos) = ([0.0; N], [0.0; N]);
+        let mut sin = [0.0; N];
+        let mut cos = [0.0; N];
         self.sin_cos(a, &mut sin, &mut cos);
         plain_sums(&self.sums, a.tc, &sin, &cos)
     }
@@ -211,6 +216,12 @@ impl<const K: usize> Series<K> {
             // SAFETY: AVX2 support was just checked
             return unsafe { self.mixed_avx2::<D, V, N>(tc, a, from, plain) };
         }
+        self.mixed_anywhere::<D, V, N>(tc, a, from, plain)
+    }
+
+    /// See [`Self::value_anywhere`].
+    #[inline(never)]
+    fn mixed_anywhere<const D: usize, const V: usize, const N: usize>(&self, tc: Dual, a: &[Dual; 14], from: usize, plain: Option<&Arguments>) -> ([Dual; D], [f64; V]) {
         self.mixed_impl::<D, V, N>(tc, a, from, plain)
     }
 
@@ -224,7 +235,9 @@ impl<const K: usize> Series<K> {
     fn mixed_impl<const D: usize, const V: usize, const N: usize>(&self, tc: Dual, a: &[Dual; 14], from: usize, plain: Option<&Arguments>) -> ([Dual; D], [f64; V]) {
         let mut x = Arguments { tc: tc.v, angle: [0.0; 15], rate: [0.0; 15] };
         for (i, a) in a.iter().enumerate() { (x.angle[i + 1], x.rate[i + 1]) = (a.v, a.d); }
-        let (mut sin, mut cos, mut rate) = ([0.0; N], [0.0; N], [0.0; N]);
+        let mut sin = [0.0; N];
+        let mut cos = [0.0; N];
+        let mut rate = [0.0; N];
         self.sin_cos(&x, &mut sin, &mut cos);
         let sums = self.sums[..D].try_into().unwrap();
         let duals = if tc.d == 0.0 { fixed_sums(sums, tc.v, &sin, &cos) } else {
@@ -242,7 +255,10 @@ impl<const K: usize> Series<K> {
     pub(super) fn twice<const D: usize>(&self, tc: Second, a: &[Second; 14]) -> [Second; D] {
         let of = |f: fn(&Second) -> f64| std::array::from_fn(|i| if i == 0 { 0.0 } else { f(&a[i - 1]) });
         let (angle, rate, bend) = (Arguments { tc: tc.v, angle: of(|a| a.v), rate: [0.0; 15] }, of(|a| a.d), of(|a| a.dd));
-        let ([mut sin, mut cos], mut rates, mut bends) = ([[0.0; MAX]; 2], [0.0; MAX], [0.0; MAX]);
+        let mut sin = [0.0; MAX];
+        let mut cos = [0.0; MAX];
+        let mut rates = [0.0; MAX];
+        let mut bends = [0.0; MAX];
         self.sin_cos(&angle, &mut sin, &mut cos);
         for (g, m) in self.multipliers.iter().enumerate() {
             let planets = (g + 1) * W > self.near;
@@ -257,7 +273,9 @@ impl<const K: usize> Series<K> {
 
     /// Time derivative of output `k`, for series with constant amplitudes and no polynomial.
     pub fn constant_rate(&self, k: usize, a: &Arguments) -> f64 {
-        let (mut sin, mut cos, mut rate) = ([0.0; MAX], [0.0; MAX], [0.0; MAX]);
+        let mut sin = [0.0; MAX];
+        let mut cos = [0.0; MAX];
+        let mut rate = [0.0; MAX];
         self.sin_cos(a, &mut sin, &mut cos);
         for (g, m) in self.multipliers.iter().enumerate() {
             rate[g * W..(g + 1) * W].copy_from_slice(&phase(m, &a.rate, (g + 1) * W > self.near).0);

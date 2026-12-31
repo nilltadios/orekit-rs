@@ -1,4 +1,5 @@
 //! Changes of frame with a moving origin.
+use super::heap::boxed;
 use super::Spin;
 use crate::ccsds::Motion;
 use crate::math::matrix::Matrix6;
@@ -158,14 +159,20 @@ impl Chain for StaticTransform {
     fn inverse(&self) -> Self { Self { translation: -self.rotation.apply(self.translation), rotation: self.rotation.revert() } }
 }
 
-/// The change between two frames of a tree. `parent` gives the frame above, and `step` the change from there.
-pub(crate) fn between<F: Copy + PartialEq, T: Chain>(from: F, to: F, parent: impl Fn(F) -> Option<F>, step: impl Fn(F) -> T) -> T {
+/// The lowest frame that two hang below.
+fn common<F: Copy + PartialEq>(from: F, to: F, parent: impl Fn(F) -> Option<F>) -> F {
     let above = |mut f: F, frame: F| loop {
         if f == frame { return true; }
         match parent(f) { Some(p) => f = p, None => return false }
     };
     let mut common = from;
     while !above(to, common) { common = parent(common).expect("frames of one tree"); }
+    common
+}
+
+/// The change between two frames of a tree. `parent` gives the frame above, and `step` the change from there.
+pub(crate) fn between<F: Copy + PartialEq, T: Chain>(from: F, to: F, parent: impl Fn(F) -> Option<F>, step: impl Fn(F) -> T) -> T {
+    let common = common(from, to, &parent);
     let down = |mut frame: F| {
         let mut change = T::IDENTITY;
         while frame != common {
@@ -175,4 +182,22 @@ pub(crate) fn between<F: Copy + PartialEq, T: Chain>(from: F, to: F, parent: imp
         change
     };
     if from == to { T::IDENTITY } else if from == common { T::IDENTITY.then(&down(to)) } else { down(from).inverse().then(&down(to)) }
+}
+
+/// The same for large changes, which stay on the heap, see [`super::heap`]. The first error ends it.
+pub(crate) fn between_boxed<F: Copy + PartialEq, T: Chain, E>(from: F, to: F, parent: impl Fn(F) -> Option<F>, step: impl Fn(F) -> Result<Box<T>, E>) -> Result<Box<T>, E> {
+    let common = common(from, to, &parent);
+    let down = |mut frame: F| {
+        let mut change = boxed(|| T::IDENTITY);
+        while frame != common {
+            let above = step(frame)?;
+            change = boxed(|| above.then(&change));
+            frame = parent(frame).expect("the common frame is above");
+        }
+        Ok(change)
+    };
+    if from == to { return Ok(boxed(|| T::IDENTITY)); }
+    let up = if from == common { boxed(|| T::IDENTITY) } else { let change = down(from)?; boxed(|| change.inverse()) };
+    let change = down(to)?;
+    Ok(boxed(|| up.then(&change)))
 }

@@ -6,7 +6,7 @@ use crate::bodies::{BodyFrame, Center, Ephemeris, FieldMoment, FieldStep};
 use super::{Earth, Frame, FrameError, Interpolating, Level, Provider, Shifting, StaticTransform, Transform, FullTransform, Tree, Way};
 use crate::coordinates::{FieldPlace, FieldTurn, Triple};
 use crate::frames::heap::{apart, boxed, boxed_some};
-use crate::frames::{Chain, FieldKinematicTransform, FieldStaticTransform, FieldTransform};
+use crate::frames::{between_boxed, Chain, FieldKinematicTransform, FieldStaticTransform, FieldTransform};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::lof::Lof;
@@ -242,22 +242,9 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
 
     fn step_boxed<L: FieldLevel<T>>(&self, frame: Frame, date: &FieldEpoch<T>) -> Result<Box<L>, FrameError> { self.step_at(frame, &self.at(self.tree.node(frame).sidereal, date)) }
 
-    /// Puts changes together as [`crate::frames::between`] does. As in Orekit the first error ends it, so that the tables of the frames after it stay as they are.
+    /// Puts changes together as [`between_boxed`] does. As in Orekit the first error ends it, so that the tables of the frames after it stay as they are.
     fn compose<L: FieldLevel<T>>(&self, from: Frame, to: Frame, step: impl Fn(Frame) -> Result<Box<L>, FrameError>) -> Result<Box<L>, FrameError> {
-        let common = self.tree.common(from, to);
-        let down = |mut frame: Frame| {
-            let mut change = boxed(|| L::IDENTITY);
-            while frame != common {
-                let above = step(frame)?;
-                change = boxed(|| above.then(&change));
-                frame = self.tree.parent(frame).expect("the common frame is above");
-            }
-            Ok(change)
-        };
-        if from == to { return Ok(boxed(|| L::IDENTITY)); }
-        let up = if from == common { boxed(|| L::IDENTITY) } else { let change = down(from)?; boxed(|| change.inverse()) };
-        let change = down(to)?;
-        Ok(boxed(|| up.then(&change)))
+        between_boxed(from, to, |frame| self.tree.parent(frame), step)
     }
 
     fn step_at<L: FieldLevel<T>>(&self, frame: Frame, at: &At<'t, T>) -> Result<Box<L>, FrameError> {
@@ -276,7 +263,7 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
     fn asked<L: FieldLevel<T>>(&self, provider: &dyn FieldProvider<T>, date: &FieldEpoch<T>) -> Result<Box<L>, FrameError> { L::given(provider, self, date).map(Box::new) }
 
     fn body<'m, L: FieldLevel<T>>(&self, ephemeris: &Ephemeris, body: BodyFrame, frame: Frame, m: impl FnOnce() -> &'m FieldMoment<T>) -> Result<Box<L>, FrameError> where T: 'm {
-        boxed_some(|| L::body(ephemeris, body, m())).ok_or_else(|| self.undefined(frame))
+        L::body(ephemeris, body, m()).ok_or_else(|| self.undefined(frame))
     }
 
     /// An orbit that frames follow, made for these numbers once.
@@ -312,7 +299,7 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
                 Some(L::cut(FieldTransform { place: FieldPlace::new(translation, Triple::ZERO), turn: FieldTurn::still(rotation) }))
             }).ok_or_else(|| self.undefined(frame)),
             Kind::Body(ephemeris, body) => { let moment = boxed(|| FieldMoment::new(*date)); self.body(ephemeris, body, frame, || &moment) }
-            Kind::Barycenter(ephemeris, primary, secondary) => boxed_some(|| ephemeris.field_barycenter(primary, secondary, date).map(L::cut)).ok_or_else(|| self.undefined(frame)),
+            Kind::Barycenter(ephemeris, primary, secondary) => ephemeris.field_barycenter(primary, secondary, date).map(|t| boxed(|| L::cut(*t))).ok_or_else(|| self.undefined(frame)),
             Kind::Interpolated(raw, like) => self.tabulated(provider, raw, frame, date, || Table::Interpolated(FieldInterpolating::like(&like.lock().unwrap_or_else(PoisonError::into_inner)))),
             Kind::Shifted(raw, like) => self.tabulated(provider, raw, frame, date, || Self::shifting(like)),
         }

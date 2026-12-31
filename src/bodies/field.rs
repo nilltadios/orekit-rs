@@ -3,7 +3,8 @@
 use super::poles::{angles, direction, meridian, node_of_earth, since_j2000, still, Angle, Pole};
 use super::{BodyAxes, BodyFrame, Center, Detail, Ephemeris, Moment, Track};
 use crate::coordinates::{FieldPlace, FieldRotation, FieldTurn, Triple};
-use crate::frames::{between, Chain, FieldDetail, FieldKinematicTransform, FieldStaticTransform, FieldTransform, StaticTransform};
+use crate::frames::heap::{apart, boxed, boxed_some};
+use crate::frames::{between, between_boxed, Chain, FieldDetail, FieldKinematicTransform, FieldStaticTransform, FieldTransform, StaticTransform};
 use crate::frames::{FullTransform, Transform};
 use crate::math::fast::{cbrt, to_radians};
 use crate::math::field_roots::{solve, surround};
@@ -149,52 +150,54 @@ impl Ephemeris {
     }
 
     /// Change between frames, with the detail that the wanted type has.
-    pub fn field_transform<T: Scalar, L: FieldStep<T>>(&self, from: BodyFrame, to: BodyFrame, date: &FieldEpoch<T>) -> Option<L> { self.field_between(from, to, &FieldMoment::new(*date)) }
+    pub fn field_transform<T: Scalar, L: FieldStep<T>>(&self, from: BodyFrame, to: BodyFrame, date: &FieldEpoch<T>) -> Option<L> { self.field_between(from, to, &FieldMoment::new(*date)).map(|change| *change) }
 
-    fn field_between<T: Scalar, L: FieldStep<T>>(&self, from: BodyFrame, to: BodyFrame, m: &FieldMoment<T>) -> Option<L> {
-        let missing = Cell::new(false);
+    /// Axes can hang on the places of other bodies, and these on axes again, so that what is large stays on the heap.
+    fn field_between<T: Scalar, L: FieldStep<T>>(&self, from: BodyFrame, to: BodyFrame, m: &FieldMoment<T>) -> Option<Box<L>> {
         if m.date.has_zero_field() {
+            let missing = Cell::new(false);
             let step = |frame| <L::Still as Detail>::step(self, frame, m.at);
             let change = between(from, to, BodyFrame::parent, step);
-            return L::known(&change).or_else(|| {
+            return boxed_some(|| L::known(&change)).or_else(|| {
                 // that can also come from the formula of the user
                 between(from, to, BodyFrame::parent, |frame| {
                     let step = step(frame);
-                    if L::known(&step).is_none() && !self.is_by_formula(frame, m.at) { missing.set(true); }
+                    if apart(|| L::known(&step).is_none()) && !self.is_by_formula(frame, m.at) { missing.set(true); }
                     step
                 });
-                (!missing.get()).then(|| L::of(&change))
+                (!missing.get()).then(|| boxed(|| L::of(&change)))
             });
         }
-        let change = between(from, to, BodyFrame::parent, |frame| L::body(self, frame, m).unwrap_or_else(|| { missing.set(true); L::IDENTITY }));
-        (!missing.get()).then_some(change)
+        between_boxed(from, to, BodyFrame::parent, |frame| L::body(self, frame, m).ok_or(())).ok()
     }
 
     /// Position, velocity and acceleration of a center in a frame.
-    pub fn field_state_in<T: Scalar>(&self, center: Center, frame: BodyFrame, date: &FieldEpoch<T>) -> Option<FieldPlace<T>> { self.state_at(center, frame, &FieldMoment::new(*date)) }
+    pub fn field_state_in<T: Scalar>(&self, center: Center, frame: BodyFrame, date: &FieldEpoch<T>) -> Option<FieldPlace<T>> { self.state_at(center, frame, &FieldMoment::new(*date)).map(|place| *place) }
 
-    fn state_at<T: Scalar>(&self, center: Center, frame: BodyFrame, m: &FieldMoment<T>) -> Option<FieldPlace<T>> {
-        let [position, velocity, acceleration] = self.field_leg(center, m)?;
-        let place = FieldPlace { position, velocity, acceleration };
+    fn state_at<T: Scalar>(&self, center: Center, frame: BodyFrame, m: &FieldMoment<T>) -> Option<Box<FieldPlace<T>>> {
+        let place = boxed_some(|| self.field_leg(center, m).map(|[position, velocity, acceleration]| FieldPlace { position, velocity, acceleration }))?;
         if given_in(center, frame, m) { return Some(place); }
-        Some(self.field_between::<T, FieldTransform<T>>(above(center), frame, m)?.apply(place))
+        let change = self.field_between::<T, FieldTransform<T>>(above(center), frame, m)?;
+        Some(boxed(|| change.apply(*place)))
     }
 
     /// Position of a center in a frame, as Orekit gives it alone.
     pub fn field_position_in<T: Scalar>(&self, center: Center, frame: BodyFrame, date: &FieldEpoch<T>) -> Option<Triple<T>> { self.position_at(center, frame, &FieldMoment::new(*date)) }
 
     fn position_at<T: Scalar>(&self, center: Center, frame: BodyFrame, m: &FieldMoment<T>) -> Option<Triple<T>> {
-        let [position] = self.field_leg(center, m)?;
+        let [position] = apart(|| self.field_leg(center, m))?;
         if given_in(center, frame, m) { return Some(position); }
-        Some(self.field_between::<T, FieldStaticTransform<T>>(above(center), frame, m)?.position(position))
+        let change = self.field_between::<T, FieldStaticTransform<T>>(above(center), frame, m)?;
+        Some(apart(|| change.position(position)))
     }
 
     /// Velocity of a center in a frame, as Orekit gives it alone.
     pub fn field_velocity_in<T: Scalar>(&self, center: Center, frame: BodyFrame, date: &FieldEpoch<T>) -> Option<Triple<T>> {
         let m = FieldMoment::new(*date);
-        let [position, velocity, _] = self.field_leg::<T, 3>(center, &m)?;
+        let [position, velocity, _] = apart(|| self.field_leg::<T, 3>(center, &m))?;
         if given_in(center, frame, &m) { return Some(velocity); }
-        Some(self.field_between::<T, FieldKinematicTransform<T>>(above(center), frame, &m)?.position_velocity(position, velocity).1)
+        let change = self.field_between::<T, FieldKinematicTransform<T>>(above(center), frame, &m)?;
+        Some(apart(|| change.position_velocity(position, velocity).1))
     }
 
     /// The turn from ICRF to axes along the equator of a body.
@@ -219,43 +222,50 @@ impl Ephemeris {
     }
 
     /// The place of a second body as seen from the equator of the first.
-    fn field_orbit<T: Scalar>(&self, primary: Center, secondary: Center, m: &FieldMoment<T>) -> Option<FieldPlace<T>> { self.state_at(secondary, BodyFrame::new(primary, BodyAxes::Equator), m) }
+    fn field_orbit<T: Scalar>(&self, primary: Center, secondary: Center, m: &FieldMoment<T>) -> Option<Box<FieldPlace<T>>> { self.state_at(secondary, BodyFrame::new(primary, BodyAxes::Equator), m) }
 
     /// Where the center of mass of two bodies is, as seen from the equator of the first.
-    pub(crate) fn field_barycenter<T: Scalar>(&self, primary: Center, secondary: Center, date: &FieldEpoch<T>) -> Option<FieldTransform<T>> {
+    pub(crate) fn field_barycenter<T: Scalar>(&self, primary: Center, secondary: Center, date: &FieldEpoch<T>) -> Option<Box<FieldTransform<T>>> {
         let place = self.field_orbit(primary, secondary, &FieldMoment::new(*date))?;
-        Some(FieldPlace::new(-place.position.times(self.mass_ratio(primary, secondary)), Triple::ZERO).into())
+        Some(boxed(|| FieldPlace::new(-place.position.times(self.mass_ratio(primary, secondary)), Triple::ZERO).into()))
     }
 
     /// Origin at L1 or L2, x away from the primary, y in the plane of the orbit.
-    fn field_libration<T: Scalar>(&self, primary: Center, secondary: Center, beyond: bool, m: &FieldMoment<T>) -> Option<FieldTransform<T>> {
-        let FieldPlace { position: p, velocity: v, .. } = self.field_orbit(primary, secondary, m)?;
-        let share = balance(p.norm(), self.gm_of(secondary) / self.gm_of(primary), beyond)?;
-        let turn = FieldTurn::still(FieldRotation::aligning([p, v], [Vector3::PLUS_I, Vector3::PLUS_J].map(unit))?);
-        Some(FieldTransform::from(FieldPlace::new(-p.by(share), Triple::ZERO)).then(&turn.into()))
+    fn field_libration<T: Scalar>(&self, primary: Center, secondary: Center, beyond: bool, m: &FieldMoment<T>) -> Option<Box<FieldTransform<T>>> {
+        let orbit = self.field_orbit(primary, secondary, m)?;
+        boxed_some(|| {
+            let FieldPlace { position: p, velocity: v, .. } = *orbit;
+            let share = balance(p.norm(), self.gm_of(secondary) / self.gm_of(primary), beyond)?;
+            let turn = FieldTurn::still(FieldRotation::aligning([p, v], [Vector3::PLUS_I, Vector3::PLUS_J].map(unit))?);
+            Some(FieldTransform::from(FieldPlace::new(-p.by(share), Triple::ZERO)).then(&turn.into()))
+        })
     }
 
     /// Origin at the center of mass, x towards the secondary, z along the momentum of the orbit. As in Orekit, z points the other way where only the positions are asked for.
-    fn field_rotating_at_rest<T: Scalar>(&self, primary: Center, secondary: Center, ratio: f64, m: &FieldMoment<T>) -> Option<FieldStaticTransform<T>> {
+    fn field_rotating_at_rest<T: Scalar>(&self, primary: Center, secondary: Center, ratio: f64, m: &FieldMoment<T>) -> Option<Box<FieldStaticTransform<T>>> {
         let orbit = self.field_orbit(primary, secondary, m)?;
-        let rotation = FieldRotation::aligning([orbit.position, orbit.momentum()], [Vector3::PLUS_I, Vector3::new(0.0, 0.0, -1.0)].map(unit))?;
-        let shift = FieldStaticTransform { translation: -along(orbit.position.norm() * ratio), rotation: FieldRotation::IDENTITY };
-        Some(FieldStaticTransform { translation: Triple::ZERO, rotation }.then(&shift))
+        boxed_some(|| {
+            let rotation = FieldRotation::aligning([orbit.position, orbit.momentum()], [Vector3::PLUS_I, Vector3::new(0.0, 0.0, -1.0)].map(unit))?;
+            let shift = FieldStaticTransform { translation: -along(orbit.position.norm() * ratio), rotation: FieldRotation::IDENTITY };
+            Some(FieldStaticTransform { translation: Triple::ZERO, rotation }.then(&shift))
+        })
     }
 
     /// The same with rates. As in Orekit, the rates of the angles about x, y and z stand for the angular velocity.
-    fn field_rotating<T: Scalar>(&self, primary: Center, secondary: Center, ratio: f64, m: &FieldMoment<T>) -> Option<FieldTransform<T>> {
+    fn field_rotating<T: Scalar>(&self, primary: Center, secondary: Center, ratio: f64, m: &FieldMoment<T>) -> Option<Box<FieldTransform<T>>> {
         fn step<T: Scalar>(p: Triple<T>, momentum: Triple<T>, ratio: f64) -> Option<(FieldRotation<T>, Triple<T>)> {
             Some((FieldRotation::aligning([p, momentum], [Vector3::PLUS_I, Vector3::PLUS_K].map(unit))?, -along(p.norm() * ratio)))
         }
         let orbit = self.field_orbit(primary, secondary, m)?;
-        let (rotation, position) = step(orbit.position, orbit.momentum(), ratio)?;
-        let moving = FieldPlace { position: parts(orbit.position), velocity: parts(orbit.velocity), acceleration: parts(orbit.acceleration) }.accelerating();
-        let (turning, shift) = step(moving.position, moving.momentum(), ratio)?;
-        let angles = Triple(turning.angles_xyz());
-        let ([_, rate, acceleration], [_, velocity, faster]) = (by_time(angles), by_time(shift));
-        let turn = FieldTurn { rotation, rate: whole(rate), acceleration: whole(acceleration) };
-        Some(FieldTransform::from(turn).then(&FieldPlace { position, velocity: whole(velocity), acceleration: whole(faster) }.into()))
+        boxed_some(|| {
+            let (rotation, position) = step(orbit.position, orbit.momentum(), ratio)?;
+            let moving = FieldPlace { position: parts(orbit.position), velocity: parts(orbit.velocity), acceleration: parts(orbit.acceleration) }.accelerating();
+            let (turning, shift) = step(moving.position, moving.momentum(), ratio)?;
+            let angles = Triple(turning.angles_xyz());
+            let ([_, rate, acceleration], [_, velocity, faster]) = (by_time(angles), by_time(shift));
+            let turn = FieldTurn { rotation, rate: whole(rate), acceleration: whole(acceleration) };
+            Some(FieldTransform::from(turn).then(&FieldPlace { position, velocity: whole(velocity), acceleration: whole(faster) }.into()))
+        })
     }
 }
 
@@ -285,22 +295,25 @@ pub trait FieldStep<T: Scalar>: FieldDetail<T> {
     fn pose(&self) -> (Triple<T>, FieldRotation<T>);
     /// The change from the frame above; none where it is not defined.
     #[doc(hidden)]
-    fn body(ephemeris: &Ephemeris, frame: BodyFrame, m: &FieldMoment<T>) -> Option<Self>;
+    fn body(ephemeris: &Ephemeris, frame: BodyFrame, m: &FieldMoment<T>) -> Option<Box<Self>>;
 }
 
 impl<T: Scalar> FieldStep<T> for FieldStaticTransform<T> {
     type Still = StaticTransform;
     fn of(change: &StaticTransform) -> Self { Self::fixed(change) }
     fn pose(&self) -> (Triple<T>, FieldRotation<T>) { (self.translation, self.rotation) }
-    fn body(e: &Ephemeris, frame: BodyFrame, m: &FieldMoment<T>) -> Option<Self> {
+    fn body(e: &Ephemeris, frame: BodyFrame, m: &FieldMoment<T>) -> Option<Box<Self>> {
         let BodyFrame { center, axes } = frame;
-        Some(match axes {
-            BodyAxes::Icrf => Self { translation: -e.position_at(center, above(center), m)?, rotation: FieldRotation::IDENTITY },
-            BodyAxes::Equator => Self { translation: -e.state_at(center, BodyFrame::new(center, BodyAxes::Icrf), m)?.position, rotation: e.field_equator(center, m)? },
-            BodyAxes::Fixed => Self { translation: Triple::ZERO, rotation: about_pole(e.field_meridian(center, m)) },
-            BodyAxes::Rotating { other, ratio } => e.field_rotating_at_rest(center, other, ratio, m)?,
-            _ => Self::cut(FieldTransform::body(e, frame, m)?),
-        })
+        match axes {
+            BodyAxes::Icrf => boxed_some(|| Some(Self { translation: -e.position_at(center, above(center), m)?, rotation: FieldRotation::IDENTITY })),
+            BodyAxes::Equator => {
+                let place = e.state_at(center, BodyFrame::new(center, BodyAxes::Icrf), m)?;
+                boxed_some(|| Some(Self { translation: -place.position, rotation: e.field_equator(center, m)? }))
+            }
+            BodyAxes::Fixed => Some(boxed(|| Self { translation: Triple::ZERO, rotation: about_pole(e.field_meridian(center, m)) })),
+            BodyAxes::Rotating { other, ratio } => e.field_rotating_at_rest(center, other, ratio, m),
+            _ => FieldTransform::body(e, frame, m).map(|change| boxed(|| Self::cut(*change))),
+        }
     }
 }
 
@@ -308,11 +321,14 @@ impl<T: Scalar> FieldStep<T> for FieldKinematicTransform<T> {
     type Still = Transform;
     fn of(change: &Transform) -> Self { Self::fixed(change) }
     fn pose(&self) -> (Triple<T>, FieldRotation<T>) { (self.translation, self.rotation) }
-    fn body(e: &Ephemeris, frame: BodyFrame, m: &FieldMoment<T>) -> Option<Self> {
-        if frame.axes != BodyAxes::Equator { return Some(Self::cut(FieldTransform::body(e, frame, m)?)); }
-        let place = -e.state_at(frame.center, BodyFrame::new(frame.center, BodyAxes::Icrf), m)?;
-        let turning = FieldTurn::from(e.field_equator(frame.center, &m.with(Derivative1::variable(m.date.shift.part())))?);
-        Some(Self { translation: place.position, velocity: place.velocity, rotation: e.field_equator(frame.center, m)?, rate: whole(turning.rate) })
+    fn body(e: &Ephemeris, frame: BodyFrame, m: &FieldMoment<T>) -> Option<Box<Self>> {
+        if frame.axes != BodyAxes::Equator { return FieldTransform::body(e, frame, m).map(|change| boxed(|| Self::cut(*change))); }
+        let place = e.state_at(frame.center, BodyFrame::new(frame.center, BodyAxes::Icrf), m)?;
+        boxed_some(|| {
+            let place = -*place;
+            let turning = FieldTurn::from(e.field_equator(frame.center, &m.with(Derivative1::variable(m.date.shift.part())))?);
+            Some(Self { translation: place.position, velocity: place.velocity, rotation: e.field_equator(frame.center, m)?, rate: whole(turning.rate) })
+        })
     }
 }
 
@@ -320,20 +336,22 @@ impl<T: Scalar> FieldStep<T> for FieldTransform<T> {
     type Still = FullTransform;
     fn of(change: &FullTransform) -> Self { Self::fixed(change) }
     fn pose(&self) -> (Triple<T>, FieldRotation<T>) { (self.place.position, self.turn.rotation) }
-    fn body(e: &Ephemeris, frame: BodyFrame, m: &FieldMoment<T>) -> Option<Self> {
+    fn body(e: &Ephemeris, frame: BodyFrame, m: &FieldMoment<T>) -> Option<Box<Self>> {
         let BodyFrame { center, axes } = frame;
-        Some(match axes {
-            BodyAxes::Icrf => (-e.state_at(center, above(center), m)?).into(),
+        match axes {
+            BodyAxes::Icrf => { let place = e.state_at(center, above(center), m)?; Some(boxed(|| (-*place).into())) }
             BodyAxes::Equator => {
-                let place = -e.state_at(center, BodyFrame::new(center, BodyAxes::Icrf), m)?;
-                let turning = FieldTurn::from(e.field_equator(center, &m.with(Derivative2::variable(m.date.shift.part())))?);
-                Self::from(place).then(&FieldTurn { rotation: e.field_equator(center, m)?, rate: whole(turning.rate), acceleration: whole(turning.acceleration) }.into())
+                let place = e.state_at(center, BodyFrame::new(center, BodyAxes::Icrf), m)?;
+                boxed_some(|| {
+                    let turning = FieldTurn::from(e.field_equator(center, &m.with(Derivative2::variable(m.date.shift.part())))?);
+                    Some(Self::from(-*place).then(&FieldTurn { rotation: e.field_equator(center, m)?, rate: whole(turning.rate), acceleration: whole(turning.acceleration) }.into()))
+                })
             }
-            BodyAxes::Fixed => e.field_turning(center, m).into(),
-            BodyAxes::Rotating { other, ratio } => e.field_rotating(center, other, ratio, m)?,
-            BodyAxes::L1(other) => e.field_libration(center, other, false, m)?,
-            BodyAxes::L2(other) => e.field_libration(center, other, true, m)?,
-            BodyAxes::Local(station) => Self::fixed(&station.frame().into()),
-        })
+            BodyAxes::Fixed => Some(boxed(|| e.field_turning(center, m).into())),
+            BodyAxes::Rotating { other, ratio } => e.field_rotating(center, other, ratio, m),
+            BodyAxes::L1(other) => e.field_libration(center, other, false, m),
+            BodyAxes::L2(other) => e.field_libration(center, other, true, m),
+            BodyAxes::Local(station) => Some(boxed(|| Self::fixed(&station.frame().into()))),
+        }
     }
 }

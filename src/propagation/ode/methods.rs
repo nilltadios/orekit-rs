@@ -2,6 +2,7 @@
 use super::{first_step, settle, Counted, Failure, Next, Outcome, Problem, Step, Steps};
 use super::super::dp853;
 use super::super::events::{EventState, Occurrence};
+use crate::frames::heap::apart;
 use crate::math::fast::pow;
 use std::array::from_fn;
 
@@ -34,8 +35,9 @@ impl<const N: usize> Scheme<N> {
     /// Integrates from 0 to `end`, without output on the way.
     pub fn integrate(&self, problem: &mut impl Problem<N>, y: &[f64; N], end: f64) -> Result<Outcome<N>, Failure> {
         match self {
-            Self::Adaptive(Adaptive::DormandPrince853, steps) => super::integrate(problem, y, end, steps, &[], |_, _, _| ()),
-            Self::Even(Even::ClassicalRungeKutta, length) => super::integrate_evenly(problem, y, end, length.abs()),
+            // these two in functions of their own, or their steps would take stack beside those of the other methods
+            Self::Adaptive(Adaptive::DormandPrince853, steps) => apart(|| super::integrate(problem, y, end, steps, &[], |_, _, _| ())),
+            Self::Even(Even::ClassicalRungeKutta, length) => apart(|| super::integrate_evenly(problem, y, end, length.abs())),
             _ if end == 0.0 => Ok(Outcome { t: 0.0, y: *y, slope: [f64::NAN; N], calls: 0, events: Vec::new(), changes: Vec::new() }),
             Self::Even(method, length) => evenly(problem, y, end, *method, length.abs()),
             Self::Adaptive(Adaptive::GraggBulirschStoer, steps) => super::bulirsch_stoer::integrate(problem, y, end, steps),

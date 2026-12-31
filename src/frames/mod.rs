@@ -42,7 +42,7 @@ pub use sidereal::earth_rotation_angle;
 pub use transform::{Chain, FullTransform, StaticTransform, Transform};
 pub(crate) use tree::Track;
 pub use tree::{FieldLevel, FieldProvider, FieldTree, Frame, FrameError, Hanging, Level, ElementsPath, Mover, OrbitPath, Orphan, Path, Provider, Tree, on_elements, on_orbit};
-pub(crate) use transform::between;
+pub(crate) use transform::{between, between_boxed};
 
 use crate::ccsds::Motion;
 use crate::math::fast::{atan2, sin_cos, TWO_PI};
