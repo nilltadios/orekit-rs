@@ -5947,6 +5947,8 @@ try PropagatorEquations src/propagation/observed.rs "if self.end < 0.0 && self.w
 try PropagatorEquations src/propagation/observed.rs "any(|x| x.is_nan()) || self.inner.goes_on()) {" "any(|x| x.is_nan())) {"
 CASES="1500 0 FREE"
 try PropagatorEquations src/propagation/ode.rs "{ *sum += weight * k; }" "{ _ = (sum, k, weight); }"
+try PropagatorEquations src/propagation/observed/load.rs "const BESIDE: bool = true;" "const BESIDE: bool = false;"
+try PropagatorEquations src/propagation/observed.rs "const BESIDE: bool = P::BESIDE;" "const BESIDE: bool = false;"
 try PropagatorEquations $q " && (self.see)(t, y, None, Turned::Still).is_err());" ");"
 CASES="1500 0 MEAN"
 try PropagatorEquations src/propagation/observed.rs "(true, Some(watch)) = (self.inner.lacks_terms(), &self.watch)" "(true, Some(watch)) = (false, &self.watch)"
