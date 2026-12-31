@@ -2606,7 +2606,7 @@ try TimeFiles $m "rest[..n.min(18)]" "rest[..n.min(17)]"
 try TimeFiles $m "[] | [b'Z'] => 0," "[] | [b'Z', ..] => 0,"
 try TimeFiles src/time/calendar.rs "} else if days > 363 {" "} else if days > 364 {"
 try TimeFiles $m "if n == 0 { return None; }" ""
-try TimeFiles src/time/calendar.rs "match (self.j2000_day() + 6) % 7" "match (self.j2000_day() + 7) % 7"
+try TimeFiles src/time/calendar.rs "self.j2000_day().wrapping_add(6) % 7" "self.j2000_day().wrapping_add(7) % 7"
 try TimeFiles $m "* if *sign == b'-' { -1 } else { 1 }" ""
 CASES=300
 m=src/propagation/events.rs
@@ -4234,7 +4234,7 @@ try Propagation $m "(0, 116092271.0 / 8848465920.0)" "(0, 116092272.0 / 88484659
 try Propagation $m "(0, -364463.0 / 1920240.0)" "(0, -364462.0 / 1920240.0)"
 m=src/propagation/maneuvers.rs
 try Maneuver $m "pub(crate) const G0: f64 = 9.80665;" "pub(crate) const G0: f64 = 9.8066500000000019;"
-try Maneuver $m "v.x.abs().max(v.y.abs().max(v.z.abs()))" "v.x.abs().max(v.y.abs())"
+try Maneuver $m "max(max(v.x.abs(), v.y.abs()), v.z.abs())" "max(v.x.abs(), v.y.abs())"
 try Maneuver $m ".abs() + self.gap / 2.0" ".abs() + self.gap"
 try Maneuver $m "if inside == 0.0 { inside" "if false { inside"
 try Maneuver $m "{ c.0 <= date } else { date < c.0 }" "{ c.0 < date } else { date < c.0 }"
@@ -9890,6 +9890,8 @@ try Control src/propagation/free.rs "FieldRotation([q0, q1, q2, q3].map(Gradient
 try Calendar src/time/offset.rs "|| power.len() > 10 {" "|| power.len() > 10 || whole.is_empty() && part.is_empty() {"
 try DelayPartials src/troposphere/source.rs "h * G::constant(dry)" "h * dry"
 try DamagedFiles src/gnss/antenna.rs "!last(s.from) && " ""
+# what docs/CORRECTNESS-REVIEW.md has found: the weather of laser ranging depends on the date asked for before
+try CrdHistory src/crd.rs "date.since(self.records[i].date) <= 0.0)" "date.since(self.records[i].date) < 0.0)"
 # a new state for a part of a propagation that got another law
 CASES=40
 try FieldGnssPropagator src/propagation/field/formula.rs "Arc::clone(&self.original.as_deref().unwrap_or(&self.common).law)" "Arc::clone(&self.common.law)"

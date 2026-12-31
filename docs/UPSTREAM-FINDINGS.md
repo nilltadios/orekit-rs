@@ -1991,9 +1991,13 @@ state for that, but the detectors with derivatives ask `getEventFunction()`, whi
 **F494. `RESET_EVENTS` never ends for motions by formula.** Run `tools/java.sh UpstreamFindings lookAgain`. After such an answer `AbstractAnalyticalPropagator.acceptStep` lets the detectors look through the whole step again (`evaluateStep(interpolator)`), not from the event on as Hipparchus does in an integration. The step is
 the whole propagation there. An event before has the same sign on its way, so it is found again: a handler that answers `RESET_EVENTS` at every node gets the first two of them over and over. `FieldAbstractAnalyticalPropagator` does the same. The port finds the same events and gives up after 100,000 answers.
 
-**NEW-21. `AdapterPropagator` loses the rates of integrated numbers behind an effect.** `basicPropagate` first adds the numbers of the reference state that an effect has left out, and then the rates of those numbers that the state does not have.
+**F495. `AdapterPropagator` loses the rates of integrated numbers behind an effect.** `basicPropagate` first adds the numbers of the reference state that an effect has left out, and then the rates of those numbers that the state does not have.
 By then it has them all, so no rate is ever added. An `AdapterPropagator` without effects gives the rate of the integrated seconds of an ephemeris, and one with a `J2DifferentialEffect` gives none. The numbers themselves are those of the
-first date for all dates in both, as in NEW-16: 0 seconds after a minute. The port copies this condition, but no comparison has integrated numbers behind effects.
+first date for all dates in both, as in F463: 0 seconds after a minute. The port copies this condition, but no comparison has integrated numbers behind effects.
+
+**F496. Humidity at a CRD record depends on the preceding query.** Give `CRD.Meteo` three records ten seconds apart with humidity missing, 80 and 90. Ask for the humidity at 5 s and then 10 s.
+The second result is NaN. A fresh reader at 10 s gives 80, as does the first reader after a query at 15 s. `bracketDate` reuses a pair up to and including its upper endpoint.
+The missing value still contributes NaN when multiplied by zero. The port copies this with `Pass::meteo`. Run `tools/java.sh UpstreamFindings crdHumidity`.
 
 ## Wasted work (seen in the source, not timed separately)
 
@@ -2006,9 +2010,3 @@ first date for all dates in both, as in NEW-16: 0 seconds after a minute. The po
 
 `FastMath` sin, cos, tan, atan, exp, log and cbrt stay within 1 ulp of `StrictMath` on 3 million random arguments per
 case. A suspected null pointer in `TODProvider.getNonInterpolatingProvider` cannot be reached: the caller checks first.
-
-## Weather in laser ranging data
-
-**NEW-1. Humidity at a CRD record depends on the preceding query.** Give `CRD.Meteo` three records ten seconds apart with humidity missing, 80 and 90. Ask for the humidity at 5 s and then 10 s.
-The second result is NaN. A fresh reader at 10 s gives 80, as does the first reader after a query at 15 s. `bracketDate` reuses a pair up to and including its upper endpoint.
-The missing value still contributes NaN when multiplied by zero. The port copies this with `Pass::meteo`. Run `tools/java.sh UpstreamFindings crdHumidity`.

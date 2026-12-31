@@ -6567,7 +6567,7 @@ public final class UpstreamFindings {
             var adapter = new AdapterPropagator(record.getGeneratedEphemeris());
             if (effect) adapter.addEffect(new J2DifferentialEffect(orbit, orbit, true, Constants.EIGEN5C_EARTH_EQUATORIAL_RADIUS, Constants.EIGEN5C_EARTH_MU, 1.0826e-3));
             SpacecraftState s = adapter.propagate(start.shiftedBy(60));
-            System.out.printf("NEW-21 AdapterPropagator %s effect: %d rates of additional states, and %.0f integrated seconds after a minute%n", effect ? "with an" : "without", s.getAdditionalStatesDerivatives().size(),
+            System.out.printf("F495 AdapterPropagator %s effect: %d rates of additional states, and %.0f integrated seconds after a minute%n", effect ? "with an" : "without", s.getAdditionalStatesDerivatives().size(),
                 s.getAdditionalState("seconds")[0]);
         }
     }
@@ -6832,7 +6832,7 @@ public final class UpstreamFindings {
         var weather = block.getMeteoData();
         for (int dt : new int[]{5, 10, 15, 10}) {
             var date = t.shiftedBy(dt);
-            System.out.println("NEW-1 humidity at " + dt + " s, same reader " + weather.getMeteo(date).getHumidity() + ", fresh reader " + block.getMeteoData().getMeteo(date).getHumidity());
+            System.out.println("F496 humidity at " + dt + " s, same reader " + weather.getMeteo(date).getHumidity() + ", fresh reader " + block.getMeteoData().getMeteo(date).getHumidity());
         }
     }
 
