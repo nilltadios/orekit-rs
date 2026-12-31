@@ -6572,6 +6572,27 @@ public final class UpstreamFindings {
         }
     }
 
+    /** An ephemeris made from an ephemeris, with another attitude law. */
+    static void formerLawOfAnEphemeris() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new KeplerianOrbit(7.2e6, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 1000, 1e-6, 1e-6));
+        p.setInitialState(new SpacecraftState(orbit));
+        var record = p.getEphemerisGenerator();
+        p.propagate(start.shiftedBy(600));
+        BoundedPropagator first = record.getGeneratedEphemeris();
+        // attitudes for five minutes
+        first.setAttitudeProvider(new org.orekit.attitudes.TabulatedProvider(FramesFactory.getGCRF(), java.util.stream.IntStream.range(0, 6)
+            .mapToObj(i -> new TimeStampedAngularCoordinates(start.shiftedBy(60 * i), Rotation.IDENTITY, Vector3D.ZERO, Vector3D.ZERO)).toList(), 2, AngularDerivativesFilter.USE_R));
+        BoundedPropagator second = first.getEphemerisGenerator().getGeneratedEphemeris();
+        for (BoundedPropagator one : List.of(second, first)) {
+            one.setAttitudeProvider(new FrameAlignedProvider(FramesFactory.getGCRF()));
+            String what;
+            try { what = "is at " + one.propagate(start.shiftedBy(500)).getPosition().getNorm() + " m"; } catch (OrekitException e) { what = e.getMessage(); }
+            System.out.println("F497 " + (one == first ? "the ephemeris itself" : "an ephemeris made from an ephemeris") + ", with another law after its table of attitudes: " + what);
+        }
+    }
+
     /** Matrices that are asked for anew after they were cleared. */
     static void clearedMatrices() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -6985,6 +7006,7 @@ public final class UpstreamFindings {
         fieldMessages();
         numbersInEphemerides();
         ratesBehindEffects();
+        formerLawOfAnEphemeris();
         clearedMatrices();
         frozenAfterFailure();
         forgottenMassRate();

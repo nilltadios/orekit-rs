@@ -154,7 +154,7 @@ pub(crate) fn placed(law: &Law, world: World, frame: Frame, date: Epoch, orbit: 
 }
 
 /// The attitude that a law gives in a frame to a satellite that is on this path at this date.
-fn attitude(law: &Law, site: Site, date: Epoch, path: &Path) -> Result<Motion, Error> {
+pub(super) fn attitude(law: &Law, site: Site, date: Epoch, path: &Path) -> Result<Motion, Error> {
     law.motion(date, &mut Here { site, date, path }).ok_or(Error::Attitude(date))
 }
 

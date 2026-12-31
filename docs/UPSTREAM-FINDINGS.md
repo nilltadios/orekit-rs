@@ -1999,6 +1999,10 @@ first date for all dates in both, as in F463: 0 seconds after a minute. The port
 The second result is NaN. A fresh reader at 10 s gives 80, as does the first reader after a query at 15 s. `bracketDate` reuses a pair up to and including its upper endpoint.
 The missing value still contributes NaN when multiplied by zero. The port copies this with `Pass::meteo`. Run `tools/java.sh UpstreamFindings crdHumidity`.
 
+**F497. An ephemeris of an ephemeris still needs the attitude law that was replaced.** The propagator that `getEphemerisGenerator` of an `IntegratedEphemeris` or `Ephemeris` gives takes its orbits from there with `propagateOrbit`, which makes
+a whole state with an attitude by the law of the first ephemeris. After `setAttitudeProvider` that attitude is thrown away, but where there is none the propagation still fails. In the example the first law is a table for five minutes: with
+another law for both, the first ephemeris gives a state after 500 s, and the one made from it ends with "unable to generate new data". The port copies this.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

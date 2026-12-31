@@ -220,11 +220,16 @@ impl Effect {
 }
 
 impl View<'_> {
-    /// The rotation of the satellite, or that by another law for a satellite at some place.
+    /// The rotation of the satellite, or that by another law for a satellite at some place; `None` where the axes of this law do not exist, since Orekit fails there.
     pub(super) fn turned_by(&self, attitude: Option<Attitude>, at: impl FnOnce() -> Option<Place>) -> Option<Rotation> {
         Some(match attitude {
             Some(Attitude::Fixed(rotation)) => rotation,
-            Some(attitude) => View { scene: &Scene { attitude, ..*self.scene }, frozen: true, facing: None, turned: None, at: at()?, ..*self }.attitude(),
+            Some(attitude) => {
+                let at = at()?;
+                let (p, v) = at.motion();
+                if !attitude.is_defined(p, v) { return None; }
+                View { scene: &Scene { attitude, ..*self.scene }, frozen: true, facing: None, turned: None, at, ..*self }.attitude()
+            }
             None => self.attitude(),
         })
     }

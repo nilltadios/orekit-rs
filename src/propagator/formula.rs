@@ -1,5 +1,5 @@
 //! Propagators that know the state at any date from a formula or from what is stored: the counterpart of `AbstractAnalyticalPropagator`.
-use super::common::{Common, Site};
+use super::common::{attitude, Common, Site};
 use super::matrices::{open, Followed, Following, Harvester, Wanted};
 use super::{Along, Bounded, Error, Numbers, Path, Propagator, Provided, State, Step, StepHandler, Watch, World};
 use crate::analytical::flight::{self, Flight, Theory, ToInertial};
@@ -68,6 +68,8 @@ pub trait Formula: Send {
     const ANEW: bool = false;
     /// Whether a state can depend on the date that was asked for before.
     const SEARCHES: bool = false;
+    /// Whether the law is asked also where another propagator only wants the path and the mass.
+    const TURNS: bool = false;
     /// Whether that one lacks what is computed for each state.
     fn starts_plain(&self) -> bool { false }
     /// Whether its mass is that of the initial state as [`Propagator::initial`] gives it, which a change of states has changed already then. What is computed may fail there.
@@ -113,6 +115,8 @@ pub struct Analytical<'a, F: Formula> {
     last: [Epoch; 2],
     /// Whether only the path and the mass of the formula count.
     bare: bool,
+    /// The law that must give an attitude then too, if the other propagator has another one.
+    behind: Option<Law>,
     /// What another propagator keeps, whose initial state gives the mass.
     original: Option<Box<Common<'a>>>,
     /// The states to which events have changed it meanwhile, with the satellite before.
@@ -124,7 +128,7 @@ pub struct Analytical<'a, F: Formula> {
 }
 
 impl<F: Formula + Clone> Clone for Analytical<'_, F> {
-    fn clone(&self) -> Self { Self { common: self.common.clone(), formula: self.formula.clone(), memory: Cell::default(), last: self.last, bare: self.bare, original: None, changed: Vec::new(), followed: Vec::new(), former: self.former.clone() } }
+    fn clone(&self) -> Self { Self { common: self.common.clone(), formula: self.formula.clone(), memory: Cell::default(), last: self.last, bare: self.bare, behind: self.behind.clone(), original: None, changed: Vec::new(), followed: Vec::new(), former: self.former.clone() } }
 }
 
 const EVER: [Epoch; 2] = [Epoch(TimeOffset::NEG_INFINITY), Epoch(TimeOffset::POS_INFINITY)];
@@ -132,7 +136,7 @@ const EVER: [Epoch; 2] = [Epoch(TimeOffset::NEG_INFINITY), Epoch(TimeOffset::POS
 impl<'a, F: Formula> Analytical<'a, F> {
     /// With the initial state that the formula gives where it starts. Its states must be in this frame.
     pub fn of(world: World<'a>, frame: Frame, formula: F, law: Law) -> Result<Self, Error> {
-        let mut new = Self { common: Common::new(world, frame, law), formula, memory: Cell::default(), last: EVER, bare: false, original: None, changed: Vec::new(), followed: Vec::new(), former: None };
+        let mut new = Self { common: Common::new(world, frame, law), formula, memory: Cell::default(), last: EVER, bare: false, behind: None, original: None, changed: Vec::new(), followed: Vec::new(), former: None };
         let own = new.own()?;
         new.common.set(own);
         Ok(new)
@@ -149,7 +153,7 @@ impl<'a, F: Formula> Analytical<'a, F> {
 
     /// The same with a law, and numbers that are computed, which are there already.
     pub(super) fn with(common: Common<'a>, formula: F, data: &Numbers) -> Result<Self, Error> {
-        let mut new = Self { common, formula, memory: Cell::default(), last: EVER, bare: false, original: None, changed: Vec::new(), followed: Vec::new(), former: None };
+        let mut new = Self { common, formula, memory: Cell::default(), last: EVER, bare: false, behind: None, original: None, changed: Vec::new(), followed: Vec::new(), former: None };
         let mut first = match new.formula.initial() { Some(theirs) => theirs.ok_or(Error::NoState)?, None => new.plain(new.formula.start())? };
         for (name, values) in new.common.others(data).map(|(n, v)| (n.clone(), v.to_vec())).collect::<Vec<_>>() { first.data.put(name, values); }
         new.common.set(first);
@@ -253,6 +257,7 @@ impl<'a, F: Formula> Analytical<'a, F> {
             (point, true) => Point { facing: point.facing, ..Point::new(point.path, point.mass) },
         };
         let date = own;
+        if let (true, Some(law)) = (self.bare, &self.behind) { attitude(law, self.common.site(), date, point.facing.as_ref().unwrap_or(&point.path))?; }
         let attitude = match point.attitude { Some(known) => known, None => self.common.attitude(date, &point.facing.unwrap_or(point.path))? };
         Ok(State { mass_rate: if self.common.mass_rates { point.mass_rate } else { 0.0 }, data: point.data, rates: point.rates, ..State::new(date, frame, point.path, attitude, point.mass) })
     }
@@ -515,7 +520,11 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for View<'a, F> {
     fn world(&self) -> World<'a> { self.own.world }
     fn frame(&self) -> Frame { self.own.frame }
     fn law(&self) -> &Law { &self.own.law }
-    fn set_law(&mut self, law: Law) { self.own.law = law; }
+    /// Until then it is that of the copy.
+    fn set_law(&mut self, law: Law) {
+        self.own.law = law;
+        if F::TURNS { self.of.behind.get_or_insert_with(|| self.of.common.law.clone()); }
+    }
     fn initial(&self) -> Option<State> { self.of.initial() }
     fn start(&self) -> Option<Epoch> { self.own.start }
     fn provided(&self) -> &[Provided<'a>] { &self.own.provided }
@@ -579,7 +588,7 @@ impl<'a> Analytical<'a, Flight> {
         let adopted = if let Theory::Kepler(_) = theory { Adopted::Fitted } else { Adopted::Given };
         let given = State::new(date, frame, Path::Orbit(*orbit), common.attitude_alone(date, Path::Orbit(*orbit))?, mass);
         let formula = Flight::new(theory, &flight::State { date, orbit: *orbit, mass })?;
-        let mut new = Self { common, formula, memory: Cell::default(), last: EVER, bare: false, original: None, changed: Vec::new(), followed: Vec::new(), former: None };
+        let mut new = Self { common, formula, memory: Cell::default(), last: EVER, bare: false, behind: None, original: None, changed: Vec::new(), followed: Vec::new(), former: None };
         new.adopt(adopted, &given)?;
         Ok(new)
     }

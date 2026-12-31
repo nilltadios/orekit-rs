@@ -329,7 +329,7 @@ try Measurement $m "Some([wrap(sight.alpha(), near), sight.delta()])" "Some([wra
 try Measurement $m "let sight = axes.apply(signal.sight(date.shifted(-signal.first()?))?.normalize());" "let sight = axes.apply(signal.sight(date.shifted(-signal.first()?))?);"
 m=src/measurements/partials.rs
 try Measurement $m "rotation: turned(quaternion(spin.rotation), rate.0, date.shift)" "rotation: quaternion(spin.rotation)"
-try Measurement $m "let a = r / (-(r * v.norm_sq() / mu) + number(2.0));" "let a = (-(r * v.norm_sq() / mu) + number(2.0)).inverse() * r;"
+try Measurement $m "let a = r / (-(r * v.norm_sq() / mu) + 2.0);" "let a = (-(r * v.norm_sq() / mu) + 2.0).inverse() * r;"
 try Measurement $m "let there = orbit.at(date.later(-signal.from(emission, true)?))?;" "let there = orbit.shifted(-signal.from(emission, true)?)?;"
 try Measurement src/measurements.rs "self.position.scale(self.mu / (r * r * r))" "self.position.scale(self.mu / r / r / r)"
 try Measurement src/measurements.rs "(tolerance, a) = (mu * 1e-9," "(tolerance, a) = (mu * 1e-6,"
@@ -829,7 +829,7 @@ try GnssProcessing $m "1.0 / (2.0 * d[0]) - 1.0)" "1.0 / (2.0 * d[0])) - 1.0"
 try GnssProcessing $m ".distance <= ratio)" ".distance < ratio)"
 try GnssProcessing $m "let mut gaps: Vec<f64> = estimates.iter().zip(integers).map(|(e, &z)| e - z as f64)" "let mut gaps: Vec<f64> = estimates.iter().zip(integers).map(|(e, &z)| e - (z as f64 + 1e-15))"
 try GnssProcessing $m "sum + cross(i, k) * x[k]" "sum + cross(i, k) * (x[k] * (1.0 + f64::EPSILON))"
-try GnssProcessing $m "d.len() == 3 && d.ends_with('5')" "false"
+try GnssProcessing $m "frac.as_bytes()[2] >= b'5'" "frac.as_bytes()[2] > b'5'"
 try GnssProcessing $m "wavelength.to_bits());" "(wavelength as f32 as f64).to_bits());"
 m=src/gnss/slips.rs
 try GnssProcessing $m "track.last = (track.last + 1) % self.count;" "track.last = track.last % self.count;"
@@ -2079,8 +2079,8 @@ try Matrices src/orbits/smooth.rs "const LARGEST: f64 = 1.0e3;" "const LARGEST: 
 m=src/analytical/partials/brouwer_lyddane.rs
 try Matrices $m "let w22 = over(open * ecf.plus(2.0), n2);" "let w22 = open * ecf.plus(2.0) / n2;"
 try Matrices $m "if self.i_long[0].value().is_finite() { i1 = i1 + c2g * self.i_long[0]; }" "i1 = i1 + c2g * self.i_long[0];"
-try Matrices $m ".at_most(MAX_ECCENTRICITY)" ""
-try Matrices $m ".at_least(0.0)" ""
+try Matrices $m "if e.value() >= MAX_ECCENTRICITY { T::from(MAX_ECCENTRICITY) } else " ""
+try Matrices $m "else if e.value() <= 0.0 { T::ZERO } " ""
 try Matrices $m "(self.rates[0] + one) * turn" "(self.rates[0] * turn + turn)"
 m=src/analytical/partials/eckstein_hechler.rs
 try Matrices $m "shift.value().abs() > 1.0e-12" "shift.value().abs() > 1.0e-9"
@@ -2214,7 +2214,7 @@ try Impulse $m "exp(-sign * cost.of(delta_v) / (G0 * isp))" "exp(-cost.of(delta_
 try Impulse $m "mass: old.mass + mass, " ""
 try Impulse $m "rotation.apply_inverse(delta_v)" "rotation.apply(delta_v)"
 try Impulse $m "frozen: true, " ""
-try Impulse $m "at: at()?, " ""
+try Impulse $m "turned: None, at, " "turned: None, "
 try Impulse $m "        self.recent = [const { None }; 4];
 " ""
 try Impulse $m "for l in &mut self.live { l.restart(self.to >= new.date); }" ""
@@ -2288,7 +2288,7 @@ try Effects $f "facing: Some(plain.orbit)" "facing: None"
 try Effects $f "parts.iter().rev().min_by_key" "parts.iter().min_by_key"
 try Effects $f "if dates[0] >= last[0]" "if dates[0] > last[0]"
 try Effects $f "spans.change(dates[0], flight.clone(), true);" "spans.change(dates[1], flight.clone(), true);"
-try Effects src/events/flying.rs "facing: None, turned: None, at:" "turned: None, at:"
+try Effects src/events/flying.rs "facing: None, turned: None, at," "turned: None, at,"
 try Effects src/events/scene.rs "g.is_nan() && !self.at.p.x.is_nan()" "g.is_nan()"
 try Effects src/events/flying.rs "scene.attitude.is_defined(p, v)" "true"
 try Effects src/ffi/flights.rs "if !self.equinoctial[0][0].is_nan()" "if false"
@@ -2596,7 +2596,7 @@ m=src/time/calendar.rs
 try Time $m "(400 * l + 292194288)" "(400 * l + 292193888)"
 CASES=2000
 m=src/time/scales.rs
-try Frame $m "if o.seconds < 0 { (o.seconds - 43200) % 86400 + 43200 }" "if o.seconds < -129600 { (o.seconds - 43200) % 86400 + 43200 }"
+try Frame $m "if o.seconds < 0 { o.seconds.wrapping_sub(43200) % 86400 + 43200 }" "if o.seconds < -129600 { o.seconds.wrapping_sub(43200) % 86400 + 43200 }"
 m=src/time/iso.rs
 try TimeFiles $m "Some(i) if i > 0 =>" "Some(i) if i > 8 =>"
 try TimeFiles $m "second.seconds < 62" "second.seconds < 61"
@@ -4178,10 +4178,10 @@ try Utilities $m "if size.value() == 0.0 { return compose([T::ONE, T::ZERO, T::Z
 try Utilities $m "(q0 * (a * q0 - b) + s * q) * 2.0 - a" "(q0 * (a * q0 - b) + s * q) * 2.0 - a * 1.0000000000000002"
 m=src/math/roots.rs
 try Utilities $m "let start = min + 0.5 * (max - min);" "let start = 0.5 * (min + max);"
-try Utilities $m "a.1.abs().max(b.1.abs()) < accuracy.value" "a.1.abs().min(b.1.abs()) < accuracy.value"
+try Utilities $m "fast::max(a.1.abs(), b.1.abs()) < accuracy.value" "fast::min(a.1.abs(), b.1.abs()) < accuracy.value"
 try Utilities $m "a.0.next_up() >= b.0" "false"
 try Utilities $m "if value * a.1 <= 0.0 {" "if value * a.1 < 0.0 {"
-try Utilities $m "if lower >= start || start >= upper { return None; }" "if lower > start || start > upper { return None; }"
+try Utilities $m "|| lower >= start || start >= upper { return None; }" "|| lower > start || start > upper { return None; }"
 m=src/math/gradient.rs
 try Utilities $m "self.compose(less * self.v, p * less)" "self.compose(fast::pow(self.v, p), p * less)"
 try Utilities $m "let p = fast::powi(self.v, n - 1);" "let p = fast::powi(self.v, n) / self.v;"
@@ -7930,9 +7930,9 @@ try FieldEnvironment $m "p, hour_angle, indices)" "p, T::from(hour_angle.value()
 try FieldEnvironment $m ".position(p), Triple::ZERO).1" ".position(p), p).1"
 try FieldEnvironment $m "from_earth.at_rest().static_inverse().position(p)" "p"
 try FieldEnvironment $m "if height > ALT_RHO[ALT_RHO.len() - 1][0] { return Some(T::ZERO); }" "if height > ALT_RHO[ALT_RHO.len() - 1][0] { return None; }"
-try FieldEnvironment $m "if !(height >= ALT_RHO[0][0]) { return None; }" "if !(height >= ALT_RHO[0][0]) { return Some(T::ZERO); }"
+try FieldEnvironment $m "if height < ALT_RHO[0][0] { return None; }" "if height < ALT_RHO[0][0] { return Some(T::ZERO); }"
 try FieldEnvironment $m "half2 * half.pow(exponent - 2.0)" "half.pow(exponent)"
-try FieldEnvironment $m "if day.value() == 0.0 { return Some(night); }" "if day.value() < 0.5 { return Some(night); }"
+try FieldEnvironment $m "if day.value().abs() <= f64::from_bits(1) { return Some(night); }" "if day.value() < 0.5 { return Some(night); }"
 try FieldEnvironment $m "T::from(high[k] / low[k]).power(part)" "(part * (crate::math::fast::log(high[k]) - crate::math::fast::log(low[k]))).exp()"
 m=src/atmosphere/gradient/jacchia_bowman.rs
 try FieldEnvironment $m "if !(altitude.value() >= 90000.0) { return None; }" ""
@@ -9897,5 +9897,17 @@ CASES=40
 try FieldGnssPropagator src/propagation/field/formula.rs "Arc::clone(&self.original.as_deref().unwrap_or(&self.common).law)" "Arc::clone(&self.common.law)"
 CASES=30000
 JAVA_OPTS="-Xmx2g -Dorekit.odd=true" try Lambert src/lambert.rs "crate::math::fast::min((tau / PI).floor(), i32::MAX as f64)" "(tau / PI).floor().min(i32::MAX as f64)"
+CASES="4000 45 NUMERICAL"
+# a kept orbit of a kept orbit with another law, where the former law ends
+one 1524 Propagator src/propagator/formula.rs "if F::TURNS {" "if false {"
+CASES="60000 51 STORED"
+# the same for a table with a law
+one 13704 Propagator src/propagator/kept.rs "    type Memory = ();
+    const ANEW: bool = true;
+    const TURNS: bool = true;" "    type Memory = ();
+    const ANEW: bool = true;"
+CASES="1500 42 KEPLER"
+# an impulse along axes that an orbit exactly above the equator does not have
+one 959 PropagatorMatrices src/events/flying.rs "if !attitude.is_defined(p, v) { return None; }" ""
 unset CASES
 exit $missed
