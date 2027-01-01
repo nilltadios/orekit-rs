@@ -9,7 +9,6 @@ use crate::gnss::{glonass::{fixed, sent, Course, Settings, MU}, StateMessage};
 use crate::math::{Rotation, Vector3};
 use crate::orbits::Orbit;
 use crate::propagation::{observed::{carry, Pace, Turned}, Variables};
-use crate::time::Epoch;
 
 /// The motion that the interface document of GLONASS describes. As in Orekit, what a propagation to a date gives has gone through the frame PZ-90.11 on the way, but not what a propagation from one date to
 /// another gives, nor what handlers and the way kept show, nor the state from which it goes on.

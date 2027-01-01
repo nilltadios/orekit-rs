@@ -211,7 +211,7 @@ pub unsafe extern "C" fn orekit_rs_mean_partials(ctx: &Context, set: &Settings, 
         shared.with(job, |forces| {
             if !forces.have_derivatives(&parameters) { return; }
             let near = |short| Averaged::new(forces, job.start, &job.state, short);
-            if let Some((mut mean, mut short)) = near(false).ok().zip(near(true)) {
+            if let Some((mut mean, mut short)) = near(false).ok().zip(near(true).ok()) {
                 let (rates, terms) = out.split_at_mut(size);
                 put(rates, &mean.partials(*date, state, &parameters));
                 put(terms, &short.changing_terms(job.start, &job.state, &parameters).partials(*date, state));

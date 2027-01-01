@@ -693,7 +693,7 @@ impl Problem<7> for Motion<'_, '_> {
                     }
                     // only an impulse that is given needs the attitude of a law of its own
                     let slope = self.slope;
-                    match self.guided(y, Some(&slope), |guide, course, world| Some(guide.for_impulse(i, date, course, world))) {
+                    match self.guided(y, Some(&slope), |guide, course, world| Ok(guide.for_impulse(i, date, course, world))) {
                         Some(None) => {}
                         Some(Some(Ok(q))) => self.met = q,
                         _ => { self.left_range = true; return (event.t, [f64::NAN; 7]); }
@@ -754,7 +754,7 @@ impl Problem<7> for Motion<'_, '_> {
 
 impl observed::Host<7> for Motion<'_, '_> {
     fn noted(&mut self, t: f64) { if let Some(r) = &mut self.recording { r.event(t); } }
-    fn adopt(&mut self, new: &crate::propagator::State) -> Option<State> { observed::numbers(new, if self.free.is_some() { None } else { Some(self.variables) }) }
+    fn adopt(&mut self, new: &crate::propagator::State) -> Option<State> { observed::numbers(new, if self.free.is_some() { None } else { Some(self.variables) }).ok() }
     fn renews(&self, event: usize) -> bool {
         event < self.guided_from && match self.source(event) { Source::Impulse(..) | Source::Burn(..) => true, Source::Sunlight(_) => false, Source::More(more, i, _) => matches!(more.forces[i], Force::Engine(_)) }
     }

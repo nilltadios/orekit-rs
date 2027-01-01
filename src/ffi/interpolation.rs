@@ -59,7 +59,7 @@ pub unsafe extern "C" fn orekit_rs_orbits(n: usize, rows: *const Row, set: i32, 
     let mut failed = 0;
     forget();
     for (i, (row, out)) in rows.iter().zip(out).enumerate() {
-        let found = || {
+        let found = || -> Result<Row, Error> {
             let o = row.made()?.convert(Variables::from_ids(set, angle).ok_or_else(|| Error::refused("no such elements"))?)?;
             let o = if dt == 0.0 { o } else { o.shifted(dt)? };
             let mut row = Row::of(&o);

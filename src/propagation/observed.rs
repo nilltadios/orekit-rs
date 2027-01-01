@@ -4,7 +4,6 @@ pub(crate) use load::{carry, Freight, Laden, Landed, Load, Stowed};
 mod flow;
 pub(crate) use flow::{Flow, Jump};
 
-use std::cell::Cell;
 use crate::errors::{Error, Orekit};
 use super::partials::{Parameter, Varied};
 use super::{integrate_evenly, Event, Failure, Forces, Free, Motion, Occurrence, Outcome, Problem, Recording, Scheme, Step, Variables};
@@ -49,11 +48,11 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
 }
 
 /// What is integrated for a state: position and velocity, or elements, and mass.
-pub(crate) fn numbers(state: &propagator::State, variables: Option<Variables>) -> Option<super::State> {
-    let Some(variables) = variables else { let [x, y, z, vx, vy, vz, mass] = state.row(); return Some([x, y, z, vx, vy, vz, mass]) };
+pub(crate) fn numbers(state: &propagator::State, variables: Option<Variables>) -> Result<super::State, Error> {
+    let Some(variables) = variables else { let [x, y, z, vx, vy, vz, mass] = state.row(); return Ok([x, y, z, vx, vy, vz, mass]) };
     let orbit = state.orbit().ok_or(Orekit::UndefinedOrbit)?.convert(variables)?;
     let [a, b, c, d, e, last] = orbit.values;
-    Some([a, b, c, d, e, match variables.angle() { Some(kind) => orbit.angle_alone(kind)?, None => last }, state.mass])
+    Ok([a, b, c, d, e, match variables.angle() { Some(kind) => orbit.angle_alone(kind)?, None => last }, state.mass])
 }
 
 /// A time of a step with its numbers and slopes, and whether these are interpolated.

@@ -69,7 +69,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_attitudes(ephemeris: &Ephemeris, law: &L
         let [position, velocity, acceleration] = orbit.state;
         let start = Satellite { date: orbit.date, position, velocity, acceleration, mu, clock: Clock::PERFECT, elements: None };
         let satellite = |date: Epoch| {
-            let Satellite { position: p, velocity, acceleration, .. } = start.after(date.since(orbit.date))?;
+            let Satellite { position: p, velocity, acceleration, .. } = start.after(date.since(orbit.date)).ok_or_else(|| Error::refused("the orbit gives no place at this date"))?;
             let r2 = p.norm_sq();
             Ok(State { position: p, velocity, acceleration: if acceleration.norm_sq() == 0.0 { p.scale(-mu / (r2 * r2.sqrt())) } else { acceleration } })
         };
