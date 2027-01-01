@@ -13,7 +13,7 @@ use super::slice;
 /// `region` must point to `n` doubles.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_field_of_view_new(tolerance: f64, n: usize, region: *const f64, margin: f64) -> *mut FieldOfView {
-    give(Region::from_numbers(unsafe { slice::from_raw_parts(region, n) }, tolerance).ok_or_else(|| Unresolved.into()).and_then(|r| FieldOfView::new(&r, margin)))
+    give(Region::from_numbers(unsafe { slice::from_raw_parts(region, n) }, tolerance).ok_or_else(|| Unresolved::Tree.into()).and_then(|r| FieldOfView::new(&r, margin)))
 }
 
 /// A regular polygon with `n` sides around `axes[0]`, with a vertex, or the middle of a side if the cone with this radius touches the sides, towards `axes[1]`. Null if there is none.

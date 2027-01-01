@@ -824,9 +824,9 @@ messages, made from the Java classes by `tools/gen_messages.sh`.
   `getMessage(Locale)`. With leap seconds dates are in UTC, as `AbsoluteDate.toString` writes them with data; without, in TAI, as it does without data.
 - The class of Java's exception is not kept, since the message says more, and neither is the exception that caused it: where Orekit passes on the text of a cause (`SIMPLE_MESSAGE`), the port has that text.
 - `errors::Own` has what is none of Orekit's: `Refused` where Orekit does something that the port does not, `Unchecked` where Java ends with an exception that says nothing of use (`NullPointerException`, an index out of
-  range), `Endless` where Orekit never ends, `Damaged` for files that Orekit reads while losing or making up data, and `Told` for what functions of the caller say.
+  range), `Endless` where Orekit never ends, `Damaged` for files that Orekit reads while losing or making up data, or ends with such an exception, and `Told` for what functions of the caller say.
 - Several checks at once: the one that Orekit makes first decides, so checks stand in Orekit's order.
-- Readers do not know the name of their file. They leave a place for it (`Part::File`), which `Error::in_file(name)` fills. What only the port refuses, because Orekit would lose or make up data, is an error of its own with the line.
+- Readers do not know the name of their file. They leave a place for it (`Part::File`), which `Error::in_file(name)` fills. What only the port finds is an error of its own with the line: there Orekit loses or makes up data, or ends with an exception of Java.
 - A reader has one place where an error gets its line: the functions below it say with `None` that the line is not as it should be, which is Orekit's `UNABLE_TO_PARSE_LINE_IN_FILE`, or leave another error in the `Reading` (`fail`).
 - Loops that run often keep their small errors (`propagation::Failure` and others, which are copied in a register) and have a `From` for `Error`, so that `?` and `to_string()` work with both.
 
@@ -849,10 +849,16 @@ Some of Orekit's messages are in the list, but no function of the port gives the
   from a name) and `STK_UNMAPPED_COORDINATE_SYSTEM` (every system that the reader knows has a frame).
 - Things chosen from files that were loaded before, which the caller of the port takes from a list: `STATION_NOT_FOUND`, `NO_SEM_ALMANAC_AVAILABLE`, `NO_YUMA_ALMANAC_AVAILABLE`, `KLOBUCHAR_ALPHA_BETA_NOT_LOADED`, `KLOBUCHAR_ALPHA_BETA_NOT_AVAILABLE_FOR_DATE`,
   `VIENNA_ACOEF_OR_ZENITH_DELAY_NOT_LOADED` and `VIENNA_ACOEF_OR_ZENITH_DELAY_NOT_AVAILABLE_FOR_DATE`. The tables of NeQuick are part of the program (`MODIP_GRID_NOT_LOADED`, `NEQUICK_F2_FM3_NOT_LOADED`).
-- Files written in one go: `HEADER_ALREADY_WRITTEN`, `HEADER_NOT_WRITTEN`, `OUTPUT_ALREADY_CLOSED`, `NULL_DAF`.
+- Files written in one go: `HEADER_ALREADY_WRITTEN`, `HEADER_NOT_WRITTEN`, `OUTPUT_ALREADY_CLOSED`, `NULL_DAF`, and a comment after the first message of a combined file (`ATTEMPT_TO_GENERATE_MALFORMED_FILE`).
+- Types of their own where Orekit takes a wider one: global ionosphere maps and the shape of the Earth (`BODY_SHAPE_MUST_BE_A_ONE_AXIS_ELLIPSOID`), Richardson's series for L1 and L2 (`CANNOT_COMPUTE_LAGRANGIAN`), and local orbital frames, whose names in CCSDS
+  are read but not asked of a frame (`CCSDS_DIFFERENT_LVLH_DEFINITION`).
 - Settings that the port does not have: the degree of the interpolation of Earth orientation (`WRONG_EOP_INTERPOLATION_DEGREE`), a converter for units of ranges (`CCSDS_TDM_MISSING_RANGE_UNITS_CONVERTER`), a station without Earth orientation
   (`NO_EARTH_ORIENTATION_PARAMETERS`), width and decimals of numbers in files (`INVALID_FORMAT`), the span of a list by its number (`INVALID_INDEX`, `spans()` is a slice), and a magnetic model moved to another year by itself (`UNSUPPORTED_TIME_TRANSFORM`,
   `MagneticModels::at` takes the next model where one has no changes).
+- What cannot be missing or of another kind in orbit determination: the propagation and the unscented transform of a filter (`NO_PROPAGATOR_CONFIGURED`, `NO_UNSCENTED_TRANSFORM_CONFIGURED`), a station for delays that only stations have (`WRONG_OBSERVER_TYPE`), and square
+  covariances (`COVARIANCE_MUST_BE_SQUARE`, `INCONSISTENT_STATE_DIMENSIONS`). A covariance of the wrong size for a filter is refused without Orekit's `DIMENSION_INCONSISTENT_WITH_PARAMETERS`, which lists the names of all parameters; the filters do not know them.
+- Two observations that do not belong together (`INCOMPATIBLE_FREQUENCIES_FOR_COMBINATION_OF_MEASUREMENTS`, `INVALID_MEASUREMENT_TYPES_FOR_COMBINATION_OF_MEASUREMENTS`): the port combines all observations of an epoch, of which Orekit too takes only those that fit.
+- Manoeuvres of a relative plan that have no date (`NON_DATE_RELATIVE_MANEUVER_TRIGGER`), and adjoint equations for elements (`WRONG_COORDINATES_FOR_ADJOINT_EQUATION`).
 - What Orekit never reaches, because another check comes before it: `IIRV_VALUE_TOO_LARGE`, since such a number is longer than its place (`INCONSISTENT_NUMBER_OF_ELEMENTS`).
 
 ## Code without results

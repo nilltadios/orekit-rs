@@ -12,16 +12,47 @@ pub use boundary::{Boundary, Edge};
 pub use cap::Cap;
 pub use tree::Region;
 
-use crate::errors::Error;
+use crate::errors::{Error, Hipparchus, HIPPARCHUS};
 use crate::math::fast::{atan2, normalize_angle, sin_cos, TWO_PI};
 use crate::math::Vector3;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 /// Where Hipparchus gives up: vertices that do not define a circle, a boundary that does not close, or cells too thin for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Unresolved;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Unresolved {
+    /// A tree of circles that misses something.
+    Tree,
+    /// A boundary that is not closed.
+    Open,
+    /// A boundary with less than the smallest thickness.
+    Thin(f64),
+    /// Two directions, or a middle, that cancel each other.
+    Nowhere,
+    /// Three points nearly on a line.
+    Flat,
+    /// Four points in a plane, or three on a line.
+    NoBall,
+    /// The smallest ball becomes smaller with more points, or a cell has several boundaries.
+    Impossible,
+    /// More vertices left out than there are.
+    Reversed(usize, usize),
+}
 
-impl From<Unresolved> for Error { fn from(_: Unresolved) -> Self { Self::unchecked("a region of the sphere that cannot be resolved with its tolerance") } }
+impl From<Unresolved> for Error {
+    #[cold]
+    fn from(why: Unresolved) -> Self {
+        match why {
+            Unresolved::Tree => Self::unchecked("a region of the sphere that cannot be resolved with its tolerance"),
+            Unresolved::Open => Hipparchus::OutlineBoundaryLoopOpen.into(),
+            Unresolved::Thin(tolerance) => Self::new(Hipparchus::TooSmallTolerance, [tolerance.into(), "Sphere2D.SMALLEST_TOLERANCE".into(), SMALLEST_TOLERANCE.into()]),
+            Unresolved::Nowhere => Hipparchus::CannotNormalizeAZeroNormVector.into(),
+            Unresolved::Flat => Hipparchus::ZeroNorm.into(),
+            Unresolved::NoBall => Hipparchus::ZeroDenominator.into(),
+            Unresolved::Impossible => Self::new(Hipparchus::InternalError, [HIPPARCHUS.into()]),
+            Unresolved::Reversed(a, b) => Self::new(Hipparchus::LowerEndpointAboveUpperEndpoint, [(a as i32).into(), (b as i32).into()]),
+        }
+    }
+}
 
 /// Smallest thickness of a boundary that Hipparchus accepts (rad).
 pub(crate) const SMALLEST_TOLERANCE: f64 = TWO_PI.next_up() - TWO_PI;
@@ -56,7 +87,9 @@ pub(crate) type Arcs = Vec<[f64; 2]>;
 impl Circle {
     /// The pole can have any length but zero.
     pub fn around(pole: Vector3) -> Result<Self, Unresolved> {
-        if 0.6 * pole.norm() == 0.0 { return Err(Unresolved); }
+        let norm = pole.norm();
+        if norm == 0.0 { return Err(Unresolved::Nowhere); }
+        if 0.6 * norm == 0.0 { return Err(Unresolved::Flat); }
         let x = pole.orthogonal();
         Ok(Self { pole: pole.normalize(), x, y: pole.cross(x).normalize() })
     }

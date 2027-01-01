@@ -52,10 +52,10 @@ impl Outline {
                 if let Some(k) = next { edges[i].end = edges[k].start; vertices[edges[k].start].incoming = true; }
             }
         }
-        if edges.iter().all(|e| vertices[e.end].outgoing.is_some()) { Ok(()) } else { Err(Unresolved) }
+        if edges.iter().all(|e| vertices[e.end].outgoing.is_some()) { Ok(()) } else { Err(Unresolved::Open) }
     }
 
-    fn after(&self, i: usize) -> Result<usize, Unresolved> { self.vertices[self.edges[i].end].outgoing.ok_or(Unresolved) }
+    fn after(&self, i: usize) -> Result<usize, Unresolved> { self.vertices[self.edges[i].end].outgoing.ok_or(Unresolved::Tree) }
 
     /// Goes once around from an edge, whose number and those of the others are given to `visit`; edges that go on in the same direction become one.
     pub fn follow(&mut self, first: usize, visit: &mut dyn FnMut(usize)) -> Result<(), Unresolved> {

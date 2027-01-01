@@ -95,7 +95,7 @@ public final class TimeFilesParity {
 
     /** What is wrong with a damaged file, after its name if that is a path. */
     static String damage(String message) {
-        Matcher m = Pattern.compile("(?s)file (.*?) is damaged, and Orekit would lose or make up data: (.*)").matcher(message);
+        Matcher m = Pattern.compile("(?s)file (.*?) is damaged, which Orekit does not say: (.*)").matcher(message);
         return !m.matches() ? message : m.group(1).startsWith("/") ? m.group(1) + ": " + m.group(2) : m.group(2);
     }
 

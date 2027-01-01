@@ -52,7 +52,7 @@ impl FieldOfView {
         if !(3..=1000).contains(&n) { return Err(Error::refused("a regular polygon with less than 3 or more than 1000 sides")); }
         let Corners { vertices, vertex, cone } = Corners::regular(center, meridian, radius, n, inside)?;
         let tolerance = 1.0e-12 * cone;
-        if !(tolerance >= SMALLEST_TOLERANCE) { return Err(Unresolved.into()); }
+        if !(tolerance >= SMALLEST_TOLERANCE) { return Err(Unresolved::Thin(tolerance).into()); }
         let vertices: Vec<Point> = vertices.into_iter().map(|vector| Point { vector, ..Point::along(vector) }).collect();
         let region = Region::polygon(&vertices, tolerance)?;
         Self::with_cap(&region, Cap { center: Point::along(center), radius: center.angle(vertex), support: Vec::new() }, margin)

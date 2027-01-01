@@ -40,7 +40,7 @@ impl Tree {
     fn characterize(&self, n: usize, cut: Cut, path: &mut Vec<usize>, found: &mut [Touching; 2]) -> Result<(), Unresolved> {
         let node = &self.nodes[n];
         let Some(own) = &node.cut else {
-            let touching = &mut found[usize::from(node.inside.ok_or(Unresolved)?)];
+            let touching = &mut found[usize::from(node.inside.ok_or(Unresolved::Tree)?)];
             touching.arcs = Some(match &touching.arcs { Some(arcs) => unite(arcs, &cut.arcs, self.tolerance), None => cut.arcs });
             add(&mut touching.splitters, path.iter().copied());
             return Ok(());
@@ -55,7 +55,7 @@ impl Tree {
                 path.pop();
                 Ok(())
             }
-            Side::Same => Err(Unresolved),
+            Side::Same => Err(Unresolved::Tree),
         }
     }
 
@@ -91,7 +91,7 @@ impl Region {
         let mut waiting = vec![self.root];
         while let Some(n) = waiting.pop() {
             let node = &tree.nodes[n];
-            let Some(cut) = &node.cut else { node.inside.ok_or(Unresolved)?; continue };
+            let Some(cut) = &node.cut else { node.inside.ok_or(Unresolved::Tree)?; continue };
             waiting.extend([node.plus, node.minus]);
             parts[n] = tree.part(n, cut)?;
         }

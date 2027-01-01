@@ -222,7 +222,8 @@ impl<'a> Averaged<'a> {
         let terms = zonal.short_period(date, &x, <T as crate::math::gradient::Real>::constant(self.central[0]), Vector3::PLUS_K.into());
         let sum = Angle::True(2).total(longitudes, || T::ZERO, terms.len(), |i| terms[i]);
         for (x, d) in all.iter_mut().zip(sum) { *x = *x + d; }
-        if all[1].value() * all[1].value() + all[2].value() * all[2].value() < 1.0 { Ok(all) } else { Err(crate::orbits::not_closed("FieldEquinoctialOrbit")) }
+        let e2 = all[1].value() * all[1].value() + all[2].value() * all[2].value();
+        if e2 < 1.0 { Ok(all) } else { Err(super::not_closed(e2, "FieldEquinoctialOrbit")) }
     }
 }
 
@@ -388,7 +389,7 @@ impl<'a> ShortPeriods<'a> {
 pub fn osculating_elements(forces: Forces, date: Epoch, mean: &State) -> Result<State, Error> {
     let orbit = Orbit::mean(mean);
     let state = Averaged::new(forces, date, mean, true)?.short_periods(&[(date, orbit, mean[6])]).add_to(date, &orbit, mean[6]);
-    if Auxiliary::of(&state).is_elliptic() { Ok(state) } else { Err(super::not_closed()) }
+    Auxiliary::of(&state).closed().map(|()| state)
 }
 
 /// The factors of all short-period terms at a date by the names that Orekit gives them (`ShortPeriodTerms.getCoefficients`), for the elements a, ex, ey, hx, hy and the longitude: made for some dates with their mean
@@ -467,7 +468,7 @@ pub(super) fn converted(averaged: &mut Averaged, date: Epoch, given: Orbit, mass
     for _ in 0..limit {
         averaged.restart(date, &mean.state(mass), true)?;
         let updated = averaged.short_periods(&[(date, mean, mass)]).add_to(date, &mean, mass);
-        if !Auxiliary::of(&updated).is_elliptic() { return Err(super::not_closed()); }
+        Auxiliary::of(&updated).closed()?;
         let updated_longitude = Orbit::mean(&updated).longitude(Anomaly::True);
         let differences = [a - updated[0], ex - updated[1], ey - updated[2], hx - updated[3], hy - updated[4], normalize_angle(longitude - updated_longitude, 0.0)];
         if differences.iter().zip(limits).all(|(d, limit)| d.abs() < limit) { return Ok(mean); }

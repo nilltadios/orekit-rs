@@ -15,7 +15,7 @@ struct Ball { center: Vector3, radius: f64, support: Vec<Vector3> }
 type Row<const N: usize> = [Exact; N];
 
 fn exact<const N: usize>(v: [f64; N]) -> Result<Row<N>, Unresolved> {
-    if v.iter().all(|x| x.is_finite()) { Ok(v.map(|x| Exact::new(x).unwrap_or_default())) } else { Err(Unresolved) }
+    if v.iter().all(|x| x.is_finite()) { Ok(v.map(|x| Exact::new(x).unwrap_or_default())) } else { Err(Unresolved::Tree) }
 }
 fn det2(a: &Exact, b: &Exact, c: &Exact, d: &Exact) -> Exact { a.times(d).minus(&b.times(c)) }
 fn det3([a, b, c]: &[Row<3>; 3]) -> Exact {
@@ -31,7 +31,7 @@ fn circle_center(points: [[f64; 2]; 3]) -> Result<[f64; 2], Unresolved> {
     let minor = |i: usize, j: usize| det2(&d[i], &d[j], &e[i], &e[j]);
     let twice = minor(1, 2);
     let twice = twice.plus(&twice);
-    Ok([minor(0, 2).over(&twice).ok_or(Unresolved)?, -minor(0, 1).over(&twice).ok_or(Unresolved)?])
+    Ok([minor(0, 2).over(&twice).ok_or(Unresolved::NoBall)?, -minor(0, 1).over(&twice).ok_or(Unresolved::NoBall)?])
 }
 
 /// Center of the ball with four points on its surface.
@@ -43,7 +43,7 @@ fn ball_center(points: [Vector3; 4]) -> Result<Vector3, Unresolved> {
     let minor = |columns: [usize; 3]| det3(&rows.each_ref().map(|r| columns.map(|i| r[i].clone())));
     let twice = minor([1, 2, 3]);
     let twice = twice.plus(&twice);
-    let [x, y, z] = [[0, 2, 3], [0, 1, 3], [0, 1, 2]].map(|columns| minor(columns).over(&twice).ok_or(Unresolved));
+    let [x, y, z] = [[0, 2, 3], [0, 1, 3], [0, 1, 2]].map(|columns| minor(columns).over(&twice).ok_or(Unresolved::NoBall));
     Ok(Vector3::new(x?, -y?, z?))
 }
 
@@ -57,7 +57,7 @@ impl Ball {
             [a, b, c] => {
                 let normal = (b - a).cross(c - a);
                 let norm = normal.norm();
-                if norm < 1.0e-10 { return Err(Unresolved); }
+                if norm < 1.0e-10 { return Err(Unresolved::Flat); }
                 let w = normal.scale(1.0 / norm);
                 let u = w.orthogonal();
                 let v = w.cross(u);
@@ -89,14 +89,14 @@ impl Ball {
 
     /// The smallest one around some points.
     fn around(points: &[Vector3], tolerance: f64) -> Result<Self, Unresolved> {
-        let mut extreme = vec![*points.first().ok_or(Unresolved)?];
+        let mut extreme = vec![*points.first().ok_or(Unresolved::Tree)?];
         let mut ball = Self::moving_to_front(&mut extreme, 1, &mut Vec::new(), tolerance)?;
         loop {
             let farthest = points.iter().fold((Vector3::ZERO, -1.0), |best, p| { let d = p.distance(ball.center); if d > best.1 { (*p, d) } else { best } }).0;
             if ball.contains(farthest, tolerance) { return Ok(ball); }
             let n = extreme.len();
             let larger = Self::moving_to_front(&mut extreme, n, &mut vec![farthest], tolerance)?;
-            if larger.radius < ball.radius { return Err(Unresolved); }
+            if larger.radius < ball.radius { return Err(Unresolved::Impossible); }
             ball = larger;
             extreme.insert(0, farthest);
             extreme.truncate(ball.support.len());
@@ -112,7 +112,7 @@ impl Region {
         if self.is_empty()? { return bare(north, f64::NEG_INFINITY); }
         if self.is_full()? { return bare(north, f64::INFINITY); }
         let (tree, root) = (&self.tree, &self.tree.nodes[self.root]);
-        let pole = Point::along(root.cut.as_ref().ok_or(Unresolved)?.circle.pole);
+        let pole = Point::along(root.cut.as_ref().ok_or(Unresolved::Tree)?.circle.pole);
         if tree.all(root.minus, false)? && tree.all(root.plus, true)? { return bare(pole.opposite(), FRAC_PI_2); }
         if tree.all(root.minus, true)? && tree.all(root.plus, false)? { return bare(pole, FRAC_PI_2); }
 

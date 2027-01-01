@@ -53,7 +53,7 @@ fn straight(a: Point, b: Point, mut between: impl Iterator<Item = Point>, tolera
 
 /// The last of the numbers from `a` to `b`, `b` excluded, that satisfies a condition which then fails; `a - 1` if there is none.
 fn last_before(mut holds: impl FnMut(usize) -> Result<bool, Unresolved>, a: usize, b: usize) -> Result<isize, Unresolved> {
-    if a > b { return Err(Unresolved); }
+    if a > b { return Err(Unresolved::Reversed(a, b)); }
     if a == b { return Ok(a as isize); }
     if !holds(a)? { return Ok(a as isize - 1); }
     let (mut low, mut end, mut step) = (a, b, 2);
@@ -80,11 +80,11 @@ fn reduced(vertices: &[Point], tolerance: f64) -> Result<Vec<Point>, Unresolved>
     loop {
         let on_circle = |i: usize| {
             let end = if last < i { i } else { i + n };
-            straight(vertices[last], *vertices.get(i).ok_or(Unresolved)?, (last + 1..end).map(|k| vertices[k % n]), tolerance)
+            straight(vertices[last], *vertices.get(i).ok_or(Unresolved::Tree)?, (last + 1..end).map(|k| vertices[k % n]), tolerance)
         };
         let found = last_before(on_circle, j, first + 1)?;
         if found >= first as isize { break; }
-        last = usize::try_from(found).map_err(|_| Unresolved)?;
+        last = usize::try_from(found).map_err(|_| Unresolved::Tree)?;
         points.push(vertices[last]);
         j = last + 2;
     }

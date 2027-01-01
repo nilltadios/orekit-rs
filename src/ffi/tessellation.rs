@@ -75,7 +75,7 @@ pub unsafe extern "C" fn orekit_rs_sphere_look(tolerance: f64, n: usize, region:
 /// `region` must point to `n` doubles.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_sphere_cap(tolerance: f64, n: usize, region: *const f64, out: &mut [f64; 27]) -> i32 {
-    let cap = match Region::from_numbers(unsafe { slice::from_raw_parts(region, n) }, tolerance).ok_or(Unresolved).and_then(|r| r.cap()) { Ok(cap) => cap, Err(e) => { errors::keep(e); return 1 } };
+    let cap = match Region::from_numbers(unsafe { slice::from_raw_parts(region, n) }, tolerance).ok_or(Unresolved::Tree).and_then(|r| r.cap()) { Ok(cap) => cap, Err(e) => { errors::keep(e); return 1 } };
     let point = |p: &Point| [p.theta, p.phi, p.vector.x, p.vector.y, p.vector.z];
     let numbers = point(&cap.center).into_iter().chain([cap.radius, cap.support.len() as f64]).chain(cap.support.iter().flat_map(point));
     for (out, x) in out.iter_mut().zip(numbers) { *out = x; }
@@ -125,7 +125,7 @@ pub extern "C" fn orekit_rs_aiming_diverted(dipole: &Point) -> *mut Aiming { Box
 /// `zone` must point to `n` doubles.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_aiming_around(tolerance: f64, n: usize, zone: *const f64) -> *mut Aiming {
-    errors::made(Region::from_numbers(unsafe { slice::from_raw_parts(zone, n) }, tolerance).ok_or_else(|| Unresolved.into()).and_then(|zone| Aiming::around(&zone)))
+    errors::made(Region::from_numbers(unsafe { slice::from_raw_parts(zone, n) }, tolerance).ok_or_else(|| Unresolved::Tree.into()).and_then(|zone| Aiming::around(&zone)))
 }
 
 /// Tiles in directions of the caller: `direction` gets the position on the ground, latitude, longitude and altitude, writes a unit vector along the tile and returns 0,
@@ -170,7 +170,7 @@ pub unsafe extern "C" fn orekit_rs_aiming_free(aiming: *mut Aiming) { if !aiming
 pub unsafe extern "C" fn orekit_rs_tessellate(aiming: &Aiming, body: &Ellipsoid, quantization: i32, tolerance: f64, n: usize, zone: *const f64, size: &Size, overlap: &Size,
         truncate: i32, sampled: i32, lists: &mut i64, length: &mut i64) -> *mut Numbers {
     let tessellator = Tessellator { body: *body, aiming, quantization };
-    let corners = Region::from_numbers(unsafe { slice::from_raw_parts(zone, n) }, tolerance).ok_or_else(|| Error::from(Unresolved)).and_then(|zone| {
+    let corners = Region::from_numbers(unsafe { slice::from_raw_parts(zone, n) }, tolerance).ok_or_else(|| Error::from(Unresolved::Tree)).and_then(|zone| {
         if sampled != 0 { return tessellator.sample(&zone, *size); }
         let tiles = tessellator.tiles(&zone, *size, *overlap, [truncate & 1 != 0, truncate & 2 != 0])?;
         Ok(tiles.into_iter().map(|list| list.into_iter().flat_map(|t| t.corners).collect()).collect())

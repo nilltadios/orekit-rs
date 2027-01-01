@@ -35,7 +35,7 @@ fn outline(sides: &[Side], tolerance: f64) -> Result<Outline, Unresolved> {
         for (j, below) in sides.iter().enumerate().skip(i + 1) {
             let [p, m] = part.split(&below.cut.circle, tolerance);
             let cuts = p.is_some() && m.is_some();
-            if p.is_none() && m.is_none() { return Err(Unresolved); }
+            if p.is_none() && m.is_none() { return Err(Unresolved::Tree); }
             if cuts { splitters.push(j); }
             let Some(kept) = (if below.plus { p } else { m }) else { part.arcs.clear(); break };
             if cuts { part = kept; }
@@ -56,7 +56,7 @@ pub(super) fn nearest<'a>(v: Vector3, circles: impl Iterator<Item = (usize, &'a 
 /// The boundary of a cell in the order in which its edges follow each other, from the first edge on.
 fn ring(tree: &Tree, leaf: usize) -> Result<(Outline, Vec<usize>), Unresolved> {
     let mut outline = outline(&sides(tree, leaf), tree.tolerance)?;
-    if outline.edges.is_empty() { return Err(Unresolved); }
+    if outline.edges.is_empty() { return Err(Unresolved::Tree); }
     outline.connect(tree.tolerance)?;
     outline.follow(0, &mut |_| {})?;
     let order = outline.ring(0)?;
@@ -69,17 +69,17 @@ fn middle(tree: &Tree, leaf: usize) -> Result<Point, Unresolved> {
     let sum = order.iter().fold(Vector3::ZERO, |sum, &i| sum + vertices[edges[i].start].location + vertices[edges[i].end].location);
     let mean = sum.scale(1.0 / (2 * order.len()) as f64);
     // the two corners of a cell between two half circles can cancel each other
-    if mean.norm() == 0.0 { Err(Unresolved) } else { Ok(Point::along(mean.normalize())) }
+    if mean.norm() == 0.0 { Err(Unresolved::Nowhere) } else { Ok(Point::along(mean.normalize())) }
 }
 
 /// The middle of the area of a cell, which must have a single boundary.
 fn center(tree: &Tree, leaf: usize) -> Result<Vector3, Unresolved> {
     let mut outline = outline(&sides(tree, leaf), tree.tolerance)?;
     outline.connect(tree.tolerance)?;
-    let [first] = outline.loops()?[..] else { return Err(Unresolved) };
+    let [first] = outline.loops()?[..] else { return Err(Unresolved::Impossible) };
     let order = outline.ring(first)?;
     let sum = order.iter().map(|&i| &outline.edges[i]).fold(Vector3::ZERO, |sum, e| Vector3::combine([1.0, e.length], [sum, e.circle.pole]));
-    if sum.norm() == 0.0 { Err(Unresolved) } else { Ok(sum.normalize()) }
+    if sum.norm() == 0.0 { Err(Unresolved::Nowhere) } else { Ok(sum.normalize()) }
 }
 
 impl Region {
@@ -90,7 +90,7 @@ impl Region {
         while let Some(n) = waiting.pop() {
             let node = &self.tree.nodes[n];
             if node.cut.is_some() { waiting.extend([node.plus, node.minus]); continue; }
-            if !node.inside.ok_or(Unresolved)? { continue; }
+            if !node.inside.ok_or(Unresolved::Tree)? { continue; }
             let point = middle(&self.tree, n)?;
             if self.place(&point)? == Place::Inside { return Ok(Some(point)); }
             doubtful = Some(point);
@@ -104,7 +104,7 @@ impl Region {
         while let Some(n) = waiting.pop() {
             let node = &self.tree.nodes[n];
             if node.cut.is_some() { waiting.extend([node.plus, node.minus]); continue; }
-            if node.inside.ok_or(Unresolved)? { centers.push(center(&self.tree, n)?); }
+            if node.inside.ok_or(Unresolved::Tree)? { centers.push(center(&self.tree, n)?); }
         }
         Ok(centers)
     }

@@ -11,7 +11,7 @@ import org.orekit.files.spice.binary.daf.generic.*;
 import org.orekit.gnss.antenna.AntexLoader;
 import org.orekit.time.*;
 
-/** Messages of Orekit that say something wrong, and errors without one: NEW-3 to NEW-8 in docs/UPSTREAM-FINDINGS.md. Only Orekit is used. */
+/** Messages of Orekit that say something wrong, and errors without one: NEW-3 to NEW-9 in docs/UPSTREAM-FINDINGS.md. Only Orekit is used. */
 public final class ErrorFindings {
     interface Try { Object run() throws Exception; }
     static void show(String what, Try t) {
@@ -51,6 +51,14 @@ public final class ErrorFindings {
         show("CPFParser with a comment without text", () -> new CPFParser().parse(source("c", cpf.replaceFirst("\n", "\n00\n"))));
         show("CRDParser with a line of blanks", () -> new CRDParser().parse(source("d", crd.replaceFirst("\n", "\n   \n"))));
         show("CRDParser with an empty line", () -> new CRDParser().parse(source("d", crd.replaceFirst("\n", "\n\n"))));
+        // the codes 97 and 256, of 9 bits each: the letter a, then the table is cleared
+        byte[] cleared = {0x1F, (byte) 0x9D, (byte) 0x90, 97, 0, 2};
+        InputStream old = new UnixCompressFilter().filter(new DataSource("a.Z", () -> new ByteArrayInputStream(cleared))).getOpener().openStreamOnce();
+        byte[] content = new byte[100];
+        int n = 0;
+        while (n < 100) n += old.read(content, n, 100 - n);
+        System.out.println("UnixCompressFilter with a file of 6 bytes that ends where the table is cleared: " + Arrays.toString(content));
+        show("the rest of it", old::readAllBytes);
         show("CRDHeader.DataType", () -> CRDHeader.DataType.getDataType(7));
     }
 }

@@ -1,7 +1,7 @@
 //! Locating sign changes of functions of the state, following Hipparchus's `DetectorBasedEventState` for integration
 //! steps and Orekit's `EventState` for analytical motion, so that events fall on the same instants. Both follow the
 //! same steps and differ only in how they count time, which is what [`Clock`] describes.
-use crate::errors::{Error, Hipparchus, Message, Orekit, Part};
+use crate::errors::{Error, Hipparchus, Message, Orekit, Part, HIPPARCHUS};
 use crate::math::roots::bracket_root;
 use crate::math::scalar::Scalar;
 use crate::time::{Epoch, FieldEpoch};
@@ -177,7 +177,7 @@ impl<T: Clock> Lost<T> {
     pub fn error(&self) -> Error {
         match &self.0.1 {
             Why::Asked => Error::refused("something that was asked on the way has no answer"),
-            Why::Internal => Error::new(Hipparchus::InternalError, ["https://github.com/Hipparchus-Math/hipparchus/issues".into()]),
+            Why::Internal => Error::new(Hipparchus::InternalError, [HIPPARCHUS.into()]),
             Why::Endless => Error::endless("one event comes before another again and again"),
             Why::NoRoot([a, b, last]) => Error::new(T::NO_ROOT, ["an event detector".into(), a.0.part(), a.1.into(), b.0.part(), b.1.into(), last.0.part(), last.1.into()]),
         }

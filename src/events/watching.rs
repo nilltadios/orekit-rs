@@ -186,10 +186,10 @@ impl<'a> Watching<'a> {
     }
 
     /// The state after an event, for a position and velocity with the orbit that they belong to.
-    pub(crate) fn changed(&mut self, effect: &Effect, t: f64, y: &State, orbit: Orbit, mass: f64) -> Option<flight::State> {
+    pub(crate) fn changed(&mut self, effect: &Effect, t: f64, y: &State, orbit: Orbit, mass: f64) -> Result<flight::State, Error> {
         let (a, forward) = (orbit.values[0], self.forward);
         let (view, _) = self.view(self.start.shifted(t), y, Some(a), None);
-        effect.applied(&flight::State { date: view.date, orbit, mass }, &view, forward).ok()
+        effect.applied(&flight::State { date: view.date, orbit, mass }, &view, forward)
     }
 
     /// After an answer to the latest event that lets the propagation continue anyway.

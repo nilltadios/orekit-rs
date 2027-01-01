@@ -59,6 +59,9 @@ pub enum Part {
     File,
 }
 
+/// Where Hipparchus asks for a report of an internal error.
+pub(crate) const HIPPARCHUS: &str = "https://github.com/Hipparchus-Math/hipparchus/issues";
+
 impl Error {
     #[cold]
     pub fn new<const N: usize>(message: impl Into<Message>, parts: [Part; N]) -> Self { Self::with(message, parts.into()) }
@@ -147,7 +150,7 @@ impl Message {
             Self::Hipparchus(m) => hipparchus::ALL[m as usize].2,
             Self::Own(Own::Refused) => "not possible with orekit-rs, unlike Orekit: {0}",
             Self::Own(Own::Unchecked) => "not possible, and Orekit has no message for it: {0}",
-            Self::Own(Own::Damaged) => "file {0} is damaged, and Orekit would lose or make up data: {1}",
+            Self::Own(Own::Damaged) => "file {0} is damaged, which Orekit does not say: {1}",
             Self::Own(Own::Endless) => "not possible, and Orekit would never end: {0}",
             Self::Own(Own::Told) => "{0}",
         }

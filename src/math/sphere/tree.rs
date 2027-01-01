@@ -216,7 +216,7 @@ impl Tree {
 
     /// Merges a leaf with a tree; `first` tells whether the leaf is from the first region.
     fn merge_leaf(&mut self, leaf: usize, tree: usize, parent: Option<(usize, bool)>, first: bool, by: &Merging) -> Result<usize, Unresolved> {
-        let inside = self.nodes[leaf].inside.ok_or(Unresolved)?;
+        let inside = self.nodes[leaf].inside.ok_or(Unresolved::Tree)?;
         let (chosen, doubt) = match by.operation {
             Operation::Union => (if inside { leaf } else { tree }, Some(inside)),
             Operation::Intersection => (if inside { tree } else { leaf }, None),
@@ -226,7 +226,7 @@ impl Tree {
         self.insert_tree(chosen, parent, &|tree: &Self, n| match doubt {
             Some(inside) => {
                 let [plus, minus] = [tree.nodes[n].plus, tree.nodes[n].minus].map(|k| tree.nodes[k].inside);
-                Ok(if plus.ok_or(Unresolved)? == minus.unwrap_or(!plus.ok_or(Unresolved)?) { plus == Some(true) } else { inside })
+                Ok(if plus.ok_or(Unresolved::Tree)? == minus.unwrap_or(!plus.ok_or(Unresolved::Tree)?) { plus == Some(true) } else { inside })
             }
             None => by.at(tree.representative(n)?),
         })?;
@@ -239,7 +239,7 @@ impl Tree {
         if self.nodes[n].cut.is_none() { return Ok(()); }
         let mut child = n;
         while let Some(above) = self.nodes[child].parent {
-            let circle = self.nodes[above].cut.as_ref().ok_or(Unresolved)?.circle;
+            let circle = self.nodes[above].cut.as_ref().ok_or(Unresolved::Tree)?.circle;
             let plus = child == self.nodes[above].plus;
             self.chop(n, &circle, plus, vanished, true)?;
             if self.nodes[n].cut.is_none() { break; }
@@ -278,7 +278,7 @@ impl Tree {
     /// A point of a cell that has almost no room (`BSPTree.getInteriorPoint`).
     fn representative(&self, n: usize) -> Result<Point, Unresolved> {
         let above = |n: usize| self.nodes[n].parent;
-        let circle = |n: usize| self.nodes[n].cut.as_ref().map(|c| c.circle).ok_or(Unresolved);
+        let circle = |n: usize| self.nodes[n].cut.as_ref().map(|c| c.circle).ok_or(Unresolved::Tree);
         let mut center: Option<Point> = None;
         let (mut count, mut parent) = (0, above(n));
         while let Some(p) = parent {
@@ -288,12 +288,12 @@ impl Tree {
             }
             parent = above(p);
         }
-        match center { Some(c) => Ok(c), None => Ok(Point::along(circle(above(n).ok_or(Unresolved)?)?.pole.orthogonal())) }
+        match center { Some(c) => Ok(c), None => Ok(Point::along(circle(above(n).ok_or(Unresolved::Tree)?)?.pole.orthogonal())) }
     }
 
     pub fn place(&self, n: usize, point: Vector3) -> Result<Place, Unresolved> {
         let node = &self.nodes[n];
-        let Some(cut) = &node.cut else { return Ok(if node.inside.ok_or(Unresolved)? { Place::Inside } else { Place::Outside }) };
+        let Some(cut) = &node.cut else { return Ok(if node.inside.ok_or(Unresolved::Tree)? { Place::Inside } else { Place::Outside }) };
         let offset = cut.circle.offset(point);
         if offset.abs() < self.tolerance {
             let (minus, plus) = (self.place(node.minus, point)?, self.place(node.plus, point)?);
@@ -324,19 +324,19 @@ impl Tree {
 
     pub fn all(&self, n: usize, inside: bool) -> Result<bool, Unresolved> {
         let node = &self.nodes[n];
-        if node.cut.is_none() { return Ok(node.inside.ok_or(Unresolved)? == inside); }
+        if node.cut.is_none() { return Ok(node.inside.ok_or(Unresolved::Tree)? == inside); }
         Ok(self.all(node.minus, inside)? && self.all(node.plus, inside)?)
     }
 
     /// Whether some part of an arc is inside.
     fn meets(&self, n: usize, arc: &Cut) -> Result<bool, Unresolved> {
         let node = &self.nodes[n];
-        let Some(cut) = &node.cut else { return if arc.arcs.is_empty() { Ok(false) } else { node.inside.ok_or(Unresolved) } };
+        let Some(cut) = &node.cut else { return if arc.arcs.is_empty() { Ok(false) } else { node.inside.ok_or(Unresolved::Tree) } };
         match arc.side(&cut.circle, self.tolerance) {
             Side::Plus => self.meets(node.plus, arc),
             Side::Minus => self.meets(node.minus, arc),
             Side::Both(plus, minus) => Ok(self.meets(node.plus, &plus)? || self.meets(node.minus, &minus)?),
-            Side::Same => Err(Unresolved),
+            Side::Same => Err(Unresolved::Tree),
         }
     }
 }
@@ -353,7 +353,7 @@ impl Merging<'_> {
 impl Region {
     /// The whole sphere or nothing.
     pub fn everything(inside: bool, tolerance: f64) -> Result<Self, Unresolved> {
-        if tolerance < SMALLEST_TOLERANCE { return Err(Unresolved); }
+        if tolerance < SMALLEST_TOLERANCE { return Err(Unresolved::Thin(tolerance)); }
         let mut tree = Tree { nodes: Vec::new(), tolerance };
         let root = tree.leaf(Some(inside));
         Ok(Self { tree, root })

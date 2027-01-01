@@ -75,7 +75,8 @@ impl Codes<'_> {
         if !(self.widened - self.started).is_multiple_of(group) { let what = format!("a reset at codes of {} bits is not supported", self.width); how.lost(0, what)?; }
         self.bit = self.started + (self.bit - self.started).div_ceil(group) * group;
         (self.started, self.widened, self.width) = (self.bit, self.bit, 9);
-        if self.bit > 8 * self.bytes.len() { Err(end()) } else { Ok(()) }
+        // Orekit goes on with what its buffer had before (NEW-9)
+        if self.bit > 8 * self.bytes.len() { Err(Error::damaged("the file ends with a reset")) } else { Ok(()) }
     }
 }
 

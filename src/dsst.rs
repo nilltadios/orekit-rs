@@ -36,6 +36,7 @@ use crate::math::gradient::{Gradient, Triple};
 use crate::math::matrix::{dot, multiply, Matrix6};
 use crate::math::{Rotation, Vector3};
 use crate::orbits::argument;
+use crate::orbits::smooth::{no_argument, Origin};
 use crate::propagation::{self, integrate, Failure, Parameter, Problem, Step, Steps, Sunlight};
 use crate::time::Epoch;
 use std::cell::RefCell;
@@ -185,7 +186,7 @@ impl<'a> Averaged<'a> {
 
     fn restart_from(&mut self, date: Epoch, x: Auxiliary, short: bool) -> Result<(), Error> {
         let (Forces { zonal, tesseral, .. }, central) = (self.forces, self.central);
-        if !x.is_elliptic() { return Err(not_closed()); }
+        x.closed()?;
         if self.forces.seen.is_some_and(|seen| !seen.has_orbits()) { return Err(Error::refused("an orbit needs an inertial frame")); }
         // there is no direction to the Sun around itself, where Orekit throws
         if self.forces.sunlight.is_some() && self.forces.seen.is_some_and(|seen| seen.body(Body::Sun, date) == Vector3::ZERO) { return Err(Hipparchus::CannotNormalizeAZeroNormVector.into()); }
@@ -531,15 +532,15 @@ impl<'a, const N: usize> Mean<'a, N> {
     /// Shows each step up to `end`. Stops when `see` returns false.
     pub fn walk(self, end: Epoch, steps: &Steps<7>, see: impl FnMut(&mut Seen<'_, 'a, N>) -> bool) -> Result<(), Failure> {
         let Motion { averaged, start, parameters, .. } = self.motion;
-        let averaged = averaged.again(start, &first(&self.state), false).ok().ok_or(Failure::Singular)?;
+        let averaged = averaged.again(start, &first(&self.state), false)?;
         let mut walk = Walk { motion: Motion { averaged, start, short: None, parameters, seen: Points::NONE }, see, begun: false, stopped: false };
         match integrate(&mut walk, &self.state, end.since(start), &wide(steps), &[], |_, _, _| ()) { Err(e) if !walk.stopped => Err(e), _ => Ok(()) }
     }
 }
 
-/// Elements that are not those of an ellipse.
+/// For elements that are not those of an ellipse. Orekit makes an orbit of those that are not numbers, but finds no angle then.
 #[cold]
-fn not_closed() -> Error { crate::orbits::not_closed("EquinoctialOrbit") }
+fn not_closed(e2: f64, class: &str) -> Error { if e2.is_nan() { no_argument(Origin::Longitude) } else { crate::orbits::not_closed(class) } }
 
 /// Only the elements and the mass decide about the steps.
 fn wide<const N: usize>(steps: &Steps<7>) -> Steps<N> {
@@ -693,6 +694,7 @@ impl Auxiliary {
 
     /// Orekit lets a be negative, as it may become for a while in the search for mean elements.
     fn is_elliptic(&self) -> bool { self.k * self.k + self.h * self.h < 1.0 }
+    fn closed(&self) -> Result<(), Error> { if self.is_elliptic() { Ok(()) } else { Err(not_closed(self.k * self.k + self.h * self.h, "EquinoctialOrbit")) } }
 }
 
 /// What the models of the Earth's gravity need besides.

@@ -2029,6 +2029,10 @@ file nor the line is named, as they are for other lines that cannot be read. The
 **NEW-8. `CRDHeader.DataType.getDataType` has a message whose number is never filled in.** For a type that does not exist the text is "Invalid data type indicator {0} in CRD file header". It is given to `String.format`, which has other signs for its parts. It is a
 `RuntimeException` and not one of Orekit. No reader in Orekit calls it, and the port has nothing like it.
 
+**NEW-9. `UnixCompressFilter` makes up data when a file ends where the table is cleared.** After the code that clears the table, the reader skips to the next full block of codes. If the file ends before that, `getByte` says once that there is nothing more, but leaves its buffer so that the
+next calls give what was in it before. The 6 bytes `1f 9d 90 61 00 02` are the letter `a` and such a code: `gzip -d` gives the one letter, Orekit the letter, a byte 2 and then zeros, of which the first 100 were looked at, and reading on ends in an `ArrayIndexOutOfBoundsException` (index 4096).
+Other files that were cut off there end in "corrupted file" or are read with wrong contents. The port refuses them with an error of its own.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the
