@@ -41,7 +41,11 @@ impl TimeOffset {
     }
 
     /// What is left of a number of seconds after rounding to whole attoseconds and back, as where Orekit takes a plain number for a duration: the last digit can be another one.
-    pub(crate) fn held(t: f64) -> f64 { Self::from_f64(t).to_f64() }
+    #[inline]
+    pub(crate) fn held(t: f64) -> f64 {
+        // from a second on, both roundings together are less than half of the last digit
+        if (1.0..1e15).contains(&t.abs()) { t } else { Self::from_f64(t).to_f64() }
+    }
 
     /// Nearest double, computed from the closest whole second to limit rounding.
     #[inline]
@@ -224,6 +228,22 @@ mod tests {
         assert_eq!(TimeOffset::held(-1e-19), 0.0);
         assert_eq!(TimeOffset::held(1234.5), 1234.5);
         assert!(TimeOffset::held(f64::NAN).is_nan());
+        assert_eq!(TimeOffset::held(-1e30), f64::NEG_INFINITY);
+    }
+
+    #[test]
+    fn plain_numbers_from_a_second_on_stay() {
+        let mut bits = 1u64;
+        let mut check = |t: f64| for t in [t, -t] { assert_eq!(TimeOffset::from_f64(t).to_f64().to_bits(), t.to_bits(), "{t:e}"); };
+        for power in 0..50 {
+            let start = f64::from(power).exp2();
+            for k in 0..64 { check(f64::from_bits(start.to_bits() + k)); check(f64::from_bits((2.0 * start).to_bits() - 1 - k)); }
+            for part in [0.25, 0.5, 0.75].map(|part| start + part) { for k in 0..64 { check(f64::from_bits(part.to_bits() + k)); check(f64::from_bits((part.to_bits() - k).max(start.to_bits()))); } }
+            for _ in 0..40_000 {
+                bits = bits.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                check(f64::from_bits(start.to_bits() | bits >> 12));
+            }
+        }
     }
 
     #[test]

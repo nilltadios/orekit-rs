@@ -9970,6 +9970,7 @@ try IersTables src/iers/arguments.rs "f(&self.coefficients[k - 1], tc)" "f(&self
 # the time to a point of the quadrature for drag, rounded to attoseconds
 CASES="20 Harris"
 try MeanElements src/dsst/surface.rs "dt.moved_to(TimeOffset::held(dt.value()))" "dt"
+try MeanElements src/time/offset.rs "(1.0..1e15).contains(&t.abs())" "(1e-6..1e15).contains(&t.abs())"
 unset CASES
 # a variation that is off, with an activity that makes it infinite
 try MsisSettings src/atmosphere/msis.rs "if !USUAL && switch == 0.0 { T::ZERO } else { t * switch }" "t * switch"
