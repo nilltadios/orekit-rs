@@ -6,7 +6,7 @@ use crate::magnetic::{Field, FieldWork};
 use crate::analytical::flight::State;
 use crate::math::roots::{self, Accuracy, NoRoot};
 use crate::math::{fast, Vector3};
-use crate::orbits::{cartesian, mean_motion, Anomaly, Elements};
+use crate::orbits::{cartesian, mean_motion, smooth::no_hyperbola, Anomaly, Elements};
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch, Scale};
 use std::f64::consts::PI;
@@ -337,6 +337,8 @@ impl View<'_> {
         }
         let orbit = self.at.orbit.map(|k| k.shifted(self.mu, dt));
         let moved = match orbit { Some(k) => Ok(k.position_velocity(self.mu)), None => cartesian::shifted(self.at.p, self.at.v, self.mu, dt) };
+        // half of an endless period away there is no solution of the equation of a hyperbola
+        let moved = match moved { Ok((p, _)) if p.x.is_nan() && !self.at.p.x.is_nan() && orbit.is_some_and(|k| k.e > 1.0) => Err(no_hyperbola()), _ => moved };
         let (p, v) = moved.unwrap_or_else(|why| { let nan = self.fails(why); let nan = Vector3::new(nan, nan, nan); (nan, nan) });
         look(&View { sky: &sky, date, at: Place { p, v, a: orbit.map(|k| k.a), orbit, paired: None }, alone: None, ..*self })
     }
