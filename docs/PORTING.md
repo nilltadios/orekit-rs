@@ -824,7 +824,7 @@ messages, made from the Java classes by `tools/gen_messages.sh`.
   `getMessage(Locale)`. With leap seconds dates are in UTC, as `AbsoluteDate.toString` writes them with data; without, in TAI, as it does without data.
 - The class of Java's exception is not kept, since the message says more, and neither is the exception that caused it: where Orekit passes on the text of a cause (`SIMPLE_MESSAGE`), the port has that text.
 - `errors::Own` has what is none of Orekit's: `Refused` where Orekit does something that the port does not, `Unchecked` where Java ends with an exception that says nothing of use (`NullPointerException`, an index out of
-  range), and `Told` for what functions of the caller say.
+  range), `Endless` where Orekit never ends, `Damaged` for files that Orekit reads while losing or making up data, and `Told` for what functions of the caller say.
 - Several checks at once: the one that Orekit makes first decides, so checks stand in Orekit's order.
 - Readers do not know the name of their file. They leave a place for it (`Part::File`), which `Error::in_file(name)` fills. What only the port refuses, because Orekit would lose or make up data, is an error of its own with the line.
 - A reader has one place where an error gets its line: the functions below it say with `None` that the line is not as it should be, which is Orekit's `UNABLE_TO_PARSE_LINE_IN_FILE`, or leave another error in the `Reading` (`fail`).

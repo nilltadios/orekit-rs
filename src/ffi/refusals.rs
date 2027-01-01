@@ -56,7 +56,7 @@ fn answer(ctx: &Context, name: &str, mut q: Words) -> Result<(), Error> {
         }
         "clock" | "ellipsoid" | "air" | "body" | "magnetic field" => super::refusals_earth::answer(ctx, name, q),
         "form of two lines" | "two lines" | "elements in lines" | "propagated lines" => super::refusals_tle::answer(ctx, name, q),
-        "mask" | "dates" | "dates with derivatives" | "ellipse" | "polygon" | "ball" => super::refusals_events::answer(name, q),
+        "mask" | "dates" | "dates with derivatives" | "ellipse" | "polygon" | "ball" | "change" => super::refusals_events::answer(name, q),
         _ => panic!("no question of the name {name}"),
     }
 }

@@ -1,5 +1,6 @@
 //! What holds from one date to the next.
 use super::Epoch;
+use crate::errors::{Error, Orekit};
 
 /// How many values are kept at most, and for how long (s) from the first change to the last one; and which ones are given up first.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -10,6 +11,10 @@ pub struct Limits { pub count: usize, pub range: f64, pub give_up: GiveUp }
 pub enum GiveUp { Earliest, Latest, /** The one farther away from the last change. */ Farthest }
 
 impl Default for Limits { fn default() -> Self { Self { count: usize::MAX, range: f64::INFINITY, give_up: GiveUp::Farthest } } }
+
+/// A change that would pass by another one.
+#[cold]
+pub(super) fn collision(from: Epoch, to: Epoch, other: Epoch) -> Error { Error::new(Orekit::TransitionDatesCollision, [from, to, other].map(Into::into)) }
 
 impl Limits {
     /// Given the dates of the first and the last change: whether to give up a value, and if so whether that is the first one.
@@ -68,25 +73,25 @@ impl<T: Clone> Timeline<T> {
     }
 
     /// Moves the change number `k`, counted from 0, to another date (`Transition.resetDate`). At an infinite one it takes the value before or after it away. If it meets other changes, `erase` takes them away with the
-    /// values between; otherwise nothing happens and it returns false.
-    pub fn move_change(&mut self, k: usize, to: Epoch, erase: bool) -> bool {
+    /// values between; otherwise it changes nothing.
+    pub fn move_change(&mut self, k: usize, to: Epoch, erase: bool) -> Result<(), Error> {
         let k = k + 1;
         if to > self.spans[k].0 {
             let met = self.spans[k + 1..].iter().take_while(|s| s.0 <= to).count();
-            if met > 0 && !erase { return false; }
+            if met > 0 && !erase { return Err(collision(self.spans[k].0, to, self.spans[k + 1].0)); }
             self.spans.drain(k..k + met);
             self.spans[k].0 = to;
             if to == Epoch::FUTURE_INFINITY { self.spans.truncate(k); }
             self.at = k - 1;
         } else {
             let met = self.spans[1..k].iter().rev().take_while(|s| s.0 >= to).count();
-            if met > 0 && !erase { return false; }
+            if met > 0 && !erase { return Err(collision(self.spans[k].0, to, self.spans[k - 1].0)); }
             self.spans.drain(k - met..k);
             self.at = k - met;
             self.spans[self.at].0 = to;
             if to == Epoch::PAST_INFINITY { self.spans.drain(..self.at); self.at = 0; }
         }
-        true
+        Ok(())
     }
 
     /// What holds from one date to another: without the changes up to the first date and after the second one.

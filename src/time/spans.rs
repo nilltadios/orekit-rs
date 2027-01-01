@@ -1,6 +1,7 @@
 //! What holds from one date to the next, for dates with derivatives.
-use super::timeline::{Limits, ALWAYS};
+use super::timeline::{collision, Limits, ALWAYS};
 use super::{Epoch, FieldEpoch};
+use crate::errors::Error;
 use crate::math::scalar::Scalar;
 
 /// A value for each date, which changes at some dates, as Orekit's `FieldTimeSpanMap`. At the date of a change the later value holds.
@@ -39,21 +40,21 @@ impl<V, T: Scalar> FieldSpans<V, T> {
     }
 
     /// Moves the change number `k`, counted from 0, to another date, see [`super::Timeline::move_change`].
-    pub fn move_change(&mut self, k: usize, to: FieldEpoch<T>, erase: bool) -> bool {
+    pub fn move_change(&mut self, k: usize, to: FieldEpoch<T>, erase: bool) -> Result<(), Error> {
         if to.date > self.later[k].0.date {
             let met = self.later[k + 1..].iter().take_while(|l| l.0.date <= to.date).count();
-            if met > 0 && !erase { return false; }
+            if met > 0 && !erase { return Err(collision(self.later[k].0.date, to.date, self.later[k + 1].0.date)); }
             self.later.drain(k..k + met);
             self.later[k].0 = to;
             if to.date == Epoch::FUTURE_INFINITY { self.later.truncate(k); }
         } else {
             let met = self.later[..k].iter().rev().take_while(|l| l.0.date >= to.date).count();
-            if met > 0 && !erase { return false; }
+            if met > 0 && !erase { return Err(collision(self.later[k].0.date, to.date, self.later[k - 1].0.date)); }
             self.later.drain(k - met..k);
             self.later[k - met].0 = to;
             if to.date == Epoch::PAST_INFINITY && let Some((_, value)) = self.later.drain(..=k - met).next_back() { self.first = value; }
         }
-        true
+        Ok(())
     }
 
     /// All values in the order of time.

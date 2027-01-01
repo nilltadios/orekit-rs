@@ -7,6 +7,7 @@ use crate::orbits::field::{FieldElements, FieldOrbit};
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch, FieldSpans, GiveUp, Limits, Timeline, Interpolation, TimeOffset};
 use super::slice;
+use crate::errors::Error;
 
 /// Numbers of a sample: what its date is shifted by, and a place, a turn, or elements, their rates and the attraction of the central body.
 const SAMPLE: usize = 14;
@@ -137,7 +138,7 @@ trait Holds<T: Row> {
     fn after(&mut self, at: FieldEpoch<T>, value: usize, erase: bool);
     fn before(&mut self, at: FieldEpoch<T>, value: usize, erase: bool);
     fn between(&mut self, from: FieldEpoch<T>, to: FieldEpoch<T>, value: usize);
-    fn moved(&mut self, k: usize, to: FieldEpoch<T>, erase: bool) -> bool;
+    fn moved(&mut self, k: usize, to: FieldEpoch<T>, erase: bool) -> Result<(), Error>;
     fn limited(&mut self, limits: Limits);
     fn there(&mut self, at: &FieldEpoch<T>) -> Option<usize>;
     /// The values, and the dates at which they change.
@@ -149,7 +150,7 @@ impl<T: Row> Holds<T> for FieldSpans<usize, T> {
     fn after(&mut self, at: FieldEpoch<T>, value: usize, erase: bool) { self.change_after(at, value, erase); }
     fn before(&mut self, at: FieldEpoch<T>, value: usize, erase: bool) { self.change_before(at, value, erase); }
     fn between(&mut self, from: FieldEpoch<T>, to: FieldEpoch<T>, value: usize) { self.change_between(from, to, value); }
-    fn moved(&mut self, k: usize, to: FieldEpoch<T>, erase: bool) -> bool { self.move_change(k, to, erase) }
+    fn moved(&mut self, k: usize, to: FieldEpoch<T>, erase: bool) -> Result<(), Error> { self.move_change(k, to, erase) }
     fn limited(&mut self, limits: Limits) { self.limit(limits); }
     fn there(&mut self, at: &FieldEpoch<T>) -> Option<usize> { self.find(at).copied() }
     fn all(&self) -> (Vec<usize>, Vec<FieldEpoch<T>>) { (self.values().copied().collect(), self.changes().copied().collect()) }
@@ -160,7 +161,7 @@ impl<T: Row> Holds<T> for Timeline<usize> {
     fn after(&mut self, at: FieldEpoch<T>, value: usize, erase: bool) { self.after(at.date, value, erase); }
     fn before(&mut self, at: FieldEpoch<T>, value: usize, erase: bool) { self.before(at.date, value, erase); }
     fn between(&mut self, from: FieldEpoch<T>, to: FieldEpoch<T>, value: usize) { self.between(from.date, to.date, value); }
-    fn moved(&mut self, k: usize, to: FieldEpoch<T>, erase: bool) -> bool { self.move_change(k, to.date, erase) }
+    fn moved(&mut self, k: usize, to: FieldEpoch<T>, erase: bool) -> Result<(), Error> { self.move_change(k, to.date, erase) }
     fn limited(&mut self, limits: Limits) { self.limit(limits); }
     fn there(&mut self, at: &FieldEpoch<T>) -> Option<usize> { self.find(at.date).copied() }
     fn all(&self) -> (Vec<usize>, Vec<FieldEpoch<T>>) { (self.spans().iter().map(|s| s.1).collect(), self.spans()[1..].iter().map(|s| s.0.into()).collect()) }
@@ -185,7 +186,7 @@ fn spans<T: Row, S: Holds<T>>(mut spans: S, x: &mut Numbers, dates: &[[[i64; 2];
             kind @ (0 | 3) => spans.after(from, i + 1, kind == 3),
             kind @ (1 | 4) => spans.before(from, i + 1, kind == 4),
             2 => spans.between(from, to, i + 1),
-            kind => { let n = spans.all().1.len(); if n > 0 { spans.moved((change >> 4) as usize % n, from, kind == 6); } }
+            kind => { let n = spans.all().1.len(); if n > 0 { let _ = spans.moved((change >> 4) as usize % n, from, kind == 6); } }
         }
         let (values, changes) = spans.all();
         put(r, Some(values.len()));

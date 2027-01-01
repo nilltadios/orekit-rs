@@ -12,6 +12,7 @@ import org.orekit.geometry.fov.*;
 import org.orekit.propagation.events.*;
 import org.orekit.time.*;
 import org.orekit.utils.ElevationMask;
+import org.orekit.utils.TimeSpanMap;
 
 /** The parts of {@link RefusalsParity} about detectors. */
 final class RefusedEvents {
@@ -22,6 +23,7 @@ final class RefusedEvents {
     static void add(Map<String, BiConsumer<RefusalsParity.Part, Integer>> parts) {
         parts.put("masks", (p, n) -> { for (int i = 0; i < n; i++) mask(p); });
         parts.put("dates to wait for", (p, n) -> { for (int i = 0; i < n; i++) dates(p); });
+        parts.put("changes of a value", (p, n) -> { for (int i = 0; i < n; i++) change(p); });
         parts.put("satellites like a ball", (p, n) -> {
             for (int i = 0; i < n / 20; i++) {
                 int facets = p.below(60) - 20;
@@ -57,6 +59,23 @@ final class RefusedEvents {
             FieldDateDetector<Binary64> detector = new FieldDateDetector<>(FIELD).withMinGap(gap);
             for (AbsoluteDate date : dates) detector.addEventDate(new FieldAbsoluteDate<>(FIELD, date));
         }, all);
+    }
+
+    /** A change that moves, perhaps to the date of another one or beyond. */
+    private static void change(RefusalsParity.Part p) {
+        AbsoluteDate[] dates = new AbsoluteDate[1 + p.below(5)];
+        double at = p.within(-1e9, 1e9);
+        for (int i = 0; i < dates.length; i++) dates[i] = AbsoluteDate.J2000_EPOCH.shiftedBy(at += p.within(1, 300));
+        int k = p.below(dates.length);
+        boolean erase = p.one(4);
+        AbsoluteDate to = p.one(4) ? dates[p.below(dates.length)] : p.one(10) ? p.one(2) ? AbsoluteDate.PAST_INFINITY : AbsoluteDate.FUTURE_INFINITY : dates[k].shiftedBy(p.within(-500, 500));
+        p.ask("change", () -> {
+            TimeSpanMap<Integer> map = new TimeSpanMap<>(-1);
+            for (int i = 0; i < dates.length; i++) map.addValidAfter(i, dates[i], false);
+            TimeSpanMap.Transition<Integer> change = map.getFirstTransition();
+            for (int i = 0; i < k; i++) change = change.next();
+            change.resetDate(to, erase);
+        }, Stream.concat(Stream.of(k, to, erase ? 1 : 0, dates.length), Stream.of(dates)).toArray());
     }
 
     /** Also very small ones. */

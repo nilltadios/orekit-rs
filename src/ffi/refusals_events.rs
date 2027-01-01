@@ -5,7 +5,7 @@ use crate::forces::{Facing, Panel, Panels};
 use crate::math::Vector3;
 use crate::events::{Dates, Ellipse, Mask, Polygon};
 use crate::propagation::field::FieldDates;
-use crate::time::{Epoch, FieldEpoch};
+use crate::time::{Epoch, FieldEpoch, FieldSpans, Timeline};
 
 pub(super) fn answer(name: &str, mut q: Words) -> Result<(), Error> {
     match name {
@@ -16,6 +16,14 @@ pub(super) fn answer(name: &str, mut q: Words) -> Result<(), Error> {
             Panels::ball(q.whole(), q.number(), like).map(|_| ())
         }
         "ellipse" => { let (center, meridian) = (q.vector(), q.vector()); Ellipse::new(center, meridian, q.numbers()).map(|_| ()) }
+        "change" => {
+            let (k, to, erase) = (q.whole() as usize, q.date(), q.whole() != 0);
+            let (mut plain, mut field) = (Timeline::always(0), FieldSpans::always(0));
+            for i in 0..q.whole() { let date = q.date(); plain.after(date, i, false); field.change_after(FieldEpoch::<f64>::from(date), i, false); }
+            let (moved, same) = (plain.move_change(k, to, erase), field.move_change(k, to.into(), erase));
+            assert_eq!(moved, same);
+            moved
+        }
         _ => {
             let gap = q.number();
             let dates: Vec<Epoch> = (0..q.whole()).map(|_| q.date()).collect();
