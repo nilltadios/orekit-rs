@@ -6,7 +6,7 @@ use crate::atmosphere::Strength;
 use crate::bodies::{Body, Center, Moment};
 use crate::context::{names, Bodies, DataSet, Earths, GravityFields, GravityReader, LeapSeconds, Source, Times, Weather};
 use crate::data::{truncated, Stop, Data, FileFilter, Filters, Place, Source as File};
-use crate::errors::Error;
+use crate::errors::{Error, Part};
 use crate::frames::{Conventions, EarthFrame, EopFormat, Tree};
 
 use crate::ellipsoid::Geodetic;
@@ -234,8 +234,9 @@ pub unsafe extern "C" fn orekit_rs_context_session(text: *const u8, len: usize) 
     for question in text.lines() {
         session.out.line("-");
         if let Err(why) = session.run(question) {
-            // dates in the text are in the UTC of the set
-            let utc = question.split('\0').nth(1).and_then(|i| session.sets.get(i.parse::<usize>().ok()?)?.1.times.utc().ok());
+            // dates in the text are in the UTC of the set, which is not loaded for anything else
+            let dated = why.parts().iter().any(|p| matches!(p, Part::Date(_)));
+            let utc = question.split('\0').nth(1).and_then(|i| session.sets.get(i.parse::<usize>().ok()?).filter(|_| dated)?.1.times.utc().ok());
             let text = why.to_string().replace(char::is_control, " ");
             session.out.line("error").text(text).text(errors::line(why, utc));
         }
