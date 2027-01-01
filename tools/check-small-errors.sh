@@ -9655,6 +9655,9 @@ try Signal $m "Some(guesses.map_or(date, |g| g[1]))" "Some(guesses.map_or(receiv
 try Signal $m "guesses.map(|g| g[0]))?])" "guesses.map(|g| g[1]))?])"
 try Signal $m "(received.position - emitter(&received.date)?).norm() * -PER_METRE" "-(received.position - emitter(&received.date)?).norm() * PER_METRE * 0.5"
 try Signal $m "mover(&guess.shifted_by(shift(delay)))?.distance(there)" "there.distance(mover(&guess.shifted_by(shift(delay)))?)"
+CASES=60
+# a relay whose own leg is known although the emitter has no position
+try Signal src/ffi/signals.rs "tree.position(self.frame, to, date, p) })" "tree.position(self.frame, to, date, p) }).filter(|p| !p.x.is_nan())"
 CASES=1000
 try Signal src/propagation/field/laws.rs "Triple::fixed(self.position), Triple::ZERO)?.1)" "Triple::fixed(self.position), Triple::ZERO)?.1.scale(T::ONE + f64::EPSILON))"
 try Signal src/frames/tree/field_states.rs "Ok(self.position_velocity(from, to, &orbit.at, place.position, place.velocity)?.1)

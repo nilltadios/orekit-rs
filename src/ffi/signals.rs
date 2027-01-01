@@ -5,7 +5,7 @@ use super::fields::{for_kind, Numbers, Results, Row};
 use super::tree::Growing;
 use crate::attitude::State;
 use crate::coordinates::{FieldAbsolute, FieldPlace, Triple};
-use crate::frames::{on_orbit, Frame, FieldTree, Tree};
+use crate::frames::{Frame, FieldTree, Tree};
 use crate::math::Vector3;
 use crate::orbits::field::FieldOrbit;
 use crate::orbits::{Anomaly, Orbit};
@@ -49,11 +49,12 @@ impl Moves {
         let kind = Variables::from_ids(set, angle).unwrap_or(Variables::Keplerian(Anomaly::Mean));
         Self { what, frame, state, orbit: Orbit::from_motion(Variables::Cartesian, v(0), v(3), Vector3::ZERO, MU).and_then(|o| given_as(kind, &o)), date }
     }
+    /// None only where Kepler's equation has no solution: Orekit goes on with a position that is not a number.
     fn position(&self, tree: &Tree, to: Frame, date: Epoch) -> Option<Vector3> {
         let p = match self.what {
             0 => self.state.position,
             1 => { let (dt, s) = (date.since(self.date), &self.state); if dt == 0.0 { s.position } else { Vector3::combine([1.0, dt, 0.5 * dt * dt], [s.position, s.velocity, s.acceleration]) } }
-            _ => crate::frames::Path::position(&on_orbit(self.frame, self.orbit?, self.date).path, date),
+            _ => self.orbit?.position_after(date.since(self.date))?,
         };
         Some(if self.frame == to { p } else { tree.position(self.frame, to, date, p) })
     }
