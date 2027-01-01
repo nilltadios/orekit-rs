@@ -1,5 +1,7 @@
 # Adversarial check
 
+This check was made while the Java bridge was there. `src/ffi`, `bridge/` and the commands that need Java are in the last commit that has it, which `docs/PURE-RUST.md` names.
+
 Tries to prove wrong that this port gives the same bits as Orekit, on the branch `cloud-adversarial`, which starts at `merge-work` `28b0ad2` (2026-12-30). A container with 4 cores and 15 GB, quick builds unless
 something else is said. "Series" is the number after `seed=`; none means the usual random numbers.
 

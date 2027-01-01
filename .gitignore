@@ -1,4 +1,3 @@
 target/
-bridge/out/
 __pycache__/
 hs_err_pid*.log

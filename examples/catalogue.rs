@@ -1,5 +1,5 @@
 //! Moves a file of two-line elements over one day to Earth-fixed coordinates, without Java:
-//! `catalogue <orekit-data folder> <TLE file> <threads>`. Used by tools/bench-process.sh.
+//! `catalogue <orekit-data folder> <TLE file> <threads>`.
 use orekit_rs::frames::{map_dates, teme_to_gcrf, Earth, Eop, Spin};
 use orekit_rs::math::{Rotation, Vector3};
 use orekit_rs::time::Utc;

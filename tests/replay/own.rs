@@ -32,9 +32,9 @@ unsafe fn answer(k: usize, mut question: Vec<u8>, at: &[*const u8], out: *mut u8
     }
 }
 
-extern "C" fn two<const B: usize, const J: usize>(a: *const u8, out: *mut u8) -> i32 { unsafe { answer(64 * B + J, vec![], &[a], out) } }
-extern "C" fn three<const B: usize, const J: usize>(a: *const u8, b: *const u8, out: *mut u8) -> i32 { unsafe { answer(64 * B + J, vec![], &[a, b], out) } }
-extern "C" fn numbered<const B: usize, const J: usize>(n: i64, a: *const u8, b: *const u8, out: *mut u8) { unsafe { answer(64 * B + J, n.to_le_bytes().to_vec(), &[a, b], out); } }
+fn two<const B: usize, const J: usize>(a: *const u8, out: *mut u8) -> i32 { unsafe { answer(64 * B + J, vec![], &[a], out) } }
+fn three<const B: usize, const J: usize>(a: *const u8, b: *const u8, out: *mut u8) -> i32 { unsafe { answer(64 * B + J, vec![], &[a, b], out) } }
+fn numbered<const B: usize, const J: usize>(n: i64, a: *const u8, b: *const u8, out: *mut u8) { unsafe { answer(64 * B + J, n.to_le_bytes().to_vec(), &[a, b], out); } }
 
 macro_rules! row { ($t:ty, $f:ident, $($k:literal)*) => { [$($f::<B, $k> as $t),*] } }
 macro_rules! rows { ($name:ident, $t:ty, $f:ident) => {
@@ -44,9 +44,9 @@ macro_rules! rows { ($name:ident, $t:ty, $f:ident) => {
             32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63);
     }
 } }
-type Two = extern "C" fn(*const u8, *mut u8) -> i32;
-type Three = extern "C" fn(*const u8, *const u8, *mut u8) -> i32;
-type Numbered = extern "C" fn(i64, *const u8, *const u8, *mut u8);
+type Two = fn(*const u8, *mut u8) -> i32;
+type Three = fn(*const u8, *const u8, *mut u8) -> i32;
+type Numbered = fn(i64, *const u8, *const u8, *mut u8);
 rows!(Twos, Two, two);
 rows!(Threes, Three, three);
 rows!(Numbereds, Numbered, numbered);

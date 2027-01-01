@@ -432,6 +432,6 @@ pub fn play(folder: &Path, name: &str) {
 }
 
 /// A function of the user, see `crate::own`.
-impl Given for extern "C" fn(&[f64; 6], &mut orekit_rs::math::Vector3) -> i32 {
+impl Given for fn(&[f64; 6], &mut orekit_rs::math::Vector3) -> i32 {
     unsafe fn given(v: Value) -> Self { let Value::Address(p) = v else { panic!("{v:?}") }; unsafe { std::mem::transmute::<*mut u8, Self>(p) } }
 }

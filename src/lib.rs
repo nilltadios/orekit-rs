@@ -1,7 +1,7 @@
 //! Dependency-free Rust port of parts of Orekit.
 //!
 //! Results are bit-identical to Java Orekit (with Hipparchus 5.0) unless a function says otherwise.
-//! `bridge/` holds the Java side, which calls this crate in-process and checks that claim.
+//! The tests in `tests/replay` check that claim with recorded answers of Orekit.
 pub mod analytical;
 pub mod atmosphere;
 pub mod attitude;
@@ -25,9 +25,6 @@ pub mod ellipsoid;
 pub mod ephemeris;
 pub mod estimation;
 pub mod events;
-#[cfg(feature = "bridge")]
-#[path = "../tests/replay/ffi/mod.rs"]
-pub mod ffi;
 pub mod forces;
 pub mod frames;
 mod geodetic;

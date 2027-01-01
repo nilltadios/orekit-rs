@@ -212,7 +212,8 @@ pub struct Ground<'a> { pub earth: &'a Earth, /// From GCRF to Earth-fixed.
 
 /// Changes between the frame of a satellite and the one that is fixed to the central body, if a force asked for them at this date. In GCRF there are none.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Near {
+#[doc(hidden)]
+pub struct Near {
     /// To the central body.
     pub down: Option<StaticTransform>,
     /// Back from there, for vectors, and its inverse, for positions.

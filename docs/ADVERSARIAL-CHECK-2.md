@@ -1,5 +1,7 @@
 # Adversarial check 2
 
+This check was made while the Java bridge was there. `src/ffi`, `bridge/` and the commands that need Java are in the last commit that has it, which `docs/PURE-RUST.md` names.
+
 Independent adversarial check of `orekit-rs` starting from commit `28e9d2aaecce9cd2daf8105ae83bbab3f568d236` (the state after the fixes from `docs/ADVERSARIAL-CHECK.md`), tested against Orekit 14.1-SNAPSHOT (`456fa3608379ef47a5b0fd3ca374c3d8c0531a70`), Hipparchus 5.0, and `orekit-data` (`fb5f0279320aacd8015780a7fda6f7f765a5ed4f`).
 
 Environment: Linux x86-64 (AVX-512 capable), JDK 25, Rust stable, quick builds unless noted otherwise; also tested `x86-64-v4`, `x86-64` portable (`--cfg orekit_rs_portable`), and the full LTO release build (`lto = "fat"`, `codegen-units = 1`). All faults P1 to P18 and C1 to C10 from `docs/ADVERSARIAL-CHECK.md` are excluded. Code under `src/frames` and `src/attitude` was inspected read-only and not edited (P17 work in progress elsewhere).

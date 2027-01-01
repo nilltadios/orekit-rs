@@ -1,5 +1,7 @@
 # Numerical correctness review
 
+The commands with `tools/java.sh` and `tools/parity.sh` belong to the former Java bridge; `docs/PURE-RUST.md` names the last commit that has it.
+
 I started from `28e9d2aaecce9cd2daf8105ae83bbab3f568d236`. The reference was Orekit 14.1-SNAPSHOT at `456fa3608379ef47a5b0fd3ca374c3d8c0531a70`, Hipparchus 5.0 and orekit-data at `fb5f0279320aacd8015780a7fda6f7f765a5ed4f`.
 I used the prepared source archive and compiled classes, JDK 25, and the quick profile on x86-64 Linux. I left the reference libraries, frames and attitude laws unchanged.
 

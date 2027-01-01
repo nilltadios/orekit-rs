@@ -50,7 +50,7 @@ use crate::time::Epoch;
 const WEEK: f64 = 604800.0;
 pub(crate) const SPEED_OF_LIGHT: f64 = 299792458.0;
 
-/// In the order of the numbers used by the bridge.
+/// In the order of their numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum System { Gps, Galileo, Beidou, Qzss, Navic }

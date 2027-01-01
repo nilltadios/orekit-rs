@@ -31,7 +31,7 @@ Nothing here has been run on a GPU; these are judgements from the CPU work, for 
 avoid fused multiply-add, which GPU compilers may insert by default; that must be off to match bits, and division and
 square root must be correctly rounded. Apple GPUs have no 64-bit floats, so matching bits is not realistic there.
 
-**CPU to beat.** With 16 threads, SGP4 costs 13 ns/point and SDP4 24 to 41 ns/point (`tools/java.sh TleBench`), so about
+**CPU to beat.** With 16 threads, SGP4 costs 13 ns/point and SDP4 24 to 41 ns/point (`TleBench` of the former Java bridge), so about
 75 million low-orbit points per second. A GPU pays off only for larger batches than that serves comfortably.
 
 **No external crates.** GPU code needs a vendor driver interface (CUDA, HIP, Vulkan or Metal). Keeping the crate free of

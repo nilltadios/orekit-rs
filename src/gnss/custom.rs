@@ -8,7 +8,7 @@ use super::observation::Observations;
 use super::ObsType;
 use crate::time::{TimeOffset, Utc};
 
-/// What a type of observation measures, in the order of the numbers used by the bridge.
+/// What a type of observation measures, in the order of their numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum Measured { Range, Phase, Doppler, Strength, RangeAndPhase, TimeTransfer }

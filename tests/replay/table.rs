@@ -1,5 +1,5 @@
-//! The functions that a tape may name. Written by tools/gen_replay_table.py.
-use crate::ffi::*;
+//! The functions that a tape may name, one line for each function in `calls`.
+use crate::calls::*;
 use crate::tape::{Arguments, Back, Value};
 
 /// # Safety
@@ -8,7 +8,8 @@ use crate::tape::{Arguments, Back, Value};
 pub unsafe fn call(name: &str, a: &mut Arguments) -> Value {
     unsafe {
         match name {
-            "orekit_rs_abi_version" => Back(orekit_rs_abi_version()).into(),
+            // the version of the C interface with which the tapes were made
+            "orekit_rs_abi_version" => Value::Whole(196),
             "orekit_rs_after_steps" => Back(measurements::orekit_rs_after_steps(a.next(), a.next(), a.next(), a.next())).into(),
             "orekit_rs_aiming_around" => Back(tessellation::orekit_rs_aiming_around(a.next(), a.next(), a.next())).into(),
             "orekit_rs_aiming_azimuth" => Back(tessellation::orekit_rs_aiming_azimuth(a.next())).into(),

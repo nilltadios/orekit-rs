@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks tools/lock.sh in a few seconds, with locks of its own: how many of five runs overlap for quick builds, Java, and what needs to be alone.
+# Checks tools/lock.sh in a few seconds, with locks of its own: how many runs overlap, for quick builds and for those that need to be alone.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
@@ -14,7 +14,5 @@ check() { # what, expected number at once, then one lock request per argument
 }
 two=1; [ "$(uname)" = Linux ] && two=2
 check "quick builds" $two build build build build build
-check "Java runs" $two java java java java java
-check "scripts that need Java alone" 1 "java all" "java all" "java all"
 check "full builds" 1 "build all" "build all" "build all"
 exit $bad

@@ -1,10 +1,11 @@
 //! Asks the library what comparisons with Java have asked it, and compares all bits with what they have found equal to Orekit's results. Needs no Java: the
 //! questions and answers are on tapes, in `tests/tapes`. See `docs/PURE-RUST.md`.
+#![allow(clippy::too_many_arguments, clippy::unit_arg)]
 #[allow(unused_imports)]
 use orekit_rs::*;
 
 mod casters;
-mod ffi;
+mod calls;
 mod own;
 mod table;
 mod tape;
@@ -71,7 +72,7 @@ fn all_tapes_have_a_test() {
     assert_eq!(names, ALL.iter().map(|n| n.to_string()).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>());
 }
 
-/// Tapes of another folder, for trying them: `TAPES=folder` plays all that are there, with `TAPE=name` only one.
+/// Tapes of another folder, for trying them: `TAPES=folder` plays all that are there, with `TAPE=name` only those of one comparison.
 #[test]
 fn others() {
     let Some(folder) = std::env::var_os("TAPES").map(std::path::PathBuf::from) else { return };
@@ -79,7 +80,7 @@ fn others() {
     names.sort();
     let only = std::env::var("TAPE").unwrap_or_default();
     let mut bad = 0;
-    for name in names.iter().filter(|n| only.is_empty() || **n == only) {
+    for name in names.iter().filter(|n| only.is_empty() || **n == only || n.strip_prefix(&only).is_some_and(|rest| rest.starts_with('-'))) {
         let start = std::time::Instant::now();
         let done = std::panic::catch_unwind(|| tape::play(&folder, name));
         println!("{} {name} {:.2} s", if done.is_ok() { "PASS" } else { "FAIL" }, start.elapsed().as_secs_f64());

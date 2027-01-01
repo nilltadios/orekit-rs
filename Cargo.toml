@@ -7,14 +7,9 @@ description = "Dependency-free Rust port of parts of Orekit, bit-compatible with
 
 [lib]
 name = "orekit_rs"
-crate-type = ["rlib", "cdylib"]
 
 # No dependencies, by design.
 [dependencies]
-
-[features]
-# the C interface for the Java bridge (tools/build.sh)
-bridge = []
 
 # Tests run the recorded comparisons, which take too long without optimization. The same bits.
 [profile.test]
@@ -29,7 +24,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 
-# While working on the code (tools/quick.sh): rebuilds in seconds, but the library is slower. Same bits.
+# While working on the code, and for the tests: rebuilds in seconds, but the library is slower. Same bits.
 [profile.quick]
 inherits = "release"
 lto = "off"

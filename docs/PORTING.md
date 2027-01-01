@@ -12,8 +12,7 @@ memory. Java Orekit (`$OREKIT_REPO`, see `tools/env.sh`) is the reference and is
 - Orekit's usual frames interpolate, with a memory of earlier calls. The Rust frames are the exact ones. In tests give
   Java `new Frame(gcrf, new ExactEarth(false), "exact ITRF")`.
 - Where Orekit has a bug, match it, and record it in `docs/UPSTREAM-FINDINGS.md` with a Java-only reproduction in
-  `UpstreamFindings.java`. Describe the problem, not a fix. Only write down what the reproduction shows.
-  `tools/java.sh UpstreamFindings <method> ...` runs only the named methods; use it instead of the whole program.
+  `UpstreamFindings.java`, which is in the former Java bridge (`docs/PURE-RUST.md`). Describe the problem, not a fix. Only write down what the reproduction shows.
   On a branch, number new findings `NEW-1`, `NEW-2`, …; the merge gives them their numbers (`tools/number-findings.sh`). Single letters are not safe: `C1`
   and `E1` are also gravity coefficients, satellites and signals.
 - Before a finding is written down, look whether it is known: `git fetch`, then `uv run python tools/similar-findings.py "class, method and what happens"`. It also shows the new findings of
@@ -728,7 +727,7 @@ What Orekit has for the size of impulses, Lambert transfers and relative manoeuv
 
 ## GLONASS almanacs, Intelsat's elements and poles by formula
 
-What Orekit has at the commit of the port, what was there, and what this piece of work adds. "Compared by" names the comparison in `bridge/`.
+What Orekit has at the commit of the port, what was there, and what this piece of work adds. "Compared by" names the recorded comparison.
 
 | Orekit | Before | Added | Compared by |
 |---|---|---|---|
@@ -1269,9 +1268,9 @@ Nothing in Orekit takes or calls them (27 lines):
 
 ## Checking
 
-Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random
-and edge-case inputs, exits with 0 only if every bit matches, and takes from some seconds to several minutes, on four cores that also do other work up to half an hour. A new test should be shown
-to fail when the Rust code is deliberately made slightly wrong.
+Each part has a recorded comparison in `tests/tapes`, which `tests/replay` plays: random and edge-case questions with the answers of Orekit, of which every bit must match. They were recorded with programs
+named `<Name>Parity.java` in the former Java bridge. `docs/PURE-RUST.md` says how, and how to bring the bridge back to compare something new or a newer Orekit. A new test should be shown
+to fail when the Rust code is deliberately made slightly wrong: `tools/small-errors.jsonl` has such errors, and `tools/small-errors.py` tries them. An expected value comes from Orekit, never from the port.
 
 ## Style
 
@@ -1280,14 +1279,10 @@ Hot loops allocate nothing. Portable code first: any AVX2 copy of a loop is chos
 
 ## Tools
 
-`tools/build.sh`, `tools/cargo.sh check|test|clippy`, `tools/java.sh <Class>`, `tools/parity.sh`. Across worktrees,
-one build and two Java runs go at a time (a full build needs 12 GB or more free and may take 14, a quick one 5; Java runs of `tools/parity.sh` are alone), so a command may pause before it starts. A time limit around a command counts
-that pause too; each script says on its error output when it starts waiting and how long it waited.
+`tools/cargo.sh check|test|clippy`, `tools/small-errors.py <Name>`. Across worktrees heavy builds take turns (one with `--release` needs 12 GB or more free, one with `--profile quick` 5), so a command
+may pause before it starts. A time limit around a command counts that pause too; each script says on its error output when it starts waiting and how long it waited.
 
-While working, use `tools/quick.sh <Name>Parity`: it builds faster than the release and compares only the named parts with Java.
-Its library is slower, so never take timings with it. Before a part is finished, run `tools/build.sh`, its own
-comparison and the unit tests once with the full build. The full `tools/parity.sh` is for merging, or for a change to
-code that other parts share.
+While working, use `cargo test --profile quick --test replay <name>`. The quick profile gives the same bits but a slower library, so never take timings with it.
 
 ## Indirect control at the start of the frame work
 

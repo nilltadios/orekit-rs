@@ -1,5 +1,7 @@
 # Earth forces in multiple shooting
 
+The commands with `tools/java.sh` belong to the former Java bridge; `docs/PURE-RUST.md` names the last commit that has it.
+
 Started from `03a9117` on `shooting-forces`. Java reference `456fa3608`, ABI 165.
 
 ## Baseline

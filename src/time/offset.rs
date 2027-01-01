@@ -5,8 +5,7 @@ const ATTOS: i64 = 1_000_000_000_000_000_000;
 
 /// Exact duration as whole seconds plus attoseconds in [0, 1e18).
 ///
-/// NaN and infinities use negative attosecond markers, with the values Java Orekit uses,
-/// so both sides of the bridge can exchange the raw pair.
+/// NaN and infinities use negative attosecond markers, with the values that Java Orekit uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(C)]
 pub struct TimeOffset { pub seconds: i64, pub attos: i64 }

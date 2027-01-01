@@ -1,5 +1,5 @@
 //! Source tables and streams of casters: a server on this machine gives the answers that one gave to Orekit's `NtripClient` and the port, and what the port makes of them must be what Orekit has made.
-use crate::ffi;
+use crate::calls;
 use crate::tape::{folder, unpacked, Bytes};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -14,7 +14,7 @@ type Requests = Arc<Mutex<BTreeMap<String, Vec<String>>>>;
 
 /// Answers the requests for each path one after the other, the last answer again and again.
 fn talk(mut s: TcpStream, port: u16, socks: bool, answers: &BTreeMap<String, Vec<Answer>>, requests: &Requests) -> std::io::Result<()> {
-    let mut some = |s: &mut TcpStream, n: usize| { let mut b = vec![0; n]; s.read_exact(&mut b).map(|()| b) };
+    let some = |s: &mut TcpStream, n: usize| { let mut b = vec![0; n]; s.read_exact(&mut b).map(|()| b) };
     if socks {
         let n = some(&mut s, 2)?[1] as usize;
         some(&mut s, n)?;
@@ -66,7 +66,7 @@ fn casters() {
     let mut from = Bytes(&all);
     // leap seconds and the days that the client takes from the Earth orientation, as on the other tapes
     let (leaps, days) = (unpacked(&folder(), "leaps.gz"), unpacked(&folder(), "pieces/c1ad4ba1c7e8a973.gz"));
-    let ctx = unsafe { ffi::orekit_rs_context_new(leaps.as_ptr(), leaps.len(), days.as_ptr(), days.len(), 0) };
+    let ctx = unsafe { calls::orekit_rs_context_new(leaps.as_ptr(), leaps.len(), days.as_ptr(), days.len(), 0) };
     assert!(!ctx.is_null());
     let mut wrong = Vec::new();
     for _ in 0..from.number() {
@@ -87,7 +87,7 @@ fn casters() {
         });
         let told = told.replace("PORT", &port.to_string());
         let here = unsafe {
-            let text = ffi::ntrip::orekit_rs_ntrip(&*ctx, told.as_ptr(), told.len());
+            let text = calls::ntrip::orekit_rs_ntrip(&*ctx, told.as_ptr(), told.len());
             match *Box::from_raw(text) { Ok(t) | Err(t) => t }
         };
         let mut requests = requests.lock().unwrap().clone();
@@ -96,6 +96,6 @@ fn casters() {
         if said != here && said != shorter(&here) { wrong.push(format!("{what}: Orekit {said}\n  here {here}")); }
         if asked != requests { wrong.push(format!("{what} asks: Orekit {asked:?}\n  here {requests:?}")); }
     }
-    unsafe { ffi::orekit_rs_context_free(ctx); }
+    unsafe { calls::orekit_rs_context_free(ctx); }
     assert!(wrong.is_empty(), "{} differ\n{}", wrong.len(), wrong[..wrong.len().min(5)].join("\n").chars().take(3000).collect::<String>());
 }

@@ -32,7 +32,7 @@ pub struct Watching<'a> {
     live: Vec<Live<'a>>,
     /// What the filters of each remember of values with derivatives.
     sieves: Vec<Vec<Sieve>>,
-    /// Optional limit on consecutive zeros, for the same stopping rule as FreeEventParity.patient.
+    /// Optional limit on consecutive zeros, after which a search ends as unfinished.
     zeros: Option<(usize, Vec<usize>)>,
     /// The latest dates.
     skies: [[Sky; 2]; 3], oldest: usize,

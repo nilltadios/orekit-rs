@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Checks that another machine, for instance an ARM Mac, computes the same bits as this one, over SSH.
 # Usage: tools/check-machine.sh <ssh host> [threads]. The other machine needs Rust, not Java; everything goes into its
-# folder ~/.cache/orekit-rs-check. This machine's results are themselves compared with Java by tools/parity.sh.
+# folder ~/.cache/orekit-rs-check. Whether this machine gives Orekit's bits is for cargo test to say.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-unset OREKIT_RS_PROFILE  # always the full build
 . tools/env.sh
 host=$1 threads=${2:-4} there=.cache/orekit-rs-check here=target/machines
 remote() { ssh -o BatchMode=yes "$host" "$@"; }

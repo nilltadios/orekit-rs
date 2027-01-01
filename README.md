@@ -1,12 +1,12 @@
 # orekit-rs
 
-A Rust port of parts of [Orekit](https://www.orekit.org) with no external crates, plus a Java bridge so that both can
-run in one program. Unless stated otherwise, results are bit-identical to Orekit 14.1-SNAPSHOT (commit `456fa3608`)
-with Hipparchus 5.0. Orekit itself is not modified.
+A Rust port of parts of [Orekit](https://www.orekit.org) with no external crates. Unless stated otherwise, results are
+bit-identical to Orekit 14.1-SNAPSHOT (commit `456fa3608`) with Hipparchus 5.0. The tests check that with recorded answers of Orekit, so they need neither Java
+nor files with data; `docs/PURE-RUST.md` says how they were recorded, and what they do not cover.
 
 ## What is ported
 
-| Part | Rust | Checked against Java by |
+| Part | Rust | Recorded comparison with Orekit |
 |---|---|---|
 | Elementary functions (`FastMath`), vectors, rotations | `src/math` | `MathParity` |
 | TAI, TT, TDB, TCG, TCB, GPS, BeiDou, UTC, UT1, GMST; calendar | `src/time` | `TimeParity`, `FrameParity` |
@@ -296,37 +296,22 @@ fn passes<'a>(satellite: &mut dyn Propagator<'a>, scene: &Scene, node: &Detector
 
 ## Running it
 
-Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools/env.sh` says where they are.
+Needs only Rust: `cargo add orekit-rs --path <this folder>`, and for most things files with data, such as those of orekit-data. `examples/` shows how the library is used.
 
 | Command | Does |
 |---|---|
-| `tools/build.sh` | builds the library and the bridge |
-| `tools/quick.sh TidesParity ...` | a faster build while working (5 to 15 minutes with four cores and other work, less on a larger computer) and compare the named parts with Java; same bits, slower library |
-| `tools/parity.sh` | runs every comparison with Java; exit status 0 only if all bits match |
-| `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
-| `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
-| `tools/check-event-tests.sh` | the same for event detectors |
-| `tools/check-small-errors.sh [Force]` | the same for most other parts, or only for the named one; its first lines say which |
-| `tools/check-arch.sh` | all comparisons for each x86-64 level this CPU has |
-| `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
-| `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `FrameTreeBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
-| `tools/bench-process.sh` | time, CPU and memory of whole processes |
-| `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
+| `cargo test --profile quick` | all tests: what the library says of itself, and each recorded comparison with Orekit (`tests/replay`); all bits must match |
+| `cargo test --profile quick --test replay sp3` | only the recorded comparisons whose names contain `sp3` |
+| `tools/cargo.sh check\|test\|clippy ...` | `cargo` with a limit for its memory, one at a time |
+| `tools/small-errors.py [--each N] [Force ...]` | makes small errors in the library and shows which of them the recorded comparisons notice, for all parts or the named ones |
+| `tools/check-arch.sh` | the recorded comparisons for each x86-64 level this CPU has |
+| `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; needs an Orekit checkout and an orekit-data folder (`tools/env.sh`) |
 | `tools/number-findings.sh` | gives the findings of a joined branch their numbers |
-| `tools/findings-slides.sh [--run]` | writes `docs/upstream-findings.html`, one slide per finding; stops if a number is not in the Java output |
+| `tools/findings-slides.sh` | writes `docs/upstream-findings.html`, one slide per finding; stops if a number is not in the kept output of Java |
 
-From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustFrameTree`, `RustEphemeris`, `RustBodyFrames`, `RustThreeBody`, `RustFreeMotion`, `RustTessellation`, `RustGeometry`, `RustWalker`, `RustShapes`, `RustGravity`,
-`RustTides`, `RustPropagation`, `RustForces`, `RustManeuvers`, `RustImpulses`, `RustAttitudes`, `RustGuidance`, `RustFramedAttitudes`, `RustPartials`, `RustCovariance`, `RustOrbitCovariances`, `RustInterpolation`, `RustStored`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustFlights`, `RustMatrices`, `RustAlmanacs`, `RustAveraged`, `RustConversion`, `RustGnssFactory`, `RustGround`,
-`RustMeasurements`, `RustGeneration`, `RustRandom`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustFieldOfView`, `RustWeather`, `RustLambert`, `RustRelativeMotion`, `RustControl`, `RustSp3`, `RustOrbex`, `RustUnits`, `RustDates`, `RustData`, `RustDaf`, `RustEphemerisFile`, `RustCcsds`, `RustNames`, `RustMessageStream`, `RustGnss`, `RustTroposphere`, `RustIonosphere`, `RustEarthModels`, `RustDelayPartials`,
-`RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDensityGradient`, `RustClock`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages`, `RustGpsSubFrames` and `RustUtilities` in `bridge/`, next to
-normal Orekit code.
-Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`. The usual 1 MB of stack of a thread of Java is
-enough, also for propagations with derivatives; do not give threads less. Only long chains of frames that hang on each other need more (`-Xss4m`): 250 to 530
-frames by the way in which they hang, and by estimate 60 where a propagator also has matrices of partial derivatives. The library runs out of stack there, and the process ends.
+Building the library takes up to 5 GB of memory (`--profile quick`), and with `--release` 12 GB or more.
 
-For direct checks even where a detector has no zero, run
-`JAVA_OPTS="-Xmx2g -Dsamples=true" tools/java.sh EventParity 20000 "extreme separation,radio,polygon,planet,adaptive,handlers"`.
-This compares initial values and check intervals and exercises the handlers. The ordinary run compares event dates in both directions, including searches that start or end at earlier events.
+The comparisons with Java itself, and a bridge with which Java could use this library, were here up to the commit that `docs/PURE-RUST.md` names.
 
 ## Exact and fast
 
@@ -339,11 +324,13 @@ by at most 3.3e-16 rad (2 nm on the ground) over the 69 days tested by `examples
 Integrating Keplerian elements can fail for nearly circular orbits, here as in Orekit: a trial step reaches a negative
 eccentricity.
 
-In the matrices of partial derivatives of single forces (`ForcePartialsParity`), zeros can have the other sign than in Orekit: elements that are zero because a force does not depend on that number. The comparison counts
+In the matrices of partial derivatives of single forces (`ForcePartialsParity`), zeros can have the other sign than in Orekit: elements that are zero because a force does not depend on that number. The comparison with Java counted
 them (a quarter of all elements for the de Sitter precession, up to a tenth for empirical accelerations, less for the others). No difference that comes from them has been found in the matrices of a propagation, whose
 zeros are compared with their signs.
 
 ## Speed
+
+Measured with the programs of the former Java bridge (`docs/PURE-RUST.md`), which are named here; they are no longer in this folder.
 
 Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast orbits and files (`GnssParity`, `GnssFilesParity`), the best of 4 to 60 rounds. Timings vary by some tens of percent between runs.
 
@@ -457,8 +444,6 @@ Java grows its heap while memory is free, so its default figures overstate what 
 
 ## Generated files
 
-`src/math/tables.rs`, `src/frames/series.rs`, `src/frames/tables.rs`, `src/tides/tables.rs`, `src/displacement/tables.rs`, `src/troposphere/tables.rs`,
-`src/ionosphere/tables.rs`, `src/atmosphere/dtm_tables.rs` and `src/propagation/dp853.rs` come from the `tools/gen*` scripts. The
-last needs the Hipparchus sources: `tools/fetch-hipparchus-sources.sh <folder>`.
+`docs/PURE-RUST.md` lists the tables in `src` that programs have written, and how.
 
 Licensed under Apache 2.0, like Orekit and Hipparchus; see `LICENSE.txt` and the `NOTICE` files.

@@ -12,7 +12,7 @@ use crate::math::vector::linear_combination;
 const F0: f64 = 10230000.0;
 const SPEED_OF_LIGHT: f64 = 299792458.0;
 
-/// In the order of the numbers used by the bridge.
+/// In the order of their numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum Combination {
