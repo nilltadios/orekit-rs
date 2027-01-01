@@ -4,13 +4,15 @@ import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.ConcurrentSkipListMap;
+import org.hipparchus.exception.LocalizedException;
 import org.orekit.time.AbsoluteDate;
 
 import static java.lang.foreign.ValueLayout.*;
 
 /** The errors of Rust: which message of Orekit they are, and their text. */
 public final class RustErrors {
-    /** The name of a message, such as {@code NOT_A_DIRECTORY}, and its text. {@code REFUSED}, {@code UNCHECKED} and {@code TOLD} are not in Orekit. */
+    /** The name of a message, such as {@code NOT_A_DIRECTORY}, and its text. {@code REFUSED}, {@code UNCHECKED}, {@code DAMAGED} and {@code TOLD} are not in Orekit. */
     public record Error(String name, String text) { }
 
     /** In the order of the Rust side. */
@@ -40,6 +42,44 @@ public final class RustErrors {
             MemorySegment out = arena.allocate(ROOM);
             return error(out, (long) LAST.invokeExact(LANGUAGES.indexOf(language), handle(c), arena.allocateFrom(JAVA_BYTE, name), (long) name.length, out, ROOM));
         } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** How often errors of Java were compared with those of Rust: by the name of the message, or what Rust has instead. */
+    static final Map<String, Integer> COMPARED = new ConcurrentSkipListMap<>();
+
+    /** The name and the text of an exception that has a message of Orekit or Hipparchus; {@code null} for others. */
+    static Error of(Throwable java) {
+        return java instanceof LocalizedException e && e.getSpecifier() instanceof Enum<?> message ? new Error(message.name(), java.getMessage()) : null;
+    }
+
+    /**
+     * What is different between an exception of Java and the error of the last call on this thread, which failed too; {@code null} if nothing is. For one without a message Rust must say so.
+     * Rust may also refuse a file before, because of some damage that Java passes over, if {@code strict}.
+     */
+    static String difference(Throwable java, RustContext c, String file, boolean strict) {
+        Error want = of(java), got = last(c, file);
+        if (got == null) { COMPARED.merge("no error is kept yet", 1, Integer::sum); return null; }
+        boolean own = want == null ? List.of("UNCHECKED", "REFUSED").contains(got.name) : false;
+        boolean same = want != null && want.equals(got);
+        if (!same && !own && !(strict && got.name.equals("DAMAGED"))) {
+            if (got.name.equals("TOLD")) { COMPARED.merge("not compared yet", 1, Integer::sum); return null; }
+            return "other error" + "\n    Orekit " + (want == null ? java : want) + "\n    Rust   " + got;
+        }
+        COMPARED.merge(same ? want.name : "(" + got.name + ")", 1, Integer::sum);
+        return null;
+    }
+
+    /** An exception at the end of a line with an answer, as {@code ffi::errors::line} in Rust makes it. */
+    static String line(Throwable java) {
+        Error error = of(java);
+        return (error == null ? "!UNCHECKED" : "!" + error.name + "!" + error.text).replace('|', ' ').replace('\n', ' ');
+    }
+
+    /** What was compared since the last time, for a report. */
+    static String compared() {
+        String all = COMPARED.values().stream().mapToInt(n -> n).sum() + " errors compared " + COMPARED;
+        COMPARED.clear();
+        return all;
     }
 
     /** A message of Orekit, or of Hipparchus in the order of {@link GenerateMessages#HIPPARCHUS}, with whole numbers, numbers, dates and texts. */

@@ -31,11 +31,15 @@ public final class TimeFilesParity {
     static Outcome compare(String name, List<String> stricter, Reader<byte[]> orekit, Reader<byte[]> rust) {
         byte[] want = null, got = null;
         String wrong = "";
-        try { want = orekit.read(); } catch (Exception e) { wrong = e.toString(); }
+        Exception thrown = null;
+        try { want = orekit.read(); } catch (Exception e) { wrong = e.toString(); thrown = e; }
         String message = "";
         try { got = rust.read(); } catch (IOException e) { message = e.getMessage(); } catch (Exception e) { return new Outcome("failed", 0, name + ": " + e); }
         String why = message;
-        if (want == null && got == null) return new Outcome("refused by both", 0, null);
+        if (want == null && got == null) {
+            String difference = RustErrors.difference(thrown, null, "x", true);
+            return difference == null ? new Outcome("refused by both", 0, null) : new Outcome("different", 0, name + ": " + difference);
+        }
         if (want != null && got != null) return Arrays.equals(want, got) ? new Outcome("same", want.length, null) : new Outcome("different", 0, name + "\n  Orekit " + excerpt(want, got) + "\n  Rust   " + excerpt(got, want));
         Optional<String> reason = stricter.stream().filter(why::contains).findFirst();
         if (want != null && reason.isPresent()) return new Outcome("refused by Rust only (" + reason.get() + ")", 0, null);

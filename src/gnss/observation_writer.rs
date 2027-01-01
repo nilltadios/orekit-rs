@@ -7,6 +7,7 @@ use super::header::FileScale;
 use super::observation::{Applied, Observations, ScaleFactor};
 use super::writer::{rounded, ReceiverClock, Writer};
 use super::{ObsType, SatId};
+use crate::errors::Error;
 use crate::math::fast::{rint, to_degrees};
 use crate::time::{DateTime, Epoch, TimeOffset, Utc};
 
@@ -27,14 +28,14 @@ impl Observations {
     /// The file as text, in the format of [`Header::version`](super::observation::Header::version), without Hatanaka compression.
     /// `clock` is used unless the header says that its offset is applied. Fails if something does not fit its columns, or if the date
     /// when the file was made is not known.
-    pub fn write(&self, utc: &Utc, clock: Option<ReceiverClock>) -> Result<String, String> {
+    pub fn write(&self, utc: &Utc, clock: Option<ReceiverClock>) -> Result<String, Error> {
         self.write_with(utc, clock, &|system| Some((if system == b'G' { "GPS".into() } else { String::new() }, ScaleOf::known(system)?)))
     }
 
     /// The same with the name and time scale of the dates of a system as a program defines them. If there is none for the system of the file, that of GPS is used, and named.
-    pub fn write_with(&self, utc: &Utc, clock: Option<ReceiverClock>, scales: &dyn Fn(u8) -> Option<(String, ScaleOf)>) -> Result<String, String> {
+    pub fn write_with(&self, utc: &Utc, clock: Option<ReceiverClock>, scales: &dyn Fn(u8) -> Option<(String, ScaleOf)>) -> Result<String, Error> {
         let h = &self.header;
-        let (name, scale) = match scales(h.system) { Some((_, scale)) => ("   ".to_string(), scale), None => scales(b'G').ok_or("no time scale")? };
+        let (name, scale) = match scales(h.system) { Some((_, scale)) => ("   ".to_string(), scale), None => scales(b'G').ok_or_else(|| Error::told("no time scale"))? };
         let scale = scale.file(utc);
         let dates = Dates { scale, clock: clock.filter(|_| !h.clock_applied) };
         let mut w = Writer::new(4000 + 17 * self.values.len() + 60 * self.epochs.len(), 60, &self.comments);
@@ -134,7 +135,7 @@ impl Observations {
         if !old { for s in factors { self.scale_factor(w, s); } }
         for s in &h.phase_shifts {
             const LABEL: &str = "SYS / PHASE SHIFT";
-            let Some(kind) = s.observation else { return w.fail("a phase shift for no type of observation") };
+            let Some(kind) = s.observation else { return w.fail(Error::unchecked("a phase shift for no type of observation")) };
             w.letter(s.system, 1);
             w.right(kind.name(), 5);
             w.decimal(s.correction, 8, 5, 14);
@@ -189,7 +190,7 @@ impl Observations {
 
     fn scale_factor(&self, w: &mut Writer, s: &ScaleFactor) {
         const LABEL: &str = "SYS / SCALE FACTOR";
-        let Some(all) = self.listed(s.system) else { return w.fail("a scale factor for a system without observations") };
+        let Some(all) = self.listed(s.system) else { return w.fail(Error::unchecked("a scale factor for a system without observations")) };
         w.letter(s.system, 1);
         w.integer(rint(s.factor) as i64, 4, 6);
         if s.types.len() < all.len() {

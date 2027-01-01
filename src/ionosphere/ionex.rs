@@ -190,7 +190,7 @@ fn integer(line: &str, start: usize, width: usize) -> Option<i32> { field(line, 
 
 fn date(line: &str, utc: &Utc) -> Option<Epoch> {
     let n = |start| integer(line, start, 6);
-    FileScale::Utc(utc).calendar([n(0)?, n(6)?, n(12)?, n(18)?, n(24)?], real(line, 30, 13)?)
+    FileScale::Utc(utc).calendar([n(0)?, n(6)?, n(12)?, n(18)?, n(24)?], real(line, 30, 13)?).ok()
 }
 
 /// The lines of a grid (rad), in increasing order.

@@ -202,7 +202,7 @@ impl Reader<'_> {
         let i = |k: usize| integer(row, 6 * k, 6);
         let (minutes, second) = ([i(0)?, i(1)?, i(2)?, i(3)?, i(4)?], real(row, 30, 13)?);
         if second.is_nan() { self.note("a date without seconds")?; }
-        FileScale::Gps.calendar(minutes, second).ok_or(Noted)
+        FileScale::Gps.calendar(minutes, second).map_err(|_| Noted)
     }
 
     fn line(&mut self, raw: &str) -> Outcome<()> {
@@ -263,7 +263,7 @@ impl Reader<'_> {
             self.draft.for_satellite = true;
             // without a system that exists, a satellite named before stays
             if letter(code).is_none() { self.note("no satellite")?; self.draft.serial = serial; }
-            else { self.draft.satellite = Some((SatId::parse(code).filter(|s| s.system != b'M').ok_or(Noted)?, integer(row, 41, 9)?, row.words(50, 10))); }
+            else { self.draft.satellite = Some((SatId::parse(code).ok().filter(|s| s.system != b'M').ok_or(Noted)?, integer(row, 41, 9)?, row.words(50, 10))); }
         }
         self.draft.kind = Some(kind);
         Ok(())

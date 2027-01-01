@@ -4,6 +4,7 @@ use super::navigation::{Details, GlonassDetails, NavigationFile, NavigationHeade
 use super::rinex::NAVIC_ACCURACY;
 use super::writer::{rounded, Writer};
 use super::{Broadcast, Calendar, GnssDate, Message, StateMessage, System};
+use crate::errors::Error;
 use crate::math::fast::{rint, round};
 use crate::time::{DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::collections::BTreeMap;
@@ -18,11 +19,11 @@ impl Item<'_> {
 
 impl NavigationFile {
     /// Writes the file in the version of its header. What that version cannot hold is left out if Orekit does so too, else it is an error. `rollover` as for reading.
-    pub fn write(&self, utc: &Utc, rollover: Option<i32>) -> Result<String, String> {
+    pub fn write(&self, utc: &Utc, rollover: Option<i32>) -> Result<String, Error> {
         let messages = &self.messages;
         let count = messages.broadcasts.len() + messages.glonass.len() + messages.sbas.len() + self.notices.len();
         // only in a file that ends before the first line of a message
-        if messages.glonass.iter().chain(&messages.sbas).map(|m| m.date).chain(self.notices.iter().map(|n| n.date)).any(|d| d.0.is_nan()) { return Err("a message without a date".into()); }
+        if messages.glonass.iter().chain(&messages.sbas).map(|m| m.date).chain(self.notices.iter().map(|n| n.date)).any(|d| d.0.is_nan()) { return Err(Error::unchecked("a message without a date")); }
         let mut out = Navigation { w: Writer::new(3000 + 700 * count, 60, &self.comments), h: &self.header, utc };
         out.header(rollover);
         // satellites with civil messages after the same with others
@@ -68,7 +69,7 @@ impl Navigation<'_> {
                 }
             }
             for c in &h.time {
-                let Some(date) = c.date else { return w.fail("a time correction without a date") };
+                let Some(date) = c.date else { return w.fail(Error::unchecked("a time correction without a date")) };
                 if c.kind == "GPUT" {
                     let date = GnssDate::from_epoch(date, Calendar::Gps);
                     w.skip(3);
@@ -100,7 +101,7 @@ impl Navigation<'_> {
             for c in &h.time {
                 let calendar = if h.system == b'C' { Calendar::Beidou } else { Calendar::Gps };
                 let date = c.date.map_or_else(|| GnssDate::new(0, 0.0, calendar, rollover), |date| Some(GnssDate::from_epoch(date, calendar)));
-                let Some(date) = date else { return w.fail("the cycle of week numbers is not known") };
+                let Some(date) = date else { return w.fail(Error::unchecked("the cycle of week numbers is not known")) };
                 w.left(&c.kind, 5);
                 w.exponent(c.offset[0], 17, 22);
                 w.exponent(c.offset[1], 16, 38);
@@ -204,7 +205,7 @@ impl Navigation<'_> {
     fn kepler(&mut self, name: &str, b: &Broadcast, d: &Details) {
         use Message::*;
         // only of a file that ends within a message
-        if b.sent.week == GnssDate::NONE.week { return self.w.fail("a message without its time of transmission"); }
+        if b.sent.week == GnssDate::NONE.week { return self.w.fail(Error::unchecked("a message without its time of transmission")); }
         self.kind("> EPH", name, match b.message { Unnamed => None, Lnav => Some("LNAV"), Cnav => Some("CNAV"), Cnv1 => Some("CNV1"), Cnv2 => Some("CNV2"), Cnv3 => Some("CNV3"),
             Inav => Some("INAV"), Fnav => Some("FNAV"), D1 => Some("D1"), D2 => Some("D2"), L1nv => Some("L1NV") });
         let beidou = b.system == System::Beidou;
@@ -224,7 +225,7 @@ impl Navigation<'_> {
         let monitoring = [d.monitoring as f64, health, flags, issue];
         match b.system {
             System::Beidou if civil => {
-                if d.orbit < 0 { self.w.fail("the kind of a BeiDou orbit is not known"); }
+                if d.orbit < 0 { self.w.fail(Error::unchecked("the kind of a BeiDou orbit is not known")); }
                 self.line(&[rate, motion, d.orbit as f64, toe.seconds]);
                 self.line(&n);
                 if b.message == Cnv3 {
@@ -273,7 +274,7 @@ impl Navigation<'_> {
         for (k, units) in n.subject.units().iter().enumerate() {
             self.indent();
             if k == 0 {
-                let Some(scale) = FileScale::of(n.system).and_then(|name| FileScale::named(name, self.utc)) else { return self.w.fail("a satellite system without a time scale") };
+                let Some(scale) = FileScale::of(n.system).and_then(|name| FileScale::named(name, self.utc)) else { return self.w.fail(Error::unchecked("a satellite system without a time scale")) };
                 self.time(scale.reading(n.date));
             }
             for &unit in units.iter().filter(|u| **u != 0.0) {
@@ -287,7 +288,7 @@ impl Navigation<'_> {
                 }
                 Subject::Klobuchar { area } if k == 2 && version < 4.015 => match area {
                     "WIDE" | "JAPN" => self.w.scientific((area == "JAPN") as i32 as f64, self.w.column() + 19),
-                    _ => self.w.fail("the area of a Klobuchar model is not known"),
+                    _ => self.w.fail(Error::unchecked("the area of a Klobuchar model is not known")),
                 },
                 _ => {}
             }

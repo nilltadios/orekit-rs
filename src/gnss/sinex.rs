@@ -197,12 +197,12 @@ impl Dates<'_> {
         let [year, day, second] = parts[..] else {
             let [year, month, day, hour, minute, second] = s.split_ascii_whitespace().collect::<Vec<_>>()[..] else { return Err(SAME) };
             how.here("a calendar date")?;
-            return self.scale.calendar([n(year)?, n(month)?, n(day)?, n(hour)?, n(minute)?], as_java(second).ok_or(SAME)?).map(Some).ok_or(SAME);
+            return self.scale.calendar([n(year)?, n(month)?, n(day)?, n(hour)?, n(minute)?], as_java(second).ok_or(SAME)?).map(Some).map_err(|_| SAME);
         };
         let (year, day, second) = (n(year)?, n(day)?, n(second)?);
         if (year, day, second) == (0, 0, 0) { return Ok(if start { self.start } else { Some(Epoch::FUTURE_INFINITY) }); }
         let year = if year > 50 && year < 100 { 1900 + year } else if year < 100 { 2000 + year } else { year };
-        let first = self.scale.calendar([year, 1, 1, 0, 0], 0.0).ok_or(SAME)?;
+        let first = self.scale.calendar([year, 1, 1, 0, 0], 0.0).map_err(|_| SAME)?;
         Ok(Some(first.shifted(DAY * (day.wrapping_sub(1)) as f64).shifted(second as f64)))
     }
 
@@ -480,7 +480,7 @@ impl Reader<'_> {
     }
 
     fn satellite(&mut self, row: &Row) -> Outcome<()> {
-        let vehicle = SatId::parse(text(row, 1, 4)?).ok_or(SAME)?;
+        let vehicle = SatId::parse(text(row, 1, 4)?).map_err(|_| SAME)?;
         for (code, start) in [(6, 8), (29, 31)] {
             if start == 31 && text(row, 31, 6)?.is_empty() { break; }
             let signal = match (vehicle.system, integer(row, code, 1)?) {
@@ -648,7 +648,7 @@ impl BiasReader<'_> {
             "TIME_SYSTEM" => {
                 let name = text(row, 41, 3)?;
                 let scale = match name {
-                    "UTC" | "TAI" => FileScale::any(name, self.utc),
+                    "UTC" | "TAI" => FileScale::any(name, self.utc).ok(),
                     "S" => Some(FileScale::Utc(self.utc)),
                     _ => letter(name).filter(|_| name.len() == 1).and_then(FileScale::of).and_then(|n| FileScale::named(n, self.utc)),
                 };
@@ -670,7 +670,7 @@ impl BiasReader<'_> {
     fn solution(&mut self, row: &Row, how: &mut Reading) -> Outcome<bool> {
         let kind = text(row, 1, 3)?;
         if !matches!(kind, "DSB" | "OSB") { return Ok(false); }
-        let mut satellite = SatId::parse(text(row, 11, 3)?).ok_or(SAME)?;
+        let mut satellite = SatId::parse(text(row, 11, 3)?).map_err(|_| SAME)?;
         let station = words(row, 15, 9)?;
         let signals = [words(row, 25, 4)?, words(row, 30, 4)?];
         let value = with_unit(row, 65, 70, how)?;

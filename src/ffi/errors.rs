@@ -2,7 +2,7 @@
 use super::gnss_files::give;
 use super::{slice, Context};
 use crate::errors::{Error, Hipparchus, Language, Message, Orekit, Part};
-use crate::time::{Epoch, TimeOffset};
+use crate::time::{Epoch, TimeOffset, Utc};
 use std::cell::RefCell;
 
 thread_local! { static LAST: RefCell<Option<Error>> = const { RefCell::new(None) }; }
@@ -15,6 +15,15 @@ pub(super) fn said(error: Error) -> String {
     let text = error.to_string();
     keep(error);
     text
+}
+
+/// An error at the end of an answer that is a line of texts between bars, as `RustErrors.line` in Java makes it: its name and its text in UTC, or only the name if Orekit has no such error.
+pub(super) fn line(error: impl Into<Error>, utc: Option<&Utc>) -> String {
+    let error = error.into();
+    match error.message() {
+        Message::Own(_) => format!("!{}", error.message().name()),
+        _ => format!("!{}!{}", error.message().name(), error.text(Language::English, utc)),
+    }.replace(['|', '\n'], " ")
 }
 
 /// Writes the name of the last error that was kept on this thread, a tab and its text with this name for the file, cut to `room` bytes, and forgets it. Returns the length of the whole text, or -1 if there

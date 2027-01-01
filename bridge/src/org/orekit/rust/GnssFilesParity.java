@@ -44,6 +44,7 @@ public final class GnssFilesParity {
         if (!alone.isEmpty()) System.out.println("     refused by Rust only: " + alone);
         found.clear();
         alone.clear();
+        if (!RustErrors.COMPARED.isEmpty()) System.out.println("     " + RustErrors.compared());
         compared = differ = 0;
     }
 
@@ -1183,7 +1184,8 @@ public final class GnssFilesParity {
         T java = null;
         String why = "";
         context = name;
-        try { java = kind.java.apply(text); } catch (RuntimeException e) { why = String.valueOf(e.getMessage()); }
+        RuntimeException thrown = null;
+        try { java = kind.java.apply(text); } catch (RuntimeException e) { why = String.valueOf(e.getMessage()); thrown = e; }
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         boolean strict = true;
         try (RustGnssFiles rust = new RustGnssFiles(ctx, kind.kind, bytes)) { rust.records(); } catch (IOException e) { strict = false; }
@@ -1195,11 +1197,17 @@ public final class GnssFilesParity {
             return 1;
         } catch (IOException e) {
             compared++;
-            if (java == null) { refusal = why + "; " + e.getMessage(); return 0; }
+            if (java == null) { refusal = why + "; " + e.getMessage(); errors(thrown, false); return 0; }
             for (String s : REFUSED) if (e.getMessage().contains(s)) { kept.merge(s, 1, Integer::sum); return 2; }
             fail("only Rust refuses it: " + e.getMessage());
             return 2;
         }
+    }
+
+    /** Compares the errors of a file that both refuse. */
+    static void errors(RuntimeException java, boolean strict) {
+        String difference = RustErrors.difference(java, ctx, "x", strict);
+        if (difference != null) fail(difference);
     }
 
     record Kind<T>(RustGnssFiles.Kind kind, Function<String, T> java, BiConsumer<T, RustGnssFiles> compare) { }
@@ -1214,7 +1222,8 @@ public final class GnssFilesParity {
         T java = null;
         String why = "";
         context = name;
-        try { java = kind.java.apply(text); } catch (RuntimeException e) { why = String.valueOf(e.getMessage()); }
+        RuntimeException thrown = null;
+        try { java = kind.java.apply(text); } catch (RuntimeException e) { why = String.valueOf(e.getMessage()); thrown = e; }
         try (RustGnssFiles rust = new RustGnssFiles(ctx, kind.kind, text.getBytes(StandardCharsets.UTF_8), own == null ? null : own.rust())) {
             compared++;
             if (java == null) { fail("only Orekit refuses it: " + why); return 0; }
@@ -1226,7 +1235,8 @@ public final class GnssFilesParity {
                 : e.getMessage().contains("ends within its header") || e.getMessage().contains("a time system after dates") && TIME_SYSTEM.matcher(text).results().map(m -> m.group(1)).distinct().count() > 1;
             if (java != null && known) { alone.merge(e.getMessage().replaceAll(".*\\((.*?)\\):(?s:.*)|line \\d+.*|\\d+", "$1"), 1, Integer::sum); return 2; }
             if (java != null) fail("only Rust refuses it: " + e.getMessage());
-            else if (!damaged) System.out.println("     both refuse " + name + ": " + why.lines().findFirst().orElse(""));
+            else errors(thrown, true);
+            if (java == null && !damaged) System.out.println("     both refuse " + name + ": " + why.lines().findFirst().orElse(""));
             return 0;
         }
     }

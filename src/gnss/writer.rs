@@ -1,5 +1,6 @@
 //! Lines of fields in columns, as RINEX files have them, and numbers written like Orekit's quick formatters.
 use super::header::{FileScale, Program};
+use crate::errors::{Error, Orekit};
 use crate::math::fast;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset};
 use std::sync::LazyLock;
@@ -135,7 +136,7 @@ pub(super) struct Writer<'a> {
     line: u32,
     /// Comments still to come, by line.
     comments: &'a [(u32, String)],
-    failure: Option<String>,
+    failure: Option<Error>,
 }
 
 impl<'a> Writer<'a> {
@@ -143,9 +144,9 @@ impl<'a> Writer<'a> {
         Self { text: String::with_capacity(room), column: 0, end, line: 1, comments, failure: None }
     }
 
-    pub fn finish(self) -> Result<String, String> { self.failure.map_or(Ok(self.text), Err) }
+    pub fn finish(self) -> Result<String, Error> { self.failure.map_or(Ok(self.text), Err) }
 
-    pub fn fail(&mut self, why: impl Into<String>) { self.failure.get_or_insert(why.into()); }
+    pub fn fail(&mut self, why: Error) { self.failure.get_or_insert(why); }
 
     pub fn column(&self) -> usize { self.column }
 
@@ -154,7 +155,7 @@ impl<'a> Writer<'a> {
 
     fn too_long(&mut self, field: &str, to: usize) {
         let room = to as i64 - self.column as i64;
-        self.fail(format!("\"{field}\" does not fit in {room} characters of line {}", self.line));
+        self.fail(Error::new(Orekit::FieldTooLong, [field.to_string().into(), room.into()]));
     }
 
     pub fn skip(&mut self, to: usize) {
@@ -205,7 +206,7 @@ impl<'a> Writer<'a> {
         if value.is_nan() { return self.skip(to); }
         let mut written = Some(());
         self.number(usize::MAX, to, |out| written = push_scientific(out, value, width));
-        if written.is_none() { self.fail(format!("{value:e} is too large")); }
+        if written.is_none() { self.fail(Error::refused(format!("a number as large as {value:e} in a file"))); }
     }
 
     /// Year, month, day, hour and minute with blanks between them.
@@ -250,7 +251,7 @@ impl<'a> Writer<'a> {
 
     /// The program, who ran it and when, for navigation and observation files.
     pub fn program(&mut self, program: Option<&Program>, version: f64) {
-        let Some((p, t)) = program.and_then(|p| Some((p, p.calendar?))) else { return self.fail("the date of the program run is not known") };
+        let Some((p, t)) = program.and_then(|p| Some((p, p.calendar?))) else { return self.fail(Error::unchecked("the date of the program run is not known")) };
         self.left(&p.name, 20);
         self.left(&p.run_by, 40);
         if version < 3.0 && t.second.to_f64() < 0.5 {

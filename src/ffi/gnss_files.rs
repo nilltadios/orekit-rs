@@ -1,4 +1,6 @@
 //! Files with GNSS observations and what goes with them. All kinds share one handle: small things are given as text, large tables in place.
+use super::errors::said;
+use crate::errors::Error;
 use super::Context;
 use crate::gnss::antenna::AntennaFile;
 use crate::gnss::clock::ClockFile;
@@ -59,9 +61,10 @@ pub(super) unsafe fn give(from: &str, out: *mut u8, room: usize) -> i64 {
     from.len() as i64
 }
 
-/// Writes a text cut to `room` bytes, with a zero after it.
-unsafe fn explain(why: &str, reason: *mut u8, room: usize) {
-    if room > 0 { unsafe { give(why, reason, room - 1); *reason.add(why.len().min(room - 1)) = 0; } }
+/// Writes the text of an error cut to `room` bytes, with a zero after it, and keeps the error.
+unsafe fn explain(why: impl Into<Error>, reason: *mut u8, room: usize) {
+    let why = said(why.into());
+    if room > 0 { unsafe { give(&why, reason, room - 1); *reason.add(why.len().min(room - 1)) = 0; } }
 }
 
 /// Reads a file; `kind` is 0 for RINEX observations, plain or Hatanaka compressed, 1 for RINEX clocks,
@@ -82,17 +85,17 @@ pub unsafe extern "C" fn orekit_rs_gnss_file_read(ctx: &Context, kind: i32, byte
     let definitions = Definitions { types: &types, scales: &scales, systems: &systems };
     let definitions = own.is_some().then_some(&definitions);
     let file = match kind {
-        0 => Observations::read(&text, utc, definitions, how).map(|f| GnssFile::Observations(Box::new(f))),
+        0 => Observations::read(&text, utc, definitions, how).map(|f| GnssFile::Observations(Box::new(f))).map_err(Error::from),
         1 => ClockFile::read(&text, utc, definitions, how).map(|f| GnssFile::Clocks(Box::new(f))),
-        2 => AntennaFile::read(&text, how).map(GnssFile::Antennas),
-        3 => Sinex::read(text.split('\0'), utc, how).map(|f| GnssFile::Stations(Box::new(f))),
-        4 => BiasFile::read(text.split('\0'), utc, how).map(|f| GnssFile::Biases(Box::new(f))),
-        5 => NavigationFile::read(&text, utc, super::gnss::last_day(ctx), how).map(|f| GnssFile::Navigation(Box::new(f))),
-        _ => Err("unknown kind of file".into()),
+        2 => AntennaFile::read(&text, how).map(GnssFile::Antennas).map_err(Error::from),
+        3 => Sinex::read(text.split('\0'), utc, how).map(|f| GnssFile::Stations(Box::new(f))).map_err(Error::from),
+        4 => BiasFile::read(text.split('\0'), utc, how).map(|f| GnssFile::Biases(Box::new(f))).map_err(Error::from),
+        5 => NavigationFile::read(&text, utc, super::gnss::last_day(ctx), how).map(|f| GnssFile::Navigation(Box::new(f))).map_err(Error::from),
+        _ => Err(Error::told("unknown kind of file")),
     };
     match file {
         Ok(file) => Box::into_raw(Box::new(file)),
-        Err(why) => { unsafe { explain(&why, reason, room); } std::ptr::null_mut() }
+        Err(why) => { unsafe { explain(why, reason, room); } std::ptr::null_mut() }
     }
 }
 
@@ -177,7 +180,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_file_write(ctx: &Context, file: &GnssFil
         }
         GnssFile::Clocks(f) => f.write(utc),
         GnssFile::Navigation(f) => f.write(utc, super::gnss::last_day(ctx)),
-        _ => Err("files of this kind cannot be written".into()),
+        _ => Err(Error::told("files of this kind cannot be written")),
     };
     unsafe { hand_over(text, length, reason, room) }
 }
@@ -185,10 +188,10 @@ pub unsafe extern "C" fn orekit_rs_gnss_file_write(ctx: &Context, file: &GnssFil
 /// Gives a text to the caller, or the reason why there is none.
 /// # Safety
 /// `reason` must point to `room` bytes.
-pub(super) unsafe fn hand_over(text: Result<String, String>, length: &mut i64, reason: *mut u8, room: usize) -> *mut u8 {
+pub(super) unsafe fn hand_over(text: Result<String, impl Into<Error>>, length: &mut i64, reason: *mut u8, room: usize) -> *mut u8 {
     match text {
         Ok(text) => { *length = text.len() as i64; Box::into_raw(text.into_boxed_str().into_boxed_bytes()).cast() }
-        Err(why) => { unsafe { explain(&why, reason, room); } std::ptr::null_mut() }
+        Err(why) => { unsafe { explain(why, reason, room); } std::ptr::null_mut() }
     }
 }
 
@@ -223,7 +226,7 @@ pub unsafe extern "C" fn orekit_rs_hatanaka(bytes: *const u8, len: usize, out: *
     how.clear();
     match uncompress_as(&unsafe { text(bytes, len) }, how) {
         Ok(text) => unsafe { give(&text, out, room) },
-        Err(why) => { unsafe { explain(&why, out, room); } -1 }
+        Err(why) => { unsafe { explain(why, out, room); } -1 }
     }
 }
 
@@ -270,9 +273,9 @@ pub unsafe extern "C" fn orekit_rs_observed_together(file: &GnssFile, out: *mut 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_clock_splice(files: *const &GnssFile, n: usize, max_gap: f64, reason: *mut u8, room: usize) -> *mut GnssFile {
     let clocks = unsafe { slice::from_raw_parts(files, n) }.iter().map(|f| if let GnssFile::Clocks(f) = f { Some(ClockFile::clone(f)) } else { None });
-    match clocks.collect::<Option<Vec<_>>>().ok_or("not a file with clocks".to_string()).and_then(|files| ClockFile::splice(&files, max_gap)) {
+    match clocks.collect::<Option<Vec<_>>>().ok_or_else(|| Error::told("not a file with clocks")).and_then(|files| ClockFile::splice(&files, max_gap)) {
         Ok(file) => Box::into_raw(Box::new(GnssFile::Clocks(Box::new(file)))),
-        Err(why) => { unsafe { explain(&why, reason, room); } std::ptr::null_mut() }
+        Err(why) => { unsafe { explain(why, reason, room); } std::ptr::null_mut() }
     }
 }
 

@@ -3,6 +3,7 @@ use super::clock::{ClockFile, ClockLine};
 use super::header::FileScale;
 use super::observation::Applied;
 use super::writer::Writer;
+use crate::errors::Error;
 use crate::math::fast::round;
 use crate::time::{Epoch, TimeOffset, Utc};
 
@@ -12,9 +13,9 @@ const SAME: f64 = 1.0e-9;
 impl ClockFile {
     /// The file as text, in the format of [`Header::version`](super::clock::Header::version). Clocks are sorted by name, and lines by
     /// date as long as those of each clock are. Fails if something does not fit its columns.
-    pub fn write(&self, utc: &Utc) -> Result<String, String> {
+    pub fn write(&self, utc: &Utc) -> Result<String, Error> {
         let h = &self.header;
-        let scale = if let Some(scale) = h.own_scale { scale.file(utc) } else if h.time_system.is_empty() { FileScale::Utc(utc) } else { FileScale::any(&h.time_system, utc).ok_or("unknown time system")? };
+        let scale = if let Some(scale) = h.own_scale { scale.file(utc) } else if h.time_system.is_empty() { FileScale::Utc(utc) } else { FileScale::any(&h.time_system, utc)? };
         let new = h.version >= 3.04;
         let mut w = Writer::new(4000 + 100 * self.lines.len(), if new { 65 } else { 60 }, &self.comments);
         self.write_header(&mut w, scale, new);
@@ -77,7 +78,7 @@ impl ClockFile {
         }
         for (list, label) in [(&h.code_biases, "SYS / DCBS APPLIED"), (&h.phase_variations, "SYS / PCVS APPLIED")] {
             for Applied { system, program, source } in list {
-                if *system == b' ' { w.fail("corrections without a satellite system"); }
+                if *system == b' ' { w.fail(Error::unchecked("corrections without a satellite system")); }
                 w.letter(*system, 1);
                 w.skip(if new { 3 } else { 2 });
                 w.left(program, if new { 20 } else { 19 });
@@ -141,7 +142,7 @@ impl ClockFile {
 
     /// A date of the reference clocks.
     fn write_date(&self, w: &mut Writer, scale: FileScale, date: Epoch, new: bool) {
-        if !date.0.is_finite() { return w.fail("reference clocks without an end"); }
+        if !date.0.is_finite() { return w.fail(Error::unchecked("reference clocks without an end")); }
         let t = scale.reading(date);
         w.minute(&t);
         w.decimal(t.second.to_f64(), 10, 6, w.column() + if new { 11 } else { 10 });

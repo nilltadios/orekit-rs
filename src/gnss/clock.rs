@@ -4,11 +4,12 @@
 //! Orekit with [`ClockFile::read`]: those that end within the header or a clock, those with a negative number of values or
 //! none, negative counts, dates without seconds, and reference clocks whose time ends before it starts.
 use super::custom::{Definitions, ScaleOf};
-use super::header::{letter, FileScale, Row};
+use super::header::{system_of, FileScale, Row};
 use super::observation::{applied, Applied, Join};
 use super::rinex::{integer, number, scanned, scanned_integer, text};
 use super::{Lines, ObsType, Program, Records, SatId};
 use crate::ephemeris::window;
+use crate::errors::{Error, Orekit, Part};
 use crate::math::hermite::Hermite;
 use crate::reading::Reading;
 use crate::time::{Epoch, TimeOffset, Timeline, Utc};
@@ -105,20 +106,20 @@ pub struct ClockFile {
 }
 
 impl ClockFile {
-    pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> { Self::parse_with(text, utc, None) }
+    pub fn parse(text: &str, utc: &Utc) -> Result<Self, Error> { Self::parse_with(text, utc, None) }
 
     /// Reads a file whose types of observations and time system a program defines itself. The header has the names that the program gives them.
-    pub fn parse_with(text: &str, utc: &Utc, own: Option<&Definitions>) -> Result<Self, String> { Self::read(text, utc, own, &mut Reading::strict()) }
+    pub fn parse_with(text: &str, utc: &Utc, own: Option<&Definitions>) -> Result<Self, Error> { Self::read(text, utc, own, &mut Reading::strict()) }
 
     /// Reads a file strictly or like Orekit, see [`crate::reading`].
-    pub fn read(text: &str, utc: &Utc, own: Option<&Definitions>, how: &mut Reading) -> Result<Self, String> {
+    pub fn read(text: &str, utc: &Utc, own: Option<&Definitions>, how: &mut Reading) -> Result<Self, Error> {
         let mut reader = Reader { own, ..Reader::new(utc) };
         for raw in Lines(text) {
             reader.line += 1;
-            if reader.read(raw, how).is_none() { return Err(format!("cannot read RINEX clock line {}{}: {raw}", reader.line, how.why())); }
+            if reader.read(raw, how).is_none() { return Err(how.error(reader.line as usize, raw)); }
         }
         let what = match reader.state { State::Data => return Ok(reader.finish()), State::More(_) => "the file ends within a clock", _ => "the file ends within its header" };
-        if reader.note(how, what).is_none() { return Err(what.replace("the file", "the RINEX clock file")); }
+        how.lost(reader.line as usize, what)?;
         if let State::More(_) = reader.state { reader.drop_line(); }
         Ok(reader.finish())
     }
@@ -128,12 +129,12 @@ impl ClockFile {
     ///
     /// Data are lost without a message, as in Orekit: of files that start at the same date only the first given is used, and where files overlap, the last line of the
     /// earlier one is left out while the others of both are kept.
-    pub fn splice(files: &[Self], max_gap: f64) -> Result<Self, String> {
+    pub fn splice(files: &[Self], max_gap: f64) -> Result<Self, Error> {
         let start = |f: &Self| f.lines.iter().map(|l| l.date).filter(|d| !d.0.is_nan()).min().unwrap_or(Epoch(TimeOffset::POS_INFINITY));
         let mut sorted: Vec<_> = files.iter().map(|f| (start(f), f)).collect();
         sorted.sort_by_key(|f| f.0);
         sorted.dedup_by_key(|f| f.0);
-        let first = sorted.first().ok_or("no clock files to join")?.1;
+        let first = sorted.first().ok_or_else(|| Error::unchecked("no clock files to join"))?.1;
         let mut joined = Self { header: first.header.clone(), comments: first.comments.clone(), ..Self::default() };
         let header = &mut joined.header;
         let mut references = Timeline::always(Vec::new());
@@ -155,14 +156,14 @@ impl ClockFile {
     }
 
     /// Adds a clock with its lines of all files, twice if a station has the name of a satellite.
-    fn append(&mut self, name: &str, times: usize, files: &[(Epoch, &Self)], max_gap: f64) -> Result<(), String> {
+    fn append(&mut self, name: &str, times: usize, files: &[(Epoch, &Self)], max_gap: f64) -> Result<(), Error> {
         let (clock, start) = (self.clocks.len() as u32, self.lines.len());
         for (_, file) in files {
             let index = file.find(name).map(|i| i as u32);
             for line in file.lines.iter().filter(|l| Some(l.clock) == index) {
                 if let Some(last) = self.lines[start..].last() {
                     let step = line.date.since(last.date);
-                    if step > max_gap { return Err(format!("{name} has no data for {step} s, more than allowed")); }
+                    if step > max_gap { return Err(Error::new(Orekit::TooLongTimeGapBetweenDataPoints, [step.into()])); }
                     // so does a line next to a date that is not a number
                     if step.is_nan() || step <= SAME_DATE { self.lines.pop(); }
                 }
@@ -283,11 +284,11 @@ impl<'a> Reader<'a> {
 
     fn read(&mut self, raw: &str, how: &mut Reading) -> Option<()> {
         self.state = match self.state {
-            State::Version => self.version(&Row::new(raw))?,
+            State::Version => self.version(&Row::new(raw), how)?,
             State::Header => self.header(&Row::new(raw), how)?,
-            State::Types => { let row = Row::new(raw); if row.label(self.label())? != "SYS / # / OBS TYPES" { return None; } self.types(&row)? }
+            State::Types => { let row = Row::new(raw); if row.label(self.label())? != "SYS / # / OBS TYPES" { return None; } self.types(&row, how)? }
             State::Data => self.data(&Row::new(raw), how)?,
-            State::More(n) if n > 4 => return None,
+            State::More(n) if n > 4 => return how.fail_unchecked("a clock with more than six values"),
             State::More(n) => self.values(&Row::new(raw).plain, if self.newest() { 3 } else { 0 }, n, 4)?,
         };
         Some(())
@@ -299,29 +300,29 @@ impl<'a> Reader<'a> {
     /// Characters in the name of a station.
     fn name(&self) -> usize { if self.newest() { 9 } else { 4 } }
 
-    fn version(&mut self, row: &Row) -> Option<State> {
+    fn version(&mut self, row: &Row, how: &mut Reading) -> Option<State> {
         const LABEL: &str = "RINEX VERSION / TYPE";
         if row.label(60)? != LABEL && row.label(65) != Some(LABEL) { return None; }
         let version = row.real(0, 9)?;
-        if !VERSIONS.iter().any(|v| (version - v).abs() < 1.0e-4) { return None; }
+        if !VERSIONS.iter().any(|v| (version - v).abs() < 1.0e-4) { return how.fail(Error::new(Orekit::UnsupportedFileFormatVersion, [version.into(), Part::File, "2.0, 3.0, 3.01, 3.02, 3.04".into()])); }
         self.file.header.version = version;
         let (kind, system) = if self.newest() { (21, 42) } else { (20, 40) };
-        if row.plain.as_bytes()[kind] != b'C' { return None; }
-        let system = row.text(system, 1);
-        self.file.header.system = if system.is_empty() { None } else { Some(letter(system)?) };
+        if row.plain.as_bytes()[kind] != b'C' { return how.fail(Error::new(Orekit::WrongParsingType, [Part::File])); }
+        let system = row.words(system, 1);
+        self.file.header.system = if system.is_empty() { None } else { Some(how.part(system_of(&system))?) };
         if version < 3.0 {
             self.file.header.system = Some(b'G');
-            self.time_system("GPS")?;
+            self.time_system("GPS", how)?;
             // the scale may be another one, but not the name
             self.file.header.time_system = "GPS".into();
         }
         Some(State::Header)
     }
 
-    fn time_system(&mut self, name: &str) -> Option<()> {
+    fn time_system(&mut self, name: &str, how: &mut Reading) -> Option<()> {
         let (key, scale) = match self.own {
-            Some(own) => { let (key, scale) = (own.systems)(name)?; self.file.header.own_scale = Some(scale); (key, scale.file(self.utc)) }
-            None => (name.to_string(), FileScale::any(name, self.utc)?),
+            Some(own) => { let Some((key, scale)) = (own.systems)(name) else { return how.fail(Error::told(format!("unknown time system {name}"))) }; self.file.header.own_scale = Some(scale); (key, scale.file(self.utc)) }
+            None => (name.to_string(), how.part(FileScale::any(name, self.utc))?),
         };
         self.scale = Some(scale);
         self.file.header.time_system = key;
@@ -334,38 +335,43 @@ impl<'a> Reader<'a> {
         match row.label(end)? {
             "PGM / RUN BY / DATE" => {
                 let [a, b, c] = if newest { [(0, 19), (21, 19), (42, 21)] } else { [(0, 20), (20, 20), (40, 20)] };
-                h.program = Some(Program::new(row.words(a.0, a.1), row.words(b.0, b.1), row.text(c.0, c.1), self.utc)?);
+                h.program = Some(how.part(Program::new(row.words(a.0, a.1), row.words(b.0, b.1), row.text(c.0, c.1), self.utc))?);
             }
             "COMMENT" => self.file.comments.push((self.line, row.words(0, 60))),
             "SYS / # / OBS TYPES" => {
-                if self.types == 0 { (self.system, self.types) = (letter(row.text(0, 1))?, row.integer(3, 3)?); }
+                if self.types == 0 { (self.system, self.types) = (how.part(system_of(&row.words(0, 1)))?, row.integer(3, 3)?); }
                 // Orekit ignores this list and all after it
                 if self.types < 0 { self.note(how, "a negative count")?; }
-                return self.types(row);
+                return self.types(row, how);
             }
-            "TIME SYSTEM ID" => self.time_system(row.text(3, 3))?,
+            "TIME SYSTEM ID" => self.time_system(&row.words(3, 3), how)?,
             "LEAP SECONDS" => h.leap_seconds[0] = row.integer(0, 6)?,
             "LEAP SECONDS GNSS" if newest => h.leap_seconds[1] = row.integer(0, 6)?,
             l @ ("SYS / DCBS APPLIED" | "SYS / PCVS APPLIED") => {
-                let system = if row.text(0, 1).is_empty() { h.system.unwrap_or(b' ') } else { letter(row.text(0, 1))? };
+                let system = if row.text(0, 1).is_empty() { h.system.unwrap_or(b' ') } else { how.part(system_of(&row.words(0, 1)))? };
                 let list = if l.contains("DCBS") { &mut h.code_biases } else { &mut h.phase_variations };
                 list.push(Applied { system, program: row.words(2, 18), source: row.words(20, end - 20) });
             }
             "# / TYPES OF DATA" => {
                 let n = row.integer(0, 6)?;
                 if n < 1 { return None; }
-                for i in 0..n as usize { h.kinds.push(ClockKind::parse(row.text(10 + 6 * i, 4))?); }
+                for i in 0..n as usize {
+                    let start = 10 + 6 * i;
+                    if row.plain.len() <= start { return how.fail_unchecked("fewer types of data than their number"); }
+                    h.kinds.push(how.part(kind(row.words(start, 4)))?);
+                }
             }
             "STATION NAME / NUM" => {
                 let all = row.words(0, end);
                 let mut words = all.split_ascii_whitespace().map(String::from);
-                h.station = [words.next()?, words.next()?];
+                let (Some(name), Some(number)) = (words.next(), words.next()) else { return how.fail_unchecked("a station without a name or a number") };
+                h.station = [name, number];
             }
             "STATION CLK REF" => h.external_reference = row.words(0, end),
             "ANALYSIS CENTER" => h.center = [row.words(0, 3), row.words(5, end - 5)],
             "# OF CLK REF" => {
                 self.add_references(how)?;
-                self.time = Some(self.time_of_references(row.text(7, end - 7))?);
+                self.time = Some(self.time_of_references(row.text(7, end - 7), how)?);
             }
             "ANALYSIS CLK REF" => {
                 let constraint = row.real(name + 36, 19)?;
@@ -374,7 +380,7 @@ impl<'a> Reader<'a> {
             "# OF SOLN STA / TRF" => {
                 self.stations = row.integer(0, 6)?;
                 let frame: String = row.words(10, end - 10).chars().take_while(|c| c.is_alphanumeric()).collect();
-                if !known_frame(&frame) { return None; }
+                how.part(check_frame(&frame))?;
                 h.frame = frame;
             }
             "SOLN STA NAME / NUM" => {
@@ -387,7 +393,7 @@ impl<'a> Reader<'a> {
             "PRN LIST" => for i in 0..if newest { 16 } else { 15 } {
                 let code = row.text(4 * i, 3);
                 if code.is_empty() { break; }
-                let satellite = SatId::parse(code)?;
+                let satellite = how.part(SatId::parse(code))?;
                 if !h.satellites.contains(&satellite) { h.satellites.push(satellite); }
             },
             "END OF HEADER" => { self.end_of_header(how)?; return Some(State::Data); }
@@ -396,33 +402,41 @@ impl<'a> Reader<'a> {
         Some(State::Header)
     }
 
-    fn types(&mut self, row: &Row) -> Option<State> {
+    fn types(&mut self, row: &Row, how: &mut Reading) -> Option<State> {
         let (first, most) = if self.newest() { (8, 14) } else { (7, 13) };
         if self.types <= 0 { return Some(State::Header); }
         let list = &mut self.file.header.types;
         let i = list.iter().position(|t| t.0 == self.system).unwrap_or_else(|| { list.push((self.system, Vec::new())); list.len() - 1 });
         let n = self.types.min(most);
-        for k in 0..n as usize { list[i].1.push(match self.own { Some(own) => (own.types)(row.text(first + 4 * k, 3))?.name, None => ObsType::parse(row.text(first + 4 * k, 3)).filter(ObsType::exists)? }); }
+        for k in 0..n as usize {
+            let name = row.text(first + 4 * k, 3);
+            let known = match self.own { Some(own) => (own.types)(name).map(|t| t.name), None => ObsType::parse(name).filter(ObsType::exists) };
+            let Some(known) = known else { return how.fail_unchecked(format!("unknown type of observation {name}")) };
+            list[i].1.push(known);
+        }
         self.types -= n;
         Some(if self.types > 0 { State::Types } else { State::Header })
     }
 
-    fn time_of_references(&mut self, text: &str) -> Option<(Epoch, Epoch)> {
+    fn time_of_references(&mut self, text: &str, how: &mut Reading) -> Option<(Epoch, Epoch)> {
         if text.is_empty() { return Some((Epoch(TimeOffset::NEG_INFINITY), Epoch(TimeOffset::POS_INFINITY))); }
         // files older than version 3.02 do not say which scale this is
-        let scale = if self.file.header.version < 3.02 { FileScale::Gps } else { self.scale? };
+        let scale = if self.file.header.version < 3.02 { Some(FileScale::Gps) } else { self.scale };
         let mut words = text.split_ascii_whitespace();
         let mut date = || {
-            let mut i = || scanned_integer(words.next()?);
-            let (year, month, day, hour, minute) = (i()?, i()?, i()?, i()?, i()?);
-            scale.calendar([year, month, day, hour, minute], scanned(words.next()?)?)
+            let mut date = [0; 5];
+            for n in &mut date { *n = scanned_integer(words.next().or_else(|| how.fail_unchecked("a date that is not complete"))?)?; }
+            let second = scanned(words.next().or_else(|| how.fail_unchecked("a date that is not complete"))?)?;
+            // Java looks at the date before it misses the scale
+            let epoch = how.part(scale.unwrap_or(FileScale::Gps).calendar(date, second))?;
+            if scale.is_some() { Some(epoch) } else { how.fail_unchecked("a date before the time system") }
         };
         Some((date()?, date()?))
     }
 
     fn add_references(&mut self, how: &mut Reading) -> Option<()> {
         if self.references.is_empty() { return Some(()); }
-        let (start, end) = self.time?;
+        let Some((start, end)) = self.time else { return how.fail_unchecked("reference clocks before their number") };
         if start >= end { self.note(how, "reference clocks whose time ends before it starts")?; }
         self.all_references.between(start, end, std::mem::take(&mut self.references));
         Some(())
@@ -432,21 +446,26 @@ impl<'a> Reader<'a> {
         self.add_references(how)?;
         if self.scale.is_none() {
             // the system of all satellites, if there is only one
-            let system = self.file.header.satellites.first()?.system;
-            if self.file.header.satellites.iter().any(|s| s.system != system) { return None; }
+            let satellites = &self.file.header.satellites;
+            let Some(system) = satellites.first().map(|s| s.system).filter(|system| satellites.iter().all(|s| s.system == *system)) else { return how.fail(Error::new(Orekit::MissingTimeSystemDefinition, [Part::File])) };
             if system == b'S' { self.scale = Some(FileScale::Utc(self.utc)); } else {
-                let name = FileScale::of(system)?;
+                let Some(name) = FileScale::of(system) else { return how.fail(Error::new(Orekit::UnknownTimeSystem, [char::from(system).to_string().into()])) };
                 self.scale = FileScale::named(name, self.utc);
                 self.file.header.time_system = name.into();
             }
         }
         let h = &self.file.header;
-        (self.stations as i64 == h.stations.len() as i64 && self.satellites as i64 == h.satellites.len() as i64).then_some(())
+        for (error, expected, found) in [(Orekit::WrongStationsNumber, self.stations, h.stations.len()), (Orekit::WrongSatellitesNumber, self.satellites, h.satellites.len())] {
+            if expected as i64 != found as i64 { return how.fail(Error::new(error, [Part::File, expected.into(), found.into()])); }
+        }
+        Some(())
     }
 
     fn data(&mut self, row: &Row, how: &mut Reading) -> Option<State> {
         let line: &str = &row.plain;
-        let kind = ClockKind::parse(line.get(..2)?)?;
+        if line.is_empty() { return how.fail_unchecked("an empty line"); }
+        if line.starts_with(' ') { return None; }
+        let kind = match ClockKind::parse(line.get(..2)?) { Some(kind) => kind, None => return how.fail(Error::new(Orekit::UnknownClockDataType, [row.original(0, 2).into()])) };
         let (width, start) = if self.newest() { (9, 13) } else { (4, 8) };
         let date = line.get(start..line.len().min(start + 26)).unwrap_or("");
         if date != self.previous.0 {
@@ -455,7 +474,7 @@ impl<'a> Reader<'a> {
                 "" => { self.note(how, "a date without seconds")?; f64::NAN }
                 second => number(&second.replace('D', "E"))?,
             };
-            let epoch = self.scale?.calendar([i(0, 4)?, i(4, 4)?, i(7, 3)?, i(10, 3)?, i(13, 3)?], second)?;
+            let epoch = how.part(self.scale?.calendar([i(0, 4)?, i(4, 4)?, i(7, 3)?, i(10, 3)?, i(13, 3)?], second))?;
             self.previous = (date.to_string(), epoch);
         }
         let n = integer(line, start + 27, 2)?;
@@ -527,11 +546,14 @@ fn given(references: Timeline<Vec<Reference>>) -> Vec<(Epoch, Vec<Reference>)> {
     if spans.len() == 1 && spans[0].1.is_empty() { Vec::new() } else { spans }
 }
 
-/// Whether Orekit finds a frame for the name; only those with a year can fail.
-fn known_frame(name: &str) -> bool {
+/// A kind in the header.
+fn kind(name: String) -> Result<ClockKind, Error> { ClockKind::parse(&name).ok_or_else(|| Error::new(Orekit::UnknownClockDataType, [name.into()])) }
+
+/// An error if Orekit finds no frame for the name; only those with a year can fail.
+fn check_frame(name: &str) -> Result<(), Error> {
     let name = name.to_uppercase();
-    let Some((family, year)) = name.len().checked_sub(2).and_then(|n| name.split_at_checked(n)) else { return true };
-    if !matches!(family, "IER" | "ITR" | "ITRF" | "IGS" | "IGB" | "IGC" | "SLR") { return true; }
-    let Ok(year) = year.parse::<u8>() else { return true };
-    ITRF.contains(&(year as i32 + if year > 87 { 1900 } else { 2000 }))
+    let Some((family, year)) = name.len().checked_sub(2).and_then(|n| name.split_at_checked(n)) else { return Ok(()) };
+    if !matches!(family, "IER" | "ITR" | "ITRF" | "IGS" | "IGB" | "IGC" | "SLR") { return Ok(()); }
+    let Ok(year) = year.parse::<i32>() else { return Ok(()) };
+    if ITRF.contains(&(year + if year > 87 { 1900 } else { 2000 })) { Ok(()) } else { Err(Error::new(Orekit::NoSuchItrfFrame, [year.into()])) }
 }

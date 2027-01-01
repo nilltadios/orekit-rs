@@ -1,6 +1,8 @@
 //! What RINEX observation, clock and antenna files have in common: satellites, observation types, fields in columns.
 use super::custom::Measured;
 use super::rinex::{integer, number, real, text};
+use crate::errors::{Error, Orekit};
+use crate::reading::Reading;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::borrow::Cow;
 
@@ -12,11 +14,12 @@ pub struct SatId { pub system: u8, pub prn: i16 }
 
 impl SatId {
     /// From a letter and two digits.
-    pub fn parse(code: &str) -> Option<Self> {
-        let (system, digits) = (letter(code)?, code[1..].trim_matches(blank));
-        if digits.is_empty() { return Some(Self { system, prn: -1 }); }
+    pub fn parse(code: &str) -> Result<Self, Error> {
+        let (system, digits) = (system_of(code)?, code[1..].trim_matches(blank));
+        if digits.is_empty() { return Ok(Self { system, prn: -1 }); }
         let shift = match system { b'S' => 100, b'J' => 192, _ => 0 };
-        Some(Self { system, prn: digits.parse::<i16>().ok()?.checked_add(shift)? })
+        let prn = digits.parse::<i32>().map_err(|_| Error::unchecked("a satellite without a number"))?;
+        prn.checked_add(shift).and_then(|n| n.try_into().ok()).map(|prn| Self { system, prn }).ok_or_else(|| Error::refused("a satellite with a number beyond those of 16 bits"))
     }
 }
 
@@ -29,6 +32,12 @@ impl std::fmt::Display for SatId {
 
 /// The system a text starts with.
 pub(super) fn letter(s: &str) -> Option<u8> { s.bytes().next().filter(u8::is_ascii_uppercase) }
+
+/// The same, or Orekit's error.
+pub(super) fn system_of(s: &str) -> Result<u8, Error> { letter(s).ok_or_else(|| unknown_system(s)) }
+
+#[cold]
+fn unknown_system(s: &str) -> Error { Error::new(Orekit::UnknownSatelliteSystem, [s.chars().next().map_or("\" \"".into(), |c| c.into())]) }
 
 pub(super) fn blank(c: char) -> bool { c <= ' ' }
 
@@ -123,6 +132,9 @@ impl<'a> Row<'a> {
         String::from_utf16_lossy(&units).trim_matches(blank).to_string()
     }
 
+    /// The same with the blanks around it.
+    pub fn original(&self, start: usize, width: usize) -> String { String::from_utf16_lossy(&self.raw.encode_utf16().skip(start).take(width).collect::<Vec<u16>>()) }
+
     /// NaN if blank.
     pub fn real(&self, start: usize, width: usize) -> Option<f64> { real(&self.plain, start, width) }
     pub fn vector(&self) -> Option<[f64; 3]> { Some([self.real(0, 14)?, self.real(14, 14)?, self.real(28, 14)?]) }
@@ -133,9 +145,9 @@ impl<'a> Row<'a> {
     pub fn label(&self, column: usize) -> Option<&str> { self.plain.get(column..).map(|l| l.trim_matches(blank)) }
 
     /// Year, month, day, hour and minute in columns of six characters, and seconds.
-    pub fn date(&self, scale: FileScale) -> Option<Epoch> {
+    pub fn date(&self, scale: FileScale, how: &mut Reading) -> Option<Epoch> {
         let i = |k: usize| self.integer(6 * k, 6);
-        scale.calendar([i(0)?, i(1)?, i(2)?, i(3)?, i(4)?], self.real(30, 13)?)
+        how.part(scale.calendar([i(0)?, i(1)?, i(2)?, i(3)?, i(4)?], self.real(30, 13)?))
     }
 }
 
@@ -155,8 +167,8 @@ impl<'a> FileScale<'a> {
     }
 
     /// By the name used in clock files and for the date of a program run.
-    pub fn any(name: &str, utc: &'a Utc) -> Option<Self> {
-        Some(match name { "TAI" => Self::Tai, "UTC" | "GMT" => Self::Utc(utc), "LCL" => Self::Gps, _ => return Self::named(name, utc) })
+    pub fn any(name: &str, utc: &'a Utc) -> Result<Self, Error> {
+        Ok(match name { "TAI" => Self::Tai, "UTC" | "GMT" => Self::Utc(utc), "LCL" => Self::Gps, _ => return Self::named(name, utc).ok_or_else(|| Error::new(Orekit::UnknownTimeSystem, [name.into()])) })
     }
 
     /// The name of the scale that goes with a satellite system.
@@ -165,14 +177,15 @@ impl<'a> FileScale<'a> {
     }
 
     /// A calendar date, which has to exist; no date at all without seconds, as in Orekit.
-    pub fn calendar(self, [year, month, day, hour, minute]: [i32; 5], second: f64) -> Option<Epoch> {
-        let date = DateTime::new(year, month, day, hour, minute, if second.is_nan() { 0.0 } else { second }).ok()?;
+    pub fn calendar(self, [year, month, day, hour, minute]: [i32; 5], second: f64) -> Result<Epoch, Error> {
+        let date = DateTime::new(year, month, day, hour, minute, if second.is_nan() { 0.0 } else { second })?;
+        if !second.is_nan() { return Ok(self.epoch(&date)); }
         // Orekit cannot convert a time from GLONASS that is no number
-        if second.is_nan() { if let Self::Glonass(_) = self { None } else { Some(Epoch(TimeOffset::NAN)) } } else { self.epoch(&date) }
+        if let Self::Glonass(_) = self { Err(Error::new(Orekit::OutOfRangeSecondsNumberDetail, [second.into(), 0.into(), 86400.into()])) } else { Ok(Epoch(TimeOffset::NAN)) }
     }
 
-    pub fn epoch(self, date: &DateTime) -> Option<Epoch> {
-        Some(match self {
+    pub fn epoch(self, date: &DateTime) -> Epoch {
+        match self {
             Self::Offset(offset) => Scale::Tai.to_epoch(date).shifted_exact(-offset),
             Self::Gps => Scale::Gps.to_epoch(date),
             Self::Beidou => Scale::Beidou.to_epoch(date),
@@ -185,7 +198,7 @@ impl<'a> FileScale<'a> {
                 Scale::Utc(utc).to_epoch(&DateTime { date: Date::from_j2000_day(date.date.j2000_day() + day), hour: (seconds / 3600) as i32,
                     minute: (seconds % 3600 / 60) as i32, second: TimeOffset::new(seconds % 60, in_day.attos) })
             }
-        })
+        }
     }
 }
 
@@ -201,22 +214,24 @@ pub struct Program {
 }
 
 impl Program {
-    /// `None` if the date has a known form, but does not exist.
-    pub(super) fn new(name: String, run_by: String, date: &str, utc: &Utc) -> Option<Self> {
+    /// An error if the date has a known form, but does not exist.
+    pub(super) fn new(name: String, run_by: String, date: &str, utc: &Utc) -> Result<Self, Error> {
         let mut program = Self { name, run_by, ..Self::default() };
         let start = date.trim_end_matches(|c: char| c.is_ascii_uppercase());
         let (rest, zone) = (start.trim_end_matches(' '), &date[start.len()..]);
-        let Some((day, time)) = rest.rsplit_once(' ') else { return Some(program) };
+        let Some((day, time)) = rest.rsplit_once(' ') else { return Ok(program) };
         let day = day.trim_end_matches(' ');
-        if time.is_empty() || !time.bytes().all(|b| b.is_ascii_digit() || b == b':') || !like_a_day(day) { return Some(program) };
+        if time.is_empty() || !time.bytes().all(|b| b.is_ascii_digit() || b == b':') || !like_a_day(day) { return Ok(program) };
         program.zone = zone.to_string();
         let [hour, minute, second] = written_time(time).unwrap_or([0; 3]);
-        if hour > 23 || minute > 59 || second > 61 { return None; }
-        let Some([year, month, day]) = written_day(day)? else { return Some(program) };
-        let calendar = DateTime { date: Date::new(year, month, day).ok()?, hour, minute, second: TimeOffset::new(second as i64, 0) };
+        let date = written_day(day)?.map(|[year, month, day]| Date::new(year, month, day)).transpose()?;
+        let second = TimeOffset::new(second as i64, 0);
+        DateTime::check_time(hour, minute, second)?;
+        let Some(date) = date else { return Ok(program) };
+        let calendar = DateTime { date, hour, minute, second };
         program.calendar = Some(calendar);
-        program.date = Some(FileScale::any(if zone.is_empty() { "UTC" } else { zone }, utc)?.epoch(&calendar)?);
-        Some(program)
+        program.date = Some(FileScale::any(if zone.is_empty() { "UTC" } else { zone }, utc)?.epoch(&calendar));
+        Ok(program)
     }
 }
 
@@ -237,30 +252,31 @@ fn like_a_day(s: &str) -> bool {
 
 fn four_digits(year: i32) -> i32 { if year >= 80 { 1900 + year } else { 2000 + year } }
 
-/// Year, month and day; `Some(None)` for an unknown form and `None` for an unknown month or a number that is too large.
-fn written_day(s: &str) -> Option<Option<[i32; 3]>> {
-    let n = |s: &str| s.parse::<i32>().ok();
+/// Year, month and day, if the form is known.
+fn written_day(s: &str) -> Result<Option<[i32; 3]>, Error> {
+    // they have four digits at most
+    let n = |s: &str| s.parse::<i32>().unwrap_or(0);
     let named = |s: &str| s.len() == 3 && s.bytes().all(|b| b.is_ascii_alphabetic());
     let month = |s: &str| {
         const NAMES: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-        Some(NAMES.iter().position(|m| m.eq_ignore_ascii_case(s))? as i32 + 1)
+        NAMES.iter().position(|m| m.eq_ignore_ascii_case(s)).map(|i| i as i32 + 1).ok_or_else(|| Error::new(Orekit::UnknownMonth, [s.to_string().into()]))
     };
     let dashes: Vec<&str> = s.split('-').collect();
     if let [d, m, y] = dashes[..] && d.len() < 3 && digits(d) && named(m) && (2..5).contains(&y.len()) && digits(y) {
-        let year = n(y)?;
-        return Some(Some([if year < 100 { four_digits(year) } else { year }, month(m)?, n(d)?]));
+        let year = n(y);
+        return Ok(Some([if year < 100 { four_digits(year) } else { year }, month(m)?, n(d)]));
     }
     let parts: Vec<&str> = s.split(['-', ' ']).collect();
-    if let [y, m, d] = parts[..] && y.len() == 4 && digits(y) && named(m) && d.len() < 3 && digits(d) { return Some(Some([n(y)?, month(m)?, n(d)?])); }
-    if let [y, m, d] = dashes[..] && [y.len(), m.len(), d.len()] == [4, 2, 2] && [y, m, d].iter().all(|p| digits(p)) { return Some(Some([n(y)?, n(m)?, n(d)?])); }
+    if let [y, m, d] = parts[..] && y.len() == 4 && digits(y) && named(m) && d.len() < 3 && digits(d) { return Ok(Some([n(y), month(m)?, n(d)])); }
+    if let [y, m, d] = dashes[..] && [y.len(), m.len(), d.len()] == [4, 2, 2] && [y, m, d].iter().all(|p| digits(p)) { return Ok(Some([n(y), n(m), n(d)])); }
     // only one of the dashes, or none
     let joined = s.replacen('-', "", 1);
     if joined.len() == 8 && digits(&joined) && (s.len() == 8 || matches!(s.find('-'), Some(4 | 6))) {
-        return Some(Some([n(&joined[..4])?, n(&joined[4..6])?, n(&joined[6..])?]));
+        return Ok(Some([n(&joined[..4]), n(&joined[4..6]), n(&joined[6..])]));
     }
     let slashes: Vec<&str> = s.split('/').collect();
-    if let [d, m, y] = slashes[..] && [d, m, y].iter().all(|p| p.len() == 2 && digits(p)) { return Some(Some([four_digits(n(y)?), n(m)?, n(d)?])); }
-    Some(None)
+    if let [d, m, y] = slashes[..] && [d, m, y].iter().all(|p| p.len() == 2 && digits(p)) { return Ok(Some([four_digits(n(y)), n(m), n(d)])); }
+    Ok(None)
 }
 
 /// Hour, minute and second in pairs of digits, with or without colons.

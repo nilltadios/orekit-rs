@@ -233,7 +233,7 @@ impl Reader<'_> {
         let integer = |start, width| row.integer(start, width);
         let h = &mut self.file.header;
         match (row.label(60)?, self.version as i32) {
-            ("PGM / RUN BY / DATE", _) => h.program = Some(Program::new(row.words(0, 20), row.words(20, 20), row.text(40, 20), self.utc)?),
+            ("PGM / RUN BY / DATE", _) => h.program = Some(Program::new(row.words(0, 20), row.words(20, 20), row.text(40, 20), self.utc).ok()?),
             ("END OF HEADER", v) => return (h.program.is_some() && (v < 4 || h.leap_seconds[0] >= 0)).then_some(State::Between),
             ("LEAP SECONDS", _) => h.leap_seconds = [integer(0, 6)?, integer(6, 6)?, integer(12, 6)?, integer(18, 6)?],
             ("COMMENT", _) => self.file.comments.push((self.number, row.words(0, 60))),
@@ -252,7 +252,7 @@ impl Reader<'_> {
             }
             ("CORR TO SYSTEM TIME", 2) => {
                 let day = DateTime::new(integer(0, 6)?, integer(6, 6)?, integer(12, 6)?, 0, 0, 0.0).ok()?;
-                h.time.push(TimeCorrection { kind: "GLUT".into(), date: FileScale::Glonass(self.utc).epoch(&day), offset: [real(21, 19)?, 0.0], satellite: String::new(), utc: 0 });
+                h.time.push(TimeCorrection { kind: "GLUT".into(), date: Some(FileScale::Glonass(self.utc).epoch(&day)), offset: [real(21, 19)?, 0.0], satellite: String::new(), utc: 0 });
             }
             ("IONOSPHERIC CORR", 3) => {
                 let system = one_of(text(line, 0, 3), &["GAL", "GPS", "QZS", "BDS", "IRN"])?;
@@ -378,7 +378,7 @@ impl Reader<'_> {
     fn notice(&mut self, line: &str, n: usize) -> Option<State> {
         let f = Fields { line, indent: 4 };
         let notice = self.file.notices.last_mut()?;
-        if n == 0 { notice.date = FileScale::named(FileScale::of(notice.system)?, self.utc)?.epoch(&date_time(line)?)?; }
+        if n == 0 { notice.date = FileScale::named(FileScale::of(notice.system)?, self.utc)?.epoch(&date_time(line)?); }
         match &mut notice.subject {
             Subject::TimeOffset { of, from, sbas, utc } if n == 0 => {
                 let system = |start| one_of(text(line, start, 2), &["GP", "GL", "GA", "UT", "QZ", "BD", "IR", "SB"]);

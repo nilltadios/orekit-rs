@@ -431,7 +431,7 @@ impl<'a> Reader<'a> {
         let words = |start, width| Some(row.words(start, width));
         let h = &mut self.file.header;
         match label {
-            "PGM / RUN BY / DATE" => h.program = Some(Program::new(row.words(0, 20), row.words(20, 20), row.text(40, 20), self.utc)?),
+            "PGM / RUN BY / DATE" => h.program = Some(how.part(Program::new(row.words(0, 20), row.words(20, 20), row.text(40, 20), self.utc))?),
             "MARKER NAME" => h.marker_name = words(0, 60),
             "MARKER NUMBER" => h.marker_number = words(0, 20),
             "MARKER TYPE" => h.marker_type = words(0, 20),
@@ -487,7 +487,7 @@ impl<'a> Reader<'a> {
     fn date(&mut self, row: &Row, how: &mut Reading) -> Option<Epoch> {
         let scale = self.scale?;
         if row.text(30, 13).is_empty() { self.note(how, NO_SECONDS)?; }
-        row.date(scale)
+        row.date(scale, how)
     }
 
     fn types(&mut self, row: &Row, how: &mut Reading) -> Option<State> {
@@ -585,14 +585,14 @@ impl<'a> Reader<'a> {
         self.glonass = Some(n).filter(|&n| n >= 0);
         for start in (4..60).step_by(7) {
             if self.file.header.channels.len() as i64 >= n as i64 { break; }
-            self.file.header.channels.push((SatId::parse(row.plain.get(start..start + 3)?)?, row.integer(start + 4, 2)?));
+            self.file.header.channels.push((SatId::parse(row.plain.get(start..start + 3)?).ok()?, row.integer(start + 4, 2)?));
         }
         Some(())
     }
 
     fn counts(&mut self, row: &Row) -> Option<()> {
         let l = &mut self.lists;
-        if !row.text(3, 1).is_empty() { (l.satellite, l.n, l.of) = (Some(SatId::parse(row.plain.get(3..6)?)?), 0, 0); }
+        if !row.text(3, 1).is_empty() { (l.satellite, l.n, l.of) = (Some(SatId::parse(row.plain.get(3..6)?).ok()?), 0, 0); }
         let h = &mut self.file.header;
         let satellite = l.satellite?;
         // Orekit looks for the system of the satellite also in version 2, so it cannot read these lines in files of several systems (finding F65)
@@ -666,7 +666,7 @@ impl<'a> Reader<'a> {
         };
         let (year, month, day, hour, minute, second) = calendar;
         if second.is_nan() { self.note(how, NO_SECONDS)?; }
-        self.date_observations(self.scale?.calendar([year, month, day, hour, minute], second)?);
+        self.date_observations(how.part(self.scale?.calendar([year, month, day, hour, minute], second))?);
         self.epoch.flag = flag as u8;
         (self.expected, self.done, self.filled) = (n, 0, 0);
         self.skipping = flag == 6;
@@ -702,7 +702,7 @@ impl<'a> Reader<'a> {
 
     /// The satellite a version 3 line starts with, if its system has observation types.
     fn row_of(&self, code: &str) -> Option<SatId> {
-        let satellite = SatId::parse(code)?;
+        let satellite = SatId::parse(code).ok()?;
         self.columns[(satellite.system - b'A') as usize].is_some().then_some(satellite)
     }
 
@@ -778,8 +778,8 @@ impl<'a> Reader<'a> {
 /// A satellite in columns; a blank stands for the letter of `system`.
 fn satellite(line: &str, start: usize, system: u8) -> Option<SatId> {
     let code = line.get(start..start + 3)?;
-    if !code.starts_with(' ') { return SatId::parse(code); }
-    SatId::parse(&format!("{}{}", system as char, &code[1..]))
+    if !code.starts_with(' ') { return SatId::parse(code).ok(); }
+    SatId::parse(&format!("{}{}", system as char, &code[1..])).ok()
 }
 
 /// A number in columns, NaN if blank.

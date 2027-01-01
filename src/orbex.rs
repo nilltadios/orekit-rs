@@ -170,7 +170,7 @@ impl Reader<'_> {
 
     fn satellite(&mut self, line: &str) -> Outcome {
         let (id, rest) = line.strip_prefix(' ').and_then(identifier).ok_or("not a satellite")?;
-        let id = SatId::parse(id).ok_or("not a satellite")?;
+        let id = SatId::parse(id).map_err(|_| "not a satellite")?;
         let description = if rest.is_empty() { "" } else { rest.strip_prefix("    ").ok_or("not a satellite")? };
         if self.file.satellites.iter().any(|s| s.id == id) { return Err("a satellite that is there twice".into()); }
         self.file.satellites.push(Satellite { id, description: description.into(), orbit: Vec::new(), clock: Vec::new(), attitude: Vec::new() });
@@ -192,7 +192,7 @@ impl Reader<'_> {
         if line.starts_with('-') { return Err("the end of another block".into()); }
         let Some((kind, counts)) = RECORDS.iter().find(|r| line.strip_prefix(' ').is_some_and(|l| l.starts_with(r.0))) else { return Ok(()) };
         let Some((id, count, words)) = record(line) else { return self.lose("cannot read the record") };
-        let id = SatId::parse(id).ok_or("unknown satellite")?;
+        let id = SatId::parse(id).map_err(|_| "unknown satellite")?;
         let values = words.into_iter().map(number).collect::<Option<Vec<f64>>>().filter(|v| v.len() == count && counts.contains(&count)).ok_or("other values than the record must have")?;
         if self.date.is_none() { return Err("a record without a date".into()); }
         let scaled = |i: usize, n: usize| self.units[n].map(|u| values[i] * u).ok_or_else(|| format!("{} is missing", UNITS[n]));
