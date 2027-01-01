@@ -165,8 +165,10 @@ public final class RustErrors {
         return CELL.matcher(rust.replaceAll("(?m)^error\\|[^|\n]*\\|!", "error|!")).replaceAll(m -> {
             String w = next[0] < want.size() ? want.get(next[0]++) : "", got = m.group();
             boolean same = DATE.matcher(w).replaceAll("").equals(DATE.matcher(got).replaceAll("")) && !w.equals("!UNCHECKED");
-            boolean own = w.startsWith("!" + OURS + "!") || w.equals("!UNCHECKED") && List.of("!UNCHECKED", "!REFUSED", "!DAMAGED").contains(got) || !w.isEmpty() && got.equals("!DAMAGED");
-            if (same || own) COMPARED.merge(same ? w.split("!")[1] : "(" + got.substring(1) + ")", 1, Integer::sum);
+            boolean own = w.startsWith("!" + OURS + "!") || w.equals("!UNCHECKED") && List.of("!UNCHECKED", "!REFUSED", "!DAMAGED").contains(got) || !w.isEmpty() && got.equals("!DAMAGED")
+                // of two compressions, Rust undoes the outer one first, and Java finds the damage of the inner one on the way
+                || w.equals("!UNCHECKED") && got.matches("!UNEXPECTED_END_OF_FILE!.*\\.(gz|Z)\\.Z");
+            if (same || own) COMPARED.merge(same ? w.split("!")[1] : "(" + got.split("!")[1] + ")", 1, Integer::sum);
             return Matcher.quoteReplacement(same || own ? w : got);
         });
     }

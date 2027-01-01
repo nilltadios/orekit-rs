@@ -332,7 +332,7 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
         let make_orbit = |i: usize| -> Result<FieldOrbit<T>, Error> {
             let p = conj.places[i];
             let orbit = Orbit::new(Variables::Cartesian, [p.position.x, p.position.y, p.position.z, p.velocity.x, p.velocity.y, p.velocity.z], attractions[i])?;
-            Ok(FieldOrbit::fixed(&orbit, tca)?)
+            FieldOrbit::fixed(&orbit, tca)
         };
         let ref_orbit = make_orbit(0)?;
         let other_orbit = make_orbit(1)?;

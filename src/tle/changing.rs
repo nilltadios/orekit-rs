@@ -31,10 +31,10 @@ pub(crate) fn at_epoch<const N: usize>([a, e, i, perigee, node, anomaly]: [Gradi
 
     if TAU / (n.v * 1440.0) >= 1.0 / 6.4 {
         let place = Place { e, i, turn, perigee: perigee.sin_cos(), node: node.sin_cos(), n, e2, beta2, beta };
-        return Ok(deep(Slow { xll: anomaly, omgadf: perigee, xnode: node, em: e, xinc: i, xn: n }, &place, &sky(epoch)).state()?);
+        return deep(Slow { xll: anomaly, omgadf: perigee, xnode: node, em: e, xinc: i, xn: n }, &place, &sky(epoch)).state();
     }
     let e = if e.v < 1e-6 { <Gradient<N> as Real>::constant(1e-6) } else { e };
-    Ok(Now { a, e, i, omega: perigee, xl: anomaly + perigee + node, xnode: node, cosi0: turn.1, sini0: turn.0 }.state()?)
+    Now { a, e, i, omega: perigee, xl: anomaly + perigee + node, xnode: node, cosi0: turn.1, sini0: turn.0 }.state()
 }
 
 fn semi_major_axis<const N: usize>(n: Gradient<N>) -> Gradient<N> { let x = n.inverse() * XKE; (x * x).cbrt() }
