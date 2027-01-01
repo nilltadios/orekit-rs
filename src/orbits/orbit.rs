@@ -430,7 +430,7 @@ impl Orbit {
     }
 
     /// The position `dt` seconds later. As in Orekit it exists even where there is no orbit like this one through it, and may be no number; there is none where Kepler's equation has no solution.
-    pub(crate) fn position_after(&self, dt: f64) -> Option<Vector3> {
+    pub fn position_after(&self, dt: f64) -> Option<Vector3> {
         let reached = |orbit: &Self| {
             if orbit.position.x.is_nan() && orbit.variables != Variables::Cartesian { orbit.angle_alone(Anomaly::Eccentric)?; }
             Some(orbit.position)
