@@ -256,7 +256,8 @@ impl Reader<'_> {
     }
 
     fn end_matrix(&mut self) -> Outcome {
-        let m = self.matrix.take().ok_or("no covariance is open")?;
+        // an element without content is a start, an entry and an end, of which the last two each add a covariance; the second is `null` in Orekit (NEW-4)
+        let m = self.matrix.take().map_or_else(|| self.core.reads.odd("no covariance is open").map(|_| Matrix::new()), Ok)?;
         let covariance = Covariance { comments: m.comments.lines, epoch: m.epoch, frame: m.frame, matrix: m.values };
         self.block.as_mut().ok_or("no segment is open")?.covariances.push(covariance);
         Ok(())

@@ -1320,7 +1320,9 @@ public final class CcsdsParity {
         compared = differ = 0;
         Map<String, Integer> outcomes = new TreeMap<>();
         for (int i = 0; i < n; i++) {
-            String outcome = compare(input.get());
+            Input f = input.get();
+            String outcome = compare(f);
+            if (System.getProperty("show") != null && outcome.contains(System.getProperty("show"))) System.out.println("--- " + f.name + ": " + outcome + "\n" + new String(f.text, StandardCharsets.UTF_8));
             if (outcome.startsWith("only Rust") && !damaged && !outcome.contains("is not supported") && differ++ == 0) first = outcome;
             outcomes.merge(damaged ? reason(outcome) : outcome.replaceAll("line \\d+: ", ""), 1, Integer::sum);
         }
@@ -1448,6 +1450,28 @@ public final class CcsdsParity {
         return madeUp("copies cut after one of their lines", parts.size(), true, next::next);
     }
 
+    private static final Pattern BLOCK = Pattern.compile("<([A-Za-z]\\w*)(?: [^>]*)?>\\s*<[A-Za-z]");
+
+    /** XML messages in which each of the blocks is empty once, but for a blank, or comes again like this after itself or before each of the others. Such a block is read as if it were a value. */
+    static int blanks(List<Input> xml) {
+        List<Input> changed = new ArrayList<>();
+        for (Input f : xml) {
+            String text = new String(f.text, StandardCharsets.UTF_8);
+            Map<String, Integer> starts = new TreeMap<>();
+            for (Matcher m = BLOCK.matcher(text); m.find(); m.region(m.start() + 1, text.length())) starts.putIfAbsent(m.group(1), m.start());
+            for (String name : starts.keySet()) {
+                String blank = "<" + name + "> </" + name + ">", end = "</" + name + ">";
+                int start = text.indexOf("<" + name), stop = text.indexOf(end, start);
+                if (start < 0 || stop < 0) continue;
+                stop += end.length();
+                for (String t : List.of(text.substring(0, start) + blank + text.substring(stop), text.substring(0, stop) + blank + text.substring(stop))) changed.add(new Input(f.kind, f.name, t.getBytes(StandardCharsets.UTF_8)));
+                for (int at : starts.values()) changed.add(new Input(f.kind, f.name, (text.substring(0, at) + blank + text.substring(at)).getBytes(StandardCharsets.UTF_8)));
+            }
+        }
+        var next = changed.iterator();
+        return madeUp("copies with blocks of blanks", changed.size(), true, next::next);
+    }
+
     static void start() throws Exception {
         Path data = Setup.orekitData();
         GroundParity.frames();
@@ -1489,6 +1513,7 @@ public final class CcsdsParity {
         if (only.isEmpty() || only.equals("NDM")) {
             List<Input> xml = xml();
             failed += madeUp("messages with several others", 5 * copies, () -> several(xml));
+            failed += blanks(xml);
         }
         for (Kind kind : Kind.values()) for (String change : List.of("damaged", "renumbered", "rewritten", "mixed", "repeated", "emptied")) {
             compared = differ = 0;

@@ -577,6 +577,7 @@ What the readers refuse when reading strictly, and what Orekit does. "Both ways"
 | | a relative time that is not a number | gives a date that is not one |
 | | *Both ways:* no metadata, no data or no objects, metadata without data at the end of an OEM | has only a header, `null`, or a `NullPointerException` |
 | APM, AEM, OEM | no `EPOCH` of the message, an attitude or a state vector | gives a date that is `null`; the port gives one that is not a number, and refuses as Orekit does to write it and to interpolate |
+| OEM in XML | an empty `covarianceMatrix`, or one with nothing but blanks (NEW-4) | makes two covariances of it, one without an epoch and numbers, and `null`; the port gives two of the first kind, and refuses as Orekit does to write them |
 | AEM | data without `DATA_START` (F333) | puts them at the end of those of the segment before, and gives both segments all of them |
 | AEM | metadata without `META_STOP` that lack keys, with no attitude after them | gives a segment with the metadata that are there; asking for its attitudes ends in a `NullPointerException`, those of other satellites are of use; the port gives an error or no attitude there |
 | | another `ATTITUDE_TYPE` for these data | keeps both, with fewer values where there are fewer; the port has zeros there |
@@ -982,6 +983,8 @@ These were differences too until they were repaired. They show how rare an input
 | the derivatives of corrections of range rates for such a satellite, if a number of the delay is looked for | 387 of 52,500 values of `CorrectionParity`, once it had satellites without a central body | Orekit forgets all forces but the central attraction there (F264), but only for orbits. The port dropped the acceleration here too |
 | filters with a covariance or noise that has not a row and a column for each unknown | by asking why no comparison reaches `KalmanEstimatorUtil.checkDimension`: all comparisons gave matrices of the right size | the port used the part that fits, where Orekit refuses the matrix |
 | a CDM in XML whose `relativeMetadataData` holds nothing but blanks | one damaged message of `CcsdsParity`, which had passed with other random numbers | such an element is read like a value, and the port had no rule for it at this place |
+| an OEM in XML with a `covarianceMatrix` that holds nothing but blanks (NEW-4) | by giving each message a blank element at each place, 6,805 in all, to catch a deliberate error | Orekit has `null` in its list of covariances. The port refused the message, also when it was to read like Orekit |
+| the azimuth from a station on a turned Earth, by a parameter that does not matter | one zero with the wrong sign in 112,000 measurements, after those of the last rows but five were right | a frame has no derivatives in Orekit at a date that has none, while the port gave it zeros |
 | infinite times, products of times, and the first day that can be counted (H6 to H8) | by reading both sources; 40,497 questions of `CalendarParity` had not shown them | other checks than in Orekit |
 | chains of more than some 250 frames that ask each other | by thinking of it; no comparison has such chains by itself | the stack was full, and the process ended |
 

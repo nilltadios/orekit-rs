@@ -9949,6 +9949,7 @@ try ForcedShift src/measurements/partials.rs "if at.shift == Gradient::ZERO {" "
 # the velocity of zero of a station on the Earth, in another frame
 CASES=3
 try Measurement src/measurements/partials.rs "Triple(apply(back.rotation, none.0)) - back.rate" "none - back.rate"
+try Measurement src/measurements/partials.rs "if date.shift == Gradient::ZERO { [there, revert(there)]" "if false { [there, revert(there)]"
 unset CASES
 # corrections of measurements without a central body
 CASES=100
@@ -9978,8 +9979,9 @@ try Calendar src/time/offset.rs "Some(-t.times(p.wrapping_neg())?)" "t.times(p.w
 try Ccsds src/ccsds/write.rs "saturating_sub(length)" "saturating_sub(length + 1)"
 try MessageSettings src/ccsds/odm.rs "[self.parsed, self.defaults.mu, self.of_center]" "[self.of_center, self.parsed, self.defaults.mu]"
 try MessageSettings src/ccsds/ocm.rs "r.histories[TRAJECTORIES].iter().rev().map(" "r.histories[TRAJECTORIES].iter().map("
-try Ccsds src/ccsds/ocm_states.rs '"INTERNATIONAL_DESIGNATOR", "OBJECT_DESIGNATOR"]' '"OBJECT_DESIGNATOR", "INTERNATIONAL_DESIGNATOR"]'
-try Ccsds src/ccsds/cdm.rs '"relativeMetadataData" => self.core.next = State::Structure,' ""
+try OcmStates src/ccsds/ocm_states.rs '"INTERNATIONAL_DESIGNATOR", "OBJECT_DESIGNATOR"]' '"OBJECT_DESIGNATOR", "INTERNATIONAL_DESIGNATOR"]'
+# a covariance that is an element with nothing but blanks
+try Ccsds src/ephemeris/oem.rs 'self.core.reads.odd("no covariance is open").map(|_| Matrix::new())' 'Err("no covariance is open".into())'
 # the receiver of a navigation file
 try RinexWriter src/gnss/navigation_writer.rs "w.left(text, 20 * (i + 1))" "w.left(text, 19 * (i + 1))"
 unset CASES

@@ -170,6 +170,14 @@ public final class UpstreamFindings {
         } catch (OrekitException e) { System.out.println("NEW-3 extended filter over osculating elements, covariance with 1 row: " + e.getMessage()); }
     }
 
+    /** An example of Orekit's tests in which one covariance is replaced by blanks. */
+    static void blankCovariance() throws Exception {
+        String text = Files.readString(Path.of(System.getProperty("orekit.repo"), "src/test/resources/ccsds/odm/oem/OEMExample3.xml"));
+        int start = text.indexOf("<covarianceMatrix>"), end = text.indexOf("</covarianceMatrix>");
+        Oem oem = oem(text.substring(0, start) + "<covarianceMatrix> " + text.substring(end));
+        System.out.println("NEW-4 OEM with a covarianceMatrix of blanks: covariances " + oem.getSegments().getFirst().getCovarianceMatrices().stream().map(c -> c == null ? "null" : "of " + c.getEpoch()).toList());
+    }
+
     /** y' = -y^3 from 1, whose slope becomes infinite in a step that is much too long. */
     static void infiniteStages() {
         int[] ends = new int[3];
@@ -6919,6 +6927,7 @@ public final class UpstreamFindings {
         infiniteOrder();
         productTooLarge();
         smallCovariance();
+        blankCovariance();
         infiniteStages();
         lessCommonForces();
         osculatingDerivatives();

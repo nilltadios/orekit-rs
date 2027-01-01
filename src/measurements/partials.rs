@@ -409,6 +409,12 @@ fn to_itrf<const N: usize>(earth: &Earth, date: Moment<N>) -> [Gradient<N>; 4] {
     turned(quaternion(spin.rotation), V::from(spin.rate).0, date.shift)
 }
 
+/// The same and its opposite. Orekit has no derivatives of a change of frame where the date has none, and else composes it with none, which matters for the signs of zeros.
+fn to_itrf_and_back<const N: usize>(earth: &Earth, date: Moment<N>) -> [[Gradient<N>; 4]; 2] {
+    let (there, one) = (to_itrf(earth, date), quaternion(Rotation::IDENTITY));
+    if date.shift == Gradient::ZERO { [there, revert(there)].map(|q| q.map(|x| number(x.v))) } else { [compose(there, one), compose(one, revert(there))] }
+}
+
 impl<'a, const N: usize> Place<'a, N> {
     /// The first of its variables has number `i`: three of the clock, then the offsets. Those of the shift of the Earth may be anywhere, or none.
     pub fn new(observer: &'a Observer<'a>, earth: &'a Earth, unknowns: Unknowns<'a>, i: usize, shift: Option<[usize; EarthShift::COUNT]>) -> Self {
@@ -471,7 +477,7 @@ impl<'a, const N: usize> Place<'a, N> {
         let south = east.cross(zenith).normalize();
         let axes = from_axes([east.normalize().0, south.opposite().0, south.cross(east).normalize().0]);
         let origin = if self.observer.moves.is_none() { geodetic::position(ellipsoid, place) } else { origin };
-        let back = self.known_from(Turn { rotation: revert(to_itrf(self.earth, date)), rate: Triple([Gradient::ZERO; 3]) }, date).rotation;
+        let back = self.known_from(Turn { rotation: to_itrf_and_back(self.earth, date)[1], rate: Triple([Gradient::ZERO; 3]) }, date).rotation;
         Triple(apply(compose(back, revert(axes)), apply(axes, origin)))
     }
 }
@@ -605,10 +611,11 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
         }
         Kind::AzimuthElevation { near } => {
             let emission = date.later(-signal.from(date, false)?);
-            let itrf = to_itrf(earth, date);
-            let back = revert(itrf);
-            let place = geodetic::normalized(geodetic::coordinates(&observer.ellipsoid, apply(itrf, receiver.0)));
-            let receiver = Triple(apply(back, geodetic::position(&observer.ellipsoid, place)));
+            let [itrf, back] = to_itrf_and_back(earth, date);
+            // adding no translation matters for the signs of zeros
+            let moved = |p: [Gradient<N>; 3]| p.map(|x| Gradient::ZERO + x);
+            let place = geodetic::normalized(geodetic::coordinates(&observer.ellipsoid, apply(itrf, moved(receiver.0))));
+            let receiver = Triple(apply(back, moved(geodetic::position(&observer.ellipsoid, place))));
             let sight = Signal { receiver, ..signal }.sight(emission)?.normalize();
             let ((sp, cp), (sl, cl)) = (place[0].sin_cos(), place[1].sin_cos());
             let along = |x: [Gradient<N>; 3]| sight.dot(Triple(apply(back, x)));

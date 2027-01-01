@@ -570,6 +570,13 @@ public final class MeasurementParity {
                 for (int i = 0; i <= (twoWay ? 2841 : kind == Kind.BISTATIC_RANGE_RATE ? 2670 : 2321); i++) last = ground(r, i, start, earth, kind, twoWay, true, false, true, true);
                 return compareGround(out, name(kind, twoWay) + ", turned Earth, zeros", ctx, earth, MU, List.of(last));
             });
+            // and the one of 112,000 that shows that a frame has no derivatives at a date that has none
+            jobs.add(out -> {
+                SplittableRandom r = new SplittableRandom(1_004_003 + 10 * Kind.AZIMUTH_ELEVATION.ordinal());
+                Case last = null;
+                for (int i = 0; i <= 153; i++) last = ground(r, i, start, earth, Kind.AZIMUTH_ELEVATION, false, true, false, true, true);
+                return compareGround(out, name(Kind.AZIMUTH_ELEVATION, false) + ", turned Earth, zeros", ctx, earth, MU, List.of(last));
+            });
             jobs.add(out -> compareGround(out, name(Kind.BISTATIC_RANGE_RATE, false) + ", a rounded date", ctx, earth, MU, List.of(rounded(earth))));
             for (boolean real : new boolean[] {false, true}) for (Link kind : Link.values()) for (Way way : Way.values()) if (kind == Link.RANGE || way != Way.TWO) {
                 SplittableRandom r = Seeds.random(1000 + 10 * kind.ordinal() + way.ordinal() + (real ? 100 : 0));

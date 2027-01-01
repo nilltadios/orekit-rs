@@ -1946,6 +1946,10 @@ would fit. `TimeOffset::times` copies this.
 orbit change that axis by 57.3 m instead of 50 m, and the other elements not at all. `KalmanEstimator` and `UnscentedKalmanEstimator` refuse such a matrix ("Process covariance expecting dimension 6, got 1"). The same goes for the process noise. A
 matrix with too many rows is refused by all. `MeanModel::filter` copies this.
 
+**NEW-4. An OEM covariance without content becomes two, one of them `null`.** Run `tools/java.sh UpstreamFindings blankCovariance`. In XML the parser gets three tokens for an element without other elements in it: its start, an entry
+with its text, and its end. For a `covarianceMatrix` that is empty or holds only blanks, `OemParser.manageCovarianceSection` opens a covariance at the first, and adds what is open to the list at each of the others: a covariance without an
+epoch or numbers, and then `null`. The message is read without an error. The port refuses such a message if it reads strictly, and else gives two covariances without an epoch, whose numbers are not numbers.
+
 **F480. `SequentialBatchLSEstimator` does not go by an orbit that is known.** `SequentialGaussNewtonOptimizer.withAPrioriData` of Hipparchus takes a state and its covariance, but uses only the number of elements of the state. Its equations say
 that each step is zero within the covariance, not that the orbit is the known one. So a known orbit slows the search down and changes nothing else. With an orbit that is 100 m off and known to 1 m, and 20 perfect positions with a standard deviation
 of 1 m, the search needs 26 iterations instead of 4 and ends 1e-6 m from the orbit of the positions; if the orbit is known to 0.1 m, 1,000 iterations are not enough. An earlier fit given by `withEvaluation` works the same way, as its residuals are
