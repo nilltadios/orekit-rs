@@ -216,7 +216,7 @@ impl<T: Scalar> FieldClohessyWiltshireProvider<T> {
         let chaser_date = initial_chaser_inertial.at;
         let pv_inertial = same_frame_place(initial_chaser_inertial.place, chaser_date.has_zero_field());
         let target_pv = target_orbit.place_at(&chaser_date).ok()?.place;
-        let initial_chaser_lof = CW_LOF.field_transform(&target_pv)?.apply(pv_inertial).at(chaser_date);
+        let initial_chaser_lof = CW_LOF.field_transform(&target_pv).ok()?.apply(pv_inertial).at(chaser_date);
         Some(Self::new(target_orbit, initial_chaser_lof))
     }
 
@@ -242,7 +242,7 @@ impl<T: Scalar> FieldClohessyWiltshireProvider<T> {
     /// Chaser PVT in the target's inertial frame, matching `extractChaserPVT(targetState, targetState.getFrame())`.
     pub fn extract_chaser_pvt_inertial(&self, target_state: &FieldOrbit<T>) -> Option<StampedPlace<T>> {
         let chaser_lof = self.extract_chaser_pvt(target_state);
-        let lof_to_inertial = CW_LOF.field_transform(&target_state.place().ok()?)?.inverse();
+        let lof_to_inertial = CW_LOF.field_transform(&target_state.place().ok()?).ok()?.inverse();
         let pv_inertial = lof_to_inertial.apply(chaser_lof.place);
         Some(same_frame_place(pv_inertial, target_state.at.has_zero_field()).at(chaser_lof.at))
     }
@@ -461,7 +461,7 @@ impl<T: Scalar> FieldYamanakaAnkersenProvider<T> {
         let chaser_date = initial_chaser_inertial.at;
         let pv_inertial = same_frame_place(initial_chaser_inertial.place, chaser_date.has_zero_field());
         let target_pv = target_orbit.place_at(&chaser_date).ok()?.place;
-        let initial_chaser_lof = YA_LOF.field_transform(&target_pv)?.apply(pv_inertial).at(chaser_date);
+        let initial_chaser_lof = YA_LOF.field_transform(&target_pv).ok()?.apply(pv_inertial).at(chaser_date);
         Some(Self::new(target_orbit, initial_chaser_lof))
     }
 
@@ -506,7 +506,7 @@ impl<T: Scalar> FieldYamanakaAnkersenProvider<T> {
     /// Chaser PVT in the target's inertial frame, matching `extractChaserPVT(targetState, targetState.getFrame())`.
     pub fn extract_chaser_pvt_inertial(&self, target_state: &FieldOrbit<T>) -> Option<StampedPlace<T>> {
         let chaser_lof = self.extract_chaser_pvt(target_state)?;
-        let lof_to_inertial = YA_LOF.field_transform(&target_state.place().ok()?)?.inverse();
+        let lof_to_inertial = YA_LOF.field_transform(&target_state.place().ok()?).ok()?.inverse();
         let pv_inertial = lof_to_inertial.apply(chaser_lof.place);
         Some(same_frame_place(pv_inertial, target_state.at.has_zero_field()).at(chaser_lof.at))
     }

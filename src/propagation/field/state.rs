@@ -1,10 +1,10 @@
 //! The state of a satellite with derivatives, as `FieldSpacecraftState`.
-use super::{Error, FieldLaw};
+use super::{Error, FieldLaw, Hipparchus, Orekit, unknown};
 use crate::attitude::Motion;
 use crate::coordinates::{FieldAbsolute, FieldPlace, FieldTurn, StampedPlace, StampedTurn, Triple};
 use crate::covariance::Reference;
 use crate::frames::heap::apart;
-use crate::frames::{Chain, FieldStaticTransform, FieldTransform, FieldTree, Frame, FrameError, Tree};
+use crate::frames::{Chain, FieldStaticTransform, FieldTransform, FieldTree, Frame, Tree};
 use crate::math::scalar::Scalar;
 use crate::math::Convention::VectorOperator;
 use crate::math::Vector3;
@@ -42,7 +42,7 @@ impl<T: Scalar> FieldAttitude<T> {
             Reference::Frame(outer, _) => Self { frame: outer, stamped }.in_frame(tree, frame),
             Reference::Local(axes) => {
                 let place = state();
-                let local = axes.field_transform(&place).ok_or(Error::Attitude)?;
+                let local = axes.field_transform(&place)?;
                 Ok(Self { frame, stamped: stamped.after(local.turn) })
             }
         }
@@ -74,19 +74,19 @@ impl<T: Scalar> Dated<T> for FieldPath<T> { fn at(&self) -> FieldEpoch<T> { matc
 impl<T: Scalar> FieldPath<T> {
     /// An orbit, whose frame must be inertial.
     pub fn on_orbit(tree: &Tree, orbit: FieldOrbit<T>, frame: Frame) -> Result<Self, Error> {
-        if tree.is_inertial(frame) { Ok(Self::Orbit(orbit, frame)) } else { Err(FrameError::NotInertial(tree.name(frame).into()).into()) }
+        if tree.is_inertial(frame) { Ok(Self::Orbit(orbit, frame)) } else { Err(tree.turning(frame).into()) }
     }
 
     pub fn frame(&self) -> Frame { match self { Self::Orbit(_, frame) => *frame, Self::Free(place) => place.frame } }
 
     /// None where Orekit finds no place for the elements, as for all functions about places here.
-    pub fn position(&self) -> Option<Triple<T>> { match self { Self::Orbit(orbit, _) => orbit.position().ok(), Self::Free(place) => Some(place.stamped.place.position) } }
-    pub fn velocity(&self) -> Option<Triple<T>> { Some(self.stamped()?.place.velocity) }
+    pub fn position(&self) -> Result<Triple<T>, Error> { match self { Self::Orbit(orbit, _) => orbit.position(), Self::Free(place) => Ok(place.stamped.place.position) } }
+    pub fn velocity(&self) -> Result<Triple<T>, Error> { Ok(self.stamped()?.place.velocity) }
     /// Position, velocity and acceleration. The position can have other last digits than [`FieldPath::position`].
-    pub fn stamped(&self) -> Option<StampedPlace<T>> { match self { Self::Orbit(orbit, _) => orbit.stamped().ok(), Self::Free(place) => Some(place.stamped) } }
+    pub fn stamped(&self) -> Result<StampedPlace<T>, Error> { match self { Self::Orbit(orbit, _) => orbit.stamped(), Self::Free(place) => Ok(place.stamped) } }
 
-    pub fn shifted(&self, dt: f64) -> Option<Self> { Some(match self { Self::Orbit(orbit, frame) => Self::Orbit(orbit.shifted(dt).ok()?, *frame), Self::Free(place) => Self::Free(place.shifted(dt)) }) }
-    pub fn shifted_by(&self, dt: T) -> Option<Self> { Some(match self { Self::Orbit(orbit, frame) => Self::Orbit(orbit.shifted_by(dt).ok()?, *frame), Self::Free(place) => Self::Free(place.shifted_by(dt)) }) }
+    pub fn shifted(&self, dt: f64) -> Result<Self, Error> { Ok(match self { Self::Orbit(orbit, frame) => Self::Orbit(orbit.shifted(dt)?, *frame), Self::Free(place) => Self::Free(place.shifted(dt)) }) }
+    pub fn shifted_by(&self, dt: T) -> Result<Self, Error> { Ok(match self { Self::Orbit(orbit, frame) => Self::Orbit(orbit.shifted_by(dt)?, *frame), Self::Free(place) => Self::Free(place.shifted_by(dt)) }) }
 
     pub fn position_in(&self, tree: &FieldTree<'_, T>, frame: Frame) -> Result<Triple<T>, Error> { self.position_at(tree, &self.at(), frame) }
     pub fn stamped_in(&self, tree: &FieldTree<'_, T>, frame: Frame) -> Result<StampedPlace<T>, Error> {
@@ -125,7 +125,7 @@ impl<V> Named<V> {
 
     /// The first name that another collection does not have.
     fn missing_in<W>(&self, other: &Named<W>) -> Result<(), Error> {
-        match self.0.iter().find(|n| other.get(&n.0).is_none()) { Some((name, _)) => Err(Error::Unknown(name.to_string())), None => Ok(()) }
+        match self.0.iter().find(|n| other.get(&n.0).is_none()) { Some((name, _)) => Err(unknown(name)), None => Ok(()) }
     }
 }
 
@@ -190,7 +190,7 @@ impl<T: Scalar> FieldState<T> {
 
     pub fn fixed(state: &PlainState) -> Result<Self, Error> {
         let path = match &state.path {
-            PlainPath::Orbit(orbit) => FieldPath::Orbit(FieldOrbit::fixed(orbit, state.date).ok().ok_or(Error::Orbit)?, state.frame),
+            PlainPath::Orbit(orbit) => FieldPath::Orbit(FieldOrbit::fixed(orbit, state.date)?, state.frame),
             PlainPath::Free(place) => FieldPath::Free(FieldAbsolute { frame: state.frame, stamped: StampedPlace::fixed(state.date, *place) }),
         };
         Ok(Self {
@@ -206,7 +206,7 @@ impl<T: Scalar> FieldState<T> {
         let path = match fixed.path {
             FieldPath::Orbit(o, frame) => {
                 let elements = FieldElements { variables: o.variables, values: from_fn(|i| number(i, o.values[i].value())) };
-                FieldPath::Orbit(FieldOrbit::with_rates(elements, o.rates, o.at, o.mu).ok().ok_or(Error::Orbit)?, frame)
+                FieldPath::Orbit(FieldOrbit::with_rates(elements, o.rates, o.at, o.mu)?, frame)
             }
             FieldPath::Free(mut free) => {
                 let place = &mut free.stamped.place;
@@ -221,11 +221,11 @@ impl<T: Scalar> FieldState<T> {
     /// The values alone, if path and attitude match. As in Orekit the mass does not change any more (finding F413).
     pub fn plain(&self, tree: &Tree) -> Result<PlainState, Error> {
         let (date, path) = match &self.path {
-            FieldPath::Orbit(orbit, _) => { let (date, orbit) = orbit.plain().ok().ok_or(Error::Orbit)?; (date, PlainPath::Orbit(orbit)) }
+            FieldPath::Orbit(orbit, _) => { let (date, orbit) = orbit.plain()?; (date, PlainPath::Orbit(orbit)) }
             FieldPath::Free(place) => { let (date, place) = place.stamped.plain(); (date, PlainPath::Free(place)) }
         };
         let attitude = self.attitude.stamped.plain();
-        consistent(tree, date.since(attitude.0), self.frame(), self.attitude.frame)?;
+        consistent(tree, date.since(attitude.0), [date, attitude.0], self.frame(), self.attitude.frame)?;
         Ok(PlainState {
             date, frame: self.frame(), path, attitude, mass: self.mass.value(), mass_rate: 0.0,
             extra: self.extra.map(|e| e.map(|x| x.value())), rates: self.rates.map(|rates| rates.iter().map(|x| x.value()).collect()),
@@ -234,7 +234,7 @@ impl<T: Scalar> FieldState<T> {
 
     /// This state, if its attitude is for its date and frame.
     pub fn checked(self, tree: &Tree) -> Result<Self, Error> {
-        consistent(tree, self.at().since(&self.attitude.stamped.at).value(), self.frame(), self.attitude.frame)?;
+        consistent(tree, self.at().since(&self.attitude.stamped.at).value(), [self.at().date, self.attitude.stamped.at.date], self.frame(), self.attitude.frame)?;
         Ok(self)
     }
 
@@ -246,19 +246,19 @@ impl<T: Scalar> FieldState<T> {
     pub fn orbit(&self) -> Option<&FieldOrbit<T>> { match &self.path { FieldPath::Orbit(orbit, _) => Some(orbit), FieldPath::Free(_) => None } }
 
     /// The numbers with a name, as `getAdditionalState`.
-    pub fn numbers(&self, name: &str) -> Result<&[T], Error> { self.extra.get(name).ok_or_else(|| Error::Unknown(name.into()))?.numbers().ok_or_else(|| Error::Kind(name.into())) }
+    pub fn numbers(&self, name: &str) -> Result<&[T], Error> { self.extra.get(name).ok_or_else(|| unknown(name))?.numbers().ok_or_else(|| Error::new(Orekit::AdditionalStateBadType, [name.into()])) }
 
     /// Whether both states have data and rates of the same names, with as many numbers.
     pub fn is_compatible(&self, other: &Self) -> Result<(), Error> {
         for (name, extra) in self.extra.iter() {
-            match (extra, other.extra.get(name).ok_or_else(|| Error::Unknown(name.to_string()))?) {
-                (Extra::Numbers(a), Extra::Numbers(b)) if a.len() != b.len() => return Err(Error::Length(name.to_string())),
-                (Extra::Other(_), Extra::Numbers(_)) => return Err(Error::Kind(name.to_string())),
+            match (extra, other.extra.get(name).ok_or_else(|| unknown(name))?) {
+                (Extra::Numbers(a), Extra::Numbers(b)) => same_length(a, b)?,
+                (Extra::Other(_), Extra::Numbers(_)) => return Err(Error::unchecked(format!("additional data \"{name}\" are not of the same type"))),
                 _ => {}
             }
         }
         for (name, rates) in self.rates.iter() {
-            if other.rates.get(name).ok_or_else(|| Error::Unknown(name.to_string()))?.len() != rates.len() { return Err(Error::Length(name.to_string())); }
+            same_length(rates, other.rates.get(name).ok_or_else(|| unknown(name))?)?;
         }
         other.extra.missing_in(&self.extra)?;
         other.rates.missing_in(&self.rates)
@@ -268,42 +268,47 @@ impl<T: Scalar> FieldState<T> {
     pub fn shifted(&self, dt: f64) -> Result<Self, Error> { self.moved(self.path.shifted(dt), self.attitude.shifted(dt), |x, rate| x + rate * dt) }
     pub fn shifted_by(&self, dt: T) -> Result<Self, Error> { self.moved(self.path.shifted_by(dt), self.attitude.shifted_by(dt), |x, rate| x + rate * dt) }
 
-    fn moved(&self, path: Option<FieldPath<T>>, attitude: FieldAttitude<T>, later: impl Fn(T, T) -> T) -> Result<Self, Error> {
+    fn moved(&self, path: Result<FieldPath<T>, Error>, attitude: FieldAttitude<T>, later: impl Fn(T, T) -> T) -> Result<Self, Error> {
         let mut extra = self.extra.clone();
         for (name, thing) in &mut extra.0 {
             if let (Some(rates), Extra::Numbers(numbers)) = (self.rates.get(name), thing) {
                 // Orekit runs out of its array here
-                if rates.len() > numbers.len() { return Err(Error::Length(name.to_string())); }
+                if rates.len() > numbers.len() { return Err(Error::unchecked(format!("additional data \"{name}\" have more rates than numbers"))); }
                 for (x, &rate) in numbers.iter_mut().zip(rates) { *x = later(*x, rate); }
             }
         }
-        Ok(Self { path: path.ok_or(Error::Orbit)?, attitude, mass: later(self.mass, self.mass_rate), mass_rate: self.mass_rate, extra, rates: self.rates.clone() })
+        Ok(Self { path: path?, attitude, mass: later(self.mass, self.mass_rate), mass_rate: self.mass_rate, extra, rates: self.rates.clone() })
     }
 
     /// From the frame of the state to the axes of the satellite.
-    pub fn transform(&self) -> Option<FieldTransform<T>> { Some(FieldTransform::from(-self.path.stamped()?.place).then(&self.attitude.stamped.turn.into())) }
+    pub fn transform(&self) -> Result<FieldTransform<T>, Error> { Ok(FieldTransform::from(-self.path.stamped()?.place).then(&self.attitude.stamped.turn.into())) }
     /// The same for positions alone, which can have other last digits.
-    pub fn static_transform(&self) -> Option<FieldStaticTransform<T>> { Some(FieldStaticTransform { translation: -self.path.position()?, rotation: self.attitude.stamped.turn.rotation }) }
+    pub fn static_transform(&self) -> Result<FieldStaticTransform<T>, Error> { Ok(FieldStaticTransform { translation: -self.path.position()?, rotation: self.attitude.stamped.turn.rotation }) }
 }
 
-fn consistent(tree: &Tree, apart: f64, frame: Frame, other: Frame) -> Result<(), Error> {
-    if apart.abs() > SAME_DATE { return Err(Error::Dates); }
-    if frame != other { return Err(Error::Frames(tree.name(frame).into(), tree.name(other).into())); }
+fn consistent(tree: &Tree, apart: f64, [date, turned]: [Epoch; 2], frame: Frame, other: Frame) -> Result<(), Error> {
+    if apart.abs() > SAME_DATE { return Err(Error::new(Orekit::OrbitAndAttitudeDatesMismatch, [date.into(), turned.into()])); }
+    if frame != other { return Err(Error::new(Orekit::FramesMismatch, [tree.name(frame).into(), tree.name(other).into()])); }
     Ok(())
+}
+
+/// The length of the other numbers comes first in the text.
+fn same_length<A>(own: &[A], other: &[A]) -> Result<(), Error> {
+    if own.len() == other.len() { Ok(()) } else { Err(Error::new(Hipparchus::DimensionsMismatch, [other.len().into(), own.len().into()])) }
 }
 
 impl PlainState {
     /// As [`FieldState::is_compatible`]; things that are not numbers must be of the same type here.
     pub fn is_compatible(&self, other: &Self) -> Result<(), Error> {
         for (name, extra) in self.extra.iter() {
-            match (extra, other.extra.get(name).ok_or_else(|| Error::Unknown(name.to_string()))?) {
-                (Extra::Numbers(a), Extra::Numbers(b)) => if a.len() != b.len() { return Err(Error::Length(name.to_string())); },
+            match (extra, other.extra.get(name).ok_or_else(|| unknown(name))?) {
+                (Extra::Numbers(a), Extra::Numbers(b)) => same_length(a, b)?,
                 (Extra::Other(a), Extra::Other(b)) if (**a).type_id() == (**b).type_id() => {}
-                _ => return Err(Error::Kind(name.to_string())),
+                _ => return Err(unknown(name)),
             }
         }
         for (name, rates) in self.rates.iter() {
-            if other.rates.get(name).ok_or_else(|| Error::Unknown(name.to_string()))?.len() != rates.len() { return Err(Error::Length(name.to_string())); }
+            same_length(rates, other.rates.get(name).ok_or_else(|| unknown(name))?)?;
         }
         other.extra.missing_in(&self.extra)?;
         other.rates.missing_in(&self.rates)

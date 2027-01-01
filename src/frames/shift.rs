@@ -1,7 +1,8 @@
 //! What orbit determination finds of the orientation of the Earth besides what is known, as Orekit's `EstimatedEarthFrameProvider`.
-use super::{Chain, Earth, FieldStaticTransform, FieldTransform, FieldTree, Frame, FrameError, Spin, StaticTransform};
+use super::{Chain, Earth, FieldStaticTransform, FieldTransform, FieldTree, Frame, Spin, StaticTransform};
 use crate::coordinates::{FieldPlace, FieldTurn, Triple};
 use crate::ellipsoid::Ellipsoid;
+use crate::errors::Error;
 use crate::math::field_rotation::FieldRotation;
 use crate::math::scalar::Scalar;
 use crate::math::{Convention, Rotation, Vector3};
@@ -79,7 +80,7 @@ impl EarthShift {
 
     /// From a station to the frame `to`, at a date with derivatives: the station of the tree, but moved by `offset` to the east, north and zenith, and turned with the Earth, whose known frame is `body`
     /// (`EarthBasedStationTransformProvider`).
-    pub fn field_station<T: Scalar>(&self, tree: &FieldTree<'_, T>, [station, body, to]: [Frame; 3], shape: &Ellipsoid, offset: Vector3, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, FrameError> {
+    pub fn field_station<T: Scalar>(&self, tree: &FieldTree<'_, T>, [station, body, to]: [Frame; 3], shape: &Ellipsoid, offset: Vector3, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, Error> {
         let origin = tree.transform::<FieldStaticTransform<T>>(station, body, date)?.position(Triple::fixed(offset));
         let turn = FieldTransform::from(FieldTurn::uniform(standing(shape, origin), Triple::ZERO));
         let place = FieldTransform::from(FieldPlace { position: origin, velocity: Triple::ZERO, acceleration: Triple::ZERO });
@@ -88,7 +89,7 @@ impl EarthShift {
     }
 
     /// The same for positions only. As in Orekit, the origin loses its derivatives by the date.
-    pub fn field_static_station<T: Scalar>(&self, tree: &FieldTree<'_, T>, [station, body, to]: [Frame; 3], shape: &Ellipsoid, offset: Vector3, date: &FieldEpoch<T>) -> Result<FieldStaticTransform<T>, FrameError> {
+    pub fn field_static_station<T: Scalar>(&self, tree: &FieldTree<'_, T>, [station, body, to]: [Frame; 3], shape: &Ellipsoid, offset: Vector3, date: &FieldEpoch<T>) -> Result<FieldStaticTransform<T>, Error> {
         let origin = Triple::fixed(tree.plain().transform::<StaticTransform>(station, body, date.date).position(offset));
         let turn = FieldStaticTransform { translation: Triple::ZERO, rotation: standing(shape, origin) };
         let place = FieldStaticTransform { translation: origin, rotation: FieldRotation::IDENTITY };

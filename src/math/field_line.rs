@@ -1,18 +1,19 @@
 //! Straight lines through points with derivatives, rounded as Hipparchus' `FieldLine`.
 use super::gradient::Triple;
 use super::scalar::Scalar;
+use crate::errors::Hipparchus;
 
 /// A line with a unit direction; `origin` is its point closest to the origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldLine<T> { pub origin: Triple<T>, pub direction: Triple<T> }
 
 impl<T: Scalar> FieldLine<T> {
-    /// The line from one point to another. None if they are the same, where Hipparchus throws an exception.
-    pub fn through(a: Triple<T>, b: Triple<T>) -> Option<Self> {
+    /// The line from one point to another, which must not be the same.
+    pub fn through(a: Triple<T>, b: Triple<T>) -> Result<Self, Hipparchus> {
         let way = b - a;
         let square = way.norm_sq();
-        if square.value() == 0.0 { return None; }
-        Some(Self { direction: way.by(square.sqrt().inverse()), origin: Triple::sum([T::ONE, -a.dot(way) / square], [a, way]) })
+        if square.value() == 0.0 { return Err(Hipparchus::ZeroNorm); }
+        Ok(Self { direction: way.by(square.sqrt().inverse()), origin: Triple::sum([T::ONE, -a.dot(way) / square], [a, way]) })
     }
 
     /// Distance of the projection of a point from the origin of the line, along it.

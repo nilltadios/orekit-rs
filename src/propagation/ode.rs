@@ -2,6 +2,7 @@
 //! same steps as Hipparchus. The three stages that only serve output between steps are computed on demand.
 use super::dp853::{A, C, D, DENSE_A, DENSE_C, E1, E2};
 use super::events::{walk, Action, Event, EventState, Lost, Occurrence, Track};
+use crate::errors::{Error, Hipparchus};
 use crate::math::fast::pow;
 
 mod adams;
@@ -18,10 +19,16 @@ pub struct Steps<const N: usize> { pub min: f64, pub max: f64, pub absolute: [f6
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Failure {
-    /// The tolerances need a step below the minimum; holds the step.
-    StepTooSmall(f64),
+    /// The tolerances need a step below the minimum; holds both.
+    StepTooSmall(f64, f64),
+    /// The whole way is too short; holds its length.
+    WayTooShort(f64),
+    /// More steps of this length than anybody can wait for, which are not taken here.
+    TooManySteps(f64),
     /// Not-a-number appeared before this time.
     NotANumber(f64),
+    /// The same with steps of one length, with which Orekit goes on.
+    Unnoticed(f64),
     /// An event before this time could not be located.
     Event(f64),
     /// More parameters to differentiate for than can be taken.
@@ -42,6 +49,29 @@ pub enum Failure {
     Remembered(usize),
     /// A force, or the function of one of its detectors, has no value somewhere, as inside a body that hides the Sun.
     NoForce,
+}
+
+impl From<Failure> for Error {
+    #[cold]
+    fn from(why: Failure) -> Self {
+        match why {
+            Failure::StepTooSmall(step, min) => Self::new(Hipparchus::MinimalStepsizeReachedDuringIntegration, [step.into(), min.into()]),
+            Failure::WayTooShort(length) => Self::new(Hipparchus::TooSmallIntegrationInterval, [length.into()]),
+            Failure::TooManySteps(length) => Self::refused(format!("steps of {length} s are too many")),
+            Failure::NotANumber(t) => Self::new(Hipparchus::NanAppearingDuringIntegration, [t.into()]),
+            Failure::Unnoticed(t) => Self::refused(format!("something is not a number {t} s after the start")),
+            Failure::Event(t) => Self::told(format!("an event could not be located before {t} s after the start")),
+            Failure::TooManyParameters => Self::refused("more parameters than derivatives can be taken for"),
+            Failure::NoDerivatives => Self::refused("a force has no derivatives by this parameter, or none at all"),
+            Failure::Inconsistent => Self::told("the start or the stop of an engine is selected together with the middle or the duration"),
+            Failure::NoAttitude => Self::told("nothing says how the satellite turns"),
+            Failure::Frame(why) => Self::refused(why),
+            Failure::Singular => Self::told("the variables cannot describe the orbit, or no mass is left"),
+            Failure::TooShort(_) => Self::new(Hipparchus::MultistepStarterStoppedEarly, []),
+            Failure::Remembered(n) => Self::new(Hipparchus::IntegrationMethodNeedsAtLeastTwoPreviousPoints, [2.into(), n.into()]),
+            Failure::NoForce => Self::told("a force or the function of a detector has no value"),
+        }
+    }
 }
 
 /// What to integrate: y' = slope(t, y), with functions whose sign changes are events.
@@ -422,7 +452,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let past_end = |t: f64| if forward { t >= end } else { t <= end };
     let tolerance = |i: usize, scale: f64| steps.absolute[i] + steps.relative[i] * scale;
     let limit = |h: f64| -> Result<f64, Failure> {
-        if h.abs() < steps.min { Err(Failure::StepTooSmall(h.abs())) } else { Ok(h.clamp(-steps.max, steps.max)) }
+        if h.abs() < steps.min { Err(Failure::StepTooSmall(h.abs(), steps.min)) } else { Ok(h.clamp(-steps.max, steps.max)) }
     };
     let growth = |error: f64| 10.0f64.min(0.2f64.max(0.9 * pow(error, -1.0 / ORDER)));
 
@@ -503,7 +533,8 @@ pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y
     let ulp = end.abs().next_up() - end.abs();
     // the limit on the number of steps is not in Orekit, which goes on for ever
     let steps = end.abs() / length;
-    if steps.is_nan() || steps > 1e8 || end.abs() < 1000.0 * ulp { return Err(Failure::StepTooSmall(end.abs())); }
+    if end.abs() < 1000.0 * ulp { return Err(Failure::WayTooShort(end.abs())); }
+    if steps.is_nan() || steps > 1e8 { return Err(Failure::TooManySteps(length)); }
     let past = |t: f64| if end > 0.0 { t >= end } else { t <= end };
     let mut problem = Counted { problem, calls: 0 };
     let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: length.copysign(end), k: [[0.0; N]; 16], dense: true, whole: false, beside: P::BESIDE, shape: Shape::Classical, more: Vec::new() };
@@ -516,9 +547,9 @@ pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y
         let (y1, four) = classical(step.t0, &step.y0, step.h, step.k[0], |t, y| problem.slope(t, y));
         step.k[..4].copy_from_slice(&four);
         (step.t1, step.y1) = (step.t0 + step.h, y1);
-        if y1.iter().any(|x| x.is_nan()) { return Err(Failure::NotANumber(step.t1)); }
+        if y1.iter().any(|x| x.is_nan()) { return Err(Failure::Unnoticed(step.t1)); }
         step.k[12] = problem.slope(step.t1, &y1);
-        if problem.is_lost() { return Err(Failure::NotANumber(step.t1)); }
+        if problem.is_lost() { return Err(Failure::Unnoticed(step.t1)); }
         let Next { t, y, slope, stop, restarted, .. } = settle(&mut step, &mut problem, (&[], &mut 0), &mut events, started, &mut occurred, &mut changes)?;
         started = true;
         problem.accepted(&mut step);

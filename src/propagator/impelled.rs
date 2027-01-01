@@ -1,5 +1,6 @@
 //! Propagators by formula with impulses of their own, which every propagation gives and undoes: what Orekit has when detectors stay with a propagator.
-use super::{Along, Analytical, Answer, Bounded, Error, Event, EventHandler, Events, Harvester, Propagator, Provided, State, StepHandler, Wanted, World};
+use crate::errors::Error;
+use super::{Along, Analytical, Answer, Bounded, Event, EventHandler, Events, Harvester, Propagator, Provided, State, StepHandler, Wanted, World};
 use crate::analytical::flight::Flight;
 use crate::attitude::Law;
 use crate::events::{Detector, Scene, Watch};

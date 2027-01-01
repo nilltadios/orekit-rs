@@ -4,12 +4,14 @@ pub(crate) use load::{carry, Freight, Laden, Landed, Load, Stowed};
 mod flow;
 pub(crate) use flow::{Flow, Jump};
 
+use std::cell::Cell;
+use crate::errors::Error;
 use super::partials::{Parameter, Varied};
 use super::{integrate_evenly, Event, Failure, Forces, Free, Motion, Occurrence, Outcome, Problem, Recording, Scheme, Step, Variables};
 use crate::attitude::Guidance;
 use crate::events::Scene;
 use crate::propagation::Action;
-use crate::propagator::{self, Error, Once, StepHandler, Watch};
+use crate::propagator::{self, Once, StepHandler, Watch, nowhere, no_event};
 use crate::time::Epoch;
 use std::cell::RefCell;
 
@@ -106,7 +108,7 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
     }
 
     /// Why a handler gave up, or a detector, if one did.
-    pub fn failed(&mut self) -> Option<Error> { self.failed.take().or_else(|| self.watch.as_ref()?.look.broken().map(Error::Event)) }
+    pub fn failed(&mut self) -> Option<Error> { self.failed.take().or_else(|| self.watch.as_ref()?.look.broken().map(no_event)) }
 
     /// Detectors go on from another state.
     fn look_from(&mut self, t: f64) { if let Some(watch) = &mut self.watch { watch.look.restart(self.start.shifted(t)); } }
@@ -122,7 +124,7 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
         // nor once a force has none at the start of a step
         if self.inner.is_lost() { return None; }
         let watch = self.watch.as_mut().filter(|w| self.failed.is_none() && w.look.broken().is_none())?;
-        let state = (self.show)(t, y, &self.slope, turned(watch, event)).and_then(|s| if s.velocity().x.is_nan() { Err(Error::Model(s.date)) } else { Ok(s) });
+        let state = (self.show)(t, y, &self.slope, turned(watch, event)).and_then(|s| if s.velocity().x.is_nan() { Err(nowhere(s.date)) } else { Ok(s) });
         match state { Ok(state) => Some(of(watch, &state)), Err(why) => { self.failed = Some(why); None } }
     }
 
@@ -203,7 +205,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         let (t, y) = match self.new.take() {
             None => (event.t, *y),
             Some(new) => (new.date.since(self.start), self.inner.adopt(&new).unwrap_or_else(|| {
-                self.failed = Some(Error::Model(new.date));
+                self.failed = Some(nowhere(new.date));
                 if let (true, Some(watch)) = (self.inner.lacks_terms(), &self.watch) { let _ = (self.show)(event.t, &[f64::NAN; N], &self.slope, turned(watch, 0)); }
                 [f64::NAN; N]
             })),
@@ -299,13 +301,13 @@ impl<const N: usize> Pace<'_, N> {
 }
 
 /// What goes along with a numerical propagation: laws that guide the satellite and what they look at, whether the law of the propagator fails at a date where the state is no number, how to show its states, a handler, detectors, whether all steps are kept, numbers beside the motion, and the parameters of matrices among these.
-pub(crate) struct Beside<'a, 'x, 'h, 'c, 'f> { pub laws: Option<(&'a Guidance, &'a Scene<'a>)>, pub unasked: &'a dyn Fn(Epoch, [f64; 6]) -> bool, pub show: &'x Laden<'x>, pub handler: Option<&'x mut (dyn StepHandler + 'h)>, pub watch: Option<&'x mut Watch<'c>>, pub keep: bool, pub freight: Option<Freight<'f>>, pub parameters: Option<&'a [Parameter]> }
+pub(crate) struct Beside<'a, 'x, 'h, 'c, 'f> { pub laws: Option<(&'a Guidance, &'a Scene<'a>)>, pub unasked: &'a dyn Fn(Epoch, [f64; 6]) -> bool, pub show: &'x Laden<'x>, pub handler: Option<&'x mut (dyn StepHandler + 'h)>, pub watch: Option<&'x mut Watch<'c>>, pub keep: bool, pub freight: Option<Freight<'f>>, pub fault: &'x Cell<Option<Failure>>, pub parameters: Option<&'a [Parameter]> }
 
 /// A numerical propagation about a central body or, if that is given, without one.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, variables: Variables, start: Epoch, y: &[f64; 7], end: f64, scheme: &Scheme<7>, beside: Beside<'a, '_, '_, '_, '_>)
     -> Result<(Outcome<7>, Option<Recording<7>>, Landed), Error> {
-    let Beside { laws, unasked, show, handler, watch, keep, freight, parameters } = beside;
+    let Beside { laws, unasked, show, handler, watch, keep, freight, fault, parameters } = beside;
     let mut motion = match free {
         Some(free) => Motion::free(free, start, end >= 0.0, y, None),
         // with matrices forces say themselves how the satellite turns
@@ -314,9 +316,9 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
             m.begin(y);
             Ok(m)
         }),
-    }?;
+    }.inspect_err(|why: &Failure| fault.set(Some(*why)))?;
     // an engine that cannot tell whether it burns ends the propagation before the handlers hear of it
-    if motion.lost() { return Err(Error::Event(start)); }
+    if motion.lost() { return Err(no_event(start)); }
     motion.recording = keep.then(Recording::default);
     motion.unasked = Some(unasked);
     motion.until(end);
@@ -329,8 +331,9 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
             (outcome, varied.motion, landed)
         }
     };
-    if motion.lost() { return Err(motion.why().into()); }
-    Ok((outcome?, motion.recording, landed))
+    if motion.lost() { fault.set(Some(motion.why())); return Err(motion.why().into()); }
+    let outcome = outcome.inspect_err(|why| fault.set(Some(*why)))?;
+    Ok((outcome, motion.recording, landed))
 }
 
 #[cfg(test)]
@@ -341,7 +344,6 @@ mod tests {
     use crate::frames::Tree;
     use crate::math::{Rotation, Vector3};
     use crate::propagator::Path;
-    use std::cell::Cell;
 
     /// Constant slopes, up to a call where the force gives out.
     struct Fading<'a> { left: u32, over: &'a Cell<bool> }

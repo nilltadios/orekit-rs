@@ -6,11 +6,12 @@
 //!
 //! ```
 //! use orekit_rs::attitude::Law;
+//! use orekit_rs::errors::Error;
 //! use orekit_rs::frames::{Conventions, Earth, EarthFrame, Eop, Tree};
 //! use orekit_rs::math::Rotation;
 //! use orekit_rs::orbits::{Anomaly, Orbit};
 //! use orekit_rs::propagation::Variables;
-//! use orekit_rs::propagator::{Analytical, Error, Propagator, World};
+//! use orekit_rs::propagator::{Analytical, Propagator, World};
 //! use orekit_rs::time::{Epoch, Utc};
 //!
 //! /// Works with every propagator.
@@ -66,14 +67,13 @@ pub(crate) use steps::Once;
 pub use steps::{Each, Every, FixedStepHandler, Handlers, Recorder, Step, StepHandler, Ticket};
 pub use together::{propagate_together, EveryTogether, FixedGroupHandler, GroupHandler, Member, Numbering};
 
-use crate::analytical::Rejected;
+use crate::analytical::flight::no_matrices;
 use crate::attitude::Law;
 use crate::bodies::Ephemeris;
-use crate::frames::{Earth, Frame, FrameError, Tree};
+use crate::errors::{Error, Orekit};
+use crate::frames::{Earth, Frame, Tree};
 use crate::math::Vector3;
-use crate::propagation::Failure;
 use crate::time::Epoch;
-use std::fmt;
 use std::sync::Arc;
 
 /// What propagators look at and share: the frames, which of them turns with the Earth, the Earth orientation of that one, and the bodies, which only some laws and forces need.
@@ -111,15 +111,15 @@ pub trait Propagator<'a>: Send {
     /// Computes what has this name no longer.
     fn withdraw(&mut self, name: &str);
     /// Integrates more numbers beside the motion from now on, under a name that is not used yet. Only propagators that integrate can do that, and as in Orekit they never stop.
-    fn integrate(&mut self, _new: Arc<dyn Equations + 'a>) -> Result<(), Error> { Err(Error::Equations) }
+    fn integrate(&mut self, _new: Arc<dyn Equations + 'a>) -> Result<(), Error> { Err(Error::refused("only a propagator that integrates can integrate more numbers")) }
     /// What it integrates beside the motion, in the order in which that came: the names, and how many numbers each has.
     fn integrated(&self) -> Vec<(&str, usize)> { Vec::new() }
     /// Computes matrices from now on, which states have under their names, and gives what reads them there. Asked again it computes others beside the former ones, as Orekit does.
-    fn matrices(&mut self, _wanted: Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Err(Error::Matrices) }
+    fn matrices(&mut self, _wanted: Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Err(no_matrices()) }
     /// Goes from one date to another, forward or backward, with company, and gives the state at the end.
     fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error>;
     /// Changes the motion from the date of a state on, or before it, up to the next change, as an event does; the initial state and the start stay. Only propagators by formula can do that.
-    fn reset_from(&mut self, _state: &State, _forward: bool) -> Result<(), Error> { Err(Error::Fixed) }
+    fn reset_from(&mut self, _state: &State, _forward: bool) -> Result<(), Error> { Err(Orekit::NonResetableState.into()) }
     /// The motion between the ends of the last propagation, to be asked later; `None` if it cannot be had. It has a copy of all it needs, while Orekit's stays tied to the propagator.
     fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>>;
 
@@ -131,7 +131,7 @@ pub trait Propagator<'a>: Send {
     fn propagate(&mut self, target: Epoch) -> Result<State, Error> { self.go(target, Along::default()) }
     /// Goes on to a date with company.
     fn go(&mut self, target: Epoch, along: Along) -> Result<State, Error> {
-        let start = self.start().ok_or(Error::NoState)?;
+        let start = self.start().ok_or_else(no_start)?;
         self.run(start, target, along)
     }
     /// Position in a frame at a date, to which it goes.
@@ -140,7 +140,7 @@ pub trait Propagator<'a>: Send {
     fn position_velocity(&mut self, date: Epoch, frame: Frame) -> Result<(Vector3, Vector3), Error> {
         let there = self.propagate(date)?;
         // Orekit asks for the acceleration too
-        there.motion().ok_or(Error::Model(date))?;
+        there.motion().ok_or_else(|| nowhere(date))?;
         Ok(there.position_velocity_in(self.world().tree, frame))
     }
 }
@@ -153,86 +153,33 @@ pub trait Bounded<'a>: Propagator<'a> {
     fn copy(&self) -> Box<dyn Bounded<'a> + 'a>;
 }
 
-/// Why there is no state.
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
-pub enum Error {
-    /// It has not been told where to begin.
-    NoState,
-    /// Nothing starts at an infinite date.
-    Infinite,
-    /// The model cannot take this state.
-    Rejected(Rejected),
-    /// This motion cannot be changed.
-    Fixed,
-    /// The model gives no state at this date.
-    Model(Epoch),
-    /// A date outside of what is stored.
-    Outside(Epoch),
-    /// There is no attitude at this date, or the law needs an ephemeris that is not there.
-    Attitude(Epoch),
-    /// A state in another frame than that of the propagator, which has this name.
-    OtherFrame(String),
-    Frame(FrameError),
-    /// The wrong kind of path: an orbit where there is no central body, or none where there is one.
-    Path,
-    /// Something else is computed under this name.
-    Name(String),
-    /// A propagator that integrates cannot change its states on the way.
-    Change,
-    /// Only a propagator that integrates can integrate more numbers.
-    Equations,
-    /// This propagator has no matrices.
-    Matrices,
-    /// The state lacks some of the numbers with this name, or their equations gave too few or too many rates.
-    Numbers(String),
-    /// More numbers beside the motion than the 240 that there is room for.
-    TooMany(usize),
-    /// The integration did not come to its end.
-    Integration(Failure),
-    /// A mass that is not above zero.
-    Mass(f64),
-    /// These detectors cannot look at the states of this propagator, for this reason.
-    Detector(&'static str),
-    /// An event could not be found near this date, or a detector had no value there.
-    Event(Epoch),
-    /// Events have changed the state too often. Orekit would never end.
-    Endless(Epoch),
-    /// What a handler said.
-    Handler(String),
+/// Where a model gives no position.
+#[cold]
+pub(crate) fn nowhere(date: Epoch) -> Error { Error::told(format!("the model gives no state at {date:?}")) }
+
+/// Where the law does not say how the satellite is turned.
+#[cold]
+pub(crate) fn no_attitude(date: Epoch) -> Error { Error::told(format!("the law gives no attitude at {date:?}")) }
+
+/// Nothing says where to begin, which Orekit finds out without a message of its own.
+#[cold]
+pub(crate) fn no_start() -> Error { Error::unchecked("there is no initial state") }
+
+/// Detectors cannot look at the states of a propagator, or an event could not be found.
+#[cold]
+pub(crate) fn no_event(date: Epoch) -> Error { Error::told(format!("no event could be located near {date:?}")) }
+
+/// Orekit goes on for ever where a propagator gives the state of another date than that which is asked for.
+#[cold]
+pub(crate) fn never_there(date: Epoch) -> Error { Error::endless(format!("there is only a state of another date for {date:?}")) }
+
+/// Orekit has the numbers of a state under names, and fails without a message of its own where some are missing.
+#[cold]
+pub(crate) fn no_numbers(name: &str) -> Error { Error::unchecked(format!("wrong count of the numbers \"{name}\" or of their rates")) }
+
+/// For a date too far before or after what a propagation has left behind.
+#[cold]
+pub(crate) fn out_of_range(date: Epoch, [first, last]: [Epoch; 2]) -> Error {
+    let (message, gap) = if date < first { (Orekit::OutOfRangeEphemeridesDateBefore, first.since(date)) } else { (Orekit::OutOfRangeEphemeridesDateAfter, date.since(last)) };
+    Error::new(message, [date.into(), first.into(), last.into(), gap.into()])
 }
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoState => write!(f, "initial state not specified for orbit propagation"),
-            Self::Infinite => write!(f, "cannot start the propagation from an infinitely far date"),
-            Self::Rejected(why) => write!(f, "the model cannot take this state: {why:?}"),
-            Self::Fixed => write!(f, "reset state not allowed"),
-            Self::Model(date) => write!(f, "no state at {date:?}"),
-            Self::Outside(date) => write!(f, "nothing is stored for {date:?}"),
-            Self::Attitude(date) => write!(f, "no attitude at {date:?}"),
-            Self::OtherFrame(name) => write!(f, "the state is not in the frame {name} of the propagator"),
-            Self::Frame(why) => why.fmt(f),
-            Self::Path => write!(f, "an orbit is needed where there is a central body, and none where there is none"),
-            Self::Name(name) => write!(f, "name \"{name}\" is already used for an additional state"),
-            Self::Change => write!(f, "the states of an integration cannot be changed on the way"),
-            Self::Equations => write!(f, "only a propagator that integrates can integrate more numbers"),
-            Self::Matrices => write!(f, "this propagator has no state transition matrices"),
-            Self::Numbers(name) => write!(f, "wrong count of the numbers \"{name}\" or of their rates"),
-            Self::TooMany(count) => write!(f, "{count} numbers beside the motion are too many"),
-            Self::Integration(why) => write!(f, "the integration failed: {why:?}"),
-            Self::Mass(mass) => write!(f, "the mass of the spacecraft is not positive: {mass} kg"),
-            Self::Detector(why) => f.write_str(why),
-            Self::Event(date) => write!(f, "no event could be located near {date:?}"),
-            Self::Endless(date) => write!(f, "events change the state again and again near {date:?}"),
-            Self::Handler(why) => f.write_str(why),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
-
-impl From<Rejected> for Error { fn from(why: Rejected) -> Self { if why == Rejected::Fixed { Self::Fixed } else { Self::Rejected(why) } } }
-impl From<Failure> for Error { fn from(why: Failure) -> Self { Self::Integration(why) } }
-impl From<FrameError> for Error { fn from(why: FrameError) -> Self { Self::Frame(why) } }

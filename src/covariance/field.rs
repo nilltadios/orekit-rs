@@ -20,7 +20,7 @@ pub fn field_change_frame<T: Scalar>(tree: &FieldTree<'_, T>, covariance: &Matri
     use Variables::Cartesian;
     let states = |c: &Matrix<T>, from, to| Some(FieldStateCovariance::in_inertial(*c, orbit.at, from).change_type(orbit, to)?.matrix);
     let between = |c: &Matrix<T>, from, to| Some(transform_covariance(&tree.transform::<FieldKinematicTransform<T>>(from, to, &orbit.at).ok()?.jacobian(), c));
-    let into = |axes: Lof, frame| axes.field_transform(&tree.orbit_place(orbit, home, frame).ok()?.place);
+    let into = |axes: Lof, frame| axes.field_transform(&tree.orbit_place(orbit, home, frame).ok()?.place).ok();
     let inertial = |frame| tree.plain().is_inertial(frame);
     Some(match (from, to) {
         (At(a, variables), _) if !inertial(a) && variables != Cartesian => return None,
@@ -40,7 +40,7 @@ pub fn field_change_frame<T: Scalar>(tree: &FieldTree<'_, T>, covariance: &Matri
             (if at == b { c } else { between(&c, home, b)? }, At(b, Cartesian))
         }
         (Local(a), Local(b)) if a == b => (*covariance, to),
-        (Local(a), Local(b)) => (transform_covariance(&a.field_transform_to(b, &orbit.place().ok()?)?.kinematic().jacobian(), covariance), to),
+        (Local(a), Local(b)) => (transform_covariance(&a.field_transform_to(b, &orbit.place().ok()?).ok()?.kinematic().jacobian(), covariance), to),
     })
 }
 

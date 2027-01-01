@@ -91,7 +91,7 @@ pub unsafe extern "C" fn orekit_rs_field_environment(ctx: &Context, ephemeris: &
             let over = geoid.field_geodetic(if inertial { to_earth.position(p) } else { p }, &mut work);
             r.all([over.latitude, over.longitude, over.altitude]);
             r.vector(geoid.field_position(&place, &mut work));
-            let line = FieldLine::through(first, second);
+            let line = FieldLine::through(first, second).ok();
             perhaps(line.and_then(|l| geoid.field_intersection(&l, close, inertial.then_some(&to_earth), &mut work)).map(|p| [p.latitude, p.longitude, p.altitude]), &mut r);
             r.end();
         }

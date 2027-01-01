@@ -1,7 +1,8 @@
 //! State transition matrices of orbit models.
+use crate::errors::Error;
 use super::Context;
 use crate::analytical::partials::{brouwer_lyddane, eckstein_hechler, kepler, Rows, Start};
-use crate::analytical::{spread, Rejected, Zonal};
+use crate::analytical::{spread, Zonal};
 use crate::gnss::partials::{by_elements, matrices, Inertial};
 use crate::gnss::Broadcast;
 use crate::math::Vector3;
@@ -16,7 +17,7 @@ pub struct Orbit { state: [f64; 6], mu: f64, m2: f64, date: Epoch }
 /// Derivatives of position and velocity by their values at the start, for `n` orbits at `m` dates each: two-body motion if `theory` is 0,
 /// Brouwer-Lyddane if 1, Eckstein-Hechler if 2. If `drag` is not zero, which only Brouwer-Lyddane allows, there is a column for M2 too.
 /// `field` holds the reference radius, the central attraction and un-normalized C20 to C60. `out` gets the rows of each matrix, all dates
-/// of the first orbit first, NaN where there is no state; `status` gets 0 or the reason why an orbit has no model (`Rejected`).
+/// of the first orbit first, NaN where there is no state; `status` gets 0 or the reason why an orbit has no model (`errors::number`).
 /// Returns 0, or -1 for an unknown theory.
 /// # Safety
 /// `orbits` must point to `n` orbits, `dates` to `n * m` dates, `status` to `n` integers and `out` to 36 doubles, with `drag` 42, for every date.
@@ -115,7 +116,7 @@ pub(super) fn inertial(eme2000: i32) -> Inertial { if eme2000 != 0 { Inertial::E
 
 /// Calls `one` with every item, its `m` dates, and their places in `out`.
 pub(super) fn all<T: Sync, const N: usize>(items: &[T], dates: &[Epoch], m: usize, out: &mut [Rows<N>], status: &mut [i32], threads: usize,
-    one: impl Fn(&T, &[Epoch], &mut [Rows<N>]) -> Result<(), Rejected> + Sync) {
+    one: impl Fn(&T, &[Epoch], &mut [Rows<N>]) -> Result<(), Error> + Sync) {
     if m == 0 { return; }
     let mut parts: Vec<_> = out.chunks_mut(m).zip(status).collect();
     let jobs: Vec<_> = items.iter().zip(dates.chunks(m)).collect();
@@ -123,7 +124,7 @@ pub(super) fn all<T: Sync, const N: usize>(items: &[T], dates: &[Epoch], m: usiz
         let (out, status) = &mut part[0];
         **status = match one(item, dates, out) {
             Ok(()) => 0,
-            Err(e) => { out.fill([[f64::NAN; N]; 6]); e as i32 }
+            Err(e) => { out.fill([[f64::NAN; N]; 6]); super::errors::number(&e) }
         };
     });
 }

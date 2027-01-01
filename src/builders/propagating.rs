@@ -1,7 +1,8 @@
 //! Propagators from normalized numbers.
 use super::orbit::renewed;
 use super::named::{averaged, central, is_dated, Own, Settled, CENTRE};
-use super::{Error, IntegratorBuilder, Names, OrbitFactory, TleFactory};
+use crate::errors::{Error, Hipparchus, Orekit};
+use super::{elsewhere, no_builder, IntegratorBuilder, Names, OrbitFactory, TleFactory};
 use crate::analytical::flight::{Flight, Theory};
 use crate::analytical::Zonal;
 use crate::attitude::{Attitude, Law, Motion};
@@ -16,7 +17,7 @@ use crate::math::Rotation;
 use crate::orbits::{Anomaly, Orbit};
 use crate::parameters::{Driver, Drivers, List};
 use crate::propagation::{Forces, Variables};
-use crate::propagator::{self, placed, Analytical, Averaging, By, Column, Formula, Impelled, Integrated, Propagator, World};
+use crate::propagator::{placed, Analytical, Averaging, By, Column, Formula, Impelled, Integrated, Propagator, World};
 use crate::stored::Stored;
 use crate::time::Epoch;
 use crate::tle::{Sgp4, Tle};
@@ -149,7 +150,7 @@ impl<'a> PropagatorBuilder<'a> {
 
     /// `GNSSPropagatorBuilder`; `frame` is that of the factory in the tree of the world.
     pub fn navigation(world: World<'a>, frame: Frame, factory: gnss::Factory) -> Result<Self, Error> {
-        if (frame == Tree::GCRF) != (factory.frame == Inertial::Gcrf) { return Err(Error::Elsewhere); }
+        if (frame == Tree::GCRF) != (factory.frame == Inertial::Gcrf) { return Err(elsewhere()); }
         let of = |k: usize| { let kind = &factory.kinds()[k]; Driver::of(kind.name, factory.references()[k], kind.scale, kind.limits).with(factory.values()[k]) };
         let (six, others) = (from_fn(of), (TIME..gnss::ALL).map(of).collect());
         let mut new = Self::of(world, Start::Message(factory, six, frame), Recipe::Navigation, false)?;
@@ -171,7 +172,7 @@ impl<'a> PropagatorBuilder<'a> {
     /// `NumericalPropagatorBuilder`, in the variables of the factory, whose frame has to be GCRF. Here `forces.mu` only is the constant with which relativity comes: the attraction of the centre is a parameter of its own.
     /// It begins as that of the last of the gravity field, relativity, the tides and the dragging of space that is there, or else as that of the orbit. Forces that have several values, one after the other, are refused.
     pub fn numerical(world: World<'a>, factory: OrbitFactory, steps: IntegratorBuilder, forces: Forces<'a>, names: Names) -> Result<Self, Error> {
-        if factory.frame != Tree::GCRF { return Err(Error::Elsewhere); }
+        if factory.frame != Tree::GCRF { return Err(elsewhere()); }
         let mut drivers = Vec::new();
         Settled::new(&forces).settle(&names, &mut |now: Driver| { let value = now.value(); drivers.push(now); value })?;
         let mut new = Self::of(world, Start::Orbit(factory), Recipe::Numerical { forces, names, steps }, true)?;
@@ -181,8 +182,8 @@ impl<'a> PropagatorBuilder<'a> {
 
     /// `DSSTPropagatorBuilder`, for equinoctial elements of the given kind in GCRF. All fields of `forces` have the attraction with which they come, and all other forces `forces.mu`, until the last of these is that of all. The square of J2 has no parameter and takes that of the centre.
     pub fn mean(world: World<'a>, factory: OrbitFactory, steps: IntegratorBuilder, forces: dsst::Forces<'a>, given: Kind, wanted: Kind) -> Result<Self, Error> {
-        if factory.frame != Tree::GCRF { return Err(Error::Elsewhere); }
-        if !matches!(factory.variables(), Variables::Equinoctial(_)) { return Err(Error::NoOrbit); }
+        if factory.frame != Tree::GCRF { return Err(elsewhere()); }
+        if !matches!(factory.variables(), Variables::Equinoctial(_)) { return Err(no_builder()); }
         let mut drivers = Vec::new();
         averaged(&forces, &mut |now: Driver| { let value = now.value(); drivers.push(now); value });
         let mut new = Self::of(world, Start::Orbit(factory), Recipe::Mean { forces, steps, given, wanted }, true)?;
@@ -203,7 +204,7 @@ impl<'a> PropagatorBuilder<'a> {
     /// Changes one of the orbit by the first function, or else one of the propagation by the second one.
     fn change<T>(&mut self, name: &str, six: impl FnOnce(&mut Driver) -> T, other: impl FnOnce(&mut Drivers, usize) -> T) -> Result<T, Error> {
         if let Some(d) = self.six_mut().iter_mut().find(|d| d.name == name) { return Ok(six(d)); }
-        let id = self.all.find(&self.list, name).ok_or_else(|| Error::Unknown(name.into()))?;
+        let id = self.all.find(&self.list, name).ok_or_else(|| Error::unchecked(format!("there is no parameter {name}")))?;
         let before: Vec<[f64; 4]> = self.dated.iter().map(|four| four.map(|id| self.all[id].value())).collect();
         let done = other(&mut self.all, id);
         self.keep_together(id, &before);
@@ -239,7 +240,9 @@ impl<'a> PropagatorBuilder<'a> {
     pub fn select(&mut self, name: &str, selected: bool) -> Result<(), Error> {
         if let Some(id) = self.all.find(&self.list, name) {
             let on = |raw: usize| if self.all.members(id).contains(&raw) { selected } else { self.all[raw].selected };
-            if self.dated.iter().any(|&[start, stop, median, duration]| (on(start) || on(stop)) && (on(median) || on(duration))) { return Err(Error::Both); }
+            if let Some(four) = self.dated.iter().find(|&&[start, stop, median, duration]| (on(start) || on(stop)) && (on(median) || on(duration))) {
+                return Err(Error::new(Orekit::InconsistentSelection, four.map(|k| self.all[k].name.as_str().into())));
+            }
         }
         self.change(name, |d| d.selected = selected, |all, id| all.select(id, selected))
     }
@@ -299,12 +302,12 @@ impl<'a> PropagatorBuilder<'a> {
             Start::Tle(f) => f.reset(orbit, frame, date, tree, &earth.utc)?,
             Start::Message(f, six, own) => {
                 let own = *own;
-                orbit.acceleration().ok().ok_or(Error::NoOrbit)?;
+                orbit.acceleration()?;
                 // straight into the stopped frame, not by the inertial one above it
                 f.reset_by(orbit, earth, |last| {
                     let last = FullTransform { turn: Motion::still(last.rotation), ..FullTransform::IDENTITY };
                     tree.transform_below::<Transform>(frame, own, last, date).position_velocity(orbit.position, orbit.velocity)
-                }).ok_or(Error::NoOrbit)?;
+                }).ok_or_else(no_builder)?;
                 for (k, d) in six.iter_mut().enumerate() { d.reference = f.references()[k]; d.set(f.values()[k]); f.set(k, d.value()); }
                 self.set_date(date);
             }
@@ -327,7 +330,7 @@ impl<'a> PropagatorBuilder<'a> {
     /// Gives the selected parameters other values.
     pub fn set_numbers(&mut self, numbers: &[f64]) -> Result<(), Error> {
         let names: Vec<_> = self.parameters().filter(|d| d.selected).map(|d| d.name.clone()).collect();
-        if names.len() != numbers.len() { return Err(Error::Count { given: numbers.len(), selected: names.len() }); }
+        if names.len() != numbers.len() { return Err(Error::new(Hipparchus::DimensionsMismatch, [numbers.len().into(), names.len().into()])); }
         names.iter().zip(numbers).try_for_each(|(name, &x)| self.set_normalized(name, x))
     }
 
@@ -344,10 +347,10 @@ impl<'a> PropagatorBuilder<'a> {
 
     /// The same for the values just as they are; also one whose first state is not a number, unless it has to be `sure`.
     pub(crate) fn make(&mut self, sure: bool) -> Result<Box<dyn Propagator<'a> + 'a>, Error> {
-        fn checked<'a, F: Formula + Clone + 'a>(made: Analytical<'a, F>, sure: bool) -> Result<Analytical<'a, F>, propagator::Error> { if sure { made.sure() } else { Ok(made) } }
+        fn checked<'a, F: Formula + Clone + 'a>(made: Analytical<'a, F>, sure: bool) -> Result<Analytical<'a, F>, Error> { if sure { made.sure() } else { Ok(made) } }
         let (world, frame, law, mass) = (self.world, self.frame(), self.law.clone(), self.mass);
         Ok(match (&self.start, &self.recipe) {
-            (Start::Message(f, ..), _) => Box::new(checked(Analytical::navigation(world, frame, f.message().ok_or(Error::NoOrbit)?, law, mass)?, sure)?),
+            (Start::Message(f, ..), _) => Box::new(checked(Analytical::navigation(world, frame, f.message().ok_or_else(no_builder)?, law, mass)?, sure)?),
             (Start::Tle(f), _) => self.impelled(checked(Analytical::tle(world, frame, Sgp4::new(f.tle(&world.earth.utc)), law, mass)?, sure)?),
             (Start::Orbit(f), recipe) => {
                 let theory = match recipe {
@@ -391,12 +394,12 @@ impl<'a> PropagatorBuilder<'a> {
     }
 
     fn integrated(&mut self) -> Result<Box<dyn Propagator<'a> + 'a>, Error> {
-        let Start::Orbit(f) = &self.start else { return Err(Error::NoOrbit) };
+        let Start::Orbit(f) = &self.start else { return Err(no_builder()) };
         let (orbit, date) = (f.orbit()?, f.date);
         let (world, law) = (self.world, self.law.clone());
         let first = placed(&law, world, f.frame, date, &orbit, self.mass)?;
         let variables = if let Recipe::Mean { .. } = self.recipe { Variables::Equinoctial(Anomaly::Mean) } else { f.variables() };
-        let (Recipe::Numerical { steps, .. } | Recipe::Mean { steps, .. }) = &self.recipe else { return Err(Error::NoOrbit) };
+        let (Recipe::Numerical { steps, .. } | Recipe::Mean { steps, .. }) = &self.recipe else { return Err(no_builder()) };
         let steps = steps.for_orbit(&orbit, variables)?;
         if self.newton.is_none() {
             let id = self.insert(central(orbit.mu))?;
@@ -420,7 +423,7 @@ impl<'a> PropagatorBuilder<'a> {
                 p.reset(&first)?;
                 Box::new(p)
             }
-            _ => return Err(Error::NoOrbit),
+            _ => return Err(no_builder()),
         })
     }
 

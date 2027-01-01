@@ -2,9 +2,8 @@
 use super::formula::{Analytical, Formula};
 use super::laws::AlongFrame;
 use super::state::DEFAULT_MASS;
-use super::zonal::settle;
-use super::{Error, FieldLaw, FieldPath, FieldState};
-use crate::analytical::Rejected;
+use super::zonal::{above, settle};
+use super::{Error, FieldLaw, FieldPath, FieldState, Orekit};
 use crate::frames::{FieldTree, Frame};
 use crate::math::scalar::Scalar;
 use crate::orbits::field::FieldOrbit;
@@ -20,28 +19,28 @@ pub struct Elements<T> { teme: Frame, bstar: T, spans: FieldSpans<(FieldSgp4<T>,
 
 impl<T: Scalar> FieldTle<T> {
     /// Mean elements as those of a two-body orbit around the Earth of the model.
-    pub fn from_orbit(mean: &FieldOrbit<T>, bstar: T) -> Option<Self> {
-        let orbit = mean.convert(Variables::Keplerian(Anomaly::Mean)).ok()?;
+    pub fn from_orbit(mean: &FieldOrbit<T>, bstar: T) -> Result<Self, Error> {
+        let orbit = mean.convert(Variables::Keplerian(Anomaly::Mean))?;
         let [_, e, i, pa, raan, _] = orbit.elements().values;
-        Some(Self { at: orbit.at, mean_motion: orbit.mean_motion(), e, i, pa, raan, mean_anomaly: orbit.angle(Anomaly::Mean).ok()?, bstar }.normalized())
+        Ok(Self { at: orbit.at, mean_motion: orbit.mean_motion(), e, i, pa, raan, mean_anomaly: orbit.angle(Anomaly::Mean)?, bstar }.normalized())
     }
 
     /// The elements for which the model gives this orbit at its date, found step by step without drag. The search ends by the values alone, so that the derivatives can be behind.
     pub fn from_osculating(tree: &FieldTree<'_, T>, teme: Frame, path: &FieldPath<T>, bstar: T) -> Result<Self, Error> {
-        let FieldPath::Orbit(orbit, _) = path else { return Err(Error::Path) };
-        if orbit.semi_major_axis().value() < Tle::RADIUS { return Err(Rejected::BelowReferenceRadius.into()); }
+        let FieldPath::Orbit(orbit, _) = path else { return Err(Orekit::UndefinedOrbit.into()) };
+        above(orbit, Tle::RADIUS)?;
         let there = path.stamped_in(tree, teme)?;
-        let start = FieldOrbit::from_place(Variables::Keplerian(Anomaly::Mean), there.place, there.at, T::from(MU)).ok().ok_or(Error::Orbit)?;
-        let mean = settle(&start, Tle::SEARCH.tolerance, Tle::SEARCH.limit, |mean| {
-            osculating(&FieldSgp4::new(Self::from_orbit(mean, T::ZERO).ok_or(Error::Orbit)?, tree.plain().utc()), &mean.at, T::ZERO)
+        let start = FieldOrbit::from_place(Variables::Keplerian(Anomaly::Mean), there.place, there.at, T::from(MU))?;
+        let mean = settle("TLE", &start, Tle::SEARCH.tolerance, Tle::SEARCH.limit, |mean| {
+            osculating(&FieldSgp4::new(Self::from_orbit(mean, T::ZERO)?, tree.plain().utc()), &mean.at, T::ZERO)
         })?;
-        Self::from_orbit(&mean, bstar).ok_or(Error::Orbit)
+        Self::from_orbit(&mean, bstar)
     }
 }
 
 pub(crate) fn osculating<T: Scalar>(model: &FieldSgp4<T>, at: &FieldEpoch<T>, bstar: T) -> Result<FieldOrbit<T>, Error> {
-    let place = model.at(at, bstar).map_err(|_| Rejected::TooEccentric)?;
-    FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(MU)).ok().ok_or(Error::Orbit)
+    let place = model.at(at, bstar)?;
+    FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(MU))
 }
 
 impl<T: Scalar> Elements<T> {

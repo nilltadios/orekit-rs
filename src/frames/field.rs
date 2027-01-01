@@ -1,6 +1,7 @@
 //! Changes of frame with derivatives by whatever they depend on, as Orekit's `FieldStaticTransform`, `FieldKinematicTransform` and `FieldTransform`, and what the
 //! changes without derivatives do to coordinates that have them. The last bits are those of Orekit's classes for numbers with derivatives, which round in another
 //! order than those for plain numbers, also where there are no derivatives.
+use crate::errors::Hipparchus;
 use super::{Chain, Conditions, FullTransform, StaticTransform, Transform};
 use crate::ccsds::Motion;
 use crate::coordinates::{FieldPlace, FieldRotation, FieldTurn, StampedTurn, Triple};
@@ -43,8 +44,8 @@ impl<T: Scalar> FieldStaticTransform<T> {
     pub fn vector_fixed(&self, v: Vector3) -> Triple<T> { self.rotation.apply_fixed(v) }
 
     /// A line as seen in the other frame. None if two of its points become the same.
-    pub fn line(&self, line: &FieldLine<T>) -> Option<FieldLine<T>> { FieldLine::through(self.position(line.origin), self.position(line.at_fixed(FAR_ALONG))) }
-    pub fn line_fixed(&self, line: &Line) -> Option<FieldLine<T>> { FieldLine::through(self.position_fixed(line.origin), self.position_fixed(line.at(FAR_ALONG))) }
+    pub fn line(&self, line: &FieldLine<T>) -> Result<FieldLine<T>, Hipparchus> { FieldLine::through(self.position(line.origin), self.position(line.at_fixed(FAR_ALONG))) }
+    pub fn line_fixed(&self, line: &Line) -> Result<FieldLine<T>, Hipparchus> { FieldLine::through(self.position_fixed(line.origin), self.position_fixed(line.at(FAR_ALONG))) }
 
     /// The inverse as `getStaticInverse` computes it, where some zeros have another sign than in [`Chain::inverse`].
     pub fn static_inverse(&self) -> Self { Self { translation: self.rotation.apply(-self.translation), rotation: self.rotation.revert() } }

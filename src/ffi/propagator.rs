@@ -1,5 +1,6 @@
 //! Any propagator behind the interface of `propagator`, driven by a list of orders like those that Java gives to Orekit's. What comes out is one list of numbers, in the order in which
 //! it happened: states, calls of handlers, and errors as -1 where Orekit throws.
+use crate::errors::{Error, Orekit};
 use super::events::{Reader, Watcher};
 use super::guidance::{law, Reading};
 use super::tree::Growing;
@@ -70,10 +71,10 @@ impl Log {
             Some(o) if o.variables == Variables::Equinoctial(Anomaly::Mean) => Equinoctial::new(o.values, Anomaly::Mean).angle(Anomaly::Eccentric),
             _ => 0.0,
         };
-        if angle.is_nan() { return Err(Error::Model(s.date)); }
+        if angle.is_nan() { return Err(nowhere(s.date)); }
         if s.motion().is_none() {
             self.path(s);
-            return Err(Error::Handler("no position".into()));
+            return Err(Error::told("no position"));
         }
         self.state(s);
         Ok(())
@@ -103,7 +104,7 @@ struct Witness { log: Log, name: i64, parts: Vec<f64>, fails: i64 }
 impl Witness {
     fn sees(&mut self) -> Result<(), Error> {
         self.fails -= 1;
-        if self.fails == 0 { Err(Error::Handler("enough".into())) } else { Ok(()) }
+        if self.fails == 0 { Err(Error::told("enough")) } else { Ok(()) }
     }
 }
 
@@ -143,7 +144,7 @@ impl EventHandler for Listener {
             (None, _) if own => if self.looked.contains(&k) { Answer::Continue } else { self.looked.push(k); Answer::LookAgain },
             (None, _) => Answer::Stop,
             (Some(Effect::Add { position, velocity, mass }), Path::Orbit(o)) if own => {
-                let orbit = Orbit::from_motion(Variables::Cartesian, o.position + position, o.velocity + velocity, Vector3::ZERO, o.mu).ok().ok_or(Error::Path)?;
+                let orbit = Orbit::from_motion(Variables::Cartesian, o.position + position, o.velocity + velocity, Vector3::ZERO, o.mu).ok().ok_or(Orekit::UndefinedOrbit)?;
                 let mut new = State { path: Path::Orbit(orbit), mass: s.mass + mass, ..s.clone() };
                 for (name, values) in s.data.iter() { new.data.put(name.clone(), values.iter().map(|x| x + 1.0).collect::<Vec<_>>()); }
                 Answer::Reset(new)
@@ -164,9 +165,9 @@ impl Provider for Extra {
     fn numbers(&self, s: &State) -> Result<Vec<f64>, Error> {
         Ok(match self.what {
             0 => vec![s.position().norm(), s.mass],
-            1 => s.data.get(&self.need).ok_or(Error::NoState)?.iter().map(|x| x * 2.0).collect(),
+            1 => s.data.get(&self.need).ok_or_else(no_start)?.iter().map(|x| x * 2.0).collect(),
             2 => s.attitude.to_array().to_vec(),
-            3 => if s.date > self.from { return Err(Error::Handler("enough".into())) } else { vec![self.x] },
+            3 => if s.date > self.from { return Err(Error::told("enough")) } else { vec![self.x] },
             _ => vec![s.velocity().norm()],
         })
     }
@@ -184,13 +185,13 @@ impl Equations for Rated {
     fn rates(&self, s: &State) -> Result<Rates, Error> {
         let Self { x, count, .. } = *self;
         let some = |all: &[f64]| (0..count).map(|i| x * all.get(i).copied().unwrap_or(i as f64)).collect::<Vec<_>>();
-        let own = |s: &State| s.data.get(&self.name).map(some).ok_or(Error::NoState);
+        let own = |s: &State| s.data.get(&self.name).map(some).ok_or_else(no_start);
         Ok(match self.what {
-            0 => { let m = s.motion().ok_or(Error::NoState)?; some(&[m.position.norm(), s.mass, m.velocity.x, m.acceleration.z, s.mass_rate]).into() }
+            0 => { let m = s.motion().ok_or_else(no_start)?; some(&[m.position.norm(), s.mass, m.velocity.x, m.acceleration.z, s.mass_rate]).into() }
             1 => own(s)?.into(),
-            2 => some(s.rates.get(&self.need).ok_or(Error::NoState)?).into(),
-            3 => if s.date > self.from { return Err(Error::Handler("enough".into())) } else { own(s)?.into() },
-            4 => some(s.data.get(&self.need).ok_or(Error::NoState)?).into(),
+            2 => some(s.rates.get(&self.need).ok_or_else(no_start)?).into(),
+            3 => if s.date > self.from { return Err(Error::told("enough")) } else { own(s)?.into() },
+            4 => some(s.data.get(&self.need).ok_or_else(no_start)?).into(),
             5 | 6 => Rates { own: some(&s.attitude.to_array()), motion: [1e-3, 1e-9, -1e-9, 1e-9, 1e-9, -1e-9, 1e-3].iter().take(self.k as usize % 8).map(|size| x * size).collect() },
             7 => vec![x; count + 1].into(),
             8 => vec![x; count - 1].into(),
@@ -202,7 +203,7 @@ impl Equations for Rated {
 /// Changes the mass and the velocity of each state.
 fn changed(s: State, x: f64) -> Result<State, Error> {
     let path = match s.path {
-        Path::Orbit(o) => Path::Orbit(Orbit::from_motion(Variables::Cartesian, o.position, o.velocity + Vector3::new(x, 0.0, 0.0), Vector3::ZERO, o.mu).ok().ok_or(Error::Path)?),
+        Path::Orbit(o) => Path::Orbit(Orbit::from_motion(Variables::Cartesian, o.position, o.velocity + Vector3::new(x, 0.0, 0.0), Vector3::ZERO, o.mu).ok().ok_or(Orekit::UndefinedOrbit)?),
         free => free,
     };
     Ok(State { path, mass: s.mass * 0.9, ..s })
@@ -354,7 +355,7 @@ impl<'a> Orders<'a> {
                 }
             }
         }
-        Some(state.map(|s| if fails { Err(Error::Path) } else { Ok(s) }))
+        Some(state.map(|s| if fails { Err(Orekit::UndefinedOrbit.into()) } else { Ok(s) }))
     }
 
     fn scheme(&self, steps: Steps<7>) -> Scheme<7> { self.method.map_or(steps.into(), |m| m.scheme(steps)) }
@@ -404,7 +405,7 @@ impl<'a> Orders<'a> {
                 let ground = self.frame()?;
                 match almanac(self.ctx, &mut self.c)? {
                     Some(almanac) => boxed(Analytical::of(world, frame, Fixed { motion: Glonass(almanac), mass, ground }, law)),
-                    None => Err(Error::NoState),
+                    None => Err(no_start()),
                 }
             }
             7 => {
@@ -434,7 +435,7 @@ impl<'a> Orders<'a> {
                 let (count, changes) = (self.size()?, self.size()?);
                 let changes = if count == 0 { &[] } else { unsafe { slice::from_raw_parts(changes as *const stored::Change, count) } };
                 let effects: Option<Vec<_>> = changes.iter().map(|c| Some(c.effect()?.on_states())).collect();
-                match (reference, effects) { (Ok(reference), Some(effects)) => boxed(Analytical::adapted(reference, effects)), (Err(why), _) => Err(why), (_, None) => Err(Error::Path) }
+                match (reference, effects) { (Ok(reference), Some(effects)) => boxed(Analytical::adapted(reference, effects)), (Err(why), _) => Err(why), (_, None) => Err(Orekit::UndefinedOrbit.into()) }
             }
             12 => {
                 let Numerics::Free(ctx, n, of) = self.numerics else { return None };
@@ -470,7 +471,7 @@ impl<'a> Orders<'a> {
             _ => {
                 let made = self.propagator()?;
                 let (from, to) = (self.c.date()?, self.c.date()?);
-                made.and_then(|mut p| { p.run(from, to, Along::default())?; p.ephemeris().ok_or(Error::NoState) })
+                made.and_then(|mut p| { p.run(from, to, Along::default())?; p.ephemeris().ok_or_else(no_start) })
             }
         })
     }
@@ -517,7 +518,7 @@ impl<'a> Orders<'a> {
     /// The propagator after all that is done to it, unless it cannot be made.
     #[allow(clippy::type_complexity)]
     fn followed(&mut self, log: &Log) -> Option<Option<Box<dyn Propagator<'a> + 'a>>> {
-        let made = if self.c.peek() == Some(15) { self.c.int(); self.built(log)? } else { self.propagator()?.map_err(crate::builders::Error::from) };
+        let made = if self.c.peek() == Some(15) { self.c.int(); self.built(log)? } else { self.propagator()? };
         let mut p = match made { Ok(p) => p, Err(_) => { log.mark(-1); return Some(None) } };
         let (mut latest, mut extras) = (None, 0);
         let mut harvesters: Vec<Box<dyn Harvester + 'a>> = Vec::new();

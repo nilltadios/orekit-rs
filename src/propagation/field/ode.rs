@@ -1,6 +1,6 @@
 //! Integration with derivatives, taking the same steps as the integrators of Hipparchus with `Field` in their names. The size of the steps follows from the values alone, but the last step
 //! before an end or an event with derivatives has these too.
-use super::Error;
+use super::{Error, Hipparchus};
 use crate::dsst::Grid;
 use crate::math::fast::pow;
 use crate::math::roots::bracket_root_of;
@@ -11,6 +11,9 @@ use crate::propagation::events::{walk, At, Clock, Event, EventState, Lost, Track
 use crate::propagation::Action;
 use std::rc::Rc;
 
+/// Hipparchus takes no error for too large once there are no numbers any more, and never comes to an end.
+fn endless(t: f64) -> Error { Error::endless(format!("the integration has no numbers any more {t} s after its start")) }
+
 /// Limits of the steps (s) and accuracy for each number that takes part in the control of their size.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Control { pub min: f64, pub max: f64, pub absolute: Vec<f64>, pub relative: Vec<f64>,
@@ -20,7 +23,7 @@ pub struct Control { pub min: f64, pub max: f64, pub absolute: Vec<f64>, pub rel
 impl Control {
     /// With an accuracy the reference goes on for ever once there are no numbers any more, since no error is too large then.
     fn check<T: Scalar>(&self, t: T, y: &[T]) -> Result<(), Error> {
-        if y.iter().take(self.absolute.len()).any(|y| y.value().is_nan()) { return Err(Error::Lost(t.value())); }
+        if y.iter().take(self.absolute.len()).any(|y| y.value().is_nan()) { return Err(endless(t.value())); }
         Ok(())
     }
 
@@ -28,7 +31,7 @@ impl Control {
     fn limit<T: Scalar>(&self, h: T, forward: bool, small: bool) -> Result<T, Error> {
         let mut limited = h;
         if (scalar_abs(h) - self.min).value() < 0.0 {
-            if !small { return Err(Error::Step(h.value().abs())); }
+            if !small { return Err(Error::new(Hipparchus::MinimalStepsizeReachedDuringIntegration, [h.value().abs().into(), self.min.into()])); }
             limited = T::from(if forward { self.min } else { -self.min });
         }
         Ok(if (limited - self.max).value() > 0.0 { T::from(self.max) } else if (limited + self.max).value() < 0.0 { T::from(-self.max) } else { limited })
@@ -247,14 +250,14 @@ struct Left { of: Option<u32>, used: usize }
 impl Left {
     fn take(&mut self, n: usize) -> Result<(), Error> {
         self.used += n;
-        match self.of { Some(of) if self.used > of as usize => Err(Error::Evaluations(of)), _ => Ok(()) }
+        match self.of { Some(of) if self.used > of as usize => Err(Error::new(Hipparchus::MaxCountExceeded, [of.into()])), _ => Ok(()) }
     }
 }
 
 /// Integrates from `start` to `end`, and gives the last state. It fails after too many evaluations, if there is a limit.
 pub fn integrate<T: Scalar, P: Problem<T>>(problem: &mut P, method: &Method, most: Option<u32>, start: T, y: Vec<T>, end: T) -> Result<Rc<Point<T>>, Error> {
     let largest = start.value().abs().max(end.value().abs());
-    if (start - end).value().abs() < 1000.0 * (largest.next_up() - largest) { return Err(Error::Step((start - end).value().abs())); }
+    if (start - end).value().abs() < 1000.0 * (largest.next_up() - largest) { return Err(Error::new(Hipparchus::TooSmallIntegrationInterval, [(start - end).value().abs().into()])); }
     problem.prepare(start, &y, end)?;
     method.check(start, &y)?;
     let mut left = Left { of: most, used: 0 };
@@ -274,7 +277,7 @@ pub fn integrate<T: Scalar, P: Problem<T>>(problem: &mut P, method: &Method, mos
     let mut begun = false;
     let mut next = match method {
         Method::DormandPrince853(control) => {
-            if control.absolute.len() != control.relative.len() || control.absolute.len() > here.y.len() { return Err(Error::Length("tolerances".into())); }
+            for given in [control.absolute.len(), control.relative.len()] { if given != control.absolute.len() || given > here.y.len() { return Err(Error::new(Hipparchus::DimensionsMismatch, [here.y.len().into(), given.into()])); } }
             T::ZERO + first_step(problem, control, &here, forward, &mut left)?
         }
         // checked at each step below
@@ -290,7 +293,7 @@ pub fn integrate<T: Scalar, P: Problem<T>>(problem: &mut P, method: &Method, mos
             let Method::DormandPrince853(control) = method else { break (h, slopes, y, 0.0) };
             let error = estimate(control, &slopes, &here.y, &y, h);
             // the reference has no check here and then goes on without an end
-            if error.is_nan() { return Err(Error::Lost(here.t.value())); }
+            if error.is_nan() { return Err(endless(here.t.value())); }
             if error < 1.0 { break (h, slopes, y, error); }
             next = control.limit(h * growth(error), forward, false)?;
         };
@@ -307,7 +310,7 @@ pub fn integrate<T: Scalar, P: Problem<T>>(problem: &mut P, method: &Method, mos
         let gone = started.and_then(|()| walk(&mut events, from, end_of_step, &mut search, &mut Vec::new()));
         let Search { part, new, failed, .. } = search;
         if let Some(why) = failed { return Err(why); }
-        match gone.map_err(|Lost(at)| Error::Search(at.0.value()))? {
+        match gone.map_err(|Lost(at)| Error::told(format!("no event was found near {} s after the start", at.0.value())))? {
             Some((Action::Stop, (_, stop))) => {
                 problem.step(&part.part(part.from.clone(), stop.clone()), forward, true)?;
                 return Ok(stop);

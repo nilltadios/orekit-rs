@@ -5,7 +5,8 @@ use super::field_tree::field_tree;
 use super::fields::{for_kind, Numbers, Results, Row};
 use super::tree::Growing;
 use crate::coordinates::{FieldAbsolute, StampedPlace, Triple};
-use crate::frames::{FieldTree, Frame, FrameError};
+use crate::errors::Error;
+use crate::frames::{FieldTree, Frame};
 use crate::orbits::field::{FieldElements, FieldOrbit};
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch};
@@ -27,8 +28,8 @@ fn states<T: Row>(tree: &FieldTree<'_, T>, x: &mut Numbers, dates: [Epoch; 2], [
     let (values, rates): ([T; 6], [T; 6]) = (x.some(), x.some());
     let [mu, shift, other_shift] = x.some();
     let (at, other) = (FieldEpoch::from(dates[0]).shifted_by(shift), FieldEpoch::from(dates[1]).shifted_by(other_shift));
-    let vector = |v: Result<Triple<T>, FrameError>, r: &mut Results| match v { Ok(v) => r.vector(v), Err(_) => r.nothing::<T>(3) };
-    let stamped = |s: Result<StampedPlace<T>, FrameError>, r: &mut Results| match s { Ok(s) => { r.put(s.at.since_epoch(dates[0])); r.place(s.place); } Err(_) => r.nothing::<T>(10) };
+    let vector = |v: Result<Triple<T>, Error>, r: &mut Results| match v { Ok(v) => r.vector(v), Err(_) => r.nothing::<T>(3) };
+    let stamped = |s: Result<StampedPlace<T>, Error>, r: &mut Results| match s { Ok(s) => { r.put(s.at.since_epoch(dates[0])); r.place(s.place); } Err(_) => r.nothing::<T>(10) };
     vector(tree.position(place_in, to, &at, place.position), r);
     match tree.position_velocity(place_in, to, &at, place.position, place.velocity) { Ok((p, v)) => { r.vector(p); r.vector(v); } Err(_) => r.nothing::<T>(6) }
     match tree.state(place_in, to, &at, place) { Ok(p) => r.place(p), Err(_) => r.nothing::<T>(9) }

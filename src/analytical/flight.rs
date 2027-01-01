@@ -2,10 +2,13 @@
 //! `resetIntermediateState`: a change holds from its date up to the next one, forwards or backwards.
 pub mod effects;
 mod matrices;
+pub(crate) use matrices::no_matrices;
 
+use crate::analytical::above;
+use crate::errors::{Error, Orekit};
 use self::effects::SmallEffect;
 use super::partials::Start;
-use super::{BrouwerLyddane, Circular, EcksteinHechler, Model, Rejected, Zonal};
+use super::{BrouwerLyddane, Circular, EcksteinHechler, Model, Zonal};
 use crate::frames::{Earth, FullTransform, Spin};
 use crate::gnss::partials::Inertial;
 use crate::gnss::refit::Orbiting;
@@ -93,7 +96,7 @@ pub(crate) struct Placed { pub state: State, pub facing: Option<Orbit> }
 
 impl Flight {
     /// From an osculating orbit; not for two-line elements and navigation satellites.
-    pub fn new(theory: Theory, state: &State) -> Result<Self, Rejected> {
+    pub fn new(theory: Theory, state: &State) -> Result<Self, Error> {
         let mut flight = Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass: state.mass }), given: None, effects: None, stuck: false, start: state.date, below: state.date };
         flight.reset_initial(state, None)?;
         Ok(flight)
@@ -164,13 +167,13 @@ impl Flight {
     }
 
     /// Starts anew from an osculating state and forgets all changes, unless the orbit is refused. `earth` is needed by navigation satellites only.
-    pub fn reset_initial(&mut self, state: &State, earth: Option<&Earth>) -> Result<(), Rejected> {
+    pub fn reset_initial(&mut self, state: &State, earth: Option<&Earth>) -> Result<(), Error> {
         let done = self.begin_at(state, earth);
         if self.effects.is_some() { self.stuck = self.starts_nowhere(); }
         done
     }
 
-    fn begin_at(&mut self, state: &State, earth: Option<&Earth>) -> Result<(), Rejected> {
+    fn begin_at(&mut self, state: &State, earth: Option<&Earth>) -> Result<(), Error> {
         let State { date, ref orbit, mass } = *state;
         let start = self.start;
         let given = |orbit: &Orbit| Some(Start { date, position: orbit.position, velocity: orbit.velocity, mu: orbit.mu });
@@ -178,18 +181,22 @@ impl Flight {
         if let Theory::BrouwerLyddane(..) | Theory::EcksteinHechler(_) = self.theory { (self.start, self.given) = (if self.effects.is_some() { start } else { date }, given(orbit)); }
         let path = match &mut self.theory {
             Theory::Kepler(mu) => {
-                let orbit = mean_angle(orbit, *mu).ok_or(Rejected::NotElliptic)?;
+                let orbit = mean_angle(orbit, *mu)?;
                 self.given = given(&orbit);
                 Path::Kepler(date, orbit)
             }
             Theory::BrouwerLyddane(field, m2) => {
+                above(orbit.semi_major_axis(), field.radius)?;
                 let k = keplerian(orbit)?;
                 Path::BrouwerLyddane(Box::new(BrouwerLyddane::from_osculating(date, k, orbit.mu, field, *m2, BrouwerLyddane::SEARCH)?))
             }
-            Theory::EcksteinHechler(field) => Path::EcksteinHechler(Box::new(EcksteinHechler::from_osculating(date, circular(orbit)?, field, EcksteinHechler::SEARCH)?)),
+            Theory::EcksteinHechler(field) => {
+                above(orbit.semi_major_axis(), field.radius)?;
+                Path::EcksteinHechler(Box::new(EcksteinHechler::from_osculating(date, circular(orbit)?, field, EcksteinHechler::SEARCH)?))
+            }
             Theory::Tle(_) => { self.given = given(orbit); Path::Whole }
-            Theory::Navigation(satellite, frame) => { satellite.refit(date, orbit, *frame, earth.ok_or(Rejected::Singular)?)?; Path::Whole }
-            Theory::Joined(_) => return Err(Rejected::Fixed),
+            Theory::Navigation(satellite, frame) => { satellite.refit(date, orbit, *frame, earth.ok_or_else(|| Error::refused("a navigation satellite needs the Earth"))?)?; Path::Whole }
+            Theory::Joined(_) => return Err(Orekit::NonResetableState.into()),
         };
         self.legs = Spans::new(Leg { path, mass });
         // with effects, Orekit moves only the start of the flight without them
@@ -202,28 +209,30 @@ impl Flight {
     pub(crate) fn weigh(&mut self, mass: f64) { self.legs = Spans::new(Leg { path: Path::Whole, mass }); }
 
     /// Changes the state from its date on, or before it, up to the next change. After a failure nothing has changed.
-    pub fn reset_from(&mut self, state: &State, forward: bool, earth: Option<&Earth>) -> Result<(), Rejected> {
+    pub fn reset_from(&mut self, state: &State, forward: bool, earth: Option<&Earth>) -> Result<(), Error> {
         let State { date, ref orbit, mass } = *state;
         let path = match &self.theory {
             Theory::Kepler(_) => Path::Kepler(date, *orbit),
             Theory::BrouwerLyddane(field, m2) => {
-                let equinoctial = orbit.equinoctial().ok().ok_or(Rejected::NotElliptic)?;
+                above(orbit.semi_major_axis(), field.radius)?;
+                let equinoctial = orbit.equinoctial()?;
                 let (mut mean, found) = BrouwerLyddane::mean_of(date, keplerian(orbit)?, equinoctial, orbit.mu, field, *m2, BrouwerLyddane::SEARCH)?;
                 if let Some(x) = found {
                     // Orekit goes back by way of the variables of the state
                     let own = Orbit::new(Variables::Equinoctial(Anomaly::True), x, orbit.mu).and_then(|o| o.convert(orbit.variables));
-                    mean = keplerian(&own.ok().ok_or(Rejected::NotElliptic)?)?;
+                    mean = keplerian(&own?)?;
                 }
                 Path::BrouwerLyddane(Box::new(BrouwerLyddane::from_mean(date, mean, field, *m2)?))
             }
             Theory::EcksteinHechler(field) => {
-                let equinoctial = orbit.equinoctial().ok().ok_or(Rejected::NotElliptic)?;
+                above(orbit.semi_major_axis(), field.radius)?;
+                let equinoctial = orbit.equinoctial()?;
                 let mean = EcksteinHechler::mean_of(date, circular(orbit)?, equinoctial, field, EcksteinHechler::SEARCH)?;
                 Path::EcksteinHechler(Box::new(EcksteinHechler::from_mean(date, mean, field)?))
             }
             Theory::Tle(_) => Path::Whole,
             Theory::Navigation(..) => return self.reset_initial(state, earth),
-            Theory::Joined(_) => return Err(Rejected::Fixed),
+            Theory::Joined(_) => return Err(Orekit::NonResetableState.into()),
         };
         self.legs.change(date, Leg { path, mass }, forward);
         if self.stuck { self.stuck = self.starts_nowhere(); }
@@ -313,19 +322,19 @@ impl State {
 }
 
 /// The orbit with its mean angle and another central attraction.
-fn mean_angle(orbit: &Orbit, mu: f64) -> Option<Orbit> {
+fn mean_angle(orbit: &Orbit, mu: f64) -> Result<Orbit, Error> {
     let mut values = orbit.values;
-    if orbit.variables != Variables::Cartesian { values[5] = orbit.angle(Anomaly::Mean).ok()?.0; }
-    Orbit::new(orbit.variables.with_angle(Anomaly::Mean), values, mu).ok()
+    if orbit.variables != Variables::Cartesian { values[5] = orbit.angle(Anomaly::Mean)?.0; }
+    Orbit::new(orbit.variables.with_angle(Anomaly::Mean), values, mu)
 }
 
-fn keplerian(orbit: &Orbit) -> Result<Keplerian, Rejected> {
-    let o = orbit.convert(Variables::Keplerian(Anomaly::Mean)).ok().ok_or(Rejected::NotElliptic)?;
+fn keplerian(orbit: &Orbit) -> Result<Keplerian, Error> {
+    let o = orbit.convert(Variables::Keplerian(Anomaly::Mean))?;
     Ok(Keplerian::new(o.values, o.variables.angle().unwrap_or(Anomaly::Mean)))
 }
 
-fn circular(orbit: &Orbit) -> Result<Circular, Rejected> {
-    let o = orbit.convert(Variables::Circular(Anomaly::Mean)).ok().ok_or(Rejected::NotElliptic)?;
+fn circular(orbit: &Orbit) -> Result<Circular, Error> {
+    let o = orbit.convert(Variables::Circular(Anomaly::Mean))?;
     Ok(Circular::new(o.values, o.variables.angle().unwrap_or(Anomaly::Mean)))
 }
 
@@ -395,7 +404,7 @@ mod tests {
         let (mut all, dates) = Flight::joined(&[(&high, span(500.0, 900.0)), (&low, span(-100.0, 700.0))]).unwrap();
         assert_eq!(dates, span(-100.0, 900.0));
         for (t, part) in [(-1000.0, &low), (499.0, &low), (500.0, &high), (5000.0, &high)] { assert_eq!(at(&all, t).orbit.position, at(part, t).orbit.position); }
-        assert_eq!(all.reset_from(&state(7e6, 0.0, 1.0), true, None), Err(Rejected::Fixed));
+        assert!(all.reset_from(&state(7e6, 0.0, 1.0), true, None).unwrap_err().is(Orekit::NonResetableState));
         assert!(Flight::joined(&[]).is_none());
     }
 }

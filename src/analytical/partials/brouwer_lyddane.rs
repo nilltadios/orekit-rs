@@ -1,6 +1,8 @@
 //! See [`crate::analytical::BrouwerLyddane`].
+use crate::analytical::too_eccentric;
+use crate::errors::Error;
 use super::{mean_elements, normalized, state, Equinoctial, Keplerian, State, Timely, Varying};
-use crate::analytical::{Rejected, Search, Zonal};
+use crate::analytical::{Search, Zonal};
 use crate::math::fast::powi;
 use crate::orbits::smooth::{anomaly, Settling};
 use crate::orbits::Anomaly;
@@ -29,24 +31,24 @@ pub struct Model<T: Varying> {
 
 impl<T: Varying> Model<T> {
     /// The model whose osculating state at the start is this one. Drag has no effect at the start.
-    pub fn from_osculating(start: State<T>, mu: f64, field: &Zonal, search: Search) -> Result<Self, Rejected> {
+    pub fn from_osculating(start: State<T>, mu: f64, field: &Zonal, search: Search) -> Result<Self, Error> {
         let orbit = Keplerian::from_state(start, mu);
-        let mean = mean_elements(orbit, orbit.equinoctial(), field.radius, search, 1.0, |mean| Self::elements_for(*mean, field), |x| Keplerian::from_state(state(x, mu), mu))?;
+        let mean = mean_elements("Brouwer-Lyddane", orbit, orbit.equinoctial(), field.radius, search, 1.0, |mean| Self::elements_for(*mean, field), |x| Keplerian::from_state(state(x, mu), mu))?;
         Self::from_mean(mean, field, true)
     }
 
     /// Osculating elements at the date of these mean ones.
-    pub fn elements_for(mean: Keplerian<T>, field: &Zonal) -> Result<Equinoctial<T>, Rejected> {
+    pub fn elements_for(mean: Keplerian<T>, field: &Zonal) -> Result<Equinoctial<T>, Error> {
         let k = Self::from_mean(mean, field, false)?.osculating(0.0, T::ZERO);
         k.check()?;
         Ok(k.equinoctial())
     }
 
     /// Without what `moves` the orbit, it holds at the start only.
-    pub fn from_mean(mean: Keplerian<T>, field: &Zonal, moves: bool) -> Result<Self, Rejected> {
+    pub fn from_mean(mean: Keplerian<T>, field: &Zonal, moves: bool) -> Result<Self, Error> {
         let one = T::ONE;
         let (a, e) = (mean.a, mean.e);
-        if e.value() >= 1.0 { return Err(Rejected::TooEccentric); }
+        if e.value() >= 1.0 { return Err(too_eccentric(e.value())); }
         let e2 = e.square();
         let n2 = one - e2;
         let n = n2.sqrt();

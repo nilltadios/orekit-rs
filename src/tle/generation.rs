@@ -1,7 +1,10 @@
 //! Two-line elements for a state, and their text.
+use crate::orbits::not_closed;
+use crate::analytical::above;
+use crate::errors::Error;
 use super::{Sgp4, Tle, MU};
 use crate::analytical::brouwer_lyddane::{equinoctial, state};
-use crate::analytical::{mean_elements, Rejected, Search};
+use crate::analytical::{mean_elements, Search};
 use crate::math::fast::{cbrt, log10, normalize_angle, pow, rint, to_degrees};
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Elements, Equinoctial, Keplerian};
@@ -15,30 +18,30 @@ impl Tle {
     pub const SEARCH: Search = Search { tolerance: 1.0e-10, limit: 100 };
 
     /// Elements whose position (m) and velocity (m/s) in TEME are these at `epoch`; the drag term and the numbers of the element set come from `template`. Drag has no effect at the epoch itself.
-    pub fn from_state(template: &Tle, epoch: Epoch, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Self, Rejected> {
+    pub fn from_state(template: &Tle, epoch: Epoch, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Self, Error> {
         Self::from_orbit(template, epoch, None, p, v, utc, search)
     }
 
     /// The same for an orbit whose semi-major axis is `a` with its own gravitational coefficient. That is what Orekit compares with the radius of the Earth.
-    pub(crate) fn from_orbit(template: &Tle, epoch: Epoch, a: Option<f64>, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Self, Rejected> {
+    pub(crate) fn from_orbit(template: &Tle, epoch: Epoch, a: Option<f64>, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Self, Error> {
         Ok(template.with_elements(&Self::mean_of(template, epoch, a, p, v, utc, search)?, epoch, utc))
     }
 
     /// Only the elements, with angles as the search leaves them.
-    pub(crate) fn mean_of(template: &Tle, epoch: Epoch, a: Option<f64>, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Keplerian, Rejected> {
-        let kepler = |p, v| Keplerian::from_state(p, v, MU, Anomaly::Eccentric).ok().filter(|k| k.a > 0.0 && k.e < 1.0).ok_or(Rejected::NotElliptic);
-        let given = kepler(p, v)?;
-        if a.unwrap_or(given.a) < Self::RADIUS { return Err(Rejected::BelowReferenceRadius); }
+    pub(crate) fn mean_of(template: &Tle, epoch: Epoch, a: Option<f64>, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Keplerian, Error> {
+        let given = Keplerian::from_state(p, v, MU, Anomaly::Eccentric)?;
+        above(a.unwrap_or(given.a), Self::RADIUS)?;
+        if !(given.a > 0.0 && given.e < 1.0) { return Err(not_closed("EquinoctialOrbit")); }
         let theory = |mean: Keplerian| {
-            let (p, v) = Sgp4::new(template.with_elements(&mean, epoch, utc)).at(epoch).map_err(|_| Rejected::TooEccentric)?;
+            let (p, v) = Sgp4::new(template.with_elements(&mean, epoch, utc)).at(epoch)?;
             let r = p.norm();
             let w = p.cross(v).normalize();
-            let e = Equinoctial::from_state(p, v, MU, Anomaly::True).ok().ok_or(Rejected::NotElliptic)?;
+            let e = Equinoctial::from_state(p, v, MU, Anomaly::True)?;
             Ok([r / (2.0 - r * v.norm_sq() / MU), e.ex, e.ey, -w.y / (1.0 + w.z), w.x / (1.0 + w.z), e.longitude])
         };
-        mean_elements(given, equinoctial(&given), 0.0, search, theory, |x| {
+        mean_elements("TLE", given, equinoctial(&given), 0.0, search, theory, |x| {
             let (p, v) = state(x, MU);
-            Keplerian::from_state(p, v, MU, Anomaly::Eccentric).ok()
+            Keplerian::from_state(p, v, MU, Anomaly::Eccentric)
         })
     }
 

@@ -3,7 +3,8 @@ use super::analytical::almanac;
 use super::events::Reader;
 use super::propagator::{Log, Method, Numerics, Orders};
 use crate::analytical::Zonal;
-use crate::builders::{Error, Errors, GlonassBuilder, IntegratedGlonassBuilder, IntegratorBuilder, Names, OrbitFactory, PropagatorBuilder, SbasBuilder, TleFactory};
+use crate::errors::Error;
+use crate::builders::{Errors, GlonassBuilder, IntegratedGlonassBuilder, IntegratorBuilder, Names, OrbitFactory, PropagatorBuilder, SbasBuilder, TleFactory};
 use crate::dsst::Kind;
 use crate::events::Watch;
 use crate::gnss::{factory as gnss, glonass::Settings, StateMessage};
@@ -91,7 +92,7 @@ impl Orders<'_> {
                 0 => for d in &f.drivers { log.driver(d); },
                 1 => { let k = self.size()?; let done = change(f.drivers.get_mut(k)?, self.c.int()?, self.c.double()?); log.outcome(done, |_, _| ()); }
                 // Orekit finds only here that it cannot place an orbit
-                2 => log.outcome(f.orbit().and_then(|o| o.acceleration().map(|_| o).ok().ok_or(Error::NoOrbit)), |log, o| { log.date(f.date); log.six(&o); }),
+                2 => log.outcome(f.orbit().and_then(|o| o.acceleration().map(|_| o)), |log, o| { log.date(f.date); log.six(&o); }),
                 3 => { let orbit = self.orbit()?; let done = f.reset(&orbit, self.frame()?, self.c.date()?, self.world.tree); log.outcome(done, |_, _| ()); }
                 4 => log.outcome(f.by_elements(), |log, m| log.numbers(m.as_flattened())),
                 5 => log.outcome(f.by_coordinates(), |log, m| log.numbers(m.as_flattened())),
@@ -252,7 +253,7 @@ impl<'a> Orders<'a> {
                     let date = self.c.date()?;
                     let gone = b.build(numbers.as_deref()).and_then(|mut p| Ok(p.propagate(date)?));
                     // a way of no length gives back what was given; Java refuses a place that is no number too
-                    log.result(gone.ok().filter(|s| !s.position().x.is_nan()).ok_or(crate::propagator::Error::NoState));
+                    log.result(gone.ok().filter(|s| !s.position().x.is_nan()).ok_or_else(|| Error::told("no state")));
                 }
                 7 => b.law = self.law()?,
                 8 => b.mass = self.c.double()?,
@@ -283,7 +284,7 @@ impl<'a> Orders<'a> {
         if let Some(frame) = frame { eme2000 = frame; }
         if kind == 6 {
             let ground = self.frame()?;
-            let Some(almanac) = almanac(self.ctx, &mut self.c)? else { return Some(Err(Error::NoOrbit)) };
+            let Some(almanac) = almanac(self.ctx, &mut self.c)? else { return Some(Err(Error::told("no almanac"))) };
             let mut b = GlonassBuilder { ground, ..GlonassBuilder::new(world, eme2000, almanac) };
             if let Some(law) = law { b.law = law; }
             if let Some(mass) = mass { b.mass = mass; }

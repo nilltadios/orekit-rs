@@ -6,7 +6,8 @@ use super::{Measure, Refraction, Site};
 use crate::bodies::{BodyAxes, BodyFrame, Center};
 use crate::coordinates::{first, FieldPlace, StampedPlace, Triple};
 use crate::ellipsoid::{Ellipsoid, Triaxial};
-use crate::frames::{Chain, EarthFrame, FieldProvider, FieldStaticTransform, FieldTransform, FieldTree, Frame as Node, FrameError, Tree};
+use crate::errors::Error;
+use crate::frames::{Chain, EarthFrame, FieldProvider, FieldStaticTransform, FieldTransform, FieldTree, Frame as Node, Tree};
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Real};
 use crate::math::scalar::{Derivative1, Scalar};
@@ -64,7 +65,7 @@ struct World<'a> { scene: &'a Scene<'a>, own: Frame, tree: Tree<'a>, ground: Opt
 struct OneStep([Node; 3]);
 
 impl<T: Scalar> FieldProvider<T> for OneStep {
-    fn full(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, FrameError> {
+    fn full(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, Error> {
         let [cirf, tirf, itrf] = self.0.map(|frame| tree.step::<FieldTransform<T>>(frame, date));
         Ok(cirf?.then(&tirf?.then(&itrf?)))
     }
@@ -142,9 +143,9 @@ fn most(a: Varying, b: Varying) -> Varying { if b.v < a.v || a.v.is_nan() { a } 
 fn eclipse(body: &Ellipsoid, radius: f64, p: Triple<Varying>, light: Triple<Varying>, umbra: bool) -> Option<Varying> {
     let limb = Triaxial::from(*body).field_limb(p, light)?;
     let (from_light, from_limb) = (p - light, p - limb);
-    let separation = from_light.angle_to(p)?;
+    let separation = from_light.angle_to(p).ok()?;
     let size = (from_light.norm().inverse() * radius.abs()).asin();
-    let hidden = from_limb.angle_to(p)?;
+    let hidden = from_limb.angle_to(p).ok()?;
     // inside of the light
     let (separation, hidden, size) = if size.v.is_nan() { (constant(PI), constant(0.0), constant(0.0)) } else { (separation, hidden, size) };
     Some(if umbra { separation - hidden + size } else { separation - hidden - size })
@@ -217,7 +218,7 @@ impl Measure {
                 let (beacon, observer, [p, v]) = (world.provided(beacon)?, world.provided(observer)?, path.motion()?);
                 let (tree, date) = (world.fields::<Rated>(), date.moving());
                 let (beacon, observer) = (beacon.position(scene, &tree, from, &date)?, observer.position(scene, &tree, from, &date)?);
-                Some((first(p, v) - observer).angle_to(beacon - observer)?.d)
+                Some((first(p, v) - observer).angle_to(beacon - observer).ok()?.d)
             }
             _ => None,
         }

@@ -3,6 +3,7 @@ use super::gradient::Triple;
 use super::quaternion::{apply, compose, revert};
 use super::scalar::Scalar;
 use super::{Convention, Rotation, Vector3};
+use crate::errors::Hipparchus;
 
 /// A unit quaternion, with the sign conventions of [`Rotation`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -20,39 +21,39 @@ impl<T: Scalar> FieldRotation<T> {
         Self(q.map(|q| inverse * q))
     }
 
-    /// None if the axis is zero.
-    pub fn from_axis_angle(axis: Triple<T>, angle: T, convention: Convention) -> Option<Self> {
+    /// The axis can have any length but zero.
+    pub fn from_axis_angle(axis: Triple<T>, angle: T, convention: Convention) -> Result<Self, Hipparchus> {
         let norm = axis.norm();
-        if norm.value() == 0.0 { return None; }
+        if norm.value() == 0.0 { return Err(Hipparchus::ZeroNormForRotationAxis); }
         let (s, c) = (angle * if convention == Convention::VectorOperator { -0.5 } else { 0.5 }).sin_cos();
         let k = s / norm;
         let [x, y, z] = axis.0;
-        Some(Self([c, k * x, k * y, k * z]))
+        Ok(Self([c, k * x, k * y, k * z]))
     }
 
-    /// The rotation that takes the plane of two vectors to that of two others, and the first vector to its counterpart. None if one of the planes is not defined.
-    pub fn aligning(from: [Triple<T>; 2], to: [Triple<T>; 2]) -> Option<Self> {
+    /// The rotation that takes the plane of two vectors to that of two others, and the first vector to its counterpart. Both planes must be defined.
+    pub fn aligning(from: [Triple<T>; 2], to: [Triple<T>; 2]) -> Result<Self, Hipparchus> {
         let base = |[a, b]: [Triple<T>; 2]| {
             let c = a.cross(b).unit()?;
-            Some([a.unit()?, c.cross(a).unit()?, c].map(|v| v.0))
+            Ok([a.unit()?, c.cross(a).unit()?, c].map(|v| v.0))
         };
         let ([a, b, c], [x, y, z]) = (base(from)?, base(to)?);
-        Some(Self::from_orthogonal(std::array::from_fn(|i| std::array::from_fn(|j| a[j] * x[i] + b[j] * y[i] + c[j] * z[i]))))
+        Ok(Self::from_orthogonal(std::array::from_fn(|i| std::array::from_fn(|j| a[j] * x[i] + b[j] * y[i] + c[j] * z[i]))))
     }
 
-    /// One of the rotations that turns `u` onto `v`. None if one of them is zero.
-    pub fn between(u: Triple<T>, v: Triple<T>) -> Option<Self> {
+    /// One of the rotations that turns `u` onto `v`, of which none must be zero.
+    pub fn between(u: Triple<T>, v: Triple<T>) -> Result<Self, Hipparchus> {
         let n = u.norm() * v.norm();
-        if n.value() == 0.0 { return None; }
+        if n.value() == 0.0 { return Err(Hipparchus::ZeroNormForRotationDefiningVector); }
         let dot = u.dot(v);
         if dot.value() < (2.0e-15 - 1.0) * n.value() {
             let [x, y, z] = u.orthogonal().0;
-            return Some(Self([T::ZERO, -x, -y, -z]));
+            return Ok(Self([T::ZERO, -x, -y, -z]));
         }
         let q0 = ((dot / n + 1.0) * 0.5).sqrt();
         let k = (q0 * n * 2.0).inverse();
         let [x, y, z] = v.cross(u).0;
-        Some(Self([q0, k * x, k * y, k * z]))
+        Ok(Self([q0, k * x, k * y, k * z]))
     }
 
     fn from_orthogonal(m: [[T; 3]; 3]) -> Self {

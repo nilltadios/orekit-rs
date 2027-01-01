@@ -2,7 +2,7 @@
 use super::formula::{Analytical, Formula};
 use super::laws::AlongFrame;
 use super::state::DEFAULT_MASS;
-use super::{Error, FieldLaw, FieldPath, FieldState};
+use super::{Error, FieldLaw, FieldPath, FieldState, Orekit};
 use crate::frames::{FieldTree, Frame};
 use crate::math::scalar::Scalar;
 use crate::orbits::field::FieldOrbit;
@@ -17,19 +17,19 @@ pub struct Kepler<T> { mu: T, spans: FieldSpans<(FieldPath<T>, T), T> }
 impl<T: Scalar> Kepler<T> {
     /// The orbit with its mean anomaly and this attraction of the central body, without rates by other forces.
     fn fixed(path: &FieldPath<T>, mu: T) -> Result<FieldPath<T>, Error> {
-        let FieldPath::Orbit(orbit, frame) = path else { return Err(Error::Path) };
-        Ok(FieldPath::Orbit(orbit.elements().with_angle(Anomaly::Mean).and_then(|elements| FieldOrbit::new(elements, orbit.at, mu)).ok().ok_or(Error::Orbit)?, *frame))
+        let FieldPath::Orbit(orbit, frame) = path else { return Err(Orekit::UndefinedOrbit.into()) };
+        Ok(FieldPath::Orbit(orbit.elements().with_angle(Anomaly::Mean).and_then(|elements| FieldOrbit::new(elements, orbit.at, mu))?, *frame))
     }
 }
 
 impl<T: Scalar> Formula<T> for Kepler<T> {
     const ASKS_FORMER: bool = true;
     fn path(&self, _: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<FieldPath<T>, Error> {
-        let (FieldPath::Orbit(orbit, frame), _) = self.spans.at(at) else { return Err(Error::Path) };
+        let (FieldPath::Orbit(orbit, frame), _) = self.spans.at(at) else { return Err(Orekit::UndefinedOrbit.into()) };
         // as in Orekit the derivatives of the date of the orbit are left out here, and are there twice in the date of the result (finding F414)
         let epoch = orbit.at.date;
         let moved = orbit.shifted_exact(at.date.since_exact(epoch)).and_then(|orbit| orbit.shifted_by(at.since_epoch(epoch).addendum()));
-        Ok(FieldPath::Orbit(moved.ok().ok_or(Error::Orbit)?, *frame))
+        Ok(FieldPath::Orbit(moved?, *frame))
     }
     fn mass(&self, _: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<T, Error> { Ok(self.spans.at(at).1) }
 

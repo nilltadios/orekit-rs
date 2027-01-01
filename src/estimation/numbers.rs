@@ -1,6 +1,7 @@
 //! Which of the numbers of the observations each parameter with a name is.
 use super::Guess;
-use crate::parameters::{Driver, Drivers, Error, List};
+use crate::errors::Error;
+use crate::parameters::{Driver, Drivers, List};
 use crate::time::Epoch;
 
 /// The parameters of measurements that are to be found, in the order in which they are among [`super::Model::others`]. Those with the same name are one.

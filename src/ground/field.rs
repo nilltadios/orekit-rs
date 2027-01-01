@@ -2,8 +2,9 @@
 use crate::coordinates::{FieldPlace, FieldTracking, Triple};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Ellipsoid;
+use crate::errors::{Error, Hipparchus};
 use crate::frames::dual::Timed;
-use crate::frames::{FieldStaticTransform, FieldTree, Frame, FrameError};
+use crate::frames::{FieldStaticTransform, FieldTree, Frame};
 use crate::math::fast::TWO_PI;
 use crate::math::field_rotation::FieldRotation;
 use crate::math::scalar::Scalar;
@@ -26,20 +27,20 @@ impl<T: Scalar> FieldTracking<T> {
 
 impl Ellipsoid {
     /// The change from the frame of the ellipsoid to east, north and zenith at a point, which may have derivatives itself. None where these are no numbers.
-    pub fn field_station<T: Scalar>(&self, p: &FieldGeodetic<T>) -> Option<FieldStaticTransform<T>> {
+    pub fn field_station<T: Scalar>(&self, p: &FieldGeodetic<T>) -> Result<FieldStaticTransform<T>, Hipparchus> {
         let rotation = FieldRotation::aligning([p.east(), p.zenith()], [Vector3::PLUS_I, Vector3::PLUS_K].map(Triple::fixed))?;
-        Some(FieldStaticTransform { translation: -self.field_position(p), rotation })
+        Ok(FieldStaticTransform { translation: -self.field_position(p), rotation })
     }
 }
 
 impl<T: Scalar> FieldTree<'_, T> {
     /// Azimuth, elevation and distance of a point that is given in some frame, as seen from a station of the tree, see [`crate::frames::Tree::standing`].
-    pub fn tracking(&self, station: Frame, from: Frame, date: &FieldEpoch<T>, position: Triple<T>) -> Result<FieldTracking<T>, FrameError> {
+    pub fn tracking(&self, station: Frame, from: Frame, date: &FieldEpoch<T>, position: Triple<T>) -> Result<FieldTracking<T>, Error> {
         Ok(FieldTracking::new(self.position(from, station, date, position)?))
     }
 
     /// The rate of the distance between a station and something that moves.
-    pub fn range_rate(&self, station: Frame, from: Frame, date: &FieldEpoch<T>, place: &FieldPlace<T>) -> Result<T, FrameError> {
+    pub fn range_rate(&self, station: Frame, from: Frame, date: &FieldEpoch<T>, place: &FieldPlace<T>) -> Result<T, Error> {
         let (p, v) = self.position_velocity(from, station, date, place.position, place.velocity)?;
         Ok(p.dot(v) / p.norm())
     }

@@ -4,7 +4,8 @@ use super::fields::{for_kind, Results, Row};
 use super::Context;
 use crate::ellipsoid::Ellipsoid;
 use crate::measurements::ZenithSpan;
-use crate::parameters::{named, with_part, DateDriver, Dates, Driver, Drivers, Error, List, Sequence, SequenceBuilder};
+use crate::errors::{Error, Hipparchus, Orekit, Part};
+use crate::parameters::{named, with_part, DateDriver, Dates, Driver, Drivers, List, Sequence, SequenceBuilder};
 use crate::time::{Epoch, FieldEpoch, Scale, TimeOffset};
 use crate::troposphere::{Delay, Factors, Whole, Zenith, ZenithDelay};
 use super::slice;
@@ -62,19 +63,13 @@ impl Out {
     }
     /// 0, or the number of an error, of which 5 has two dates and 7 has two.
     fn done<T>(&mut self, result: &Result<T, Error>) {
-        let error = |out: &mut Self, number, dates: &[Epoch]| { out.int(number); for d in dates { out.date(*d); } };
-        match *result {
-            Ok(_) => self.int(0),
-            Err(Error::SmallScale) => self.int(1),
-            Err(Error::LeastAboveMost) => self.int(2),
-            Err(Error::MostBelowLeast) => self.int(3),
-            Err(Error::NoValue) => self.int(4),
-            Err(Error::Gap(from, to)) => error(self, 5, &[from, to]),
-            Err(Error::Reversed) => self.int(6),
-            Err(Error::Outside(from, to)) => error(self, 7, &[from, to]),
-            Err(Error::NoSuchName) => self.int(8),
-            Err(Error::NeverValid) => self.int(9),
-        }
+        let Err(why) = result else { return self.int(0) };
+        let known = [(1, Orekit::TooSmallScaleForParameter), (4, Orekit::NoReferenceValuesSet), (5, Orekit::MissingReferenceValue), (6, Orekit::NonChronologicallySortedEntries), (7, Orekit::OutOfRangeDate),
+            (8, Orekit::UnsupportedParameterName), (9, Orekit::NoCachedEntries)];
+        let number = if why.is(Hipparchus::NumberTooLarge) { 2 } else if why.is(Hipparchus::NumberTooSmall) { 3 } else { known.iter().find(|k| why.is(k.1)).map_or(-1, |k| k.0) };
+        self.int(number);
+        let dates = why.parts().iter().filter_map(|p| if let Part::Date(date) = p { Some(*date) } else { None });
+        for date in dates.skip(match number { 5 => 0, 7 => 1, _ => 3 }) { self.date(date); }
     }
     /// Writes as many numbers as there is room for, and says how many there are.
     /// # Safety

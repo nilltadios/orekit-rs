@@ -16,7 +16,8 @@ use crate::frames::{Chain, FieldProvider, FieldStaticTransform, FieldTransform, 
 use crate::math::field_line::FieldLine;
 use crate::math::scalar::{Derivative2, Scalar};
 use crate::math::{Convention, Vector3};
-use crate::propagation::field::{AlongPath, Celestial, Error, FieldAttitude, FieldLaw, Whereabouts};
+use crate::errors::{Error, Orekit};
+use crate::propagation::field::{AlongPath, Celestial, FieldAttitude, FieldLaw, Whereabouts};
 use crate::time::{Epoch, FieldEpoch, Interpolation};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -40,7 +41,7 @@ impl<'s, T: Scalar> FieldSky<'s, T> {
 
     fn free(&self, law: &TorqueFree) -> Result<Rc<FieldTorqueFree<T>>, Error> {
         if let Some((_, model)) = self.free.borrow().iter().find(|(l, _)| l.is(law)) { return Ok(model.clone()); }
-        let model = Rc::new(law.with_derivatives().ok_or(Error::Attitude)?);
+        let model = Rc::new(law.with_derivatives()?);
         self.free.borrow_mut().push((law.clone(), model.clone()));
         Ok(model)
     }
@@ -49,13 +50,19 @@ impl<'s, T: Scalar> FieldSky<'s, T> {
 fn celestial<'e>(mark: &Mark, ephemeris: Option<&'e Ephemeris>) -> Result<Celestial<'e>, Error> {
     match (mark, ephemeris) {
         (Mark::Body(center, frame), Some(ephemeris)) => Ok(Celestial { ephemeris, center: *center, frame: *frame }),
-        (Mark::Body(..), None) => Err(Error::Told("a body without an ephemeris".into())),
+        (Mark::Body(..), None) => Err(Error::refused("the law looks at a body, and there is no ephemeris")),
         (Mark::Moving(_), _) => Err(own("something that moves")),
     }
 }
 
+/// Orekit fails without a message if there is no law at all.
+fn no_law() -> Error { Error::unchecked("there are no laws to choose from") }
+
+fn between_samples(what: &str) -> Error { Error::told(format!("the {what} cannot be interpolated")) }
+fn no_turn() -> Error { Error::told("no turn has these directions") }
+
 /// What the user made for plain dates alone.
-fn own(what: &str) -> Error { Error::Told(format!("{what} of the user is only known without derivatives")) }
+fn own(what: &str) -> Error { Error::refused(format!("{what} of the user is only known without derivatives")) }
 
 /// A law with what it looks at, as the propagators with derivatives take it.
 pub struct Seen<'s, T: Scalar> { pub law: Framed, pub sky: FieldSky<'s, T> }
@@ -78,7 +85,7 @@ fn seen_from<T: Scalar>(tree: &FieldTree<'_, T>, rotation: FieldRotation<T>, own
 }
 
 /// A rotation about an axis of the satellite since some seconds.
-fn spun<T: Scalar>(axis: Vector3, rate: f64, elapsed: T) -> Result<FieldRotation<T>, Error> { FieldRotation::from_axis_angle(Triple::fixed(axis), elapsed * rate, Convention::FrameTransform).ok_or(Error::Attitude) }
+fn spun<T: Scalar>(axis: Vector3, rate: f64, elapsed: T) -> Result<FieldRotation<T>, Error> { Ok(FieldRotation::from_axis_angle(Triple::fixed(axis), elapsed * rate, Convention::FrameTransform)?) }
 
 fn axis<T: Scalar>(v: Vector3) -> FieldPlace<T> { FieldPlace::fixed([v, Vector3::ZERO, Vector3::ZERO]) }
 
@@ -97,7 +104,7 @@ impl Framed {
             Self::Spinning { base, start, axis, rate } => base.field_spinning(*start, [*axis, axis.scale(rate / axis.norm())], *rate, tree, sky, path, at, to),
             Self::Ground(law) => law.field_attitude(tree, sky, path, at, to),
             Self::Aligned(law) => law.field_attitude(tree, sky, path, at, to),
-            Self::Joined(laws) => super::joined(laws, at.date).ok_or(Error::Attitude)?.field_attitude(tree, sky, path, at, to),
+            Self::Joined(laws) => super::joined(laws, at.date).ok_or_else(no_law)?.field_attitude(tree, sky, path, at, to),
             Self::Switching(laws) => laws.field_attitude(tree, sky, path, at, to),
             Self::Frozen(base) => base.field_rotation(tree, sky, path, at, to).map(|rotation| apart(|| FieldAttitude { frame: to, stamped: FieldTurn::still(rotation).at(*at) })),
             Self::Modified(base) => base.field_attitude(tree, sky, path, at, to),
@@ -128,24 +135,24 @@ impl Framed {
                 let across = p.cross_fixed(*phase);
                 let compensation = -rate.cross_fixed(*phase).dot(across) / across.norm_sq();
                 let phased = Triple::sum([T::ONE, compensation], [rate, p]);
-                let rotation = FieldRotation::aligning([p, Triple::fixed(*phase)], [*pointing, *phasing].map(Triple::fixed)).ok_or(Error::Attitude)?;
+                let rotation = FieldRotation::aligning([p, Triple::fixed(*phase)], [*pointing, *phasing].map(Triple::fixed))?;
                 let turn = FieldTurn::uniform(rotation, rotation.apply(phased));
                 done(if to == *frame { turn } else { combined(turned(tree, to, *frame, at)?, turn) })
             }
             Self::Table(table, relative) => {
-                let offset = table.field_at(at).ok_or(Error::Attitude)?;
+                let offset = table.field_at(at).ok_or_else(|| between_samples("attitudes"))?;
                 match relative {
                     Relative::To(frame) => done(offset.after(turned(tree, to, *frame, at)?)),
                     Relative::ToLocal(inertial, lof) => {
                         let place = path.stamped_at(tree, at, *inertial)?.place;
-                        let axes = lof.field_transform(&place).ok_or(Error::Attitude)?;
+                        let axes = lof.field_transform(&place)?;
                         done(offset.after(tree.transform_boxed::<FieldTransform<T>>(to, *inertial, at)?.then(&axes).turn))
                     }
                     Relative::Own(_) => Err(own("an attitude")),
                 }
             }
             Self::Navigation { .. } => Err(own("a navigation satellite")),
-            Self::Free(frame, body) => relative(*frame, sky.free(body)?.at(at).ok_or(Error::Attitude)?),
+            Self::Free(frame, body) => relative(*frame, sky.free(body)?.at(at)?),
             Self::Spinning { .. } | Self::Ground(_) | Self::Aligned(_) | Self::Joined(_) | Self::Switching(_) | Self::Frozen(_) | Self::Modified(_) => unreachable!("asked by itself"),
         }
     }
@@ -156,7 +163,7 @@ impl Framed {
             Self::Spinning { base, start, axis, rate } => { let base = base.field_rotation(tree, sky, path, at, to)?; apart(|| Ok(next(base, spun(*axis, *rate, at.since_epoch(*start))?))) }
             Self::Ground(law) => law.field_rotation(tree, sky, path, at, to),
             Self::Aligned(law) => law.field_rotation(tree, sky, path, at, to),
-            Self::Joined(laws) => super::joined(laws, at.date).ok_or(Error::Attitude)?.field_rotation(tree, sky, path, at, to),
+            Self::Joined(laws) => super::joined(laws, at.date).ok_or_else(no_law)?.field_rotation(tree, sky, path, at, to),
             Self::Switching(laws) => match laws.phase(at.date) {
                 Phase::Law(k) => laws.laws()[*k].field_rotation(tree, sky, path, at, to),
                 Phase::Slew(_) => laws.field_attitude(tree, sky, path, at, to).map(|a| a.stamped.turn.rotation),
@@ -179,7 +186,7 @@ impl Framed {
             Self::Celestial { frame, body, sky: phase, pointing, phasing } => {
                 let p = path.position_at(tree, at, *frame)?;
                 let sight = sky.mark(body)?.position_at(tree, at, *frame)? - p;
-                let rotation = FieldRotation::aligning([sight, Triple::fixed(*phase)], [*pointing, *phasing].map(Triple::fixed)).ok_or(Error::Attitude)?;
+                let rotation = FieldRotation::aligning([sight, Triple::fixed(*phase)], [*pointing, *phasing].map(Triple::fixed))?;
                 Ok(if to == *frame { rotation } else { next(axes(tree, to, *frame, at)?, rotation) })
             }
             _ => unreachable!("asked by itself"),
@@ -203,7 +210,7 @@ impl Switching {
         let anchor = boxed(|| FieldAttitude::fixed(slew.anchor.0, slew.frame, &slew.anchor.1));
         let ends = if slew.forward { [anchor, there] } else { [there, anchor] };
         let [first, second] = [ends[0].in_frame(tree, to).map(Box::new)?, ends[1].in_frame(tree, to).map(Box::new)?];
-        apart(|| Ok(FieldAttitude { frame: to, stamped: field_between(&[first.stamped, second.stamped], conditions, at).ok_or(Error::Attitude)?.at(*at) }))
+        apart(|| Ok(FieldAttitude { frame: to, stamped: field_between(&[first.stamped, second.stamped], conditions, at).ok_or_else(|| between_samples("attitudes"))?.at(*at) }))
     }
 }
 
@@ -239,7 +246,7 @@ impl Ground {
             // the date loses its derivatives here
             samples.push(StampedPlace { at: at.date.into(), place: FieldPlace { position, velocity: Triple::ZERO, acceleration: Triple::ZERO } });
         }
-        let target = StampedPlace::interpolate(&samples, at, &Interpolation { points: 3, ..Interpolation::default() }, 0).ok_or(Error::Attitude)?.place;
+        let target = StampedPlace::interpolate(&samples, at, &Interpolation { points: 3, ..Interpolation::default() }, 0).ok_or_else(|| between_samples("places"))?.place;
         Ok(match centre { Some(change) if !tree.leaves(to, body, at) => change.inverse().apply(target), _ => target })
     }
 
@@ -265,7 +272,7 @@ impl Ground {
 
     /// How far a law turns about Z from the one that it compensates, see [`Ground::yaw`].
     pub fn field_yaw<T: Scalar>(&self, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<T, Error> {
-        let Self::Compensated { base, .. } = self else { return Err(Error::Attitude) };
+        let Self::Compensated { base, .. } = self else { return Err(Error::refused("only a law that compensates the turn of the body has this angle")) };
         let from = base.field_attitude(tree, sky, path, at, to)?.stamped.turn.rotation;
         let turned = self.field_attitude(tree, sky, path, at, to)?.stamped.turn.rotation;
         Ok(-turned.compose(from.revert(), Convention::VectorOperator).apply_fixed(Vector3::PLUS_I).alpha())
@@ -290,19 +297,19 @@ impl Ground {
         let satellite = path.stamped_at(tree, at, to)?.place;
         let normal = z.cross(base.apply(sky.mark(sun)?.stamped_at(tree, at, to)?.place - satellite));
         let phasing = axis(Vector3::PLUS_K.cross(phasing).normalize());
-        let turn = FieldTurn::aligning([z, normal.normalized()], [z, phasing], 1.0e-9).ok_or(Error::Attitude)?;
+        let turn = FieldTurn::aligning([z, normal.normalized()], [z, phasing], 1.0e-9).ok_or_else(no_turn)?;
         Ok(FieldAttitude { frame: to, stamped: turn.after(*base).at(*at) })
     }
 
     #[inline(never)]
     fn field_attitude_alone<T: Scalar>(&self, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<FieldAttitude<T>, Error> {
-        let done = |frame: Frame, turn: Option<FieldTurn<T>>| Ok::<_, Error>(FieldAttitude { frame, stamped: turn.ok_or(Error::Attitude)?.at(*at) });
+        let done = |frame: Frame, turn: Option<FieldTurn<T>>| Ok::<_, Error>(FieldAttitude { frame, stamped: turn.ok_or_else(no_turn)?.at(*at) });
         let [y, z] = [Vector3::PLUS_J, Vector3::PLUS_K].map(axis);
         match self {
             Self::Looking { inertial, .. } => {
                 let s = path.stamped_at(tree, at, *inertial)?.place;
                 let sight = self.field_target(tree, sky, path, at, *inertial)? - s;
-                if sight.position.norm().value() == 0.0 { return Err(Error::Attitude); }
+                if sight.position.norm().value() == 0.0 { return Err(Orekit::SatelliteCollidedWithTarget.into()); }
                 let FieldPlace { position: p, velocity: v, acceleration: a } = s;
                 let r2 = p.norm_sq();
                 let r = r2.sqrt();
@@ -330,9 +337,9 @@ impl Ground {
         let own = self.inertial();
         let FieldPlace { position: p, velocity, .. } = path.stamped_at(tree, at, own)?.place;
         let sight = self.field_target_place(tree, sky, path, at, own)? - p;
-        let sight = sight.unit().ok_or(Error::Attitude)?;
-        let normal = sight.cross(velocity).unit().ok_or(Error::Attitude)?;
-        let rotation = FieldRotation::aligning([sight, normal], [Vector3::PLUS_K, Vector3::PLUS_J].map(Triple::fixed)).ok_or(Error::Attitude)?;
+        let sight = sight.unit()?;
+        let normal = sight.cross(velocity).unit()?;
+        let rotation = FieldRotation::aligning([sight, normal], [Vector3::PLUS_K, Vector3::PLUS_J].map(Triple::fixed))?;
         seen_from(tree, rotation, own, to, at)
     }
 }
@@ -378,16 +385,16 @@ fn below_nearby<T: Scalar>(e: &Ellipsoid, tree: &FieldTree<'_, T>, path: &dyn Wh
         Ok(StampedPlace { at: seen.at, place: FieldPlace { position: foot(e, seen.place.position, change.as_ref()), velocity: Triple::ZERO, acceleration: Triple::ZERO } })
     });
     let samples = samples.into_iter().collect::<Result<Vec<_>, Error>>()?;
-    Ok(StampedPlace::interpolate(&samples, at, &Interpolation { points: 5, ..Interpolation::default() }, 0).ok_or(Error::Attitude)?.place)
+    Ok(StampedPlace::interpolate(&samples, at, &Interpolation { points: 5, ..Interpolation::default() }, 0).ok_or_else(|| between_samples("places"))?.place)
 }
 
 /// Where an axis of the satellite meets the ellipsoid.
 fn sight<T: Scalar>(e: &Ellipsoid, axis: Vector3, to_satellite: &FieldStaticTransform<T>, to_body: &FieldStaticTransform<T>) -> Result<Triple<T>, Error> {
     let t = to_satellite.inverse().then(to_body);
     let (direction, from) = (t.vector_fixed(axis), t.position_fixed(Vector3::ZERO));
-    let line = FieldLine::through(from, Triple::sum_of([1.0, Ellipsoid::WGS84.radius], [from, direction])).ok_or(Error::Attitude)?;
-    let p = e.field_position(&e.field_on_surface(e.field_intersection(&line, from, None).ok_or(Error::Attitude)?));
-    if (p - from).dot(direction).value() < 0.0 { Err(Error::Attitude) } else { Ok(p) }
+    let line = FieldLine::through(from, Triple::sum_of([1.0, Ellipsoid::WGS84.radius], [from, direction]))?;
+    let p = e.field_position(&e.field_on_surface(e.field_intersection(&line, from, None).ok_or(Orekit::AttitudePointingLawDoesNotPointToGround)?));
+    if (p - from).dot(direction).value() < 0.0 { Err(Orekit::AttitudePointingLawDoesNotPointToGround.into()) } else { Ok(p) }
 }
 
 impl Aligned {
@@ -395,7 +402,7 @@ impl Aligned {
         let s = path.stamped_at(tree, at, self.inertial)?;
         let [first, second] = self.looks;
         let directions = [self.field_moving(first, tree, sky, &s)?, self.field_moving(second, tree, sky, &s)?];
-        let found = FieldRotation::<Second<T>>::aligning(directions, self.axes.map(Triple::fixed)).ok_or(Error::Attitude)?;
+        let found = FieldRotation::<Second<T>>::aligning(directions, self.axes.map(Triple::fixed))?;
         let FieldTurn { rotation, rate, acceleration } = FieldTurn::<T::Part>::from(found);
         let turn = FieldTurn { rotation: FieldRotation(rotation.0.map(T::whole)), rate: whole(rate), acceleration: whole(acceleration) };
         FieldAttitude { frame: self.inertial, stamped: turn.at(*at) }.in_frame(tree, to)
@@ -405,7 +412,7 @@ impl Aligned {
         let s = path.stamped_at(tree, at, self.inertial)?;
         let [first, second] = self.looks;
         let directions = [self.field_now(first, tree, sky.ephemeris, &s)?, self.field_now(second, tree, sky.ephemeris, &s)?];
-        let rotation = FieldRotation::aligning(directions, self.axes.map(Triple::fixed)).ok_or(Error::Attitude)?;
+        let rotation = FieldRotation::aligning(directions, self.axes.map(Triple::fixed))?;
         seen_from(tree, rotation, self.inertial, to, at)
     }
 
@@ -419,7 +426,7 @@ impl Aligned {
             Look::At(Direction::Velocity) => place.accelerating().velocity.unit(),
             Look::At(Direction::Momentum) => place.accelerating().momentum().unit(),
             look => return self.field_now(look, &sky.moving, sky.ephemeris, &place.accelerating().at(at)),
-        }.ok_or(Error::Attitude)
+        }.map_err(Error::from)
     }
 
     /// A direction computed alone.
@@ -439,7 +446,7 @@ impl Aligned {
             Look::At(Direction::East) => return ground(FieldGeodetic::east),
             Look::At(Direction::Velocity) => velocity.unit(),
             Look::At(Direction::Momentum) => s.place.momentum().unit(),
-        }.ok_or(Error::Attitude)
+        }.map_err(Error::from)
     }
 }
 

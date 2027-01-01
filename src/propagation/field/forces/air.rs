@@ -11,9 +11,11 @@ use crate::forces::{Direction, Empirical, Hulls};
 use crate::frames::{Earth, FieldKinematicTransform, FieldStaticTransform, FieldTree, Frame, FullTransform, Spin, StaticTransform, Tree};
 use crate::math::scalar::Scalar;
 use crate::math::Vector3;
-use crate::time::{Dated, FieldEpoch};
+use crate::time::{Dated, Epoch, FieldEpoch};
 use std::cell::RefCell;
 use std::sync::Arc;
+
+fn nothing(date: Epoch) -> Error { Error::told(format!("there is no air at {date:?}")) }
 
 /// Drag by any model of the air (`DragForce`, `TimeSpanDragForce`). The frame `ground` turns with the Earth and its air.
 pub struct Air<'a> { pub atmosphere: Atmosphere<'a>, pub earth: &'a Earth, pub ellipsoid: Ellipsoid, pub ground: Frame, pub hulls: Hulls<'a>, pub looks: Looks,
@@ -25,7 +27,7 @@ impl Air<'_> {
     fn density<T: Scalar>(&self, tree: &FieldTree<'_, T>, state: &FieldState<T>) -> Result<T, Error> {
         let (p, at) = (position(state)?, state.at());
         let by_state = matches!(T::COUNT, 7..=9) && {
-            let v = state.path.velocity().ok_or(Error::Orbit)?;
+            let v = state.path.velocity()?;
             let [[a, b, c], [d, e, f]] = [p.0, v.0];
             are_variables(&[a, b, c, d, e, f])
         };
@@ -41,14 +43,14 @@ impl Air<'_> {
             let turn = tree.plain().transform::<FullTransform>(Tree::GCRF, self.ground, at.date).turn;
             let density = |p: Vector3| self.atmosphere.density(self.earth, &self.ellipsoid, at.date, p, &Spin { rotation: turn.rotation, rate: turn.rate }, &mut self.seasons.borrow_mut());
             let value = density(here);
-            if value.is_nan() { return Err(Error::Outside(at.date)); }
+            if value.is_nan() { return Err(nothing(at.date)); }
             let slopes = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K].map(|axis| (density(here + axis) - value) / 1.0);
-            if slopes.iter().any(|s| s.is_nan()) { return Err(Error::Outside(at.date)); }
+            if slopes.iter().any(|s| s.is_nan()) { return Err(nothing(at.date)); }
             let mut rho = T::from(value);
             for k in 1..4 { rho.set_nth(k, slopes[0] * x.nth(k) + slopes[1] * y.nth(k) + slopes[2] * z.nth(k)); }
             return Ok(rho);
         }
-        let rho = self.atmosphere.field_density(self.earth, &self.ellipsoid, &when, fixed, &to_earth, &mut self.seasons.borrow_mut()).ok_or(Error::Outside(at.date))?;
+        let rho = self.atmosphere.field_density(self.earth, &self.ellipsoid, &when, fixed, &to_earth, &mut self.seasons.borrow_mut()).ok_or_else(|| nothing(at.date))?;
         Ok(if by_state { rho } else { rho.addendum() + rho.value() })
     }
 }
@@ -58,8 +60,8 @@ impl<T: Scalar> Force<T> for Air<'_> {
         let at = state.at();
         let density = self.density(tree, state)?;
         let from_ground: FieldKinematicTransform<T> = tree.transform(self.ground, state.frame(), &at)?;
-        let wind = field_wind(&from_ground, position(state)?) - state.path.velocity().ok_or(Error::Orbit)?;
-        let (hull, numbers) = self.hulls.taken(at.date).ok_or(Error::Outside(at.date))?;
+        let wind = field_wind(&from_ground, position(state)?) - state.path.velocity()?;
+        let (hull, numbers) = self.hulls.taken(at.date).ok_or_else(|| nothing(at.date))?;
         Ok(Some(blown(hull, numbers, &self.looks, tree, state, density, wind)?.into()))
     }
     fn switches(&self) -> Vec<Detector<'_, T>> { measures::corners(self.hulls.borders()).into_iter().collect() }
@@ -81,7 +83,7 @@ impl<T: Scalar> Force<T> for Assumed<'_, T> {
             (Direction::Inertial(u), None) => Triple::fixed(*u),
             (Direction::Satellite(u), None) => state.attitude.stamped.turn.rotation.apply_inverse_fixed(*u),
             (Direction::Inertial(u) | Direction::Satellite(u) | Direction::Following(u, _), Some(law)) => law.rotation(tree, &state.path, &state.at(), state.frame())?.apply_inverse_fixed(*u),
-            (Direction::Following(..), None) => return Err(Error::Told("this law is only known without derivatives".into())),
+            (Direction::Following(..), None) => return Err(Error::told("this law is only known without derivatives")),
         };
         Ok(Some(direction.by(self.sizes.field_size(&state.at())).into()))
     }

@@ -2,7 +2,7 @@
 use super::elements::north;
 use super::FieldOrbit;
 use crate::coordinates::Triple;
-use crate::errors::{Error, Hipparchus};
+use crate::errors::Error;
 use crate::math::scalar::Scalar;
 use crate::orbits::Anomaly;
 use crate::propagation::Variables;
@@ -187,9 +187,9 @@ impl<T: Scalar> FieldOrbit<T> {
         let beta = T::ONE / (width + 1.0);
         let ratio = width * beta;
         let (hx2, hy2, hxhy) = (hx.square(), hy.square(), hx * hy);
-        let f = Triple([hx2 - hy2 + 1.0, hxhy * 2.0, hy * -2.0]).unit().ok_or(Hipparchus::CannotNormalizeAZeroNormVector)?;
-        let g = Triple([hxhy * 2.0, hy2 + 1.0 - hx2, hx * 2.0]).unit().ok_or(Hipparchus::CannotNormalizeAZeroNormVector)?;
-        let w = p.cross(v).unit().ok_or(Hipparchus::CannotNormalizeAZeroNormVector)?;
+        let f = Triple([hx2 - hy2 + 1.0, hxhy * 2.0, hy * -2.0]).unit()?;
+        let g = Triple([hxhy * 2.0, hy2 + 1.0 - hx2, hx * 2.0]).unit()?;
+        let w = p.cross(v).unit()?;
         let (x, y, dx, dy) = (p.dot(f), p.dot(g), v.dot(f), v.dot(g));
         let c1 = a / (sma * width);
         let c2 = a * sma * beta / r3;

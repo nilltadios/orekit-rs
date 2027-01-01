@@ -357,9 +357,9 @@ impl<T: Scalar> FieldOrbit<T> {
                         let ce = p.norm() * v.norm_sq() / self.mu - 1.0;
                         Ok((ce.square() + se.square()).sqrt())
                     }
-                    Inclination => north().angle_to(p.cross(v)).ok_or(Hipparchus::ZeroNorm.into()),
+                    Inclination => north().angle_to(p.cross(v)).ok().ok_or(Hipparchus::ZeroNorm.into()),
                     Hx | Hy => {
-                        let Triple([x, y, z]) = p.cross(v).unit().ok_or(Hipparchus::CannotNormalizeAZeroNormVector)?;
+                        let Triple([x, y, z]) = p.cross(v).unit()?;
                         Ok(if points_back(x.value(), y.value(), z.value()) { T::from(f64::NAN) } else if element == Hx { -y / (z + 1.0) } else { x / (z + 1.0) })
                     }
                     _ => self.equinoctial()?.get(element),
@@ -479,9 +479,9 @@ impl<T: Scalar> FieldOrbit<T> {
                 let ce = share - 1.0;
                 (ce.square() + se.square()).sqrt()
             }
-            Inclination => p.cross(v).angle_to_fixed(Vector3::PLUS_K).ok_or(Hipparchus::ZeroNorm)?,
+            Inclination => p.cross(v).angle_to_fixed(Vector3::PLUS_K)?,
             _ => {
-                let Triple([x, y, z]) = p.cross(v).unit().ok_or(Hipparchus::CannotNormalizeAZeroNormVector)?;
+                let Triple([x, y, z]) = p.cross(v).unit()?;
                 if points_back(x.value(), y.value(), z.value()) { return Ok(T::from(f64::NAN)); }
                 if element == Hx { -y / (z + 1.0) } else { x / (z + 1.0) }
             }

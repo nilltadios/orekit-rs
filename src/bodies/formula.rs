@@ -91,7 +91,7 @@ impl Turns {
 
     /// The rotation from ICRF to axes with z along the pole and x towards the node. None if these have the same direction.
     pub fn equator<T: Scalar>(&self, date: &FieldEpoch<T>) -> Option<FieldRotation<T>> {
-        FieldRotation::aligning(self.vectors(date), [Vector3::PLUS_K, Vector3::PLUS_I].map(Triple::fixed))
+        FieldRotation::aligning(self.vectors(date), [Vector3::PLUS_K, Vector3::PLUS_I].map(Triple::fixed)).ok()
     }
 
     /// The same with its angular velocity, for a `FieldKinematicTransform`.

@@ -1,6 +1,6 @@
 //! What detectors measure with derivatives, and how often they look: the field versions of Orekit's detectors, each named beside its function.
 use super::events::{Detector, Function};
-use super::{Error, FieldPath, FieldState, PlainPath, Whereabouts};
+use super::{Error, FieldPath, FieldState, Orekit, PlainPath, Whereabouts};
 use crate::bodies::{moon, sun, BodyFrame, Center, Ephemeris};
 use crate::coordinates::{FieldPlace, StampedPlace, Triple};
 use crate::ellipsoid::field::FieldGeodetic;
@@ -17,6 +17,8 @@ use crate::orbits::field::normalize_angle;
 use crate::orbits::{Anomaly, Orbit};
 use crate::time::{Dated, Epoch, FieldEpoch, Utc};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+fn outside(date: Epoch) -> Error { Error::told(format!("the ephemeris has nothing at {date:?}")) }
 
 /// Whether events count at a state, where the measure has this value.
 pub type Predicate<'d, T> = dyn Fn(&FieldTree<'_, T>, &FieldState<T>, T) -> Result<bool, Error> + 'd;
@@ -123,19 +125,19 @@ impl Celestial<'_> {
 
 impl<T: Scalar> Whereabouts<T> for Celestial<'_> {
     fn stamped_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<StampedPlace<T>, Error> {
-        let (place, _) = self.ephemeris.field_place(self.center, at).ok_or(Error::Outside(at.date))?;
+        let (place, _) = self.ephemeris.field_place(self.center, at).ok_or_else(|| outside(at.date))?;
         Ok(tree.state(self.frame, frame, at, place)?.at(*at))
     }
     fn position_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> {
-        let (place, _) = self.ephemeris.field_place(self.center, at).ok_or(Error::Outside(at.date))?;
+        let (place, _) = self.ephemeris.field_place(self.center, at).ok_or_else(|| outside(at.date))?;
         Ok(tree.position(self.frame, frame, at, place.position)?)
     }
     fn plain_position_at(&self, tree: &FieldTree<'_, T>, date: Epoch, frame: Frame) -> Result<Vector3, Error> {
         let position = Mover { frame: self.frame, path: Track { ephemeris: self.ephemeris, center: self.center } }.position(tree.plain(), frame, date);
-        if position.x.is_nan() { Err(Error::Outside(date)) } else { Ok(position) }
+        if position.x.is_nan() { Err(outside(date)) } else { Ok(position) }
     }
     fn velocity_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> {
-        let (place, _) = self.ephemeris.field_place(self.center, at).ok_or(Error::Outside(at.date))?;
+        let (place, _) = self.ephemeris.field_place(self.center, at).ok_or_else(|| outside(at.date))?;
         Ok(tree.position_velocity(self.frame, frame, at, place.position, place.velocity)?.1)
     }
 }
@@ -177,7 +179,7 @@ impl<T: Scalar> Occultation<'_, T> {
     pub fn angles(&self, tree: &FieldTree<'_, T>, state: &FieldState<T>) -> Result<[T; 3], Error> {
         let satellite = state.path.position_in(tree, self.by.frame)?;
         let light = self.light.position_at(tree, &state.at(), self.by.frame)?;
-        let limb = Triaxial::from(self.by.shape).field_limb(satellite, light).ok_or(Error::Inside)?;
+        let limb = Triaxial::from(self.by.shape).field_limb(satellite, light).ok_or(Orekit::PointInsideEllipsoid)?;
         let (to_light, to_limb) = (satellite - light, satellite - limb);
         let between = to_light.angle(satellite);
         let radius = (to_light.norm().inverse() * self.radius).asin();
@@ -185,8 +187,8 @@ impl<T: Scalar> Occultation<'_, T> {
     }
 }
 
-fn here<T: Scalar>(state: &FieldState<T>) -> Result<Triple<T>, Error> { state.path.position().ok_or(Error::Orbit) }
-fn place<T: Scalar>(state: &FieldState<T>) -> Result<StampedPlace<T>, Error> { state.path.stamped().ok_or(Error::Orbit) }
+fn here<T: Scalar>(state: &FieldState<T>) -> Result<Triple<T>, Error> { state.path.position() }
+fn place<T: Scalar>(state: &FieldState<T>) -> Result<StampedPlace<T>, Error> { state.path.stamped() }
 
 /// Elevation as seen through the air, which has no part in the derivatives.
 fn seen<T: Scalar>(elevation: T, air: Option<&Refraction>) -> T { air.map_or(elevation, |a| elevation + a.at(elevation.value())) }
@@ -220,7 +222,7 @@ impl<'d, T: Scalar + 'd> Measure<'d, T> {
     pub fn of(f: impl Fn(&FieldTree<'_, T>, &FieldState<T>) -> Result<T, Error> + 'd) -> Self { Self::Of(Box::new(f)) }
 
     /// Grows through 0 at periapsis (`FieldApsideDetector`).
-    pub fn apside() -> Self { Self::of(|_, s| Ok(here(s)?.dot(s.path.velocity().ok_or(Error::Orbit)?))) }
+    pub fn apside() -> Self { Self::of(|_, s| Ok(here(s)?.dot(s.path.velocity()?))) }
     /// Height above the xy plane of a frame (`FieldNodeDetector`).
     pub fn node(frame: Frame) -> Self { Self::of(move |tree, s| Ok(s.path.position_in(tree, frame)?.0[2])) }
     /// Height above a plane through the origin of a frame, given its normal (`FieldPlaneCrossingDetector`).
@@ -355,7 +357,7 @@ impl<'d, T: Scalar + 'd> Measure<'d, T> {
     /// Grows through 0 when something else is closest (`FieldExtremumApproachDetector`).
     pub fn approach(other: &'d dyn Whereabouts<T>) -> Self {
         Self::of(move |tree, s| {
-            let (p, v) = (here(s)?, s.path.velocity().ok_or(Error::Orbit)?);
+            let (p, v) = (here(s)?, s.path.velocity()?);
             let other = other.stamped_at(tree, &s.at(), s.frame())?.place;
             Ok((other.position - p).dot(other.velocity - v))
         })
@@ -408,7 +410,7 @@ impl<T: Scalar> Interval<'_, T> {
     }
 
     pub(crate) fn at(&self, tree: &FieldTree<'_, T>, state: &FieldState<T>, forward: bool) -> Result<f64, Error> {
-        let orbit = || match state.plain(tree.plain())?.path { PlainPath::Orbit(orbit) => Ok(orbit), PlainPath::Free(_) => Err(Error::Path) };
+        let orbit = || match state.plain(tree.plain())?.path { PlainPath::Orbit(orbit) => Ok::<_, Error>(orbit), PlainPath::Free(_) => Err(Orekit::UndefinedOrbit.into()) };
         Ok(match self {
             Self::Constant(limit) => *limit,
             Self::Period { limit, share } => match &state.path {
@@ -420,7 +422,7 @@ impl<T: Scalar> Interval<'_, T> {
                 let next = if forward { dates.iter().find(|&&d| now < d) } else { dates.iter().rev().find(|&&d| d < now) };
                 next.map_or(f64::INFINITY, |d| if forward { d.since(now) } else { now.since(*d) }).abs() + gap / 2.0
             }
-            Self::Apside(which) => to_apside(&orbit()?, *which, forward).ok_or(Error::Orbit)?,
+            Self::Apside(which) => to_apside(&orbit()?, *which, forward)?,
             Self::Elevation { station, lower, upper, fine } => {
                 let plain = state.plain(tree.plain())?;
                 let place = match &plain.path { PlainPath::Orbit(orbit) => orbit.position, PlainPath::Free(place) => place[0] };
@@ -428,7 +430,7 @@ impl<T: Scalar> Interval<'_, T> {
                 if elevation <= *lower || elevation >= *upper {
                     let spin = tree.plain().transform::<FullTransform>(*station, plain.frame, plain.date).turn.rate.norm();
                     let orbit = orbit()?;
-                    let [a, e, _] = orbit.shape().ok().ok_or(Error::Orbit)?;
+                    let [a, e, _] = orbit.shape()?;
                     let rp = a * (1.0 - e);
                     let vp = (orbit.mu * (1.0 + e) / rp).sqrt();
                     let delta = if elevation <= *lower { lower - elevation } else { elevation - upper };
@@ -442,12 +444,12 @@ impl<T: Scalar> Interval<'_, T> {
 }
 
 /// Time to the next apside of two-body motion.
-fn to_apside(orbit: &Orbit, which: Apside, forward: bool) -> Option<f64> {
-    let orbit = orbit.convert(crate::propagation::Variables::Keplerian(Anomaly::Mean)).ok()?;
-    let (n, mean) = (orbit.mean_motion(), orbit.angle(Anomaly::Mean).ok()?.0);
+fn to_apside(orbit: &Orbit, which: Apside, forward: bool) -> Result<f64, Error> {
+    let orbit = orbit.convert(crate::propagation::Variables::Keplerian(Anomaly::Mean))?;
+    let (n, mean) = (orbit.mean_motion(), orbit.angle(Anomaly::Mean)?.0);
     let peri = || { let m = fast::normalize_angle(mean, PI); if forward { (TAU - m) / n } else { m / n } };
     let apo = || { let m = fast::normalize_angle(mean, TAU); if forward { (TAU + PI - m) / n } else { (m - PI) / n } };
-    Some(match which { Apside::Either => fast::min(peri(), apo()), Apside::Periapsis => peri(), Apside::Apoapsis => apo() })
+    Ok(match which { Apside::Either => fast::min(peri(), apo()), Apside::Periapsis => peri(), Apside::Apoapsis => apo() })
 }
 
 impl<'d, T: Scalar + 'd> Detector<'d, T> {

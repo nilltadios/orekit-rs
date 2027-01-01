@@ -2,7 +2,7 @@
 use super::common::{Common, Provided};
 use super::events::{Along, Watch};
 use super::steps::{Step, StepHandler};
-use super::{Error, FieldLaw, FieldPath, FieldState, Whereabouts};
+use super::{Error, FieldLaw, FieldPath, FieldState, Orekit, Whereabouts};
 use crate::coordinates::{StampedPlace, Triple};
 use crate::frames::{FieldTree, Frame};
 use crate::math::scalar::Scalar;
@@ -11,6 +11,9 @@ use crate::propagation::Action;
 use crate::time::{Dated, FieldEpoch};
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// Such a state has another date than asked, or events change it again and again.
+fn endless() -> Error { Error::endless("the propagation does not reach its target") }
 
 /// How a satellite moves, for [`Analytical`].
 pub trait Formula<T: Scalar>: Clone {
@@ -41,11 +44,11 @@ pub trait Formula<T: Scalar>: Clone {
     }
 
     /// Starts anew from a state, and gives the one that it starts from then.
-    fn reset(&mut self, _tree: &FieldTree<'_, T>, _law: &dyn FieldLaw<T>, _state: &FieldState<T>) -> Result<FieldState<T>, Error> { Err(Error::Fixed) }
+    fn reset(&mut self, _tree: &FieldTree<'_, T>, _law: &dyn FieldLaw<T>, _state: &FieldState<T>) -> Result<FieldState<T>, Error> { Err(Orekit::NonResetableState.into()) }
     /// Whether the propagator has the new initial state already when the formula refuses it.
     fn takes_at_once(&self) -> bool { false }
     /// Changes the motion from the date of a state on, or before it, up to the next change, and gives the new initial state if that is another one then.
-    fn reset_from(&mut self, _tree: &FieldTree<'_, T>, _law: &dyn FieldLaw<T>, _state: &FieldState<T>, _forward: bool) -> Result<Option<FieldState<T>>, Error> { Err(Error::Fixed) }
+    fn reset_from(&mut self, _tree: &FieldTree<'_, T>, _law: &dyn FieldLaw<T>, _state: &FieldState<T>, _forward: bool) -> Result<Option<FieldState<T>>, Error> { Err(Orekit::NonResetableState.into()) }
 }
 
 /// Where a formula says that the satellite is, for its attitude law.
@@ -168,11 +171,11 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
             let Course { from: last, new, failed, .. } = course;
             if let Some(why) = failed { return Err(why); }
             let mut show = |ends: [&FieldState<T>; 2]| match &mut steps { Some(steps) => steps.step(&Leg { by: self, ends, forward }), None => Ok(()) };
-            let end = match gone.map_err(|Lost(at)| Error::Event(at.date))? {
+            let end = match gone.map_err(|Lost(at)| Error::told(format!("no event was found near {:?}", at.date)))? {
                 None => {
                     show([&last, &to])?;
                     // the date of the state can have other derivatives than the target: Orekit then tries for ever to reach that
-                    if to.at() != *target { return Err(Error::Endless(target.date)); }
+                    if to.at() != *target { return Err(endless()); }
                     to
                 }
                 Some((Action::Stop, (_, Here(Some(end))))) => { show([&last, &end])?; end }
@@ -191,7 +194,7 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
             self.common.start = end.at();
             return Ok(end);
         }
-        Err(Error::Endless(target.date))
+        Err(endless())
     }
 
     /// The motion between the ends of the last propagation, to be asked later. It has a copy of all it needs, while Orekit's stays tied to the propagator.

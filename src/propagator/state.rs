@@ -1,6 +1,6 @@
 //! The state of a satellite as every propagator gives it.
 use crate::attitude::{self, Motion};
-use crate::frames::{Frame, FrameError, Tree};
+use crate::frames::{Frame, Tree};
 use crate::math::Vector3;
 use crate::orbits::Orbit;
 use crate::propagation::Variables;
@@ -80,7 +80,7 @@ impl State {
     pub fn attitude_in(&self, tree: &Tree, frame: Frame) -> Motion { tree.attitude(self.attitude, self.frame, frame, self.date) }
 
     /// The orbit in another inertial frame, see [`Tree::orbit`].
-    pub fn orbit_in(&self, tree: &Tree, frame: Frame) -> Result<Orbit, FrameError> { tree.orbit(self.orbit().ok_or(FrameError::NoOrbit)?, self.frame, frame, self.date) }
+    pub fn orbit_in(&self, tree: &Tree, frame: Frame) -> Result<Orbit, crate::errors::Error> { tree.orbit(self.orbit().ok_or(crate::errors::Orekit::UndefinedOrbit)?, self.frame, frame, self.date) }
 
     /// Position, velocity and mass, as the functions for many satellites give them.
     pub fn row(&self) -> [f64; 7] { let (p, v) = (self.position(), self.velocity()); [p.x, p.y, p.z, v.x, v.y, v.z, self.mass] }

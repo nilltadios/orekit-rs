@@ -159,7 +159,7 @@ impl Triaxial {
     pub fn field_plane_section<T: Scalar>(&self, point: Triple<T>, normal: Triple<T>) -> Option<FieldEllipse<T>> {
         if !(normal.norm().value() >= f64::MIN_POSITIVE) && !normal.norm().value().is_nan() { return None; }
         let u = normal.orthogonal();
-        let v = normal.cross(u).unit()?;
+        let v = normal.cross(u).unit().ok()?;
         let [su, sv, sp] = [u, v, point].map(|w| self.field_scaled(w));
         let square = |[x, y, z]: [T; 3]| x * x + y * y + z * z;
         let (alpha, beta) = (square(su), square(sv));
@@ -298,7 +298,7 @@ impl Ellipsoid {
     /// Where a line meets the ellipsoid, in the frame of the latter: the point nearest to `close`, or `None` if it passes by.
     pub fn field_intersection<T: Scalar>(&self, line: &FieldLine<T>, close: Triple<T>, to_body: Option<&FieldStaticTransform<T>>) -> Option<Triple<T>> {
         // Orekit makes the line anew also in the same frame
-        let line = match to_body { Some(change) => change.line(line), None => FieldLine::through(line.origin, line.at_fixed(1.0e6)) }?;
+        let line = match to_body { Some(change) => change.line(line), None => FieldLine::through(line.origin, line.at_fixed(1.0e6)) }.ok()?;
         let (e2, _, g2) = self.ratios();
         let (Triple([x, y, z]), Triple([dx, dy, dz])) = (line.origin, line.direction);
         // the abscissas k solve a k^2 - 2 b k + c = 0

@@ -7,7 +7,8 @@ use super::tree::Growing;
 use crate::coordinates::{FieldAbsolute, StampedPlace};
 use crate::frames::FieldTree;
 use crate::orbits::field::{FieldElements, FieldOrbit};
-use crate::propagation::field::{AlongFrame, Error, FieldLaw, Extra, FieldAttitude, FieldPath, FieldState, Interpolator, Named, Part};
+use crate::errors::Error;
+use crate::propagation::field::{AlongFrame, FieldLaw, Extra, FieldAttitude, FieldPath, FieldState, Interpolator, Named, Part};
 use crate::propagation::Variables;
 use crate::time::{Dated, Epoch, FieldEpoch, Interpolation};
 use super::slice;
@@ -80,8 +81,8 @@ pub(super) fn describe<T: Row>(growing: &Growing, state: Result<&FieldState<T>, 
     r.put(state.at().since_epoch(date));
     r.put(T::from(f64::from(u8::from(state.at().has_zero_field()))));
     put_orbit(state.orbit().cloned(), date, r);
-    match state.path.position() { Some(p) => r.vector(p), None => r.nothing::<T>(3) }
-    match state.path.stamped() { Some(s) => r.place(s.place), None => r.nothing::<T>(9) }
+    match state.path.position() { Ok(p) => r.vector(p), Err(_) => r.nothing::<T>(3) }
+    match state.path.stamped() { Ok(s) => r.place(s.place), Err(_) => r.nothing::<T>(9) }
     r.put(number(state.attitude.frame));
     r.put(state.attitude.stamped.at.since_epoch(date));
     r.turn(state.attitude.stamped.turn);
@@ -117,13 +118,13 @@ fn pair<T: Row>(kind: i32, tree: &FieldTree<'_, T>, growing: &Growing, x: &mut N
             row[0] = value;
             Numbers(&row).next()
         };
-        put(if (1..=4).contains(&kind) { a.plain(plain).and_then(|state| FieldState::varied(tree, &state, law, number)) } else { Err(Error::Orbit) });
+        put(if (1..=4).contains(&kind) { a.plain(plain).and_then(|state| FieldState::varied(tree, &state, law, number)) } else { Err(Error::refused("no numbers of this kind")) });
     }
     let flag = |yes: bool| T::from(f64::from(u8::from(yes)));
     let of = FieldState::new(plain, a.path.clone(), a.attitude, a.mass);
     r.all([flag(of.is_ok()), flag(a.is_compatible(&b).is_ok()), flag(b.is_compatible(&a).is_ok()), flag(NAMES.iter().all(|name| a.numbers(name).is_ok()))]);
-    match a.transform() { Some(t) => put_change(r, t), None => r.nothing::<T>(19) }
-    match a.static_transform() { Some(t) => { r.vector(t.translation); r.all(t.rotation.0); } None => r.nothing::<T>(7) }
+    match a.transform() { Ok(t) => put_change(r, t), Err(_) => r.nothing::<T>(19) }
+    match a.static_transform() { Ok(t) => { r.vector(t.translation); r.all(t.rotation.0); } Err(_) => r.nothing::<T>(7) }
     match a.path.position_in(tree, to) { Ok(p) => r.vector(p), Err(_) => r.nothing::<T>(3) }
     let stamped = |s: Result<StampedPlace<T>, Error>, r: &mut Results| match s { Ok(s) => { r.put(s.at.since_epoch(date)); r.place(s.place); } Err(_) => r.nothing::<T>(10) };
     stamped(a.path.stamped_in(tree, to), r);
@@ -182,7 +183,7 @@ pub unsafe extern "C" fn orekit_rs_field_spacecraft_between(tree: &Growing, kind
                 frame, rules: Interpolation { points: own as usize, threshold: limits[i][0] }, orbit: part(orbit, orbit_in, moving), free: part(free, free_in, moving),
                 mass: by(mass), attitude: part(attitude, attitude_in, turning), extra: by(extra),
             };
-            let found = samples.ok_or(Error::Orbit).and_then(|samples| how.state(&tree, &samples, &at));
+            let found = samples.and_then(|samples| how.state(&tree, &samples, &at).ok()).ok_or_else(|| Error::told("no samples"));
             let mut r = Results(out);
             describe(growing, found.as_ref(), date, false, &mut r);
             r.end();

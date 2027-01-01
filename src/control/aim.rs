@@ -3,8 +3,9 @@
 //! What is found from the state lies in the plane of the orbit, and like Orekit's it is meant for a satellite whose axes are those of the inertial frame: the impulse is
 //! taken in the satellite frame. It does not know the direction of time either, so that going backward does not undo it.
 pub mod field;
+use crate::errors::Error;
 use crate::analytical::partials::{brouwer_lyddane, eckstein_hechler, equinoctial_from_state, mean_elements, state, Circular, Equinoctial, Keplerian, State, Varying};
-use crate::analytical::{Rejected, Search, Zonal};
+use crate::analytical::{Search, Zonal};
 use crate::coordinates::FieldPlace;
 use crate::dsst::{self, Averaged, Term};
 use crate::frames::{Earth, FieldTree, Frame, Tree};
@@ -143,13 +144,13 @@ impl Mean {
             Theory::BrouwerLyddane(field) => {
                 let osculating = equinoctial_from_state(now, mu).ok()?;
                 let elements = |mean: &State<T>| brouwer_lyddane::Model::elements_for(Keplerian::from_state(*mean, mu), &field);
-                let mean = mean_elements(now, osculating, field.radius, search, damping, elements, |x| state(x, mu)).ok()?;
+                let mean = mean_elements("Brouwer-Lyddane", now, osculating, field.radius, search, damping, elements, |x| state(x, mu)).ok()?;
                 Some(semi_major_axis(mean, mu))
             }
             Theory::EcksteinHechler(field) => {
                 let osculating = equinoctial_from_state(now, mu).ok()?;
                 let elements = |mean: &Circular<T>| eckstein_hechler::Model::elements_for(*mean, &field);
-                Some(mean_elements(Circular::from_state(now, mu).ok()?, osculating, field.radius, search, damping, elements, Circular::from_equinoctial).ok()?.a)
+                Some(mean_elements("Eckstein-Hechler", Circular::from_state(now, mu).ok()?, osculating, field.radius, search, damping, elements, Circular::from_equinoctial).ok()?.a)
             }
             Theory::Dsst(field) => {
                 const RADIUS: f64 = 6378136.6;
@@ -159,11 +160,11 @@ impl Mean {
                 let [a, ex, ey, hx, hy, l] = osculating.map(T::value);
                 let elements = |mean: &Equinoctial<T>| {
                     let mut averaged = Averaged::with(forces, site.date, &[a, ex, ey, hx, hy, l, 0.0]);
-                    let [a, ex, ey, hx, hy, l] = averaged.osculating_by_zonal(site.date, *mean).ok_or(Rejected::NotElliptic)?;
-                    Ok([a, ex, ey, hx, hy, argument(Origin::Longitude, Anomaly::Mean, l, ex, ey, Anomaly::True).ok().ok_or(Rejected::NotElliptic)?])
+                    let [a, ex, ey, hx, hy, l] = averaged.osculating_by_zonal(site.date, *mean).ok_or_else(|| Error::told("no osculating elements"))?;
+                    Ok([a, ex, ey, hx, hy, argument(Origin::Longitude, Anomaly::Mean, l, ex, ey, Anomaly::True)?])
                 };
                 // Orekit gives the mean orbit back as position and velocity, like the osculating one
-                Some(semi_major_axis(state(&mean_elements(osculating, osculating, RADIUS, search, damping, elements, |x| *x).ok()?, mu), mu))
+                Some(semi_major_axis(state(&mean_elements("DSST", osculating, osculating, RADIUS, search, damping, elements, |x| *x).ok()?, mu), mu))
             }
             Theory::Sgp4 => {
                 const RADIUS: f64 = 6378135.0;

@@ -60,7 +60,7 @@ impl<T: Scalar> FieldTurn<T> {
     /// of the larger vector.
     pub fn aligning(from: [FieldPlace<T>; 2], to: [FieldPlace<T>; 2], tolerance: f64) -> Option<Self> {
         let ends = to.map(|v| v.position);
-        let rotation = FieldRotation::aligning(from.map(|u| u.position), ends)?;
+        let rotation = FieldRotation::aligning(from.map(|u| u.position), ends).ok()?;
         let rate = crossing(ends, from_fn(|i| rotation.apply(from[i].velocity) - to[i].velocity), tolerance)?;
         let acceleration = crossing(ends, from_fn(|i| {
             let turned = rotation.apply(from[i].acceleration);
@@ -107,7 +107,7 @@ impl<T: Scalar> FieldTurn<T> {
     pub fn shifted_by(self, dt: T) -> Self {
         let linear = Self::uniform(self.linear(dt), self.rate);
         let size = self.acceleration.norm();
-        let Some(bend) = FieldRotation::from_axis_angle(self.acceleration, size * (dt.square() * 0.5), FrameTransform) else { return linear };
+        let Ok(bend) = FieldRotation::from_axis_angle(self.acceleration, size * (dt.square() * 0.5), FrameTransform) else { return linear };
         Self { rotation: bend, rate: self.acceleration.by(dt), acceleration: self.acceleration }.after(linear)
     }
 

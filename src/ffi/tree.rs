@@ -6,7 +6,8 @@ use super::Context;
 use crate::bodies::Ephemeris;
 use crate::ccsds::Motion;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::frames::{on_elements, on_orbit, Conditions, Conventions, EarthFrame, Frame, FrameError, FullTransform, Grid, Hanging, Interpolating, Mover, Orphan, Path, Provider, Shifting, StaticTransform, Transform, Tree};
+use crate::errors::{Error, Orekit};
+use crate::frames::{on_elements, on_orbit, Conditions, Conventions, EarthFrame, Frame, FullTransform, Grid, Hanging, Interpolating, Mover, Orphan, Path, Provider, Shifting, StaticTransform, Transform, Tree};
 use crate::ground::Tracking;
 use crate::lof::Lof;
 use crate::math::Vector3;
@@ -365,6 +366,6 @@ pub unsafe extern "C" fn orekit_rs_tree_states(tree: &Growing, what: i32, from: 
 pub extern "C" fn orekit_rs_tree_orbit(tree: &mut Growing, from: i32, to: i32, date: &Epoch, row: &Row, out: &mut Row) -> i32 {
     *out = NO_ROW;
     let [from, to] = [from, to].map(|i| tree.frames[i as usize]);
-    let result = row.orbit().ok_or(FrameError::NoOrbit).and_then(|orbit| tree.tree.orbit(&orbit, from, to, *date)).map(|orbit| *out = Row::of(&orbit));
+    let result = row.orbit().ok_or_else(|| Error::from(Orekit::UndefinedOrbit)).and_then(|orbit| tree.tree.orbit(&orbit, from, to, *date)).map(|orbit| *out = Row::of(&orbit));
     tree.done(result)
 }

@@ -120,7 +120,7 @@ impl<T: Scalar> Source<'_, T> {
 /// From positions around a base to the Earth-fixed frame. Although the base has no derivatives, Orekit computes the frame in another way, with other last bits, at dates that have some.
 fn to_earth<T: Scalar>(earth: &Ellipsoid, base: &Geodetic, date: &FieldEpoch<T>) -> Option<FieldStaticTransform<T>> {
     if date.has_zero_field() { return Some(ToEarth::new(earth, base).frame()); }
-    Some(earth.field_station(&FieldGeodetic::fixed(base))?.inverse())
+    Some(earth.field_station(&FieldGeodetic::fixed(base)).ok()?.inverse())
 }
 
 impl Ionosphere {
@@ -160,10 +160,10 @@ impl Ionex {
     #[allow(clippy::too_many_arguments)]
     fn field_delay<T: Scalar>(&self, earth: &Ellipsoid, from: Vector3, to: Triple<T>, how: Interpolation, date: &FieldEpoch<T>, elevation: T, frequency: f64) -> Option<T> {
         let Triple([x, y, z]) = to;
-        let sight = Triple([x - from.x, y - from.y, z - from.z]).unit()?;
+        let sight = Triple([x - from.x, y - from.y, z - from.z]).unit().ok()?;
         let (file, before) = self.find(date.date)?;
         let from = Triple::fixed(from);
-        let line = FieldLine::through(from, Triple::sum_of([1.0, 1.0e6], [from, sight]))?;
+        let line = FieldLine::through(from, Triple::sum_of([1.0, 1.0e6], [from, sight])).ok()?;
         let Some(crossing) = earth.field_at_altitude(&line, T::from(file.height), from, None) else { return Some(T::ZERO) };
         let content = file.field_content(before, how, date, crossing.delta(), crossing.alpha());
         let content = if file.slanted { content } else { content * field_slant(elevation, file.radius, file.height) };

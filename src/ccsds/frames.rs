@@ -6,7 +6,7 @@ use super::odm::Segment;
 use super::turn::Motion;
 use crate::bodies::{self, BodyAxes, BodyFrame, Ephemeris};
 use crate::covariance::Reference;
-use crate::frames::{Chain, Conventions, Earth, EarthFrame, Frame, FrameError, FullTransform, ItrfVersion, Tree};
+use crate::frames::{Chain, Conventions, Earth, EarthFrame, Frame, FullTransform, ItrfVersion, Tree};
 use crate::lof::Lof;
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Orbit};
@@ -39,7 +39,7 @@ pub enum NameError {
     NoChange(String, String),
     /// Name of an orbital frame that Orekit has no axes for.
     NoAxes(String),
-    Tree(FrameError),
+    Tree(crate::errors::Error),
 }
 
 impl fmt::Display for NameError {
@@ -58,7 +58,7 @@ impl fmt::Display for NameError {
 
 impl std::error::Error for NameError {}
 
-impl From<FrameError> for NameError { fn from(e: FrameError) -> Self { Self::Tree(e) } }
+impl From<crate::errors::Error> for NameError { fn from(e: crate::errors::Error) -> Self { Self::Tree(e) } }
 
 type Outcome<T> = Result<T, NameError>;
 
@@ -200,7 +200,7 @@ impl<'a> Names<'a> {
 
     /// The change between two frames of a message over an inertial one. `state` gives the motion of the satellite in that frame, for names relative to an orbit.
     pub fn transform(&self, tree: &mut Tree<'a>, [from, to]: [&FrameName; 2], pivot: Frame, date: Epoch, state: impl Fn() -> [Vector3; 3]) -> Outcome<FullTransform> {
-        if !tree.is_inertial(pivot) { return Err(FrameError::NotInertial(tree.name(pivot).into()).into()); }
+        if !tree.is_inertial(pivot) { return Err(tree.turning(pivot).into()); }
         let mut outward = |name: &FrameName| -> Outcome<[FullTransform; 2]> {
             if name.kind == Celestial {
                 let frame = self.frame(tree, Some(name))?;
@@ -238,16 +238,16 @@ impl Segment {
     /// wanted in Cartesian coordinates. `mu` is that of the message.
     pub fn orbit<'a>(&self, names: &mut Names<'a>, tree: &mut Tree<'a>, cartesian: bool, mu: f64) -> Outcome<(Orbit, Frame)> {
         let frame = names.states(tree, &self.metadata)?;
-        if !tree.is_inertial(frame) { return Err(FrameError::NotInertial(tree.name(frame).into()).into()); }
+        if !tree.is_inertial(frame) { return Err(tree.turning(frame).into()); }
         let orbit = match (self.keplerian(), self.state()) {
-            (Some(k), _) if !cartesian => Orbit::new(Variables::Keplerian(k.kind), [k.a, k.e, k.i, k.perigee, k.node, k.anomaly], self.own_mu().unwrap_or(mu)).ok(),
+            (Some(k), _) if !cartesian => Orbit::new(Variables::Keplerian(k.kind), [k.a, k.e, k.i, k.perigee, k.node, k.anomaly], self.own_mu().unwrap_or(mu))?,
             (_, Some((_, state))) => {
                 let [p, v, a] = state.map(|[x, y, z]| Vector3::new(x, y, z));
-                Orbit::from_motion(if cartesian { Variables::Cartesian } else { Variables::Keplerian(Anomaly::True) }, p, v, a, mu).ok()
+                Orbit::from_motion(if cartesian { Variables::Cartesian } else { Variables::Keplerian(Anomaly::True) }, p, v, a, mu)?
             }
-            _ => None,
+            _ => return Err(crate::errors::Error::from(crate::errors::Orekit::UndefinedOrbit).into()),
         };
-        Ok((orbit.ok_or(FrameError::NoOrbit)?, frame))
+        Ok((orbit, frame))
     }
 
     fn own_mu(&self) -> Option<f64> { self.elements.as_ref()?.number("GM") }

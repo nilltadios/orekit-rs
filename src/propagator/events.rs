@@ -1,6 +1,7 @@
 //! Detectors of events that go along with a propagation, and what their handler makes of the events: the counterpart of `EventDetector` and `EventHandler` in propagators.
+use crate::errors::Error;
 use super::common::Common;
-use super::{Error, State};
+use super::{State, no_event, nowhere};
 use crate::events::{Detector, Effect, Lookout, Scene};
 use crate::propagation::events::Lost;
 use crate::propagation::Action;
@@ -61,8 +62,8 @@ pub(crate) struct Watch<'c> { pub look: Lookout<'c>, handler: &'c mut (dyn Event
 impl<'c> Watch<'c> {
     pub(super) fn new(events: Events<'c>, common: &Common, first: &State, forward: bool) -> Result<Self, Error> {
         let Events { scene, detectors, handler } = events;
-        let own = common.world.tree.for_events(common.frame).ok_or(Error::Detector("detectors look at states in GCRF, TEME or the frame of a body only"))?;
-        let look = Lookout::new(scene, detectors, own, first.orbit().is_some(), forward).map_err(Error::Detector)?;
+        let own = common.world.tree.for_events(common.frame).ok_or_else(|| Error::refused("detectors look at states in GCRF, TEME or the frame of a body only"))?;
+        let look = Lookout::new(scene, detectors, own, first.orbit().is_some(), forward).map_err(Error::refused)?;
         Ok(Self { look, handler, forward, changed: None })
     }
     pub(super) fn telling(self, changed: &'c dyn Fn(&State)) -> Self { Self { changed: Some(changed), ..self } }
@@ -71,7 +72,7 @@ impl<'c> Watch<'c> {
         (0..self.look.len()).try_for_each(|k| {
             self.handler.begin(k, first, target)?;
             self.look.begin(first, target);
-            self.look.broken().map_or(Ok(()), |date| Err(Error::Event(date)))
+            self.look.broken().map_or(Ok(()), |date| Err(no_event(date)))
         })
     }
 
@@ -80,7 +81,7 @@ impl<'c> Watch<'c> {
 
     /// Tells the handler. Gives what follows and, if that is another one, the state to go on from.
     pub fn occurred(&mut self, k: usize, state: &State, increasing: bool) -> Result<(Action, Option<State>), Error> {
-        let fails = || Error::Model(state.date);
+        let fails = || nowhere(state.date);
         let (told, increasing) = self.look.told(k, state, increasing).ok_or_else(fails)?;
         let new = match self.handler.occurred(&Event { detector: k, state: &told, increasing, forward: self.forward })? {
             Answer::Continue => return Ok((Action::Continue, None)),
@@ -88,7 +89,7 @@ impl<'c> Watch<'c> {
             Answer::LookAgain => return Ok((Action::LookAgain, None)),
             Answer::Change(Effect::Restart) => None,
             Answer::Reset(new) => Some(new),
-            Answer::Change(Effect::Impulse { attitude: Some(law), .. }) if !self.look.fits(&law) => return Err(Error::Detector("the law of an impulse can look at the Earth only in GCRF or TEME")),
+            Answer::Change(Effect::Impulse { attitude: Some(law), .. }) if !self.look.fits(&law) => return Err(Error::refused("the law of an impulse can look at the Earth only in GCRF or TEME")),
             // an impulse is given where the detector sees the event, while other changes begin with what the filter tells
             Answer::Change(effect) => Some(self.look.changed(&effect, if let Effect::Add { .. } = effect { &told } else { state }).ok_or_else(fails)?),
         };
@@ -99,5 +100,5 @@ impl<'c> Watch<'c> {
     pub fn finish(&mut self, end: &State) -> Result<(), Error> { (0..self.look.len()).try_for_each(|k| self.handler.finish(k, end)) }
 
     /// Why the search has ended.
-    pub fn lost(&self, Lost(date): Lost<Epoch>) -> Error { Error::Event(self.look.broken().unwrap_or(date)) }
+    pub fn lost(&self, Lost(date): Lost<Epoch>) -> Error { no_event(self.look.broken().unwrap_or(date)) }
 }

@@ -1,11 +1,13 @@
 //! Propagators that know the state at any date from a formula or from what is stored: the counterpart of `AbstractAnalyticalPropagator`.
+use crate::errors::{Error, Orekit};
+use crate::analytical::flight::no_matrices;
 use super::common::{attitude, Common, Site};
 use super::matrices::{open, Followed, Following, Harvester, Wanted};
-use super::{Along, Bounded, Error, Numbers, Path, Propagator, Provided, State, Step, StepHandler, Watch, World};
+use super::{Along, Bounded, Numbers, Path, Propagator, Provided, State, Step, StepHandler, Watch, World, never_there, no_event, no_start, nowhere};
 use crate::analytical::flight::{self, Flight, Theory, ToInertial};
 use crate::analytical::{glonass, intelsat, Model};
 use crate::attitude::{self, Law, Motion};
-use crate::frames::{Frame, FrameError, FullTransform, Tree};
+use crate::frames::{Frame, FullTransform, Tree};
 use crate::gnss::partials::Inertial;
 use crate::gnss::refit::Orbiting;
 use crate::gnss::StateMessage;
@@ -91,7 +93,7 @@ pub trait Formula: Send {
     /// Whether a propagation can end at a date, if there is a state.
     fn reaches(&self, _date: Epoch) -> bool { true }
     /// Starts anew from a state.
-    fn reset(&mut self, _state: &State, _world: World) -> (Adopted, Result<(), Error>) { (Adopted::Former, Err(Error::Fixed)) }
+    fn reset(&mut self, _state: &State, _world: World) -> (Adopted, Result<(), Error>) { (Adopted::Former, Err(Orekit::NonResetableState.into())) }
     /// The initial state, if that is somebody else's.
     fn initial(&self) -> Option<Option<State>> { None }
     /// A position, and a velocity if that is wanted too, if these are found without going there.
@@ -103,7 +105,7 @@ pub trait Formula: Send {
     /// Another mass, for a formula whose new initial state is its own.
     fn weigh(&mut self, _mass: f64) {}
     /// Changes the motion from a state on, or before it, up to the next change.
-    fn reset_from(&mut self, _state: &State, _forward: bool, _world: World) -> Result<After, Error> { Err(Error::Fixed) }
+    fn reset_from(&mut self, _state: &State, _forward: bool, _world: World) -> Result<After, Error> { Err(Orekit::NonResetableState.into()) }
 }
 
 /// A propagator by formula. Its type says which one, so that nothing within is looked up at run time.
@@ -144,8 +146,8 @@ impl<'a, F: Formula> Analytical<'a, F> {
 
     /// Refuses one whose first position is not a number, or whose orbit has no size.
     pub(crate) fn sure(self) -> Result<Self, Error> where F: Clone + 'a {
-        let first = usable(self.initial().ok_or(Error::NoState)?)?;
-        if first.position().norm() == 0.0 { Err(Error::Model(first.date)) } else { Ok(self) }
+        let first = usable(self.initial().ok_or_else(no_start)?)?;
+        if first.position().norm() == 0.0 { Err(nowhere(first.date)) } else { Ok(self) }
     }
 
     /// The same for a formula that holds only between two dates, with numbers that stay as they are.
@@ -154,7 +156,7 @@ impl<'a, F: Formula> Analytical<'a, F> {
     /// The same with a law, and numbers that are computed, which are there already.
     pub(super) fn with(common: Common<'a>, formula: F, data: &Numbers) -> Result<Self, Error> {
         let mut new = Self { common, formula, memory: Cell::default(), last: EVER, bare: false, behind: None, original: None, changed: Vec::new(), followed: Vec::new(), former: None };
-        let mut first = match new.formula.initial() { Some(theirs) => theirs.ok_or(Error::NoState)?, None => new.plain(new.formula.start())? };
+        let mut first = match new.formula.initial() { Some(theirs) => theirs.ok_or_else(no_start)?, None => new.plain(new.formula.start())? };
         for (name, values) in new.common.others(data).map(|(n, v)| (n.clone(), v.to_vec())).collect::<Vec<_>>() { first.data.put(name, values); }
         new.common.set(first);
         new.common.begin();
@@ -251,9 +253,9 @@ impl<'a, F: Formula> Analytical<'a, F> {
         let point = match (point?, self.bare) {
             (point, false) => point,
             // Orekit asks for an orbit here
-            (Point { path: Path::Free(_), .. }, _) => return Err(Error::Path),
+            (Point { path: Path::Free(_), .. }, _) => return Err(Orekit::UndefinedOrbit.into()),
             // and gets one of another date
-            _ if own != date || !self.formula.reaches(date) => return Err(Error::Outside(date)),
+            _ if own != date || !self.formula.reaches(date) => return Err(never_there(date)),
             (point, true) => Point { facing: point.facing, ..Point::new(point.path, point.mass) },
         };
         let date = own;
@@ -282,14 +284,14 @@ impl<'a, F: Formula> Analytical<'a, F> {
     fn again(&self, end: State, place: Option<usize>) -> Result<State, Error> { if self.followed.is_empty() && (!F::SEARCHES || place.is_some() && self.asked(end.date) == place) { Ok(end) } else { self.state(end.date) } }
 
     /// Orekit goes on for ever where a formula gives the state of another date.
-    fn arrive(&self, target: Epoch) -> Result<State, Error> { let end = self.state(target)?; if end.date == target && self.formula.reaches(target) { Ok(end) } else { Err(Error::Outside(target)) } }
+    fn arrive(&self, target: Epoch) -> Result<State, Error> { let end = self.state(target)?; if end.date == target && self.formula.reaches(target) { Ok(end) } else { Err(never_there(target)) } }
 
     /// States at several dates, one after the other, without the calls through an interface and without a start.
     pub fn states(&self, dates: &[Epoch], mut each: impl FnMut(usize, Result<State, Error>)) { for (i, &date) in dates.iter().enumerate() { each(i, self.state(date)); } }
 }
 
 /// Refuses a state that is not a number. Where Kepler's equation has no solution, Orekit goes on with one and fails only when it is asked for the position.
-fn usable(s: State) -> Result<State, Error> { if s.position().x.is_nan() { Err(Error::Model(s.date)) } else { Ok(s) } }
+fn usable(s: State) -> Result<State, Error> { if s.position().x.is_nan() { Err(nowhere(s.date)) } else { Ok(s) } }
 
 /// How often the state may change in one propagation. Orekit has no limit and never ends if an event comes back at once each time.
 const MOST_CHANGES: usize = 100_000;
@@ -297,7 +299,7 @@ const MOST_CHANGES: usize = 100_000;
 impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
     /// Goes from a state to a date with detectors, step by step from one change of the state to the next.
     fn watched(&mut self, first: State, target: Epoch, along: Along) -> Result<State, Error> {
-        let Along { mut steps, events: Some(events), .. } = along else { return Err(Error::NoState) };
+        let Along { mut steps, events: Some(events), .. } = along else { return Err(no_start()) };
         let forward = target >= first.date;
         let mut watch = Watch::new(events, &self.common, &first, forward)?;
         watch.begin(&first, target)?;
@@ -308,7 +310,7 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
             let there = self.asked(from.date);
             let to = self.state(target)?;
             // what is stored may end before; detectors still look at the way up to there
-            if to.date == target && !self.formula.reaches(target) { return Err(Error::Outside(target)); }
+            if to.date == target && !self.formula.reaches(target) { return Err(never_there(target)); }
             let ends = [(from.date, there), (to.date, self.asked(target))];
             // matrices are asked for again at the start, where the first ones may be given ones
             let start = if self.followed.is_empty() { (there, from.clone()) } else { (ends[1].1, to.clone()) };
@@ -318,10 +320,10 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
             begun = true;
             let gone = gone.and_then(|()| walk(&mut states, ends[0], ends[1], &mut course, &mut Vec::new()));
             let Course { from: last, new, failed, .. } = course;
-            if let Some(why) = failed.or_else(|| watch.look.broken().map(Error::Event)) { return Err(why); }
+            if let Some(why) = failed.or_else(|| watch.look.broken().map(no_event)) { return Err(why); }
             let mut show = |ends: [&State; 2]| match &mut steps { Some(handler) => handler.step(&Leg { by: self, ends, forward }), None => Ok(()) };
             let (end, place) = match gone.map_err(|lost| watch.lost(lost))? {
-                None if to.date != target => return Err(Error::Outside(target)),
+                None if to.date != target => return Err(never_there(target)),
                 None => { show([&last, &to])?; (to, ends[1].1) }
                 Some((Action::Stop, (date, _))) => { let (end, place) = (self.state(date)?, self.asked(date)); show([&last, &end])?; (end, place) }
                 Some(_) => {
@@ -337,7 +339,7 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
             watch.finish(&end)?;
             return Ok(end);
         }
-        Err(Error::Endless(from.date))
+        Err(Error::endless(format!("events change the state again and again near {:?}", from.date)))
     }
 }
 
@@ -362,8 +364,8 @@ impl<F: Formula> Course<'_, '_, '_, '_, F> {
         }
         let [(_, here), _] = &self.recent;
         // in Orekit an orbit that far away can have no velocity either, because its derivatives overflow
-        let nowhere = |s: &State| s.position().x.is_nan() || s.velocity().x.is_nan() || s.position().norm_sq() > 1.0e60 && s.motion().is_none();
-        if nowhere(here) { self.failed = Some(Error::Model(date)); return None; }
+        let missing = |s: &State| s.position().x.is_nan() || s.velocity().x.is_nan() || s.position().norm_sq() > 1.0e60 && s.motion().is_none();
+        if missing(here) { self.failed = Some(nowhere(date)); return None; }
         Some(act(self.watch, here))
     }
 }
@@ -418,7 +420,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
     fn withdraw(&mut self, name: &str) { self.common.provided.retain(|p| p.name() != name); }
     fn matrices(&mut self, wanted: Wanted) -> Result<Box<dyn Harvester + 'a>, Error> {
         let wanted = wanted.sorted();
-        let flight = self.leading().ok_or(Error::Matrices)?.clone();
+        let flight = self.leading().ok_or_else(no_matrices)?.clone();
         let now = Arc::new(Mutex::new(Followed::new(flight, self.common.world.earth, self.common.initial()?.date, &wanted)?));
         let following = Following { name: wanted.name.as_str().into(), names: wanted.names(), now: now.clone() };
         self.common.provide(Provided::numbers(following.clone()))?;
@@ -437,7 +439,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
     }
 
     fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error> {
-        if EVER.contains(&start) { return Err(Error::Infinite); }
+        if EVER.contains(&start) { return Err(Orekit::CannotStartPropagationFromInfinity.into()); }
         self.common.begin();
         self.last[0] = start;
         self.common.announce(target)?;
@@ -484,7 +486,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
         if let Some(there) = self.formula.aside(date, frame, true) { return there; }
         let there = self.propagate(date)?;
         // Orekit asks for the acceleration too
-        there.motion().ok_or(Error::Model(date))?;
+        there.motion().ok_or_else(|| nowhere(date))?;
         Ok(there.position_velocity_in(self.common.world.tree, frame))
     }
 
@@ -558,11 +560,11 @@ impl Formula for Flight {
     fn start(&self) -> Epoch { self.start }
     fn at(&self, date: Epoch, site: Site, memory: &mut ResonanceCursor) -> Result<Point, Error> {
         let to_inertial = || site.from_ground(date);
-        let placed = self.place(date, memory, ToInertial::Whole(&to_inertial)).ok_or(Error::Model(date))?;
+        let placed = self.place(date, memory, ToInertial::Whole(&to_inertial)).ok_or_else(|| nowhere(date))?;
         Ok(Point { facing: placed.facing.map(Path::Orbit), ..Point::new(Path::Orbit(placed.state.orbit), placed.state.mass) })
     }
     fn reset(&mut self, state: &State, world: World) -> (Adopted, Result<(), Error>) {
-        let Some(&orbit) = state.orbit() else { return (Adopted::Former, Err(Error::Path)) };
+        let Some(&orbit) = state.orbit() else { return (Adopted::Former, Err(Orekit::UndefinedOrbit.into())) };
         let done = self.reset_initial(&flight::State { date: state.date, orbit, mass: state.mass }, Some(world.earth));
         let adopted = match (self.theory(), &done) {
             // these keep a state that they refuse as their initial one
@@ -578,7 +580,7 @@ impl Formula for Flight {
     fn weighs_first(&self) -> bool { matches!(self.theory(), Theory::Navigation(..)) }
     fn asks_first(&self) -> bool { matches!(self.theory(), Theory::Kepler(_)) }
     fn reset_from(&mut self, state: &State, forward: bool, world: World) -> Result<After, Error> {
-        let orbit = *state.orbit().ok_or(Error::Path)?;
+        let orbit = *state.orbit().ok_or(Orekit::UndefinedOrbit)?;
         Flight::reset_from(self, &flight::State { date: state.date, orbit, mass: state.mass }, forward, Some(world.earth))?;
         Ok(if let Theory::Navigation(..) = self.theory() { After::Start } else { After::Numbers })
     }
@@ -620,12 +622,12 @@ impl<M> Fixed<M> {
     /// What the formula gives in the frame of the propagator, about a central body for which it is an orbit.
     fn seen(&self, site: Site, date: Epoch, s: attitude::State, mu: f64) -> Result<Point, Error> {
         let Site { world, frame, .. } = site;
-        if !world.tree.is_inertial(frame) { return Err(FrameError::NotInertial(world.tree.name(frame).into()).into()); }
+        if !world.tree.is_inertial(frame) { return Err(world.tree.turning(frame).into()); }
         // what the propagator keeps is for the frame of the Earth, which this one need not be
         let change = if self.ground == world.ground { site.from_ground(date) } else { world.tree.transform::<FullTransform>(self.ground, frame, date) };
         let [p, v, a] = change.apply([s.position, s.velocity, s.acceleration]);
-        if p.x.is_nan() { return Err(Error::Model(date)); }
-        Ok(Point::new(Path::Orbit(Orbit::from_motion(Variables::Cartesian, p, v, a, mu).ok().ok_or(Error::Model(date))?), self.mass))
+        if p.x.is_nan() { return Err(nowhere(date)); }
+        Ok(Point::new(Path::Orbit(Orbit::from_motion(Variables::Cartesian, p, v, a, mu).ok().ok_or_else(|| nowhere(date))?), self.mass))
     }
 }
 

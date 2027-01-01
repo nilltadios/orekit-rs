@@ -1,7 +1,7 @@
 //! Motion around a flattened body by formulas for mean elements with derivatives: what `FieldEcksteinHechlerPropagator` and `FieldBrouwerLyddanePropagator` have in common.
 use super::formula::{Analytical, Formula};
-use super::{Error, FieldLaw, FieldPath, FieldState};
-use crate::analytical::{Rejected, Zonal};
+use super::{Error, FieldLaw, FieldPath, FieldState, Orekit};
+use crate::analytical::Zonal;
 use crate::frames::{FieldTree, Frame};
 use crate::math::gradient::Real;
 use crate::math::scalar::Scalar;
@@ -20,6 +20,8 @@ pub trait Theory<T: Scalar>: Clone {
     fn mean_variables(osculating: Variables) -> Variables;
     /// How often the search for mean elements may try.
     const TRIES: u32;
+    /// As Orekit calls it in messages.
+    const NAME: &str;
     /// With the drag term M2 (rad/s²), if the theory has one.
     fn new(mean: FieldOrbit<T>, field: &Zonal, mu: T, m2: T) -> Result<Self, Error>;
     /// The osculating orbit in the elements of the theory.
@@ -34,10 +36,10 @@ pub struct Averaged<T, M> { field: Zonal, mu: T, m2: T, spans: FieldSpans<(M, Fr
 
 impl<T: Scalar, M: Theory<T>> Averaged<T, M> {
     /// The theory for a mean orbit in any variables.
-    fn theory(mean: &FieldOrbit<T>, field: &Zonal, mu: T, m2: T) -> Result<M, Error> { M::new(mean.convert(M::VARIABLES).ok().ok_or(Error::Orbit)?, field, mu, m2) }
+    fn theory(mean: &FieldOrbit<T>, field: &Zonal, mu: T, m2: T) -> Result<M, Error> { M::new(mean.convert(M::VARIABLES)?, field, mu, m2) }
 
     fn span(field: &Zonal, mu: T, m2: T, path: &FieldPath<T>, mass: T, is_mean: bool) -> Result<(M, Frame, T), Error> {
-        let FieldPath::Orbit(orbit, frame) = path else { return Err(Error::Path) };
+        let FieldPath::Orbit(orbit, frame) = path else { return Err(Orekit::UndefinedOrbit.into()) };
         // the derivatives of attraction and drag do not take part in the search
         let mean = if is_mean { orbit.clone() } else { Self::mean_of(orbit, &Zonal { mu: mu.value(), ..*field }, m2.value())? };
         Ok((Self::theory(&mean, field, mu, m2)?, *frame, mass))
@@ -45,28 +47,34 @@ impl<T: Scalar, M: Theory<T>> Averaged<T, M> {
 
     /// From a state whose orbit is first converted to the elements of the theory.
     fn whole_span(field: &Zonal, mu: T, m2: T, state: &FieldState<T>, is_mean: bool) -> Result<(M, Frame, T), Error> {
-        let FieldPath::Orbit(orbit, frame) = &state.path else { return Err(Error::Path) };
-        Self::span(field, mu, m2, &FieldPath::Orbit(orbit.convert(M::VARIABLES).ok().ok_or(Error::Orbit)?, *frame), state.mass, is_mean)
+        let FieldPath::Orbit(orbit, frame) = &state.path else { return Err(Orekit::UndefinedOrbit.into()) };
+        Self::span(field, mu, m2, &FieldPath::Orbit(orbit.convert(M::VARIABLES)?, *frame), state.mass, is_mean)
     }
 
     /// The mean orbit of an osculating one.
     pub fn mean_of(osculating: &FieldOrbit<T>, field: &Zonal, m2: f64) -> Result<FieldOrbit<T>, Error> {
-        if osculating.semi_major_axis().value() < field.radius { return Err(Rejected::BelowReferenceRadius.into()); }
+        above(osculating, field.radius)?;
         let mu = T::from(field.mu);
-        let mean = settle(osculating, 1.0e-13, M::TRIES, |mean| Self::theory(mean, field, mu, T::from(m2))?.osculating(&mean.at, mu))?;
-        mean.convert(M::mean_variables(osculating.variables)).ok().ok_or(Error::Orbit)
+        let mean = settle(M::NAME, osculating, 1.0e-13, M::TRIES, |mean| Self::theory(mean, field, mu, T::from(m2))?.osculating(&mean.at, mu))?;
+        mean.convert(M::mean_variables(osculating.variables))
     }
 
     /// The osculating orbit in the elements of the theory.
     pub fn osculating(&self, at: &FieldEpoch<T>) -> Result<FieldOrbit<T>, Error> { self.spans.at(at).0.osculating(at, self.mu) }
 }
 
+/// Theories do not work for orbits that are smaller than the central body.
+pub(super) fn above<T: Scalar>(orbit: &FieldOrbit<T>, radius: f64) -> Result<(), Error> {
+    let a = orbit.semi_major_axis().value();
+    if a < radius { Err(Error::new(Orekit::TrajectoryInsideBrillouinSphere, [a.into()])) } else { Ok(()) }
+}
+
 /// The mean orbit from which a theory gives this one, found step by step (`FixedPointConverter`). The search ends by the values alone, so that the derivatives can be behind.
-pub(super) fn settle<T: Scalar>(osculating: &FieldOrbit<T>, tolerance: f64, tries: u32, theory: impl Fn(&FieldOrbit<T>) -> Result<FieldOrbit<T>, Error>) -> Result<FieldOrbit<T>, Error> {
+pub(super) fn settle<T: Scalar>(name: &str, osculating: &FieldOrbit<T>, tolerance: f64, tries: u32, theory: impl Fn(&FieldOrbit<T>) -> Result<FieldOrbit<T>, Error>) -> Result<FieldOrbit<T>, Error> {
     let elements = |orbit: &FieldOrbit<T>| {
         use Element::*;
         let mut all = [T::ZERO; 6];
-        for (x, element) in all.iter_mut().zip([SemiMajorAxis, Ex, Ey, Hx, Hy, Longitude(Anomaly::True)]) { *x = orbit.get(element).ok().ok_or(Error::Orbit)?; }
+        for (x, element) in all.iter_mut().zip([SemiMajorAxis, Ex, Ey, Hx, Hy, Longitude(Anomaly::True)]) { *x = orbit.get(element)?; }
         Ok::<_, Error>(all)
     };
     let target = elements(osculating)?;
@@ -80,9 +88,9 @@ pub(super) fn settle<T: Scalar>(osculating: &FieldOrbit<T>, tolerance: f64, trie
         gaps[5] = normalize_angle(gaps[5], T::ZERO);
         if gaps.iter().zip(limits).all(|(gap, limit)| gap.value().abs() < limit) { return Ok(mean); }
         for (x, gap) in now.iter_mut().zip(gaps) { *x = *x + gap; }
-        mean = FieldOrbit::new(FieldElements { variables: Variables::Equinoctial(Anomaly::True), values: now }, osculating.at, osculating.mu).ok().ok_or(Error::Orbit)?;
+        mean = FieldOrbit::new(FieldElements { variables: Variables::Equinoctial(Anomaly::True), values: now }, osculating.at, osculating.mu)?;
     }
-    Err(Rejected::NotConverged.into())
+    Err(Error::new(Orekit::UnableToComputeMeanParameters, [name.into(), (tries + 1).into()]))
 }
 
 impl<T: Scalar, M: Theory<T>> Formula<T> for Averaged<T, M> {

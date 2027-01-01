@@ -42,6 +42,8 @@ pub enum Own {
     Unchecked,
     /// Orekit reads a damaged file, but loses or makes up data.
     Damaged,
+    /// Orekit would go on for ever.
+    Endless,
     /// What a function of the user said.
     Told,
 }
@@ -76,6 +78,10 @@ impl Error {
     /// For a file that Orekit reads with a loss, with what was lost or made up.
     #[cold]
     pub fn damaged(what: impl Into<Cow<'static, str>>) -> Self { Self::new(Own::Damaged, [Part::File, Part::Text(what.into())]) }
+
+    /// For a loop of Orekit that never ends.
+    #[cold]
+    pub fn endless(why: impl Into<Cow<'static, str>>) -> Self { Self::new(Own::Endless, [Part::Text(why.into())]) }
 
     /// For what a function of the user said.
     #[cold]
@@ -119,6 +125,7 @@ impl Message {
             Self::Own(Own::Refused) => "REFUSED",
             Self::Own(Own::Unchecked) => "UNCHECKED",
             Self::Own(Own::Damaged) => "DAMAGED",
+            Self::Own(Own::Endless) => "ENDLESS",
             Self::Own(Own::Told) => "TOLD",
         }
     }
@@ -131,6 +138,7 @@ impl Message {
             Self::Own(Own::Refused) => "not possible with orekit-rs, unlike Orekit: {0}",
             Self::Own(Own::Unchecked) => "not possible, and Orekit has no message for it: {0}",
             Self::Own(Own::Damaged) => "file {0} is damaged, and Orekit would lose or make up data: {1}",
+            Self::Own(Own::Endless) => "not possible, and Orekit would never end: {0}",
             Self::Own(Own::Told) => "{0}",
         }
     }

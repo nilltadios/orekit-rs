@@ -1,5 +1,6 @@
 //! Parameters of the same name, which always have the same value.
-use super::{by_name, check_scale, Dates, Driver, Error, Side};
+use super::{by_name, check_scale, Dates, Driver, Side};
+use crate::errors::Error;
 use crate::events::Limit;
 use crate::lof::Number as _;
 use crate::time::Epoch;
@@ -158,7 +159,7 @@ impl<D: Dates> Drivers<D> {
     /// The common parameter of a new group.
     fn start(&mut self, id: usize) -> Result<usize, Error> {
         let mut driver = self.all[id].driver.clone();
-        check_scale(driver.scale)?;
+        check_scale(&driver.name, driver.scale)?;
         driver.set(driver.value);
         let (g, common) = (self.groups.len(), self.all.len());
         self.all.push(Joined { driver, group: Some(g), burn: None });
@@ -220,7 +221,7 @@ mod tests {
         all.set(ids[0], 8.0);
         assert_eq!((all[a].value(), all[b].value(), all[ids[0]].value()), (8.0, 4.0, 8.0));
         // another parameter does not allow this
-        assert_eq!(all.set_least(a, 6.0), Err(Error::LeastAboveMost));
+        assert!(all.set_least(a, 6.0).unwrap_err().is(crate::errors::Hipparchus::NumberTooLarge));
         assert_eq!(all[a].limits(), [0.0, 9.0]);
         all.select(b, true);
         all.filter(&mut list, true);

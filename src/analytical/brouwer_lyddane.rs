@@ -2,8 +2,11 @@
 //!
 //! The reference carries derivatives through this model, but position and velocity use only the values. Those still
 //! round differently from plain doubles: a quotient is a product with the inverse. The rates of the elements are there for whole orbits only.
+use crate::orbits::{beyond_hyperbola, negative_eccentricity, wrong_conic};
+use crate::analytical::too_eccentric;
+use crate::errors::Error;
 use super::dual::Flow;
-use super::{inclination_vector, mean_elements, true_to_eccentric, Model, Rejected, Search, Zonal};
+use super::{inclination_vector, mean_elements, true_to_eccentric, Model, Search, Zonal};
 use crate::math::fast::{acos, atan, cbrt, cos, exp, powi, sin, sin_cos, TWO_PI};
 use crate::frames::dual::Timed;
 use crate::math::lanes::Lanes;
@@ -76,10 +79,10 @@ impl BrouwerLyddane {
     pub const SEARCH: Search = Search { tolerance: 1.0e-13, limit: 200 };
 
     /// The model with these mean elements at `start`. `m2` (rad/s^2) is 0 without drag.
-    pub fn from_mean(start: Epoch, mean: Keplerian, field: &Zonal, m2: f64) -> Result<Self, Rejected> {
+    pub fn from_mean(start: Epoch, mean: Keplerian, field: &Zonal, m2: f64) -> Result<Self, Error> {
         check(&mean)?;
         let e = mean.e;
-        if e >= 1.0 { return Err(Rejected::TooEccentric); }
+        if e >= 1.0 { return Err(too_eccentric(e)); }
         let e2 = e * e;
         let n2 = 1.0 - e2;
         let n = n2.sqrt();
@@ -169,22 +172,22 @@ impl BrouwerLyddane {
 
     /// The model whose osculating elements at `start` are these. `orbit_mu` is the attraction that goes with them,
     /// normally the one of the field.
-    pub fn from_osculating(start: Epoch, orbit: Keplerian, orbit_mu: f64, field: &Zonal, m2: f64, search: Search) -> Result<Self, Rejected> {
+    pub fn from_osculating(start: Epoch, orbit: Keplerian, orbit_mu: f64, field: &Zonal, m2: f64, search: Search) -> Result<Self, Error> {
         Self::from_mean(start, Self::mean_of(start, orbit, equinoctial(&orbit), orbit_mu, field, m2, search)?.0, field, m2)
     }
 
     /// Mean elements for an osculating orbit, given as it is and as equinoctial elements with the true longitude argument. Also gives
     /// the mean elements in the latter form, unless they are those given.
-    pub(super) fn mean_of(start: Epoch, orbit: Keplerian, target: [f64; 6], orbit_mu: f64, field: &Zonal, m2: f64, search: Search) -> Result<(Keplerian, Option<[f64; 6]>), Rejected> {
+    pub(super) fn mean_of(start: Epoch, orbit: Keplerian, target: [f64; 6], orbit_mu: f64, field: &Zonal, m2: f64, search: Search) -> Result<(Keplerian, Option<[f64; 6]>), Error> {
         check(&orbit)?;
         let theory = |(mean, _)| {
             let k = Self::from_mean(start, mean, field, m2)?.osculating(0.0);
             check(&k)?;
             Ok(equinoctial(&k))
         };
-        mean_elements((orbit, None), target, field.radius, search, theory, |x| {
+        mean_elements("Brouwer-Lyddane", (orbit, None), target, field.radius, search, theory, |x| {
             let (p, v) = state(x, orbit_mu);
-            Some((Keplerian::from_state(p, v, orbit_mu, Anomaly::Eccentric).ok()?, Some(x)))
+            Ok((Keplerian::from_state(p, v, orbit_mu, Anomaly::Eccentric)?, Some(x)))
         })
     }
 
@@ -283,10 +286,13 @@ impl Model for BrouwerLyddane {
 }
 
 /// Whether these are elements of an orbit.
-pub(crate) fn check(k: &Keplerian) -> Result<(), Rejected> {
-    if k.a * (1.0 - k.e) < 0.0 { return Err(Rejected::ConicMismatch); }
-    if k.e < 0.0 { return Err(Rejected::NegativeEccentricity); }
-    if k.a <= 0.0 && 1.0 + k.e * cos(k.angle(Anomaly::True)) <= 0.0 { return Err(Rejected::AnomalyOutOfRange); }
+pub(crate) fn check(k: &Keplerian) -> Result<(), Error> {
+    if k.a * (1.0 - k.e) < 0.0 { return Err(wrong_conic(k.a, k.e)); }
+    if k.e < 0.0 { return Err(negative_eccentricity(k.e)); }
+    if k.a <= 0.0 {
+        let truth = k.angle(Anomaly::True);
+        if 1.0 + k.e * cos(truth) <= 0.0 { return Err(beyond_hyperbola(truth, k.e)); }
+    }
     Ok(())
 }
 

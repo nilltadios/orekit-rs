@@ -27,8 +27,9 @@ use crate::atmosphere::{msis::Seasons, wind, wind_through, Atmosphere};
 use crate::attitude::{Attitude, Guidance, Sky};
 use crate::bodies::{Body, BodyAxes, BodyFrame, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
+use crate::errors::Error;
 use crate::events::{Detector, Scene, Watching};
-use crate::frames::{self, Earth, FieldProvider, FieldStaticTransform, FieldKinematicTransform, FieldTransform, FieldTree, FrameError, Spin, StaticTransform, Transform, Tree};
+use crate::frames::{self, Earth, FieldProvider, FieldStaticTransform, FieldKinematicTransform, FieldTransform, FieldTree, Spin, StaticTransform, Transform, Tree};
 use crate::math::scalar::Derivative2;
 use crate::math::{Rotation, Vector3};
 use crate::parameters::{by_name, Drivers, List};
@@ -101,9 +102,9 @@ type Smooth = Derivative2<f64>;
 struct Shared(Given);
 
 impl FieldProvider<Smooth> for Shared {
-    fn full(&self, tree: &FieldTree<'_, Smooth>, date: &FieldEpoch<Smooth>) -> Result<FieldTransform<Smooth>, FrameError> { self.0.full(tree, date) }
-    fn kinematic(&self, tree: &FieldTree<'_, Smooth>, date: &FieldEpoch<Smooth>) -> Result<FieldKinematicTransform<Smooth>, FrameError> { self.0.kinematic(tree, date) }
-    fn fixed(&self, tree: &FieldTree<'_, Smooth>, date: &FieldEpoch<Smooth>) -> Result<FieldStaticTransform<Smooth>, FrameError> { self.0.fixed(tree, date) }
+    fn full(&self, tree: &FieldTree<'_, Smooth>, date: &FieldEpoch<Smooth>) -> Result<FieldTransform<Smooth>, Error> { self.0.full(tree, date) }
+    fn kinematic(&self, tree: &FieldTree<'_, Smooth>, date: &FieldEpoch<Smooth>) -> Result<FieldKinematicTransform<Smooth>, Error> { self.0.kinematic(tree, date) }
+    fn fixed(&self, tree: &FieldTree<'_, Smooth>, date: &FieldEpoch<Smooth>) -> Result<FieldStaticTransform<Smooth>, Error> { self.0.fixed(tree, date) }
 }
 
 /// Whether an attitude depends on the orientation of the Earth.

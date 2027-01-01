@@ -26,6 +26,15 @@ pub(super) fn line(error: impl Into<Error>, utc: Option<&Utc>) -> String {
     }.replace(['|', '\n'], " ")
 }
 
+/// The number that earlier comparisons give the reasons why there is no model for an orbit.
+pub(super) fn number(error: &Error) -> i32 {
+    use Orekit::*;
+    let all: [(Message, i32); 11] = [(TrajectoryInsideBrillouinSphere.into(), 1), (TooLargeEccentricityForPropagationModel.into(), 2), (UnableToComputeMeanParameters.into(), 3), (AlmostEquatorialOrbit.into(), 4),
+        (AlmostCriticallyInclinedOrbit.into(), 5), (HyperbolicOrbitNotHandledAs.into(), 6), (OrbitAEMismatchWithConicType.into(), 7), (InvalidParameterRange.into(), 8), (OrbitAnomalyOutOfHyperbolicRange.into(), 9),
+        (UnableToComputeEccentricLatitudeArgument.into(), 10), (Hipparchus::SingularMatrix.into(), 11)];
+    all.iter().find(|(message, _)| error.is(*message)).map_or(12, |x| x.1)
+}
+
 /// Writes the name of the last error that was kept on this thread, a tab and its text with this name for the file, cut to `room` bytes, and forgets it. Returns the length of the whole text, or -1 if there
 /// is no error. The language is a number in the order of `Language`; dates are in UTC with a context.
 /// # Safety

@@ -1,8 +1,9 @@
 //! Propagation of mean elements (`DSSTPropagator`).
+use crate::errors::{Error, Orekit};
 use super::integrated::{state, with_equations, Arrived, Dynamics, Integrated, Leg};
 use super::matrices::{self, Harvester, Wanted};
 use super::kept::{path, Kept};
-use super::{Error, Path, State, World};
+use super::{Path, State, World, no_numbers, no_start, nowhere};
 use crate::attitude::Law;
 use crate::dsst::{self, averaged, made, travel, Averaged, ChangingTerms, Kind, Orbit, Partials, Way};
 use crate::frames::Tree;
@@ -50,7 +51,7 @@ impl<'a> Integrated<'a, Averaging<'a>> {
 const ELEMENTS: Variables = Variables::Equinoctial(Anomaly::Mean);
 
 impl<'a> Dynamics<'a> for Averaging<'a> {
-    fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or(Error::Path) }
+    fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or_else(|| Orekit::UndefinedOrbit.into()) }
     fn variables(&self) -> Option<Variables> { Some(ELEMENTS) }
 
     fn begins(&mut self, from: &State, whole: bool) {
@@ -65,12 +66,12 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
     /// Orekit looks for the matrix in the mean elements, and what the forces decide for these stays.
     fn looks(&mut self, from: &State) -> Result<(), Error> {
         if self.given == Kind::Mean { return Ok(()); }
-        let orbit = from.orbit().ok_or(Error::Path)?;
-        let first = Orbit::of(orbit).ok_or(Error::Path)?;
+        let orbit = from.orbit().ok_or(Orekit::UndefinedOrbit)?;
+        let first = Orbit::of(orbit).ok_or(Orekit::UndefinedOrbit)?;
         let mut equations = taken(&self.equations);
         let mean = averaged(self.make(&mut equations, from.date, &first, from.mass), from.date, orbit, from.mass);
         put(&self.equations, equations);
-        mean.map(|_| ()).ok_or(Error::Model(from.date))
+        mean.map(|_| ()).ok_or_else(|| nowhere(from.date))
     }
 
     fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> {
@@ -90,7 +91,7 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
             // without an orbit or its short-period terms there is no state, and what detectors see has a law that does not turn: it stays (F465)
             if y[0].is_nan() {
                 common.still.set(turned != Turned::Whole);
-                return Err(Error::Model(date));
+                return Err(nowhere(date));
             }
             state(common, about, date, y, slope, turned, beside)
         };
@@ -99,7 +100,7 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
         let gone = with_equations(common, about, &from, false, |freight, parameters| {
             if parameters.is_some_and(|p| !self.forces.have_derivatives(p)) { return Err(Failure::NoDerivatives.into()); }
             let way = Way { forces: self.forces, averaged: &mut equations, from: from.date, target, steps: &self.steps, osculating, keep, parameters };
-            travel(way, from.orbit().ok_or(Error::Path)?, from.mass, freight, &see, handler, watch)
+            travel(way, from.orbit().ok_or(Orekit::UndefinedOrbit)?, from.mass, freight, &see, handler, watch)
         });
         put(&self.equations, equations);
         let (t, last, all, landed) = gone?;
@@ -124,9 +125,9 @@ enum Reference { /// No state was given.
 impl Averagely<'_> {
     /// The elements as the orbit itself gives them, whatever its variables.
     fn mean(state: &State) -> Result<dsst::State, Error> {
-        let orbit = state.orbit().ok_or(Error::Path)?;
-        let [a, ex, ey, hx, hy, _, mass] = Orbit::of(orbit).ok_or(Error::Path)?.state(state.mass);
-        Ok([a, ex, ey, hx, hy, orbit.mean_longitude().ok().ok_or(Error::Path)?, mass])
+        let orbit = state.orbit().ok_or(Orekit::UndefinedOrbit)?;
+        let [a, ex, ey, hx, hy, _, mass] = Orbit::of(orbit).ok_or(Orekit::UndefinedOrbit)?.state(state.mass);
+        Ok([a, ex, ey, hx, hy, orbit.mean_longitude().ok().ok_or(Orekit::UndefinedOrbit)?, mass])
     }
 }
 
@@ -136,13 +137,13 @@ impl Harvester for Averagely<'_> {
 
     fn renew(&mut self, mean: &State) -> Result<(), Error> {
         if !self.osculating { return Ok(()); }
-        let first = mean.orbit().and_then(Orbit::of).ok_or(Error::Path)?;
+        let first = mean.orbit().and_then(Orbit::of).ok_or(Orekit::UndefinedOrbit)?;
         let mut equations = self.equations.lock().unwrap_or_else(|e| e.into_inner());
         // even before the first propagation this decides how many terms count for other bodies
         let equations = made(&mut equations, self.forces, mean.date, &first, mean.mass);
         let here = Self::mean(mean)?;
         self.terms = None;
-        if !equations.restart(mean.date, &here, true) { return Err(Error::Model(mean.date)); }
+        if !equations.restart(mean.date, &here, true) { return Err(nowhere(mean.date)); }
         self.terms = Some((equations.is_periodic().then_some(mean.date), equations.changing_terms(mean.date, &here, &self.parameters)));
         Ok(())
     }
@@ -151,7 +152,7 @@ impl Harvester for Averagely<'_> {
         self.reference = Reference::Unknown;
         let here = Self::mean(mean)?;
         let (new, whole) = match &self.terms {
-            Some((start, _)) if start.is_some_and(|start| mean.date < start) => return Err(Error::Model(mean.date)),
+            Some((start, _)) if start.is_some_and(|start| mean.date < start) => return Err(nowhere(mean.date)),
             Some((_, terms)) => {
                 // Orekit takes the terms by the Earth's gravity for the pairs in use now, which another orbit may have changed since (F405)
                 let now = self.equations.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(Averaged::angles);
@@ -159,12 +160,12 @@ impl Harvester for Averagely<'_> {
             }
             None => (Partials::nothing(self.parameters.len(), 0.0), true),
         };
-        if new.elements[0][0].is_nan() { return Err(Error::Model(mean.date)); }
+        if new.elements[0][0].is_nan() { return Err(nowhere(mean.date)); }
         if !whole {
             // the forces before that one know the attraction of the central body alone
             let columns = self.forces.zonal.is_some() && self.parameters.iter().all(|p| *p == Parameter::CentralAttraction);
             self.reference = Reference::Part(new, columns);
-            return Err(Error::Model(mean.date));
+            return Err(nowhere(mean.date));
         }
         self.reference = Reference::At(new);
         Ok(())
@@ -172,7 +173,7 @@ impl Harvester for Averagely<'_> {
 
     /// As in Orekit the sum of both, though the terms change with the mean elements at their date and not with those at the start.
     fn matrix(&self, state: &State) -> Result<Option<Matrix6>, Error> {
-        let Some(mut all) = matrices::stored(state, &self.name)? else { return if self.osculating { Err(Error::Numbers((*self.name).into())) } else { Ok(None) } };
+        let Some(mut all) = matrices::stored(state, &self.name)? else { return if self.osculating { Err(no_numbers(&self.name)) } else { Ok(None) } };
         if let (true, Reference::At(own) | Reference::Part(own, _)) = (self.osculating, &self.reference) { for (s, t) in all.as_flattened_mut().iter_mut().zip(own.elements.as_flattened()) { *s += t; } }
         Ok(Some(all))
     }
@@ -180,10 +181,10 @@ impl Harvester for Averagely<'_> {
     fn columns(&self, state: &State) -> Result<Option<Vec<[f64; 6]>>, Error> {
         if self.names.is_empty() { return Ok(None); }
         // unlike those of numerical propagation Orekit takes no longer ones
-        if let Some(name) = self.names.iter().find(|name| state.data.get(name).is_some_and(|c| c.len() > 6)) { return Err(Error::Numbers(name.clone())); }
+        if let Some(name) = self.names.iter().find(|name| state.data.get(name).is_some_and(|c| c.len() > 6)) { return Err(no_numbers(name)); }
         let mut all: Vec<[f64; 6]> = self.names.iter().map(|name| matrices::column(state, name)).collect::<Result<_, _>>()?;
         if self.osculating {
-            let (Reference::At(own) | Reference::Part(own, true)) = &self.reference else { return Err(Error::NoState) };
+            let (Reference::At(own) | Reference::Part(own, true)) = &self.reference else { return Err(no_start()) };
             for (s, t) in all.as_flattened_mut().iter_mut().zip(own.parameters.as_flattened()) { *s += t; }
         }
         Ok(Some(all))

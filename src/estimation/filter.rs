@@ -130,7 +130,7 @@ impl<'a> Filter<'a> {
             let changed = s.model.changed(&coefficients, k, &self.timings);
             let mut picture = None;
             reach(&changed.forces(), s.model.parameters, self.dates[k], &self.states[k], m.date(), &s.model.steps(&self.states[k], changed.forces().mu), |date, at| picture = Some(Picture::new(date, &at, coefficients.len())))
-                .map_err(Unfit::Propagation)?;
+                .map_err(Unfit::from)?;
             let picture = picture.ok_or(Unfit::Stuck)?;
             let width = places.coordinates(k).count();
             for (r, row) in places.coordinates(k) {

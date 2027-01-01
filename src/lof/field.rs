@@ -1,6 +1,7 @@
 //! Local orbital frames of satellites whose motion has derivatives, as the methods of Orekit's `LOFType` and `LOF` for `FieldPVCoordinates`.
 use super::{Axes, Lof};
 use crate::coordinates::{FieldPlace, FieldTurn, Triple};
+use crate::errors::Hipparchus;
 use crate::frames::{Chain, FieldTransform};
 use crate::math::field_rotation::FieldRotation;
 use crate::math::scalar::{Derivative2, Scalar};
@@ -26,13 +27,13 @@ fn east<T: Scalar>(p: Triple<T>, above_pole: bool) -> Triple<T> {
 }
 
 impl Lof {
-    /// Rotation from the inertial frame in which a satellite is at `place`. None where its motion does not define the axes, see [`Lof::is_defined`].
-    pub fn field_rotation<T: Scalar>(self, place: &FieldPlace<T>) -> Option<FieldRotation<T>> {
+    /// Rotation from the inertial frame in which a satellite is at `place`. Its motion must define the axes, see [`Lof::is_defined`].
+    pub fn field_rotation<T: Scalar>(self, place: &FieldPlace<T>) -> Result<FieldRotation<T>, Hipparchus> {
         let [x, y, _] = place.position.0;
         self.rotation_at(place, x.is_zero() && y.is_zero())
     }
 
-    fn rotation_at<T: Scalar>(self, place: &FieldPlace<T>, above_pole: bool) -> Option<FieldRotation<T>> {
+    fn rotation_at<T: Scalar>(self, place: &FieldPlace<T>, above_pole: bool) -> Result<FieldRotation<T>, Hipparchus> {
         let (p, v, m) = (place.position, place.velocity, place.momentum());
         let (first, second, to) = match self.axes {
             Axes::Tnw => (v, m, [Vector3::PLUS_I, Vector3::PLUS_K]),
@@ -49,8 +50,8 @@ impl Lof {
 
     /// Change of frame from the inertial frame in which a satellite is at `place` to this one, centered on the satellite: `transformFromInertial`. An acceleration
     /// of zero, with all its derivatives, counts as unknown, see [`Lof::transform`]. The change back is the [`Chain::inverse`].
-    pub fn field_transform<T: Scalar>(self, place: &FieldPlace<T>) -> Option<FieldTransform<T>> {
-        if self.inertial { return Some(FieldTransform { place: FieldPlace::new(-place.position, Triple::ZERO), turn: FieldTurn::still(self.field_rotation(place)?) }); }
+    pub fn field_transform<T: Scalar>(self, place: &FieldPlace<T>) -> Result<FieldTransform<T>, Hipparchus> {
+        if self.inertial { return Ok(FieldTransform { place: FieldPlace::new(-place.position, Triple::ZERO), turn: FieldTurn::still(self.field_rotation(place)?) }); }
         let turn = if are_zero(&place.acceleration.0) {
             let rotation = self.field_rotation(place)?;
             FieldTurn::uniform(rotation, rotation.apply(place.momentum()).scale(place.position.norm_sq().inverse()))
@@ -60,18 +61,18 @@ impl Lof {
             let turn = FieldTurn::from(self.rotation_at(&moving, [position, velocity, acceleration].iter().all(|v| are_zero(&v.0[..2])))?);
             FieldTurn { rotation: FieldRotation(turn.rotation.0.map(T::whole)), rate: whole(turn.rate), acceleration: whole(turn.acceleration) }
         };
-        Some(FieldTransform::from(-*place).then(&turn.into()))
+        Ok(FieldTransform::from(-*place).then(&turn.into()))
     }
 
     /// Rotation between two local orbital frames of one satellite.
-    pub fn field_rotation_to<T: Scalar>(self, other: Self, place: &FieldPlace<T>) -> Option<FieldRotation<T>> {
-        if self == other { return Some(FieldRotation::IDENTITY); }
-        Some(self.field_rotation(place)?.revert().compose(other.field_rotation(place)?, Convention::FrameTransform))
+    pub fn field_rotation_to<T: Scalar>(self, other: Self, place: &FieldPlace<T>) -> Result<FieldRotation<T>, Hipparchus> {
+        if self == other { return Ok(FieldRotation::IDENTITY); }
+        Ok(self.field_rotation(place)?.revert().compose(other.field_rotation(place)?, Convention::FrameTransform))
     }
 
     /// Change of frame between two local orbital frames of one satellite.
-    pub fn field_transform_to<T: Scalar>(self, other: Self, place: &FieldPlace<T>) -> Option<FieldTransform<T>> {
-        if self == other { return Some(FieldTransform::IDENTITY); }
-        Some(self.field_transform(place)?.inverse().then(&other.field_transform(place)?))
+    pub fn field_transform_to<T: Scalar>(self, other: Self, place: &FieldPlace<T>) -> Result<FieldTransform<T>, Hipparchus> {
+        if self == other { return Ok(FieldTransform::IDENTITY); }
+        Ok(self.field_transform(place)?.inverse().then(&other.field_transform(place)?))
     }
 }

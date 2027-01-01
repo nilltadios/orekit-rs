@@ -11,9 +11,8 @@ use crate::events::{Apside, Driven, Limit, Mask, Refraction};
 use crate::frames::FieldTree;
 use crate::math::scalar::Derivative1;
 use crate::math::Vector3;
-use crate::propagation::field::{
-    Along, Analytical, Answer, AtOrigin, Celestial, Detector, Error, Events, EventsLogger, FieldDates, FieldPath, FieldState, Ground, Interval, Live, Measure, Occultation, Rates, Whereabouts,
-};
+use crate::errors::Own;
+use crate::propagation::field::{Along, Analytical, Answer, AtOrigin, Celestial, Detector, Events, EventsLogger, FieldDates, FieldPath, FieldState, Ground, Interval, Live, Measure, Occultation, Rates, Whereabouts, };
 use crate::time::{Dated, FieldEpoch};
 use std::cell::RefCell;
 use super::slice;
@@ -121,7 +120,7 @@ fn detectors<'d, T: Row>(nodes: &[Node], x: &mut Numbers, from: crate::time::Epo
                 let limit = f[0];
                 let d = inner(&|m| m.only_if(move |_, s, g| Ok(match who {
                     0 => g.value().abs() < limit,
-                    1 => s.path.position().ok_or(Error::Orbit)?.0[2].value() > 0.0,
+                    1 => s.path.position()?.0[2].value() > 0.0,
                     _ => s.at().since_epoch(from).value() < c.value(),
                 })));
                 made.push(d);
@@ -178,7 +177,7 @@ fn watch<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: &'static
             match &e.answer { Answer::Continue => log.mark(0.0), Answer::Stop => log.mark(1.0), Answer::Restart => log.mark(2.0), Answer::LookAgain => log.mark(4.0), Answer::Reset(new) => drop(log.note(3.0, new)) }
         }
     }
-    if let Err(Error::Endless(_)) = end { log.mark(-8.0); return log.rows.take(); }
+    if end.as_ref().is_err_and(|e| e.is(Own::Endless)) { log.mark(-8.0); return log.rows.take(); }
     log.whole(end.as_ref());
     log.rows.take()
 }

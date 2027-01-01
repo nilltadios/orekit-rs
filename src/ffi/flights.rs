@@ -1,4 +1,5 @@
 //! Satellites on analytical models whose states change on the way.
+use crate::errors::{Error, Hipparchus};
 use super::control::{corrected, CorrectedRow, Correcting};
 use super::events::{grids, hand_over, EventRow, Reader, Watcher};
 use super::field_tree::given;
@@ -11,7 +12,7 @@ use super::Context;
 use crate::analytical::flight::effects::{Impulse, SmallEffect};
 use crate::analytical::flight::{Flight, State, Theory};
 use crate::analytical::partials::Rows;
-use crate::analytical::{spread, Rejected, Zonal};
+use crate::analytical::{spread, Zonal};
 use crate::attitude::{Framed, Sky};
 use crate::bodies::Ephemeris;
 use crate::ellipsoid::Ellipsoid;
@@ -47,10 +48,10 @@ impl StateRow {
     }
 }
 
-/// Number of an error for a state that is no orbit; the others are those of [`Rejected`].
+/// Number of an error for a state that is no orbit; the others are those of [`super::errors::number`].
 const NO_ORBIT: i32 = -1;
 
-fn number(result: Result<(), Rejected>) -> i32 { result.map_or_else(|e| e as i32, |()| 0) }
+fn number(result: Result<(), Error>) -> i32 { result.map_or_else(|e| super::errors::number(&e), |()| 0) }
 
 /// Satellites from osculating states: `theory` is 0 for two-body motion about `field[1]`, 1 for Brouwer-Lyddane with the drag coefficients
 /// `m2`, 2 for Eckstein-Hechler. `field` holds the reference radius, the central attraction and un-normalized C20 to C60. Writes 0 or the
@@ -200,10 +201,10 @@ pub unsafe extern "C" fn orekit_rs_flights_matrices(ctx: &Context, flights: &Vec
     match columns {
         6 => all(flights, dates, m, unsafe { slice::from_raw_parts_mut(out.cast(), n * m) }, status, threads, |f, dates, out| f.matrices(earth, dates, out)),
         7 => all(flights, dates, m, unsafe { slice::from_raw_parts_mut(out.cast(), n * m) }, status, threads,
-            |f, dates, out| f.matrices_with_drag(earth, dates, out).unwrap_or(Err(Rejected::Singular))),
+            |f, dates, out| f.matrices_with_drag(earth, dates, out).unwrap_or(Err(Hipparchus::SingularMatrix.into()))),
         _ => all(flights, dates, m, unsafe { slice::from_raw_parts_mut(out.cast::<Rows<21>>(), n * m) }, status, threads, |f, dates, out| match f.theory() {
             Theory::Navigation(satellite, frame) => matrices_of(satellite, *frame, earth, dates, out),
-            _ => Err(Rejected::Singular),
+            _ => Err(Hipparchus::SingularMatrix.into()),
         }),
     }
     0

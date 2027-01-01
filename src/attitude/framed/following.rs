@@ -4,7 +4,8 @@ use super::{Event, Framed, Sky, Switching, Transition};
 use crate::coordinates::FieldRotation;
 use crate::frames::{on_orbit, FieldTree, Frame, Mover};
 use crate::math::scalar::Scalar;
-use crate::propagation::field::{Detector, Error, FieldAttitude, FieldLaw, FieldState, PlainPath, Whereabouts};
+use crate::errors::Error;
+use crate::propagation::field::{Detector, FieldAttitude, FieldLaw, FieldState, PlainPath, Whereabouts};
 use crate::propagation::Action;
 use crate::time::{Dated, Epoch, FieldEpoch};
 use std::cell::RefCell;
@@ -73,7 +74,7 @@ impl<T: Scalar> FieldLaw<T> for Following<'_, T> {
                     let coasting = move |date: Epoch| { let dt = date.since(state.date); [crate::math::Vector3::combine([1.0, dt, 0.5 * dt * dt], [p, v, a]), crate::math::Vector3::combine([1.0, dt], [v, a]), a] };
                     turn(&Mover { frame: state.frame, path: coasting })
                 }
-            }.ok_or(Error::Attitude)?;
+            }.ok_or_else(|| Error::told("no attitude to turn to"))?;
         }
         Ok(relay.then)
     }

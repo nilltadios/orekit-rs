@@ -1,7 +1,7 @@
 //! Sets of orbital elements with derivatives, as Orekit's `FieldKeplerianParameters`, `FieldCircularParameters` and `FieldEquinoctialParameters`, and what converts
 //! them to coordinates and back.
 use crate::coordinates::{FieldPlace, Triple};
-use crate::errors::{Error, Hipparchus};
+use crate::errors::Error;
 use crate::math::scalar::Scalar;
 use crate::orbits::smooth::{anomaly_on, argument, Origin};
 use crate::orbits::{no_angle, not_closed, Anomaly};
@@ -158,7 +158,7 @@ fn size<T: Scalar>(place: &FieldPlace<T>, mu: T) -> [T; 3] {
 fn keplerian<T: Scalar>(place: &FieldPlace<T>, mu: T) -> Result<[T; 6], Error> {
     let (momentum, north) = (place.momentum(), north());
     let m2 = momentum.norm_sq();
-    let i = momentum.angle_to(north).ok_or(Hipparchus::ZeroNorm)?;
+    let i = momentum.angle_to(north)?;
     let node = north.cross(momentum).alpha();
     let [a, _, share] = size(place, mu);
     let (mu_a, pv, ce) = (a * mu, place.position.dot(place.velocity), share - 1.0);
@@ -181,7 +181,7 @@ fn circular<T: Scalar>(place: &FieldPlace<T>, mu: T) -> Result<[T; 6], Error> {
     let [a, r, share] = size(place, mu);
     if !(a.value() > 0.0) { return Err(not_closed("FieldCircularOrbit")); }
     let (momentum, north) = (place.momentum(), north());
-    let i = momentum.angle_to(north).ok_or(Hipparchus::ZeroNorm)?;
+    let i = momentum.angle_to(north)?;
     let node = north.cross(momentum).alpha();
     let ((sn, cn), (si, ci), [x, y, z]) = (node.sin_cos(), i.sin_cos(), place.position.0);
     let x2 = (x * cn + y * sn) / a;
@@ -203,7 +203,7 @@ fn circular<T: Scalar>(place: &FieldPlace<T>, mu: T) -> Result<[T; 6], Error> {
 fn equinoctial<T: Scalar>(place: &FieldPlace<T>, mu: T) -> Result<[T; 6], Error> {
     let [a, r, share] = size(place, mu);
     if a.value() < 0.0 { return Err(not_closed("FieldEquinoctialParametersConverter")); }
-    let (Triple([wx, wy, wz]), [x, y, z]) = (place.momentum().unit().ok_or(Hipparchus::CannotNormalizeAZeroNormVector)?, place.position.0);
+    let (Triple([wx, wy, wz]), [x, y, z]) = (place.momentum().unit()?, place.position.0);
     let d = T::ONE / (T::ONE + wz);
     let c = (x - d * z * wx) / r;
     let s = (y - d * z * wy) / r;

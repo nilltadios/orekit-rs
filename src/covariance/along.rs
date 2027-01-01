@@ -1,8 +1,9 @@
 //! Covariances carried along with the state transition matrices of orbit models.
+use crate::errors::Error;
 use super::{convert_at, propagate, Place, Representation, Site};
 use crate::analytical::brouwer_lyddane::check;
 use crate::analytical::partials::{self, Rows, Start};
-use crate::analytical::{self, BrouwerLyddane, EcksteinHechler, Model, Rejected, Zonal};
+use crate::analytical::{self, BrouwerLyddane, EcksteinHechler, Model, Zonal};
 use crate::frames::{Earth, Transform};
 use crate::gnss::partials::Inertial;
 use crate::gnss::refit::Orbiting;
@@ -109,8 +110,8 @@ impl Site for Orbit {
 }
 
 /// Covariances at dates, NaN where there is no orbit or no state transition matrix. A propagator in Orekit asks its harvester only for dates for which it has an orbit.
-fn carry(r: Reference, start: &Orbit, dates: &[Epoch], orbit: impl Fn(Epoch) -> Option<Orbit>, matrices: impl FnOnce(&[Epoch], &mut [Rows<6>]) -> Result<(), Rejected>,
-    out: &mut [Matrix6]) -> Result<(), Rejected> {
+fn carry(r: Reference, start: &Orbit, dates: &[Epoch], orbit: impl Fn(Epoch) -> Option<Orbit>, matrices: impl FnOnce(&[Epoch], &mut [Rows<6>]) -> Result<(), Error>,
+    out: &mut [Matrix6]) -> Result<(), Error> {
     let first = start.convert(r.covariance, r.about, CARTESIAN);
     let there: Vec<_> = dates.iter().enumerate().filter_map(|(i, &date)| Some((i, date, orbit(date)?))).collect();
     let mut transitions = vec![[[0.0; 6]; 6]; there.len()];
@@ -131,8 +132,8 @@ pub fn kepler(r: Reference, start: &Orbit, date: Epoch, dates: &[Epoch], out: &m
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn brouwer_lyddane(r: Reference, field: &Zonal, m2: f64, osculating: bool, start: &Orbit, date: Epoch, dates: &[Epoch], out: &mut [Matrix6]) -> Result<(), Rejected> {
-    let k = start.keplerian().ok_or(Rejected::NotElliptic)?;
+pub fn brouwer_lyddane(r: Reference, field: &Zonal, m2: f64, osculating: bool, start: &Orbit, date: Epoch, dates: &[Epoch], out: &mut [Matrix6]) -> Result<(), Error> {
+    let k = start.keplerian().ok_or_else(|| Error::told("no Keplerian elements"))?;
     let model = if osculating { BrouwerLyddane::from_osculating(date, k, start.mu, field, m2, BrouwerLyddane::SEARCH) } else { BrouwerLyddane::from_mean(date, k, field, m2) }?;
     let turns = r.turns();
     let orbit = |t: Epoch| {
@@ -144,8 +145,8 @@ pub fn brouwer_lyddane(r: Reference, field: &Zonal, m2: f64, osculating: bool, s
     carry(r, start, dates, orbit, |dates, m| partials::brouwer_lyddane(field, m2, &start.start(date), dates, m), out)
 }
 
-pub fn eckstein_hechler(r: Reference, field: &Zonal, osculating: bool, start: &Orbit, date: Epoch, dates: &[Epoch], out: &mut [Matrix6]) -> Result<(), Rejected> {
-    let c = start.circular().ok_or(Rejected::NotElliptic)?;
+pub fn eckstein_hechler(r: Reference, field: &Zonal, osculating: bool, start: &Orbit, date: Epoch, dates: &[Epoch], out: &mut [Matrix6]) -> Result<(), Error> {
+    let c = start.circular().ok_or_else(|| Error::told("no circular elements"))?;
     let c = analytical::Circular::new(c.elements(), c.kind);
     let model = if osculating { EcksteinHechler::from_osculating(date, c, field, EcksteinHechler::SEARCH) } else { EcksteinHechler::from_mean(date, c, field) }?;
     let turns = r.turns();
@@ -157,14 +158,14 @@ pub fn eckstein_hechler(r: Reference, field: &Zonal, osculating: bool, start: &O
 }
 
 /// SGP4 and SDP4, in TEME. The covariance is at the epoch of the elements.
-pub fn tle(r: Reference, model: &Sgp4, dates: &[Epoch], out: &mut [Matrix6]) -> Result<(), Rejected> {
+pub fn tle(r: Reference, model: &Sgp4, dates: &[Epoch], out: &mut [Matrix6]) -> Result<(), Error> {
     let orbit = |date: Epoch| model.at(date).ok().map(|(p, v)| Orbit::cartesian(p, v, tle::MU));
-    let start = orbit(model.tle().epoch).ok_or(Rejected::TooEccentric)?;
+    let start = { let (p, v) = model.at(model.tle().epoch)?; Orbit::cartesian(p, v, tle::MU) };
     carry(r, &start, dates, orbit, |dates, m| tle::partials::matrices(model, dates, m), out)
 }
 
 /// Navigation satellites, in `frame`. The covariance is at the reference date of the message.
-pub fn gnss(r: Reference, message: &Broadcast, frame: Inertial, earth: &Earth, dates: &[Epoch], out: &mut [Matrix6]) -> Result<(), Rejected> {
+pub fn gnss(r: Reference, message: &Broadcast, frame: Inertial, earth: &Earth, dates: &[Epoch], out: &mut [Matrix6]) -> Result<(), Error> {
     let (turns, satellite) = (r.turns(), Orbiting::from(*message));
     let orbit = |date: Epoch| {
         let ((p, v), mu) = (state(message, date), message.system.mu());
@@ -172,7 +173,7 @@ pub fn gnss(r: Reference, message: &Broadcast, frame: Inertial, earth: &Earth, d
         let acceleration = if turns { satellite.whole_motion_at(date, &frame.from_earth_full(earth, date))[2] } else { Vector3::ZERO };
         Some(Orbit { own: Own::Keplerian(Keplerian::from_state(p, v, mu, Anomaly::Eccentric).ok()?), acceleration, ..Orbit::cartesian(p, v, mu) })
     };
-    let start = orbit(message.toe.date).ok_or(Rejected::NotElliptic)?;
+    let start = orbit(message.toe.date).ok_or_else(|| Error::told("no Keplerian elements"))?;
     carry(r, &start, dates, orbit, |dates, m| gnss::partials::matrices(message, frame, earth, dates, m), out)
 }
 

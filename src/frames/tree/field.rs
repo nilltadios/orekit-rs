@@ -3,9 +3,10 @@ use super::change::Latest;
 use super::super::earth::FieldInstant;
 use super::super::interpolated::{FieldInterpolating, FieldShifting, Make};
 use crate::bodies::{BodyFrame, Center, Ephemeris, FieldMoment, FieldStep};
-use super::{Earth, Frame, FrameError, Interpolating, Level, Provider, Shifting, StaticTransform, Transform, FullTransform, Tree, Way};
+use super::{Earth, Frame, Interpolating, Level, Provider, Shifting, StaticTransform, Transform, FullTransform, Tree, Way};
 use crate::coordinates::{FieldPlace, FieldTurn, Triple};
-use crate::frames::heap::{apart, boxed, boxed_some};
+use crate::errors::Error;
+use crate::frames::heap::{apart, boxed, boxed_ok, boxed_some};
 use crate::frames::{between_boxed, Chain, FieldKinematicTransform, FieldStaticTransform, FieldTransform};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
@@ -48,15 +49,15 @@ pub enum Kind<'p> {
 /// are given too. A closure from [`FieldEpoch`] to [`FieldTransform`] is one.
 pub trait FieldProvider<T: Scalar> {
     /// The change from the frame above. `tree` serves those that depend on other frames, which must not be below this one.
-    fn full(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, FrameError>;
+    fn full(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, Error>;
     /// The same without accelerations.
-    fn kinematic(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldKinematicTransform<T>, FrameError> { Ok(self.full(tree, date)?.kinematic()) }
+    fn kinematic(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldKinematicTransform<T>, Error> { Ok(self.full(tree, date)?.kinematic()) }
     /// The same for positions only.
-    fn fixed(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldStaticTransform<T>, FrameError> { Ok(self.full(tree, date)?.at_rest()) }
+    fn fixed(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldStaticTransform<T>, Error> { Ok(self.full(tree, date)?.at_rest()) }
 }
 
 impl<T: Scalar, F: Fn(&FieldEpoch<T>) -> FieldTransform<T>> FieldProvider<T> for F {
-    fn full(&self, _: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, FrameError> { Ok(self(date)) }
+    fn full(&self, _: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, Error> { Ok(self(date)) }
 }
 
 /// How much a change of frame with derivatives contains: [`FieldStaticTransform`], [`FieldKinematicTransform`] or [`FieldTransform`].
@@ -64,16 +65,16 @@ pub trait FieldLevel<T: Scalar>: FieldStep<T, Still = Self::Plain> {
     /// The same without derivatives.
     type Plain: Level;
     #[doc(hidden)]
-    fn given(provider: &dyn FieldProvider<T>, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Self, FrameError>;
+    fn given(provider: &dyn FieldProvider<T>, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Self, Error>;
     #[doc(hidden)]
     fn latest(kept: &mut FieldKept<T>) -> &mut Latest<Self, Dated>;
     /// Between the samples of a table.
     #[doc(hidden)]
-    fn shifted(table: &mut FieldShifting<T>, date: &FieldEpoch<T>, make: &mut Make<'_, T>) -> Option<Box<Self>> { table.at(date, make).map(|t| boxed(|| Self::cut(*t))) }
+    fn shifted(table: &mut FieldShifting<T>, date: &FieldEpoch<T>, make: &mut Make<'_, T>) -> Result<Box<Self>, Error> { table.at(date, make).map(|t| boxed(|| Self::cut(*t))) }
     /// To the axes of the parent at something that moves.
     #[doc(hidden)]
     #[expect(private_interfaces)]
-    fn at_mover(seen: &Seen<'_>, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Box<Self>, FrameError> { seen.place(tree, date).map(|place| boxed(|| Self::cut((-*place).into()))) }
+    fn at_mover(seen: &Seen<'_>, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Box<Self>, Error> { seen.place(tree, date).map(|place| boxed(|| Self::cut((-*place).into()))) }
     /// The same turn without a translation.
     #[doc(hidden)]
     fn turned_only(&self) -> Self;
@@ -82,10 +83,10 @@ pub trait FieldLevel<T: Scalar>: FieldStep<T, Still = Self::Plain> {
 impl<T: Scalar> FieldLevel<T> for FieldStaticTransform<T> {
     fn latest(kept: &mut FieldKept<T>) -> &mut Latest<Self, Dated> { &mut kept.fixed }
     type Plain = StaticTransform;
-    fn given(provider: &dyn FieldProvider<T>, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Self, FrameError> { provider.fixed(tree, date) }
-    fn shifted(table: &mut FieldShifting<T>, date: &FieldEpoch<T>, make: &mut Make<'_, T>) -> Option<Box<Self>> { table.at_rest(date, make) }
+    fn given(provider: &dyn FieldProvider<T>, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Self, Error> { provider.fixed(tree, date) }
+    fn shifted(table: &mut FieldShifting<T>, date: &FieldEpoch<T>, make: &mut Make<'_, T>) -> Result<Box<Self>, Error> { table.at_rest(date, make) }
     #[expect(private_interfaces)]
-    fn at_mover(seen: &Seen<'_>, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Box<Self>, FrameError> {
+    fn at_mover(seen: &Seen<'_>, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Box<Self>, Error> {
         seen.position(tree, date).map(|position| boxed(|| Self { translation: -position, ..Self::IDENTITY }))
     }
     fn turned_only(&self) -> Self { Self { translation: Triple::ZERO, rotation: self.rotation } }
@@ -94,14 +95,14 @@ impl<T: Scalar> FieldLevel<T> for FieldStaticTransform<T> {
 impl<T: Scalar> FieldLevel<T> for FieldKinematicTransform<T> {
     fn latest(kept: &mut FieldKept<T>) -> &mut Latest<Self, Dated> { &mut kept.kinematic }
     type Plain = Transform;
-    fn given(provider: &dyn FieldProvider<T>, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Self, FrameError> { provider.kinematic(tree, date) }
+    fn given(provider: &dyn FieldProvider<T>, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Self, Error> { provider.kinematic(tree, date) }
     fn turned_only(&self) -> Self { Self { rotation: self.rotation, rate: self.rate, ..Self::IDENTITY } }
 }
 
 impl<T: Scalar> FieldLevel<T> for FieldTransform<T> {
     fn latest(kept: &mut FieldKept<T>) -> &mut Latest<Self, Dated> { &mut kept.full }
     type Plain = FullTransform;
-    fn given(provider: &dyn FieldProvider<T>, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Self, FrameError> { provider.full(tree, date) }
+    fn given(provider: &dyn FieldProvider<T>, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Self, Error> { provider.full(tree, date) }
     fn turned_only(&self) -> Self { self.turn.into() }
 }
 
@@ -123,16 +124,16 @@ pub enum Route<'p> {
 struct Seen<'p> { from: Frame, way: Route<'p>, to: Frame }
 
 impl Seen<'_> {
-    fn place<T: Scalar>(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Box<FieldPlace<T>>, FrameError> {
+    fn place<T: Scalar>(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Box<FieldPlace<T>>, Error> {
         let stamped = match self.way {
             Route::Origin => return tree.transform_boxed::<FieldTransform<T>>(self.from, self.to, date).map(|t| boxed(|| t.apply_fixed([Vector3::ZERO; 3]))),
             Route::Orbit(orbit, start) => tree.orbit_place_at_boxed(&*tree.field_orbit(orbit, start)?, self.from, date, self.to)?,
-            Route::Elements(tle) => { let orbit = tree.on_elements(tle, self.from, date)?; tree.moved(boxed_some(|| orbit.stamped().ok()).ok_or(FrameError::NoOrbit)?, self.from, self.to)? }
+            Route::Elements(tle) => { let orbit = tree.on_elements(tle, self.from, date)?; tree.moved(boxed_ok(|| orbit.stamped())?, self.from, self.to)? }
             Route::Plain => return Err(tree.unknown(self.from)),
         };
         Ok(boxed(|| stamped.place))
     }
-    fn position<T: Scalar>(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Triple<T>, FrameError> {
+    fn position<T: Scalar>(&self, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Triple<T>, Error> {
         match self.way {
             Route::Origin => tree.transform_boxed::<FieldStaticTransform<T>>(self.from, self.to, date).map(|t| apart(|| t.position_fixed(Vector3::ZERO))),
             Route::Orbit(orbit, start) => tree.orbit_position_at(&*tree.field_orbit(orbit, start)?, self.from, date, self.to),
@@ -167,7 +168,7 @@ pub struct FieldTree<'t, T> {
     /// By the address of the provider, which stays where it is as long as the tree is borrowed.
     tables: RefCell<HashMap<*const (), Rc<RefCell<Table<T>>>>>,
     /// The orbits that frames follow, by where the plain one is.
-    orbits: RefCell<HashMap<*const Orbit, Option<Rc<FieldOrbit<T>>>>>,
+    orbits: RefCell<HashMap<*const Orbit, Result<Rc<FieldOrbit<T>>, Error>>>,
     /// The same for two-line elements.
     models: RefCell<HashMap<*const Tle, Option<Rc<FieldSgp4<T>>>>>,
     peers: RefCell<HashMap<Frame, FieldKept<T>>>,
@@ -206,11 +207,11 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
 
     /// The change from one frame to another, with as much detail as the wanted type has. As in Orekit it is the one of [`Tree::transform`] if the date has no
     /// derivatives, or if they are all zero.
-    pub fn transform<L: FieldLevel<T>>(&self, from: Frame, to: Frame, date: &FieldEpoch<T>) -> Result<L, FrameError> { self.transform_boxed(from, to, date).map(|change| *change) }
+    pub fn transform<L: FieldLevel<T>>(&self, from: Frame, to: Frame, date: &FieldEpoch<T>) -> Result<L, Error> { self.transform_boxed(from, to, date).map(|change| *change) }
 
     /// The same on the heap. A frame can hang on others, those on others again, and laws look through them: each function on this way that goes on to another frame keeps
     /// changes of frame in boxes and computes [`apart`], so that a long chain does not fill the stack (P17 in docs/ADVERSARIAL-CHECK.md).
-    pub(crate) fn transform_boxed<L: FieldLevel<T>>(&self, from: Frame, to: Frame, date: &FieldEpoch<T>) -> Result<Box<L>, FrameError> {
+    pub(crate) fn transform_boxed<L: FieldLevel<T>>(&self, from: Frame, to: Frame, date: &FieldEpoch<T>) -> Result<Box<L>, Error> {
         if let Some(change) = self.to_peer(from, to, date) { return change; }
         if date.has_zero_field() {
             let (change, undefined) = self.tree.checked(from, to, date.date);
@@ -222,7 +223,7 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
 
     /// The change to the peer, if `to` is the one of `from`, see [`Tree::set_peer`]. It is kept here for as many dates as there, by their derivatives too. As in
     /// Orekit it is always made of full steps, also for a date without derivatives.
-    fn to_peer<L: FieldLevel<T>>(&self, from: Frame, to: Frame, date: &FieldEpoch<T>) -> Option<Result<Box<L>, FrameError>> {
+    fn to_peer<L: FieldLevel<T>>(&self, from: Frame, to: Frame, date: &FieldEpoch<T>) -> Option<Result<Box<L>, Error>> {
         let most = self.tree.kept_to(from, to)?;
         // equal numbers with other signs of zeros are others
         let key = (date.date, format!("{:?}", date.shift.addendum()));
@@ -238,16 +239,16 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
     fn at(&self, sidereal: bool, date: &FieldEpoch<T>) -> Box<At<'t, T>> { boxed(|| At { date: *date, sidereal, moment: OnceCell::new(), earths: [const { OnceCell::new() }; 2] }) }
 
     /// The change from the frame above to this one, also for a date without derivatives; none for GCRF.
-    pub fn step<L: FieldLevel<T>>(&self, frame: Frame, date: &FieldEpoch<T>) -> Result<L, FrameError> { self.step_boxed(frame, date).map(|change| *change) }
+    pub fn step<L: FieldLevel<T>>(&self, frame: Frame, date: &FieldEpoch<T>) -> Result<L, Error> { self.step_boxed(frame, date).map(|change| *change) }
 
-    fn step_boxed<L: FieldLevel<T>>(&self, frame: Frame, date: &FieldEpoch<T>) -> Result<Box<L>, FrameError> { self.step_at(frame, &self.at(self.tree.node(frame).sidereal, date)) }
+    fn step_boxed<L: FieldLevel<T>>(&self, frame: Frame, date: &FieldEpoch<T>) -> Result<Box<L>, Error> { self.step_at(frame, &self.at(self.tree.node(frame).sidereal, date)) }
 
     /// Puts changes together as [`between_boxed`] does. As in Orekit the first error ends it, so that the tables of the frames after it stay as they are.
-    fn compose<L: FieldLevel<T>>(&self, from: Frame, to: Frame, step: impl Fn(Frame) -> Result<Box<L>, FrameError>) -> Result<Box<L>, FrameError> {
+    fn compose<L: FieldLevel<T>>(&self, from: Frame, to: Frame, step: impl Fn(Frame) -> Result<Box<L>, Error>) -> Result<Box<L>, Error> {
         between_boxed(from, to, |frame| self.tree.parent(frame), step)
     }
 
-    fn step_at<L: FieldLevel<T>>(&self, frame: Frame, at: &At<'t, T>) -> Result<Box<L>, FrameError> {
+    fn step_at<L: FieldLevel<T>>(&self, frame: Frame, at: &At<'t, T>) -> Result<Box<L>, Error> {
         if let Some(provider) = self.given.get(&frame) { return self.asked(&**provider, &at.date); }
         Ok(match &self.tree.node(frame).way {
             Way::Fixed(change) => boxed(|| L::cut(FieldTransform::fixed(change))),
@@ -260,44 +261,45 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
 
     /// What the user says.
     #[inline(never)]
-    fn asked<L: FieldLevel<T>>(&self, provider: &dyn FieldProvider<T>, date: &FieldEpoch<T>) -> Result<Box<L>, FrameError> { L::given(provider, self, date).map(Box::new) }
+    fn asked<L: FieldLevel<T>>(&self, provider: &dyn FieldProvider<T>, date: &FieldEpoch<T>) -> Result<Box<L>, Error> { L::given(provider, self, date).map(Box::new) }
 
-    fn body<'m, L: FieldLevel<T>>(&self, ephemeris: &Ephemeris, body: BodyFrame, frame: Frame, m: impl FnOnce() -> &'m FieldMoment<T>) -> Result<Box<L>, FrameError> where T: 'm {
+    fn body<'m, L: FieldLevel<T>>(&self, ephemeris: &Ephemeris, body: BodyFrame, frame: Frame, m: impl FnOnce() -> &'m FieldMoment<T>) -> Result<Box<L>, Error> where T: 'm {
         L::body(ephemeris, body, m()).ok_or_else(|| self.undefined(frame))
     }
 
     /// An orbit that frames follow, made for these numbers once.
-    fn field_orbit(&self, orbit: &'t Orbit, start: Epoch) -> Result<Rc<FieldOrbit<T>>, FrameError> {
-        self.orbits.borrow_mut().entry(std::ptr::from_ref(orbit)).or_insert_with(|| FieldOrbit::fixed(orbit, start).map(Rc::new).ok()).clone().ok_or(FrameError::NoOrbit)
+    fn field_orbit(&self, orbit: &'t Orbit, start: Epoch) -> Result<Rc<FieldOrbit<T>>, Error> {
+        self.orbits.borrow_mut().entry(std::ptr::from_ref(orbit)).or_insert_with(|| FieldOrbit::fixed(orbit, start).map(Rc::new)).clone()
     }
 
     /// Where two-line elements that frames follow are at a date.
-    fn on_elements(&self, tle: &'t Tle, teme: Frame, date: &FieldEpoch<T>) -> Result<Box<FieldOrbit<T>>, FrameError> {
+    fn on_elements(&self, tle: &'t Tle, teme: Frame, date: &FieldEpoch<T>) -> Result<Box<FieldOrbit<T>>, Error> {
         let utc = self.tree.utc();
         let model = self.models.borrow_mut().entry(std::ptr::from_ref(tle)).or_insert_with(|| FieldTle::of(tle, utc).map(|tle| Rc::new(FieldSgp4::new(tle, utc)))).clone();
-        model.and_then(|model| boxed_some(|| osculating(&model, date, T::from(tle.bstar)).ok())).ok_or_else(|| self.undefined(teme))
+        let model = model.ok_or_else(|| self.undefined(teme))?;
+        boxed_ok(|| osculating(&model, date, T::from(tle.bstar)))
     }
 
-    fn undefined(&self, frame: Frame) -> FrameError { FrameError::Undefined(self.tree.name(frame).into()) }
+    fn undefined(&self, frame: Frame) -> Error { Error::told(format!("frame {} is not defined at this date", self.tree.name(frame))) }
 
-    fn unknown(&self, frame: Frame) -> FrameError { FrameError::NoDerivatives(self.tree.name(frame).into()) }
+    fn unknown(&self, frame: Frame) -> Error { Error::refused(format!("the change to frame {} is not known at dates with derivatives", self.tree.name(frame))) }
 
     /// The change that a provider of this library gives for a frame.
-    fn provided<L: FieldLevel<T>>(&self, provider: &'t dyn Provider, frame: Frame, date: &FieldEpoch<T>) -> Result<Box<L>, FrameError> {
+    fn provided<L: FieldLevel<T>>(&self, provider: &'t dyn Provider, frame: Frame, date: &FieldEpoch<T>) -> Result<Box<L>, Error> {
         match provider.kind() {
             Kind::Plain => Err(self.unknown(frame)),
             Kind::Like(other) => self.step_boxed(other, date),
             Kind::Centered { way: Route::Plain, .. } | Kind::Local { way: Route::Plain, .. } => Err(self.unknown(frame)),
             Kind::Local { parent, axes, frame: from, way } => {
                 let place = Seen { from, way, to: parent }.place(self, date)?;
-                boxed_some(|| axes.field_transform(&place).map(L::cut)).ok_or_else(|| self.undefined(frame))
+                boxed_ok(|| Ok(L::cut(axes.field_transform(&place)?)))
             }
             Kind::Centered { parent, frame: from, way } => L::at_mover(&Seen { from, way, to: parent }, self, date),
             Kind::Turned { parent, axes } => self.transform_boxed::<L>(parent, axes, date).map(|change| boxed(|| change.turned_only())),
-            Kind::Standing(shape, point) => boxed_some(|| {
+            Kind::Standing(shape, point) => boxed_ok(|| {
                 let FieldStaticTransform { translation, rotation } = shape.field_station(&FieldGeodetic::fixed(point))?;
-                Some(L::cut(FieldTransform { place: FieldPlace::new(translation, Triple::ZERO), turn: FieldTurn::still(rotation) }))
-            }).ok_or_else(|| self.undefined(frame)),
+                Ok(L::cut(FieldTransform { place: FieldPlace::new(translation, Triple::ZERO), turn: FieldTurn::still(rotation) }))
+            }),
             Kind::Body(ephemeris, body) => { let moment = boxed(|| FieldMoment::new(*date)); self.body(ephemeris, body, frame, || &moment) }
             Kind::Barycenter(ephemeris, primary, secondary) => ephemeris.field_barycenter(primary, secondary, date).map(|t| boxed(|| L::cut(*t))).ok_or_else(|| self.undefined(frame)),
             Kind::Interpolated(raw, like) => self.tabulated(provider, raw, frame, date, || Table::Interpolated(FieldInterpolating::like(&like.lock().unwrap_or_else(PoisonError::into_inner)))),
@@ -306,12 +308,12 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
     }
 
     /// A sample for a table, with the date that it has: a shifting frame rounds it.
-    fn sample(&self, raw: &'t dyn Provider, frame: Frame, date: Epoch) -> Result<(Epoch, Box<FieldTransform<T>>), FrameError> {
+    fn sample(&self, raw: &'t dyn Provider, frame: Frame, date: Epoch) -> Result<(Epoch, Box<FieldTransform<T>>), Error> {
         match raw.kind() {
             Kind::Like(other) if let Way::Given(provider) = &self.tree.node(other).way && !self.given.contains_key(&other) => self.sample(&**provider, other, date),
             Kind::Shifted(below, like) => self.table(raw, below, frame, || Self::shifting(like), |table, make| match table {
                 Table::Shifted(table) => table.dated(&date.into(), make),
-                Table::Interpolated(_) => None,
+                Table::Interpolated(_) => unreachable!("the frame has a table of the other kind"),
             }),
             _ => Ok((date, self.provided(raw, frame, &date.into())?)),
         }
@@ -319,7 +321,7 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
 
     fn shifting(like: &Mutex<Shifting>) -> Table<T> { Table::Shifted(FieldShifting::like(&like.lock().unwrap_or_else(PoisonError::into_inner))) }
 
-    fn tabulated<L: FieldLevel<T>>(&self, provider: &'t dyn Provider, raw: &'t dyn Provider, frame: Frame, date: &FieldEpoch<T>, new: impl FnOnce() -> Table<T>) -> Result<Box<L>, FrameError> {
+    fn tabulated<L: FieldLevel<T>>(&self, provider: &'t dyn Provider, raw: &'t dyn Provider, frame: Frame, date: &FieldEpoch<T>, new: impl FnOnce() -> Table<T>) -> Result<Box<L>, Error> {
         self.table(provider, raw, frame, new, |table, make| match table {
             Table::Interpolated(table) => table.at(date, make).map(|t| boxed(|| L::cut(*t))),
             Table::Shifted(table) => L::shifted(table, date, make),
@@ -328,7 +330,7 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
 
     /// Something from the table of a frame, which is made if there is none.
     fn table<R>(&self, provider: &'t dyn Provider, raw: &'t dyn Provider, frame: Frame, new: impl FnOnce() -> Table<T>,
-        read: impl FnOnce(&mut Table<T>, &mut Make<'_, T>) -> Option<R>) -> Result<R, FrameError> {
+        read: impl FnOnce(&mut Table<T>, &mut Make<'_, T>) -> Result<R, Error>) -> Result<R, Error> {
         let table = Rc::clone(self.tables.borrow_mut().entry(std::ptr::from_ref(provider).cast()).or_insert_with(|| Rc::new(RefCell::new(new()))));
         let mut error = None;
         let mut make = |t: Epoch| self.sample(raw, frame, t).unwrap_or_else(|e| { error = Some(e); (t, boxed(|| FieldTransform::IDENTITY)) });
@@ -338,6 +340,6 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
             self.tables.borrow_mut().remove(&std::ptr::from_ref(provider).cast());
             return Err(error);
         }
-        found.ok_or_else(|| FrameError::NotInterpolated(self.tree.name(frame).into()))
+        found
     }
 }

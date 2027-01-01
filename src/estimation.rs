@@ -26,6 +26,7 @@ pub use smoother::Smoothed;
 pub use unscented::Spread;
 
 use crate::ellipsoid::Ellipsoid;
+use crate::errors::Error;
 use crate::frames::Earth;
 use crate::math::gradient::Gradient;
 use crate::math::levenberg_marquardt::Stopped;
@@ -239,9 +240,11 @@ pub struct Model<'a> {
     pub others: &'a [Guess],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Unfit {
-    Propagation(Failure),
+    Propagation(Error),
+    /// Derivatives of the orbit are missing.
+    NoDerivatives,
     /// The signal of the measurement with this number cannot be followed: the orbit is far off.
     Measurement(usize),
     /// The measurements do not determine the orbit.
@@ -254,6 +257,9 @@ pub enum Unfit {
     Negative,
     NoMeasurements,
 }
+
+impl From<Failure> for Unfit { fn from(why: Failure) -> Self { if why == Failure::NoDerivatives { Self::NoDerivatives } else { Self::Propagation(why.into()) } } }
+impl From<Error> for Unfit { fn from(why: Error) -> Self { Self::Propagation(why) } }
 
 /// Sizes of small changes of the coordinates.
 fn scales(state: &State, mu: f64, position: f64) -> [f64; 6] {

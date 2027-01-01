@@ -1,6 +1,6 @@
 //! Propagators of satellites whose messages give a state or an almanac, with the settings that Orekit's builders have at first.
 //! The usual law keeps the satellite aligned with the frame of the states; Orekit's keeps it aligned with EME2000, also when the states are in another frame.
-use super::Error;
+use crate::errors::Error;
 use crate::attitude::Law;
 use crate::frames::Frame;
 use crate::analytical::glonass::Almanac;

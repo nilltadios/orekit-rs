@@ -1,7 +1,8 @@
 //! Intervals between checks that fit what is looked for (`propagation.events.intervals`).
+use crate::errors::{Error, Orekit};
 use super::{Interval, Lookout, Scene, Station};
 use crate::frames::Tree;
-use crate::propagator::{Error, State};
+use crate::propagator::{State};
 use crate::math::fast;
 use crate::time::Epoch;
 use std::f64::consts::{PI, TAU};
@@ -25,11 +26,11 @@ pub fn since_apoapsis(mean_anomaly: f64, mean_motion: f64) -> f64 { (fast::norma
 impl Interval {
     /// The interval that a detector would have at this state of a propagator, for tests and for detectors of one's own.
     pub fn at_state(&self, scene: &Scene, tree: &Tree, state: &State, forward: bool) -> Result<f64, Error> {
-        let own = tree.for_events(state.frame).ok_or(Error::Detector("intervals look at states in GCRF, TEME or the frame of a body only"))?;
-        let lookout = Lookout::new(scene, &[], own, true, forward).map_err(Error::Detector)?;
+        let own = tree.for_events(state.frame).ok_or_else(|| Error::refused("intervals look at states in GCRF, TEME or the frame of a body only"))?;
+        let lookout = Lookout::new(scene, &[], own, true, forward).map_err(Error::refused)?;
         let limit = lookout.look(state, |view| self.at(view, forward));
         // near the horizon of a station nobody asks for the orbit
-        if lookout.broken().is_some() || limit.is_nan() && state.orbit().is_none() { Err(Error::Path) } else { Ok(limit) }
+        if lookout.broken().is_some() || limit.is_nan() && state.orbit().is_none() { Err(Orekit::UndefinedOrbit.into()) } else { Ok(limit) }
     }
 
     /// Always half of the shortest time between two of these dates (`getDatesDetectionConstantInterval`).

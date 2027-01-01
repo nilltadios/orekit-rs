@@ -11,33 +11,11 @@ pub use models::{Models, Shared};
 pub(crate) use shared::{Names, Owner};
 pub use sequence::{Sequence, SequenceBuilder};
 
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::math::fast::{max, min};
 use crate::lof::Number as _;
 use crate::math::scalar::Scalar;
 use crate::time::{Epoch, FieldEpoch};
-
-/// Why something cannot be done; then nothing was changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Error {
-    /// A scale is zero, or as small as numbers that are not normal.
-    SmallScale,
-    /// The least value would be above the largest one of this parameter or of another one with its name.
-    LeastAboveMost,
-    /// The largest value would be below the least one of this parameter or of another one with its name.
-    MostBelowLeast,
-    /// A sequence without values.
-    NoValue,
-    /// A sequence whose values hold at no date.
-    NeverValid,
-    /// No value between these dates of a sequence.
-    Gap(Epoch, Epoch),
-    /// A value of a sequence that ends before it starts.
-    Reversed,
-    /// The date is before the first or after the last value of a sequence, which has values between these dates.
-    Outside(Epoch, Epoch),
-    /// No parameter has this name, or several ones do where one was looked for.
-    NoSuchName,
-}
 
 /// Dates, which say what kind of numbers the values of parameters are: plain ones for [`Epoch`], and those with derivatives for [`FieldEpoch`].
 pub trait Dates: Clone + PartialEq + std::fmt::Debug {
@@ -104,7 +82,7 @@ impl Driver {
 impl<D: Dates> Driver<D> {
     /// The same as [`Driver::new`] for any kind of numbers.
     pub fn made(name: &str, reference: D::Number, scale: f64, limits: [f64; 2]) -> Result<Self, Error> {
-        check_scale(scale)?;
+        check_scale(name, scale)?;
         Ok(Self::with_all(name, reference, scale, limits))
     }
     fn with_all(name: &str, reference: D::Number, scale: f64, limits: [f64; 2]) -> Self {
@@ -136,7 +114,16 @@ impl<D: Dates> Driver<D> {
     }
 }
 
-pub(crate) fn check_scale(scale: f64) -> Result<(), Error> { if scale.abs() <= f64::MIN_POSITIVE { Err(Error::SmallScale) } else { Ok(()) } }
+pub(crate) fn check_scale(name: &str, scale: f64) -> Result<(), Error> {
+    if scale.abs() <= f64::MIN_POSITIVE { Err(Error::new(Orekit::TooSmallScaleForParameter, [name.into(), scale.into()])) } else { Ok(()) }
+}
+
+/// For a name that no parameter has, with the names that there are.
+#[cold]
+pub(crate) fn unsupported<'n>(name: &str, known: impl IntoIterator<Item = &'n str>) -> Error {
+    let known = known.into_iter().collect::<Vec<_>>().join(", ");
+    Error::new(Orekit::UnsupportedParameterName, [name.into(), if known.is_empty() { "<none>".into() } else { known.into() }])
+}
 
 /// One of the two limits.
 #[derive(Clone, Copy)]
@@ -146,8 +133,8 @@ impl Side {
     /// Whether a parameter can get this limit.
     fn check<D: Dates>(self, driver: &Driver<D>, limit: f64) -> Result<(), Error> {
         match self {
-            Side::Least if limit > driver.limits[1] => Err(Error::LeastAboveMost),
-            Side::Most if limit < driver.limits[0] => Err(Error::MostBelowLeast),
+            Side::Least if limit > driver.limits[1] => Err(Error::new(Hipparchus::NumberTooLarge, [limit.into(), driver.limits[1].into()])),
+            Side::Most if limit < driver.limits[0] => Err(Error::new(Hipparchus::NumberTooSmall, [limit.into(), driver.limits[0].into()])),
             _ => Ok(()),
         }
     }
@@ -172,12 +159,12 @@ impl DateDriver {
 }
 
 /// Which parameter has this name.
-pub fn named<D: Dates>(drivers: &[Driver<D>], name: &str) -> Result<usize, Error> { drivers.iter().position(|d| d.name == name).ok_or(Error::NoSuchName) }
+pub fn named<D: Dates>(drivers: &[Driver<D>], name: &str) -> Result<usize, Error> { drivers.iter().position(|d| d.name == name).ok_or_else(|| unsupported(name, drivers.iter().map(|d| &*d.name))) }
 
 /// Which parameter has a name with this part. There must be no other one.
 pub fn with_part<D: Dates>(drivers: &[Driver<D>], part: &str) -> Result<usize, Error> {
     let mut found = drivers.iter().enumerate().filter(|(_, d)| d.name.contains(part)).map(|(k, _)| k);
-    match (found.next(), found.next()) { (Some(k), None) => Ok(k), _ => Err(Error::NoSuchName) }
+    match (found.next(), found.next()) { (Some(k), None) => Ok(k), _ => Err(unsupported(part, drivers.iter().map(|d| &*d.name))) }
 }
 
 /// The order of names in Orekit, which compares units of UTF-16.
@@ -196,13 +183,13 @@ mod tests {
         assert_eq!((d.value(), d.normalized()), (1.0, -2.0));
         d.set(9.0);
         assert_eq!(d.value(), 3.0);
-        assert_eq!(d.set_most(0.5), Err(Error::MostBelowLeast));
+        assert!(d.set_most(0.5).unwrap_err().is(Hipparchus::NumberTooSmall));
         assert_eq!((d.limits(), d.value()), ([1.0, 3.0], 3.0));
         d.set_most(2.5).unwrap();
         assert_eq!((d.value(), d.reference), (2.5, 2.0));
         d.set(f64::NAN);
         assert!(d.value().is_nan());
-        assert_eq!(Driver::new("x", 0.0, -f64::MIN_POSITIVE, Driver::FREE), Err(Error::SmallScale));
+        assert!(Driver::new("x", 0.0, -f64::MIN_POSITIVE, Driver::FREE).unwrap_err().is(Orekit::TooSmallScaleForParameter));
         assert!(Driver::new("x", 0.0, f64::NAN, Driver::FREE).is_ok());
     }
 
@@ -217,8 +204,10 @@ mod tests {
     fn names() {
         let of = |name: &str| Driver::new(name, 0.0, 1.0, Driver::FREE).unwrap();
         let all = [of("span-drag coefficient-0"), of("span-drag coefficient-1"), of("global drag factor")];
-        assert_eq!((named(&all, "global drag factor"), named(&all, "factor")), (Ok(2), Err(Error::NoSuchName)));
-        assert_eq!((with_part(&all, "factor"), with_part(&all, "coefficient")), (Ok(2), Err(Error::NoSuchName)));
+        assert_eq!(named(&all, "global drag factor"), Ok(2));
+        assert!(named(&all, "factor").unwrap_err().is(Orekit::UnsupportedParameterName));
+        assert_eq!(with_part(&all, "factor"), Ok(2));
+        assert!(with_part(&all, "coefficient").unwrap_err().is(Orekit::UnsupportedParameterName));
         // units of UTF-16 are not in the order of characters
         assert_eq!(by_name("\u{FF5E}", "\u{1D6FC}"), std::cmp::Ordering::Greater);
     }

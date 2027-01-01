@@ -48,7 +48,7 @@ impl<T: Scalar> StampedTurn<T> {
                 sign = 1f64.copysign(T::sum::<false>(&[(q[0], previous[0]), (q[1], previous[1]), (q[2], previous[2]), (q[3], previous[3])]).value() * sign);
                 previous = q;
                 if q[0].value() * sign < limit {
-                    let aside = FieldRotation::from_axis_angle(Triple([T::ONE, T::ZERO, T::ZERO]), T::from(step), VectorOperator)?;
+                    let aside = FieldRotation::from_axis_angle(Triple([T::ONE, T::ZERO, T::ZERO]), T::from(step), VectorOperator).ok()?;
                     uniform = uniform.after(FieldTurn::uniform(aside, Triple::ZERO));
                     continue 'start;
                 }

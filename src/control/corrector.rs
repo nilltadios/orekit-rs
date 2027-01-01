@@ -1,7 +1,7 @@
 //! Correction of a Lambert transfer for motion that differs from that of two bodies: with any forces, burns and impulses on the way, without a central body, or on an analytical model.
+use crate::errors::Error;
 use super::shooting::Lu;
 use crate::analytical::flight::{Flight, State as Place, Theory};
-use crate::analytical::Rejected;
 use crate::events::{fly, Scene, Watch, Watching};
 use crate::math::matrix::{inverse, multiply, Matrix6, IDENTITY};
 use crate::math::Vector3;
@@ -27,10 +27,10 @@ pub struct Correction {
 pub struct Corrected { pub velocities: Option<[Vector3; 2]>, pub iterations: u32 }
 
 /// Why a satellite on an analytical model cannot be corrected.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Lost {
     /// The model has no elements for a state, or no derivatives.
-    Refused(Rejected),
+    Refused(Error),
     /// The propagation fails at this date.
     At(Epoch),
     Singular,

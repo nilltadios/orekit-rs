@@ -1,3 +1,4 @@
+use crate::errors::{Error, Orekit};
 use super::deep::{Deep, ResonanceCursor};
 use super::Tle;
 use crate::math::fast::{cbrt, cos, pow, sin_cos, TWO_PI};
@@ -17,6 +18,8 @@ pub(super) const A3OVK2: f64 = 2.53881e-6 / CK2;
 /// The eccentricity has grown past the model's validity (usually a decayed orbit).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TooEccentric(pub f64);
+
+impl From<TooEccentric> for Error { fn from(TooEccentric(e): TooEccentric) -> Self { Error::new(Orekit::TooLargeEccentricityForPropagationModel, [e.into()]) } }
 
 /// Drag terms that apply above 220 km perigee.
 #[derive(Clone, Debug)]

@@ -2,8 +2,7 @@
 use super::formula::{Analytical, Formula};
 use super::laws::AlongFrame;
 use super::state::DEFAULT_MASS;
-use super::{Error, Extra, FieldLaw, FieldPath, FieldState, Provider};
-use crate::analytical::Rejected;
+use super::{Error, Extra, FieldLaw, FieldPath, FieldState, Hipparchus, Orekit, Provider};
 use crate::ccsds::Motion;
 use crate::coordinates::{FieldPlace, Triple};
 use crate::frames::dual::Timed;
@@ -91,15 +90,15 @@ impl<T: Scalar> FieldBroadcast<T> {
     /// Other elements with the same corrections and reference date, so that the satellite has the position and velocity of this state. As without derivatives it has them at the reference date, not at
     /// that of the state (finding F266).
     pub fn through(&self, tree: &FieldTree<'_, T>, path: &FieldPath<T>, fixed: Frame) -> Result<Self, Error> {
-        let FieldPath::Orbit(orbit, frame) = path else { return Err(Error::Path) };
+        let FieldPath::Orbit(orbit, frame) = path else { return Err(Orekit::UndefinedOrbit.into()) };
         let frozen = Frozen::new(tree.plain(), *frame, fixed, orbit.at.date);
-        let there = orbit.stamped().ok().ok_or(Error::Orbit)?.place;
+        let there = orbit.stamped()?.place;
         let target = if orbit.at.has_zero_field() { FieldTransform::fixed(&FullTransform::IDENTITY.inverse().then(&frozen.0.then(&FullTransform::IDENTITY))) }
             else { FieldTransform::IDENTITY.inverse().then(&FieldTransform::fixed(&frozen.0).then(&FieldTransform::IDENTITY)) }.apply(there);
         let from_earth = FieldTransform::fixed(&frozen.from_earth(tree.plain(), *frame, fixed, self.toe.date));
 
         let mut elements = self.first_guess(target.position, target.velocity, orbit.mu)?;
-        if (elements[0] * (-elements[1] + 1.0)).value() < 0.0 { return Err(Rejected::ConicMismatch.into()); }
+        if (elements[0] * (-elements[1] + 1.0)).value() < 0.0 { return Err(crate::orbits::wrong_conic(elements[0].value(), elements[1].value())); }
         type Partial<T> = FieldGradient<<T as Scalar>::Part, 6>;
         let known = |c: T| Partial::<T>::from(c.value());
         for _ in 0..100 {
@@ -111,7 +110,7 @@ impl<T: Scalar> FieldBroadcast<T> {
             let now: [Partial<T>; 6] = from_fn(|i| if i < 3 { now.position.0[i] } else { now.velocity.0[i - 3] });
             let wanted: [T; 6] = from_fn(|i| if i < 3 { target.position.0[i] } else { target.velocity.0[i - 3] });
             let rest: [T; 6] = from_fn(|i| wanted[i] - T::whole(now[i].v));
-            let step = solve(from_fn(|j| from_fn(|i| T::whole(now[i].d[j]))), rest, 1.0e-12).ok_or(Rejected::Singular)?;
+            let step = solve(from_fn(|j| from_fn(|i| T::whole(now[i].d[j]))), rest, 1.0e-12).ok_or(Hipparchus::SingularMatrix)?;
             let mut factor = 1.0;
             elements = loop {
                 let next: [T; 6] = from_fn(|i| elements[i] + step[i] * factor);
@@ -129,7 +128,7 @@ impl<T: Scalar> FieldBroadcast<T> {
         let r = p.norm();
         let normal = p.cross(v).normalize();
         let Triple([x, y, z]) = normal;
-        let i = normal.angle_to_fixed(Vector3::PLUS_K).ok_or(Error::Orbit)?;
+        let i = normal.angle_to_fixed(Vector3::PLUS_K)?;
         let q = x.hypot(y);
         let (c, s) = (-y / q, x / q);
         let u = ((p.0[1] * c - p.0[0] * s) / z).atan2(p.0[0] * c + p.0[1] * s);
@@ -217,7 +216,7 @@ pub struct ClockCorrections<T> { pub message: FieldMessage<T>, pub name: String 
 impl<T: Scalar> Provider<T> for ClockCorrections<T> {
     fn name(&self) -> &str { &self.name }
     fn data(&self, state: &FieldState<T>) -> Result<Extra<T>, Error> {
-        let place = state.path.stamped().ok_or(Error::Orbit)?.place;
+        let place = state.path.stamped()?.place;
         Ok(Extra::Numbers(self.message.clock_corrections(&state.at(), &place).to_vec()))
     }
 }
@@ -253,7 +252,7 @@ impl<T: Scalar> Formula<T> for Navigation<T> {
     fn frame(&self) -> Option<Frame> { Some(self.inertial) }
     fn path(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<FieldPath<T>, Error> {
         let place = tree.transform::<FieldTransform<T>>(self.fixed, self.inertial, at)?.apply(self.message.place(self.message.after(at)));
-        let orbit = FieldOrbit::from_place(Variables::Keplerian(Anomaly::Eccentric), place, *at, self.message.mu).ok().ok_or(Error::Orbit)?;
+        let orbit = FieldOrbit::from_place(Variables::Keplerian(Anomaly::Eccentric), place, *at, self.message.mu)?;
         FieldPath::on_orbit(tree.plain(), orbit, self.inertial)
     }
     fn mass(&self, _: &FieldTree<'_, T>, _: &FieldEpoch<T>) -> Result<T, Error> { Ok(self.mass) }

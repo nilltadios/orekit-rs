@@ -1,8 +1,9 @@
 //! Covariances of the state.
+use crate::errors::Error;
 use super::frames::text;
 use super::matrices::{all, inertial};
 use super::Context;
-use crate::analytical::{Rejected, Zonal};
+use crate::analytical::Zonal;
 use crate::covariance::along::{self, Orbit, Own, Reference};
 use crate::covariance::{convert, propagate, Place, Representation};
 use crate::lof::Lof;
@@ -111,7 +112,7 @@ impl Given {
 /// The pointers must be valid for one covariance and status for every item, and `m` dates and results.
 #[allow(clippy::too_many_arguments)]
 unsafe fn carried<A: Sync>(items: &[A], m: usize, dates: *const Epoch, kinds: [&Kind; 2], covariances: *const Matrix6, out: *mut Matrix6, status: *mut i32, threads: i32,
-    one: impl Fn(Reference, &A, &[Epoch], &mut [Matrix6]) -> Result<(), Rejected> + Sync) -> i32 {
+    one: impl Fn(Reference, &A, &[Epoch], &mut [Matrix6]) -> Result<(), Error> + Sync) -> i32 {
     let n = items.len();
     let [Some(about), Some(to)] = kinds.map(|k| unsafe { representation(k) }) else { return -1 };
     let (dates, covariances) = unsafe { (slice::from_raw_parts(dates, n * m), slice::from_raw_parts(covariances, n)) };

@@ -1,5 +1,6 @@
 //! Parameters that hold one after the other.
-use super::{Dates, Driver, Error};
+use super::{Dates, Driver};
+use crate::errors::{Error, Orekit};
 use crate::time::{Epoch, Timeline};
 
 /// Collects values from some dates to others, as Orekit's `ParameterDriversSequenceBuilder`. A later value takes the place of those that were there.
@@ -24,15 +25,15 @@ impl<D: Dates> SequenceBuilder<D> {
     /// One parameter for each span. They are called `span-<name>-0` and so on, or only by the name if there is one.
     pub fn build(&self) -> Result<Sequence<D>, Error> {
         let spans = self.values.spans();
-        let first = spans.iter().position(|s| s.1.is_some()).ok_or(Error::NoValue)?;
+        let first = spans.iter().position(|s| s.1.is_some()).ok_or(Orekit::NoReferenceValuesSet)?;
         let single = !spans[first + 1..].iter().any(|s| s.1.is_some());
         let mut found = Vec::with_capacity(spans.len());
         let mut held = Timeline::always(None);
         for (k, &(start, value)) in spans.iter().enumerate().skip(first) {
             let next = spans.get(k + 1).map(|s| s.0);
             let end = next.unwrap_or(Epoch::FUTURE_INFINITY);
-            let Some(value) = value else { if next.is_none() { break } else { return Err(Error::Gap(start, end)) } };
-            if end < start { return Err(Error::Reversed); }
+            let Some(value) = value else { if next.is_none() { break } else { return Err(Error::new(Orekit::MissingReferenceValue, [start.into(), end.into()])) } };
+            if end < start { return Err(Error::new(Orekit::NonChronologicallySortedEntries, [start.into(), end.into(), start.since(end).into()])); }
             let number = found.len();
             let name = if single { self.name.clone() } else { format!("span-{}-{number}", self.name) };
             found.push(Driver { validity: [start, end], ..Driver::made(&name, value, self.scale, self.limits)? });
@@ -62,7 +63,7 @@ impl<D: Dates> Sequence<D> {
         let mut spans = Timeline::always(held[first].1);
         for &(from, number) in &held[first + 1..] { spans.after(from, number, false); }
         let spans: Vec<_> = spans.into_spans().into_iter().map(|(from, number)| (from, number.and_then(|n| kept.iter().position(|&k| k == n)))).collect();
-        let before = spans.iter().position(|s| s.1.is_some()).ok_or(Error::NeverValid)?;
+        let before = spans.iter().position(|s| s.1.is_some()).ok_or(Orekit::NoCachedEntries)?;
         let drivers = found.into_iter().enumerate().filter(|(k, _)| kept.contains(k)).map(|(_, d)| d).collect();
         Ok(Self { drivers, spans, before })
     }
@@ -86,7 +87,7 @@ impl<D: Dates> Sequence<D> {
 
     /// The number of the parameter at a date, counted by the spans as Orekit's `getActiveDriverIndex` does: see [`Self::new`].
     pub fn number(&self, date: Epoch) -> Result<usize, Error> {
-        let outside = || { let [from, to] = self.range(); Error::Outside(from, to) };
+        let outside = || { let [from, to] = self.range(); Error::new(Orekit::OutOfRangeDate, [date.into(), from.into(), to.into()]) };
         self.span(date).checked_sub(self.before).filter(|k| *k < self.drivers.len()).ok_or_else(outside)
     }
 }
@@ -106,15 +107,15 @@ mod tests {
         assert_eq!(names, [("span-x-0", 1.0, [at(0), at(10)]), ("span-x-1", 2.0, [at(10), at(30)])]);
         assert_eq!(s.at(at(10)).map(|d| d.value()), Some(2.0));
         assert_eq!((s.at(at(-1)), s.at(at(30))), (None, None));
-        assert_eq!((s.number(at(9)), s.number(at(30))), (Ok(0), Err(Error::Outside(at(0), at(30)))));
+        assert_eq!((s.number(at(9)), s.number(at(30))), (Ok(0), Err(Error::new(Orekit::OutOfRangeDate, [at(30).into(), at(0).into(), at(30).into()]))));
     }
 
     #[test]
     fn one_and_none() {
         let s = builder(Some(3.0)).build().unwrap();
         assert_eq!((s.drivers.len(), s.drivers[0].name.as_str(), s.range()), (1, "x", Driver::ALWAYS));
-        assert_eq!(builder(None).build(), Err(Error::NoValue));
-        assert_eq!(builder(None).add(1.0, at(0), at(1)).add(2.0, at(2), at(3)).build(), Err(Error::Gap(at(1), at(2))));
-        assert_eq!(builder(None).add(1.0, at(0), at(0)).build(), Err(Error::NeverValid));
+        assert_eq!(builder(None).build(), Err(Orekit::NoReferenceValuesSet.into()));
+        assert_eq!(builder(None).add(1.0, at(0), at(1)).add(2.0, at(2), at(3)).build(), Err(Error::new(Orekit::MissingReferenceValue, [at(1).into(), at(2).into()])));
+        assert_eq!(builder(None).add(1.0, at(0), at(0)).build(), Err(Orekit::NoCachedEntries.into()));
     }
 }

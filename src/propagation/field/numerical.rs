@@ -6,7 +6,7 @@ use super::integrated::{Integrated, Steps};
 use super::measures::Live;
 use super::ode::{integrate, Method, Point, Problem, Stretch};
 use super::steps::{Step, StepHandler};
-use super::{Error, FieldAttitude, FieldLaw, FieldPath, FieldState};
+use super::{Error, FieldAttitude, FieldLaw, FieldPath, FieldState, Orekit, lengths};
 use crate::coordinates::{FieldAbsolute, FieldPlace, FieldTurn, StampedPlace, Triple};
 use crate::dsst::Grid;
 use crate::frames::{FieldTree, Frame};
@@ -19,6 +19,9 @@ use crate::time::{Dated, FieldEpoch};
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// Orekit has an ephemeris only after a propagation.
+fn no_steps() -> Error { Error::unchecked("nothing was propagated yet") }
 
 /// Position, velocity and mass, or what stands for them.
 const MAIN: usize = 7;
@@ -106,13 +109,14 @@ impl<'l, T: Scalar> Model<'l, T> {
         match (self.variables, &state.path) {
             (None, FieldPath::Free(place)) => { let place = place.stamped.place; y.extend(place.position.0); y.extend(place.velocity.0); }
             (Some(variables), FieldPath::Orbit(orbit, _)) => {
-                let orbit = orbit.convert(variables).ok().ok_or(Error::Orbit)?;
+                let orbit = orbit.convert(variables)?;
                 match variables.angle() {
-                    None => { let place = orbit.place().ok().ok_or(Error::Orbit)?; y.extend(place.position.0); y.extend(place.velocity.0); }
-                    Some(kind) => y.extend(orbit.elements().with_angle(kind).ok().ok_or(Error::Orbit)?.values),
+                    None => { let place = orbit.place()?; y.extend(place.position.0); y.extend(place.velocity.0); }
+                    Some(kind) => y.extend(orbit.elements().with_angle(kind)?.values),
                 }
             }
-            _ => return Err(Error::Path),
+            (Some(_), FieldPath::Free(_)) => return Err(Orekit::UndefinedOrbit.into()),
+            (None, FieldPath::Orbit(..)) => return Err(Orekit::UndefinedAbsolutePvcoordinates.into()),
         }
         y.push(state.mass);
         // after an event Orekit has room for as many numbers as there are equations (finding F418)
@@ -123,7 +127,7 @@ impl<'l, T: Scalar> Model<'l, T> {
             let more = state.numbers(e.name())?;
             // at the start it copies all that are there, also into the place of the next ones
             let many = if event { e.count() } else { more.len() };
-            let (Some(to), Some(more)) = (y.get_mut(from..from + many), more.get(..many)) else { return Err(Error::Length(e.name().into())) };
+            let (Some(to), Some(more)) = (y.get_mut(from..from + many), more.get(..many)) else { return Err(lengths(e.name())) };
             to.copy_from_slice(more);
             from += e.count();
         }
@@ -136,7 +140,7 @@ impl<'l, T: Scalar> Model<'l, T> {
     #[allow(clippy::too_many_arguments)]
     pub fn told(&self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>, spin: bool, frame: Frame, at: FieldEpoch<T>, y: &[T], rates: Option<&[T]>) -> Result<FieldState<T>, Error> {
         let Some(averaging) = self.averaging.as_ref().filter(|_| self.short) else { return self.state(tree, law, spin, frame, at, y, rates) };
-        let FieldPath::Orbit(mean, _) = self.path(frame, at, y, rates)? else { return Err(Error::Path) };
+        let FieldPath::Orbit(mean, _) = self.path(frame, at, y, rates)? else { return Err(Orekit::UndefinedOrbit.into()) };
         let mut all = y.to_vec();
         averaging.add_to(tree, &mean, frame, &mut all)?;
         let mut state = self.state(tree, law, spin, frame, at, &all, rates)?;
@@ -148,7 +152,7 @@ impl<'l, T: Scalar> Model<'l, T> {
     #[allow(clippy::too_many_arguments)]
     pub fn state(&self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>, spin: bool, frame: Frame, at: FieldEpoch<T>, y: &[T], rates: Option<&[T]>) -> Result<FieldState<T>, Error> {
         let mass = y[6];
-        if mass.value() <= 0.0 { return Err(Error::Mass(mass.value())); }
+        if mass.value() <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [mass.value().into()])); }
         let path = self.path(frame, at, y, rates)?;
         let attitude = if spin { law.attitude(tree, &path, &at, frame)? } else {
             let turn = FieldTurn { rotation: law.rotation(tree, &path, &at, frame)?, rate: Triple::ZERO, acceleration: Triple::ZERO };
@@ -170,7 +174,7 @@ impl<'l, T: Scalar> Model<'l, T> {
                 let elements = FieldElements { variables, values: std::array::from_fn(|i| y[i]) };
                 let mu = self.mu;
                 let orbit = match rates { None => FieldOrbit::new(elements, at, mu), Some(r) => FieldOrbit::with_rates(elements, std::array::from_fn(|i| r[i]), at, mu) };
-                FieldPath::Orbit(orbit.ok().ok_or(Error::Orbit)?, frame)
+                FieldPath::Orbit(orbit?, frame)
             }
         })
     }
@@ -198,18 +202,18 @@ impl<'l, T: Scalar> Model<'l, T> {
         let mut main = match (&self.averaging, &state.path) { (Some(averaging), FieldPath::Orbit(..)) => averaging.rates(tree, law, state)?, _ => [T::ZERO; 6] };
         let mut flow = T::ZERO;
         let mut jacobian: [[T; 6]; 6] = std::array::from_fn(|i| std::array::from_fn(|j| if i == j { T::ONE } else { T::ZERO }));
-        if self.needs_jacobian() && let (Some(kind), Some(orbit)) = (self.variables.and_then(Variables::angle), state.orbit()) { jacobian = orbit.jacobian(kind).ok().ok_or(Error::Orbit)?; }
+        if self.needs_jacobian() && let (Some(kind), Some(orbit)) = (self.variables.and_then(Variables::angle), state.orbit()) { jacobian = orbit.jacobian(kind)?; }
         for force in &self.forces {
             let Some(push) = force.push(tree, state)? else { continue };
             let [x, y, z] = push.acceleration.0;
             for (rate, row) in main.iter_mut().zip(&jacobian) { *rate = *rate + T::combine3([row[3], row[4], row[5]], [x, y, z]); }
             if let Some(q) = push.flow {
-                if q.value() > 0.0 { return Err(Error::Flow(q.value())); }
+                if q.value() > 0.0 { return Err(Error::new(Orekit::PositiveFlowRate, [q.value().into()])); }
                 flow = flow + q;
             }
         }
         match (&state.path, self.variables) {
-            (FieldPath::Orbit(orbit, _), Some(variables)) => if self.centered { orbit.add_kepler_rates(variables.angle().unwrap_or(Anomaly::True), self.mu, &mut main).ok().ok_or(Error::Orbit)?; },
+            (FieldPath::Orbit(orbit, _), Some(variables)) => if self.centered { orbit.add_kepler_rates(variables.angle().unwrap_or(Anomaly::True), self.mu, &mut main)?; },
             (FieldPath::Free(place), _) => {
                 let place = place.stamped.place;
                 if self.centered && self.mu.value() > 0.0 {
@@ -219,7 +223,7 @@ impl<'l, T: Scalar> Model<'l, T> {
                 }
                 for i in 0..3 { main[i] = main[i] + place.velocity.0[i]; }
             }
-            _ => return Err(Error::Path),
+            (FieldPath::Orbit(..), None) => return Err(Orekit::UndefinedAbsolutePvcoordinates.into()),
         }
         let [a, b, c, d, e, f] = main;
         Ok([a, b, c, d, e, f, flow])
@@ -282,7 +286,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
     fn names(&self) -> Vec<Arc<str>> { self.model.equations.iter().map(|e| e.name().into()).collect() }
     /// Integrates more numbers from now on, under a name that is not used yet.
     pub fn integrate_too(&mut self, more: impl Equations<T> + 'l) -> Result<(), Error> {
-        if self.names().iter().any(|n| **n == *more.name()) || self.common.is_computed(more.name()) { return Err(Error::Name(more.name().into())); }
+        if self.names().iter().any(|n| **n == *more.name()) || self.common.is_computed(more.name()) { return Err(Error::new(Orekit::AdditionalStateNameAlreadyInUse, [more.name().into()])); }
         self.model.equations.push(Arc::new(more));
         Ok(())
     }
@@ -298,7 +302,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
     pub fn reset(&mut self, state: &FieldState<T>) -> Result<(), Error> {
         self.common.initial = state.clone();
         self.common.start = state.at();
-        if !self.model.centered { self.model.mu = state.orbit().ok_or(Error::Path)?.mu; }
+        if !self.model.centered { self.model.mu = state.orbit().ok_or(Orekit::UndefinedOrbit)?.mu; }
         Ok(())
     }
     /// The frame of its states.
@@ -308,11 +312,11 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
     /// The motion of the last propagation, if its steps were stored, also as far as it came before a failure. Law, attraction and what is computed are those of now, so that nothing more may be
     /// integrated along since then.
     pub fn ephemeris(&self) -> Result<Analytical<'t, 'l, T, Integrated<'l, T>>, Error> {
-        let (Some(Stored { steps, forward }), Some((reference, frame)), Some(target)) = (&self.stored, &self.origin, &self.target) else { return Err(Error::Steps) };
-        let (Some(first), Some(last)) = (steps.first(), steps.last()) else { return Err(Error::Steps) };
+        let (Some(Stored { steps, forward }), Some((reference, frame)), Some(target)) = (&self.stored, &self.origin, &self.target) else { return Err(no_steps()) };
+        let (Some(first), Some(last)) = (steps.first(), steps.last()) else { return Err(no_steps()) };
         let (from, to) = (first.from.t, last.to.t);
         // equations that were added since then have no numbers in the steps, for which Orekit takes null (finding F423)
-        if let Some(e) = self.model.equations.last() && steps.iter().any(|s| s.from.y.len() < MAIN + self.model.count()) { return Err(Error::Length(e.name().into())); }
+        if let Some(e) = self.model.equations.last() && steps.iter().any(|s| s.from.y.len() < MAIN + self.model.count()) { return Err(lengths(e.name())); }
         let start = reference.shifted_by(from);
         let end = if target.since(reference).value() == to.value() { *target } else { reference.shifted_by(to) };
         let names = self.names();
@@ -359,7 +363,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
         if reference == *target { return Ok(initial); }
         self.origin = Some((reference, initial.frame()));
         if self.model.mu.value().is_nan() && let Some(orbit) = initial.orbit() { let mu = orbit.mu; self.model.set_mu(mu); }
-        if initial.mass.value() <= 0.0 { return Err(Error::Mass(initial.mass.value())); }
+        if initial.mass.value() <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [initial.mass.value().into()])); }
         let y = match &self.model.averaging {
             None => self.model.numbers(&initial, false)?,
             Some(averaging) => {
@@ -511,7 +515,7 @@ impl<T: Scalar> Problem<T> for Flight<'_, '_, '_, '_, T> {
                 continue;
             }
             let (own, main) = e.rates(&state)?;
-            if own.len() != e.count() { return Err(Error::Length(e.name().into())); }
+            if own.len() != e.count() { return Err(lengths(e.name())); }
             rates[places[k]..places[k] + own.len()].copy_from_slice(&own);
             state.rates.put(e.name(), own);
             for (rate, more) in rates.iter_mut().zip(main.into_iter().flatten()) { *rate = *rate + more; }

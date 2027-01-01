@@ -11,7 +11,8 @@ use crate::math::gradient::Real;
 use crate::math::roots::{solve, surround, Accuracy};
 use crate::math::scalar::{Derivative2, Scalar};
 use crate::math::Vector3;
-use crate::propagation::field::{Error, FieldAttitude, FieldLaw, Whereabouts};
+use crate::errors::Error;
+use crate::propagation::field::{FieldAttitude, FieldLaw, Whereabouts};
 use crate::time::{Epoch, FieldEpoch};
 use std::cell::{Cell, RefCell};
 use std::f64::consts::PI;
@@ -76,7 +77,7 @@ impl<'a, T: Scalar> Scene<'a, T> {
         if here.momentum().norm().value() == 0.0 || light.position.norm().value() == 0.0 { return None; }
         let (sun, satellite) = (parts(light).accelerating(), parts(here).accelerating());
         let cos = sun.position.dot(satellite.position) / (sun.position.norm() * satellite.position.norm());
-        let beta = -sun.position.angle_to(satellite.momentum())? + 0.5 * PI;
+        let beta = -sun.position.angle_to(satellite.momentum()).ok()? + 0.5 * PI;
         let delta = Real::acos((if cos.v.value() <= 0.0 { -cos } else { cos }) / beta.cos());
         let delta = Timed::copysign(delta, -delta.d.value());
         Some(Self { at, sky, here, cos: T::whole(cos.v), morning, beta, delta, rate: here.angular_velocity().norm() })
@@ -84,7 +85,7 @@ impl<'a, T: Scalar> Scene<'a, T> {
 
     fn beta_at(&self, at: &FieldEpoch<T>) -> Option<T> {
         let momentum = self.sky.satellite(at)?.momentum();
-        Some(-self.sky.sun_position(at)?.angle_to(momentum)? + T::from(PI) * 0.5)
+        Some(-self.sky.sun_position(at)?.angle_to(momentum).ok()? + T::from(PI) * 0.5)
     }
 
     fn along_orbit(&self, angle: T) -> Option<T> { Some(Real::acos(angle.cos() / self.beta_at(&self.at)?.cos())) }
@@ -178,7 +179,7 @@ impl<'a, T: Scalar> Scene<'a, T> {
                 let light = self.sky.sun(&self.at)?;
                 FieldTurn::aligning([here.normalized(), light.cross(here).normalized()], [down, FieldPlace::fixed([Vector3::PLUS_J, Vector3::ZERO, Vector3::ZERO])], TOLERANCE)
             }
-            Yaw::Still => Some(Lof { axes: Axes::LvlhCcsds, inertial: false }.field_transform(&self.sky.satellite(&self.at)?)?.turn),
+            Yaw::Still => Some(Lof { axes: Axes::LvlhCcsds, inertial: false }.field_transform(&self.sky.satellite(&self.at)?).ok()?.turn),
             Yaw::Turning(yaw) => {
                 let FieldPlace { position: p, velocity: v, acceleration: a } = self.here;
                 let r2 = p.norm_sq();
@@ -287,7 +288,7 @@ impl<T: Scalar> Sky<T> for View<'_, '_, T> {
 
 impl<T: Scalar> FieldLaw<T> for Navigator<'_, T> {
     fn attitude(&self, tree: &FieldTree<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, frame: Frame) -> Result<FieldAttitude<T>, Error> {
-        let turn = self.steering.borrow_mut().attitude(at, &View { tree, path, sun: self.sun, frame: self.inertial }).ok_or(Error::Attitude)?;
+        let turn = self.steering.borrow_mut().attitude(at, &View { tree, path, sun: self.sun, frame: self.inertial }).ok_or_else(|| Error::told("the satellite has no attitude here"))?;
         FieldAttitude { frame: self.inertial, stamped: turn.at(*at) }.in_frame(tree, frame)
     }
 }

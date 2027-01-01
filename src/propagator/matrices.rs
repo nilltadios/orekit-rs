@@ -1,7 +1,9 @@
 //! State transition matrices of all propagators: the counterpart of `Propagator.setupMatricesComputation` and `MatricesHarvester`.
+use crate::errors::{Error, Orekit};
+use crate::analytical::flight::no_matrices;
 use super::formula::Formula;
 use super::provided::Provider;
-use super::{Error, Path, State};
+use super::{Path, State, no_numbers, nowhere};
 use crate::analytical::flight::{Flight, Theory};
 use crate::frames::Earth;
 use crate::gnss::partials::{matrices_of, PARAMETERS};
@@ -50,7 +52,7 @@ impl Wanted {
         self
     }
     /// The parameters of the forces, if there are no others.
-    pub(super) fn forces(&self) -> Result<Vec<Parameter>, Error> { self.columns.iter().map(|c| if let By::Force(p) = c.by { Ok(p) } else { Err(Error::Matrices) }).collect() }
+    pub(super) fn forces(&self) -> Result<Vec<Parameter>, Error> { self.columns.iter().map(|c| if let By::Force(p) = c.by { Ok(p) } else { Err(no_matrices()) }).collect() }
     pub(super) fn names(&self) -> Vec<String> { self.columns.iter().map(|c| c.name.clone()).collect() }
 }
 
@@ -75,13 +77,13 @@ pub trait Harvester: Send {
 /// The matrix in a state.
 pub(super) fn stored(state: &State, name: &str) -> Result<Option<Matrix6>, Error> {
     let Some(all) = state.data.get(name) else { return Ok(None) };
-    if all.len() < 36 { return Err(Error::Numbers(name.into())); }
+    if all.len() < 36 { return Err(no_numbers(name)); }
     Ok(Some(std::array::from_fn(|i| std::array::from_fn(|j| all[6 * i + j]))))
 }
 
 /// A column in a state.
 pub(super) fn column(state: &State, name: &str) -> Result<[f64; 6], Error> {
-    state.data.get(name).and_then(|c| c.first_chunk()).copied().ok_or_else(|| Error::Numbers(name.into()))
+    state.data.get(name).and_then(|c| c.first_chunk()).copied().ok_or_else(|| no_numbers(name))
 }
 
 /// The matrices of a numerical propagation. States have those of position and velocity, whatever is integrated.
@@ -92,7 +94,7 @@ impl Numerically {
     fn turning(&self, state: &State) -> Result<Matrix6, Error> {
         let (Path::Orbit(orbit), Some(variables)) = (&state.path, self.variables) else { return Ok(IDENTITY) };
         if orbit.variables == Variables::Cartesian { return Ok(IDENTITY); }
-        orbit.jacobian(variables).ok().ok_or(Error::Model(state.date))
+        orbit.jacobian(variables).ok().ok_or_else(|| nowhere(state.date))
     }
 }
 
@@ -114,21 +116,21 @@ impl Harvester for Numerically {
 pub(super) fn matrix_by_place(state: &State, variables: Option<Variables>, first: &Matrix6) -> Result<Matrix6, Error> {
     let Path::Orbit(orbit) = &state.path else { return Ok(*first) };
     let mut rows = *first;
-    if !solve(&mut turned(orbit, variables, state)?, &mut rows, f64::MIN_POSITIVE) { return Err(Error::Model(state.date)); }
+    if !solve(&mut turned(orbit, variables, state)?, &mut rows, f64::MIN_POSITIVE) { return Err(nowhere(state.date)); }
     Ok(rows)
 }
 
 /// The same for a column, which needs an orbit.
 pub(super) fn column_by_place(state: &State, variables: Option<Variables>, first: &[f64; 6]) -> Result<[f64; 6], Error> {
-    let Path::Orbit(orbit) = &state.path else { return Err(Error::Path) };
+    let Path::Orbit(orbit) = &state.path else { return Err(Orekit::UndefinedOrbit.into()) };
     let mut column = [0.0; 6];
-    if !least_squares(&mut turned(orbit, variables, state)?, &mut first.clone(), &mut column, f64::MIN_POSITIVE) { return Err(Error::Model(state.date)); }
+    if !least_squares(&mut turned(orbit, variables, state)?, &mut first.clone(), &mut column, f64::MIN_POSITIVE) { return Err(nowhere(state.date)); }
     Ok(column)
 }
 
 /// The columns of the matrix by which elements change with position and velocity.
 fn turned(orbit: &crate::orbits::Orbit, variables: Option<Variables>, state: &State) -> Result<Matrix6, Error> {
-    let rows = orbit.jacobian(variables.unwrap_or(Variables::Cartesian)).ok().ok_or(Error::Model(state.date))?;
+    let rows = orbit.jacobian(variables.unwrap_or(Variables::Cartesian)).ok().ok_or_else(|| nowhere(state.date))?;
     Ok(std::array::from_fn(|j| std::array::from_fn(|i| rows[i][j])))
 }
 
@@ -143,8 +145,8 @@ pub(super) struct Followed<'a> {
 
 impl<'a> Followed<'a> {
     pub fn new(flight: Flight, earth: &'a Earth, date: Epoch, wanted: &Wanted) -> Result<Self, Error> {
-        let count = match flight.theory() { _ if flight.has_effects() => return Err(Error::Matrices), Theory::Joined(_) => return Err(Error::Matrices), Theory::BrouwerLyddane(..) | Theory::Tle(_) => 1, Theory::Navigation(..) => PARAMETERS, _ => 0 };
-        let columns: Vec<usize> = wanted.columns.iter().map(|c| match c.by { By::Model(k) if k < count => Ok(k), _ => Err(Error::Matrices) }).collect::<Result<_, _>>()?;
+        let count = match flight.theory() { _ if flight.has_effects() => return Err(no_matrices()), Theory::Joined(_) => return Err(no_matrices()), Theory::BrouwerLyddane(..) | Theory::Tle(_) => 1, Theory::Navigation(..) => PARAMETERS, _ => 0 };
+        let columns: Vec<usize> = wanted.columns.iter().map(|c| match c.by { By::Model(k) if k < count => Ok(k), _ => Err(no_matrices()) }).collect::<Result<_, _>>()?;
         Ok(Self { flight, earth, date, matrix: wanted.first.unwrap_or(IDENTITY), parameters: vec![[0.0; 6]; columns.len()], columns })
     }
 
@@ -155,12 +157,12 @@ impl<'a> Followed<'a> {
         let rows = match (self.columns.is_empty(), self.flight.theory()) {
             (true, _) => self.rows::<6>(date, |f, earth, dates, out| f.matrices(earth, dates, out)),
             (_, Theory::Navigation(satellite, frame)) => { self.rows::<{ 6 + PARAMETERS }>(date, |_, earth, dates, out| matrices_of(satellite, *frame, earth, dates, out)) }
-            _ => self.rows::<7>(date, |f, earth, dates, out| f.matrices_with_drag(earth, dates, out).unwrap_or(Err(crate::analytical::Rejected::Fixed))),
+            _ => self.rows::<7>(date, |f, earth, dates, out| f.matrices_with_drag(earth, dates, out).unwrap_or(Err(no_matrices()))),
         };
         // nothing is left if it cannot go there
         let Some((matrix, all)) = rows else {
             (self.matrix, self.parameters) = ([[0.0; 6]; 6], vec![[0.0; 6]; self.columns.len()]);
-            return Err(Error::Model(date));
+            return Err(nowhere(date));
         };
         (self.date, self.matrix) = (date, matrix);
         self.parameters = self.columns.iter().map(|&k| all[k]).collect();
@@ -169,7 +171,7 @@ impl<'a> Followed<'a> {
 
     /// The matrix at a date and a column for each parameter that the model gives then, if it can go there. They may be no numbers all the same.
     #[allow(clippy::type_complexity)]
-    fn rows<const N: usize>(&self, date: Epoch, of: impl Fn(&Flight, &Earth, &[Epoch], &mut [[[f64; N]; 6]]) -> Result<(), crate::analytical::Rejected>) -> Option<(Matrix6, Vec<[f64; 6]>)> {
+    fn rows<const N: usize>(&self, date: Epoch, of: impl Fn(&Flight, &Earth, &[Epoch], &mut [[[f64; N]; 6]]) -> Result<(), Error>) -> Option<(Matrix6, Vec<[f64; 6]>)> {
         let ask = |dates: &[Epoch], out: &mut [[[f64; N]; 6]]| of(&self.flight, self.earth, dates, out).ok();
         // where the model cannot go, it gives no numbers, forgets all and stays where it was, for which it then gives zeros
         let nothing = |rows: &[[f64; N]; 6]| rows.as_flattened().iter().all(|x| *x == 0.0);

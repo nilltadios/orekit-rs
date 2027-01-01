@@ -8,7 +8,7 @@ use crate::math::fast::powi;
 use crate::math::matrix::{by_transposed, dot, identity, inverse, multiply, product, Matrix6};
 use crate::measurements::Satellite;
 use crate::orbits::{Anomaly, Elements as _, Equinoctial};
-use crate::propagation::{Failure, Parameter, Steps};
+use crate::propagation::{Parameter, Steps};
 use crate::time::Epoch;
 
 /// What is known before the measurements: how mean elements change, the elements (mean or osculating) and mass at some date, the covariance of the mean elements, the parameters and then the numbers of the observations, and what each measurement adds to it.
@@ -63,7 +63,7 @@ impl MeanModel<'_> {
         let mut named = Named::of_orbits(self.forces);
         named.join();
         let known: Option<Vec<Guess>> = self.parameters.iter().map(|&p| guess(&named, p)).collect();
-        let Some(known) = known.filter(|_| spread.is_some() || self.forces.have_derivatives(self.parameters)) else { return Err(Unfit::Propagation(Failure::NoDerivatives)) };
+        let Some(known) = known.filter(|_| spread.is_some() || self.forces.have_derivatives(self.parameters)) else { return Err(Unfit::NoDerivatives) };
         // Orekit's builder sets each value from the scaled one, which can round it
         for (&p, g) in self.parameters.iter().zip(&known) { if let Some(d) = named.find(p) { named.set(&d.name, g.at(g.start)); } }
         let scales: Vec<f64> = scales(&self.state, self.forces.mu, self.scale).into_iter().chain(known.iter().chain(self.others).map(|g| g.scale)).collect();
@@ -113,10 +113,10 @@ impl MeanFilter<'_> {
         let (Some(&first), Some(&last)) = (order.first(), order.last()) else { return Err(Unfit::NoMeasurements) };
         let [first, last] = [first, last].map(|i| observations[i].date);
 
-        if model.forces.seen.is_some() { return Err(Unfit::Propagation(Failure::Frame("orbits are determined in GCRF only"))); }
-        let mut mean = Mean::<N>::new(model.forces, model.parameters, model.kind, model.start, &model.state).map_err(Unfit::Propagation)?;
+        if model.forces.seen.is_some() { return Err(Unfit::Propagation(crate::errors::Error::refused("orbits are determined in GCRF only"))); }
+        let mut mean = Mean::<N>::new(model.forces, model.parameters, model.kind, model.start, &model.state).map_err(Unfit::from)?;
         self.last.1 = mean.state()[0];
-        mean.advance(first, &model.steps).map_err(Unfit::Propagation)?;
+        mean.advance(first, &model.steps).map_err(Unfit::from)?;
         let (mut order, mut failed, scales) = (order.into_iter().peekable(), None, self.scales.clone());
         // of the parameters, now and in the step before
         let mut values: Vec<f64> = known.iter().map(|g| g.at(g.start)).collect();
@@ -150,7 +150,7 @@ impl MeanFilter<'_> {
             }
             step.set(&values[..count]);
             true
-        }).map_err(Unfit::Propagation)?;
+        }).map_err(Unfit::from)?;
         if let Some(e) = failed { return Err(e); }
         // Orekit scales the difference and back; parameters have scales that are powers of two and stay as they are
         let found = kept(std::array::from_fn(|i| nominal[i] + scales[i] * ((found[i] - nominal[i]) / scales[i])));
@@ -166,7 +166,7 @@ impl MeanFilter<'_> {
                 let columns = std::mem::replace(columns, change.transition.parameters.clone());
                 self.extended(o, nominal, change, (&back, &columns), others)?
             }
-            _ => return Err(Unfit::Propagation(Failure::NoDerivatives)),
+            _ => return Err(Unfit::NoDerivatives),
         };
         (self.last, self.count) = ((nominal.date, nominal.elements[0]), self.count + 1);
         Ok(filtered)

@@ -31,7 +31,7 @@ pub struct Flattening { pub gm: f64, pub radius: f64, pub j2: J2, pub frame: Fra
 impl<T: Scalar> Force<T> for Flattening {
     fn push(&self, tree: &FieldTree<'_, T>, state: &FieldState<T>) -> Result<Option<Push<T>>, Error> {
         let to_body: FieldStaticTransform<T> = tree.transform(state.frame(), self.frame, &state.at())?;
-        let p = to_body.position(state.path.position().ok_or(Error::Orbit)?);
+        let p = to_body.position(state.path.position()?);
         let [x, y, z] = p.0;
         let r2 = p.norm_sq();
         let five = z.square() * 5.0 / r2;
@@ -138,8 +138,8 @@ impl<T: Scalar> Force<T> for Engine<'_, T> {
         let (vector, flow) = thrust_at(&self.thrust, &at);
         let size = vector.norm();
         let acceleration = match vector.unit() {
-            None => rotation.apply_inverse(vector.scale(state.mass.inverse())),
-            Some(unit) => rotation.apply_inverse(unit).by(size / state.mass),
+            Err(_) => rotation.apply_inverse(vector.scale(state.mass.inverse())),
+            Ok(unit) => rotation.apply_inverse(unit).by(size / state.mass),
         };
         Ok(Some(Push { acceleration, flow: Some(flow) }))
     }
@@ -192,13 +192,13 @@ impl<'l, T: Scalar> Impulse<'l, T> {
         let at = old.at();
         let rotation = match &self.attitude { None => old.attitude.stamped.turn.rotation, Some(law) => law.rotation(tree, &old.path, &at, old.frame())? };
         let change = (self.change)(old, forward);
-        let place = old.path.stamped().ok_or(Error::Orbit)?.place;
+        let place = old.path.stamped()?.place;
         let new = FieldPlace::new(place.position, place.velocity + rotation.apply_inverse(change));
         let sign = if forward { T::ONE } else { -T::ONE };
         let mass = old.mass * (self.cost.of_field(change) * -sign / (self.isp * G0)).exp();
         let path = match &old.path {
             FieldPath::Orbit(orbit, frame) => {
-                let new = FieldOrbit::from_place(Variables::Cartesian, new, at, orbit.mu).and_then(|new| new.near(orbit, orbit.elements().variables)).ok().ok_or(Error::Orbit)?;
+                let new = FieldOrbit::from_place(Variables::Cartesian, new, at, orbit.mu).and_then(|new| new.near(orbit, orbit.elements().variables))?;
                 FieldPath::Orbit(new, *frame)
             }
             FieldPath::Free(place) => FieldPath::Free(FieldAbsolute { frame: place.frame, stamped: new.at(at) }),

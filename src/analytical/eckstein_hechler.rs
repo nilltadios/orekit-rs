@@ -1,10 +1,14 @@
 //! Eckstein-Hechler model: zonal terms to degree 6, for nearly circular orbits away from the equator and the critical
 //! inclination. Velocity is the derivative of position.
+use crate::orbits::not_closed;
+use crate::analytical::too_eccentric;
+use crate::errors::{Error, Orekit};
 use super::dual::{motion, Dual, Flow};
-use super::{inclination_vector, mean_elements, true_to_eccentric, Model, Rejected, Search, Zonal};
+use super::{inclination_vector, mean_elements, true_to_eccentric, Model, Search, Zonal};
 use crate::math::fast::{atan, atan2, sin_cos};
 use crate::math::lanes::{Lanes, Mask};
 use crate::math::second::Second;
+use crate::orbits::smooth::{no_argument, Origin};
 use crate::orbits::Anomaly;
 use crate::time::Epoch;
 use std::f64::consts::PI;
@@ -25,7 +29,7 @@ impl Circular {
         Self { a, ex: ex * c + ey * s, ey: ey * c - ex * s, i: 2.0 * atan(h), node, latitude: l - node, kind: Anomaly::True }
     }
 
-    fn equinoctial(&self) -> Result<[f64; 6], Rejected> {
+    fn equinoctial(&self) -> Result<[f64; 6], Error> {
         let (s, c) = sin_cos(self.node);
         let [hx, hy] = inclination_vector(self.i, self.node);
         Ok([self.a, self.ex * c - self.ey * s, self.ey * c + self.ex * s, hx, hy, self.true_latitude()? + self.node])
@@ -41,7 +45,7 @@ impl Circular {
         eccentric + (self.ey * c - self.ex * s)
     }
 
-    fn true_latitude(&self) -> Result<f64, Rejected> {
+    fn true_latitude(&self) -> Result<f64, Error> {
         let (ex, ey) = (self.ex, self.ey);
         let eccentric = match self.kind {
             Anomaly::True => return Ok(self.latitude),
@@ -54,7 +58,7 @@ impl Circular {
 }
 
 /// Kepler's equation for latitude arguments.
-fn mean_to_eccentric(ex: f64, ey: f64, mean: f64) -> Result<f64, Rejected> {
+fn mean_to_eccentric(ex: f64, ey: f64, mean: f64) -> Result<f64, Error> {
     let (mut x, mut above) = (mean, 0.0);
     for _ in 0..50 {
         let (s, c) = sin_cos(x);
@@ -67,7 +71,7 @@ fn mean_to_eccentric(ex: f64, ey: f64, mean: f64) -> Result<f64, Rejected> {
         x = mean + above;
         if shift.abs() <= 1.0e-11 { return Ok(x); }
     }
-    Err(Rejected::EccentricLatitude)
+    Err(no_argument(Origin::Latitude))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -97,9 +101,9 @@ impl EcksteinHechler {
     pub const SEARCH: Search = Search { tolerance: 1.0e-11, limit: 100 };
 
     /// The model with these mean elements at `start`.
-    pub fn from_mean(start: Epoch, mean: Circular, field: &Zonal) -> Result<Self, Rejected> {
+    pub fn from_mean(start: Epoch, mean: Circular, field: &Zonal) -> Result<Self, Error> {
         let e2 = mean.ex * mean.ex + mean.ey * mean.ey;
-        if e2 >= 1.0 { return Err(Rejected::NotElliptic); }
+        if e2 >= 1.0 { return Err(not_closed("CircularOrbit")); }
         let [c20, c30, c40, c50, c60] = field.c;
         let q = field.radius / mean.a;
         let mut ql = q * q;
@@ -117,9 +121,9 @@ impl EcksteinHechler {
         let s2 = s1 * s1;
         let s4 = s2 * s2;
         let s6 = s2 * s4;
-        if s2 < 1.0e-10 { return Err(Rejected::AlmostEquatorial); }
-        if (s2 - 4.0 / 5.0).abs() < 1.0e-3 { return Err(Rejected::AlmostCriticalInclination); }
-        if e2.sqrt() > 0.1 { return Err(Rejected::TooEccentric); }
+        if s2 < 1.0e-10 { return Err(Error::new(Orekit::AlmostEquatorialOrbit, [mean.i.to_degrees().into()])); }
+        if (s2 - 4.0 / 5.0).abs() < 1.0e-3 { return Err(Error::new(Orekit::AlmostCriticallyInclinedOrbit, [mean.i.to_degrees().into()])); }
+        if e2.sqrt() > 0.1 { return Err(too_eccentric(e2.sqrt())); }
 
         // secular terms
         let rdpom = -0.75 * g2 * (4.0 - 5.0 * s2);
@@ -172,19 +176,19 @@ impl EcksteinHechler {
     }
 
     /// The model whose osculating elements at `start` are these.
-    pub fn from_osculating(start: Epoch, orbit: Circular, field: &Zonal, search: Search) -> Result<Self, Rejected> {
+    pub fn from_osculating(start: Epoch, orbit: Circular, field: &Zonal, search: Search) -> Result<Self, Error> {
         Self::from_mean(start, Self::mean_of(start, orbit, orbit.equinoctial()?, field, search)?, field)
     }
 
     /// Mean elements for an osculating orbit, given as it is and as equinoctial elements with the true longitude argument.
-    pub(super) fn mean_of(start: Epoch, orbit: Circular, target: [f64; 6], field: &Zonal, search: Search) -> Result<Circular, Rejected> {
-        if orbit.ex * orbit.ex + orbit.ey * orbit.ey >= 1.0 { return Err(Rejected::NotElliptic); }
+    pub(super) fn mean_of(start: Epoch, orbit: Circular, target: [f64; 6], field: &Zonal, search: Search) -> Result<Circular, Error> {
+        if orbit.ex * orbit.ex + orbit.ey * orbit.ey >= 1.0 { return Err(not_closed("CircularOrbit")); }
         let theory = |mean| {
             let c = Self::from_mean(start, mean, field)?.osculating(0.0);
-            if c.ex * c.ex + c.ey * c.ey >= 1.0 { return Err(Rejected::NotElliptic); }
+            if c.ex * c.ex + c.ey * c.ey >= 1.0 { return Err(not_closed("CircularOrbit")); }
             c.equinoctial()
         };
-        mean_elements(orbit, target, field.radius, search, theory, |x| Some(Circular::from_equinoctial(x)))
+        mean_elements("Eckstein-Hechler", orbit, target, field.radius, search, theory, |x| Ok(Circular::from_equinoctial(x)))
     }
 
     /// Mean elements at the start.

@@ -3,10 +3,12 @@
 //! The models are written again for numbers that carry derivatives, because Orekit rounds those differently.
 pub(super) mod deep;
 
+use crate::analytical::too_eccentric;
+use crate::errors::Error;
 use super::model::{A3OVK2, CK2, CK4, EARTH_RADIUS, MAX_E, XKE};
 use super::{Sgp4, Tle, MU};
 use crate::analytical::partials::{equinoctial_from_state, mean_elements, normalized, number, rows, state, Keplerian, Rows, Start, State, Varying};
-use crate::analytical::{Rejected, Search};
+use crate::analytical::Search;
 use crate::math::fast::TWO_PI;
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::orbits::smooth::Settling;
@@ -18,15 +20,15 @@ use std::f64::consts::PI;
 /// Writes the derivatives of position and velocity in TEME at every date by those at the epoch of the elements and, with `N` = 7, by
 /// the drag term in a last column. As for the other models (see [`crate::analytical::partials::kepler`]) they depend on the dates asked for before.
 /// Like Orekit, this looks for the elements again that give the state at the epoch.
-pub fn matrices<const N: usize>(model: &Sgp4, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Rejected> {
+pub fn matrices<const N: usize>(model: &Sgp4, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Error> {
     const { assert!(N == 6 || N == 7) };
     let tle = model.tle();
-    let (position, velocity) = model.at(tle.epoch).map_err(|_| Rejected::TooEccentric)?;
+    let (position, velocity) = model.at(tle.epoch)?;
     matrices_from(&Start { date: tle.epoch, position, velocity, mu: MU }, tle.bstar, &tle.epoch_utc, dates, out)
 }
 
 /// The same for the elements that give any state, whose date in UTC is `epoch`, with this drag term.
-pub(crate) fn matrices_from<const N: usize>(start: &Start, bstar: f64, epoch: &DateTime, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Rejected> {
+pub(crate) fn matrices_from<const N: usize>(start: &Start, bstar: f64, epoch: &DateTime, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Error> {
     let drag = if N == 7 { Gradient::variable(6, bstar) } else { number(bstar) };
     let model = Model::new(Elements::from_state(start.state(), drag, epoch)?, epoch);
     model.state(0.0, &mut Cursor::default())?;
@@ -36,7 +38,7 @@ pub(crate) fn matrices_from<const N: usize>(start: &Start, bstar: f64, epoch: &D
 }
 
 /// Derivatives of position and velocity at the epoch by the mean motion, eccentricity, inclination, argument of perigee, node and mean anomaly.
-pub fn by_elements(tle: &Tle) -> Result<Rows<6>, Rejected> {
+pub fn by_elements(tle: &Tle) -> Result<Rows<6>, Error> {
     let v = Gradient::variable;
     let elements = Elements::new(v(0, tle.mean_motion), v(1, tle.e), v(2, tle.i), v(3, tle.pa), v(4, tle.raan), v(5, tle.mean_anomaly), number(tle.bstar));
     let [p, v] = Model::new(elements, &tle.epoch_utc).state(0.0, &mut Cursor::default())?;
@@ -58,15 +60,15 @@ impl<T: Varying> Elements<T> {
     }
 
     /// Those that give this state at the epoch; see [`Tle::from_state`].
-    fn from_state(given: State<T>, bstar: T, epoch: &DateTime) -> Result<Self, Rejected> {
+    fn from_state(given: State<T>, bstar: T, epoch: &DateTime) -> Result<Self, Error> {
         Ok(Self::from_kepler(&mean(Keplerian::from_state(given, MU), 6378135.0, epoch, Tle::SEARCH, 1.0)?, bstar))
     }
 }
 
 /// The mean elements without drag for these osculating ones in TEME, whose date in UTC is `epoch`. For the last two see [`mean_elements`].
-pub(crate) fn mean<T: Varying>(osculating: Keplerian<T>, radius: f64, epoch: &DateTime, search: Search, damping: f64) -> Result<Keplerian<T>, Rejected> {
+pub(crate) fn mean<T: Varying>(osculating: Keplerian<T>, radius: f64, epoch: &DateTime, search: Search, damping: f64) -> Result<Keplerian<T>, Error> {
     let theory = |k: &Keplerian<T>| equinoctial_from_state(Model::new(Elements::from_kepler(k, T::from(0.0)), epoch).state(0.0, &mut Cursor::default())?, MU);
-    mean_elements(osculating, osculating.equinoctial(), radius, search, damping, theory, |x| Keplerian::from_state(state(x, MU), MU))
+    mean_elements("TLE", osculating, osculating.equinoctial(), radius, search, damping, theory, |x| Keplerian::from_state(state(x, MU), MU))
 }
 
 /// Quantities shared by the near-Earth and deep-space models.
@@ -168,7 +170,7 @@ impl<T: Varying> Model<T> {
     }
 
     /// Position and velocity `t` minutes after the epoch.
-    fn state(&self, t: f64, cursor: &mut Cursor<T>) -> Result<State<T>, Rejected> {
+    fn state(&self, t: f64, cursor: &mut Cursor<T>) -> Result<State<T>, Error> {
         match &self.regime {
             Regime::Near(h) => self.near(t, h.as_ref()),
             Regime::Deep(d) => self.deep(t, d, cursor),
@@ -225,7 +227,7 @@ impl<T: Varying> Elements<T> {
 
 impl<T: Varying> Now<T> {
     /// Long- and short-period corrections, Kepler's equation, and conversion to position and velocity.
-    pub fn state(&self) -> Result<State<T>, Rejected> {
+    pub fn state(&self) -> Result<State<T>, Error> {
         let &Self { a, e, i, omega, xl, xnode, cosi0, sini0 } = self;
         let (sin_omega, cos_omega) = omega.sin_cos();
         let axn = e * cos_omega;
@@ -236,7 +238,7 @@ impl<T: Varying> Now<T> {
         let ayn = e * sin_omega + temp * aycof;
         let elsq = axn.square() + ayn.square();
         let capu = normalized(xlt - xnode, PI);
-        if e.value() > MAX_E { return Err(Rejected::TooEccentric); }
+        if e.value() > MAX_E { return Err(too_eccentric(e.value())); }
 
         let mut epw = capu;
         let mut now = [T::ZERO; 4];

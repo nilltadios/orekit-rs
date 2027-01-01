@@ -1,6 +1,7 @@
 //! Positions, motions, orbits and attitudes that are given in one frame of a tree and wanted in another.
-use super::{Frame, FrameError, FullTransform, StaticTransform, Transform, Tree};
+use super::{Frame, FullTransform, StaticTransform, Transform, Tree};
 use crate::ccsds::Motion;
+use crate::errors::Error;
 use crate::math::{Convention, Vector3};
 use crate::orbits::Orbit;
 use crate::time::Epoch;
@@ -38,21 +39,18 @@ impl Tree<'_> {
     /// An orbit with the same kind of elements in another inertial frame: the counterpart of `Orbit.inFrame`. As in Orekit the new one is made from
     /// position and velocity, even in the same frame, and has an acceleration of its own only if other forces than the central attraction act.
     /// Both frames must be inertial.
-    pub fn orbit(&self, orbit: &Orbit, from: Frame, to: Frame, date: Epoch) -> Result<Orbit, FrameError> {
-        if let Some(turning) = [from, to].into_iter().find(|&f| !self.is_inertial(f)) { return Err(FrameError::NotInertial(self.name(turning).into())); }
-        let moved = || {
-            let (p, v, a) = (orbit.position, orbit.velocity, orbit.acceleration().ok()?);
-            let [p, v, a] = if orbit.forced { self.state(from, to, date, [p, v, a]) } else {
-                let (p, v) = self.transform::<Transform>(from, to, date).position_velocity(p, v);
-                [p, v, Vector3::ZERO]
-            };
-            let new = Orbit::from_motion(orbit.variables, p, v, a, orbit.mu).ok()?;
-            let Some(kind) = orbit.variables.angle().filter(|_| new.variables != orbit.variables) else { return Some(new) };
-            let (mut values, mut rates) = (new.values, new.rates);
-            (values[5], rates[5]) = new.angle(kind).ok()?;
-            Orbit::with_rates(orbit.variables, values, rates, orbit.mu).ok()
+    pub fn orbit(&self, orbit: &Orbit, from: Frame, to: Frame, date: Epoch) -> Result<Orbit, Error> {
+        if let Some(turning) = [from, to].into_iter().find(|&f| !self.is_inertial(f)) { return Err(self.turning(turning)); }
+        let (p, v, a) = (orbit.position, orbit.velocity, orbit.acceleration()?);
+        let [p, v, a] = if orbit.forced { self.state(from, to, date, [p, v, a]) } else {
+            let (p, v) = self.transform::<Transform>(from, to, date).position_velocity(p, v);
+            [p, v, Vector3::ZERO]
         };
-        moved().ok_or(FrameError::NoOrbit)
+        let new = Orbit::from_motion(orbit.variables, p, v, a, orbit.mu)?;
+        let Some(kind) = orbit.variables.angle().filter(|_| new.variables != orbit.variables) else { return Ok(new) };
+        let (mut values, mut rates) = (new.values, new.rates);
+        (values[5], rates[5]) = new.angle(kind)?;
+        Orbit::with_rates(orbit.variables, values, rates, orbit.mu)
     }
 
     /// The attitude of a satellite, which is the turn from the axes of the first frame to its own, as the turn from those of another frame: the counterpart

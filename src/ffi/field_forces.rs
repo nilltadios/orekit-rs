@@ -11,8 +11,8 @@ use crate::forces::{Direction, Force as Plain, Hiding, Light, More, Place, Shado
 use crate::frames::{FieldTree, Frame, Mover, Tree};
 use crate::math::Rotation;
 use crate::orbits::field::FieldOrbit;
-use crate::propagation::field::{Air, AlongPath, Assumed, Attraction, Carried, Cast, Celestial, Control, Detector, Dragging, Error, FieldAttitude, FieldPath, FieldState, Flattening, Force, Glow, Ground, Harmonics, Inertia, Looks, MeanForce, Method, Numerical, Push, Radiation, Raised,
-    Schwarzschild, Seen, Sunshine};
+use crate::errors::Error;
+use crate::propagation::field::{Air, AlongPath, Assumed, Attraction, Carried, Cast, Celestial, Control, Detector, Dragging, FieldAttitude, FieldPath, FieldState, Flattening, Force, Glow, Ground, Harmonics, Inertia, Looks, MeanForce, Method, Numerical, Push, Radiation, Raised, Schwarzschild, Seen, Sunshine};
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch};
 use std::cell::RefCell;
@@ -185,7 +185,7 @@ pub unsafe extern "C" fn orekit_rs_field_forces(ctx: &Context, set: &Settings<'s
                     let mut model = Numerical::new(&tree, method, law, state);
                     model.set_variables(Some(Variables::Cartesian));
                     model.add_force(Same(force.clone()));
-                    model.propagate(&at.shifted(span)).ok()?.path.stamped()
+                    model.propagate(&at.shifted(span)).ok()?.path.stamped().ok()
                 });
                 match end { Some(s) => { r.vector(s.place.position); r.vector(s.place.velocity); } None => r.nothing::<T>(6) }
                 r.end();

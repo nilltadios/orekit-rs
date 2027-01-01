@@ -1,5 +1,5 @@
 //! What all propagators with derivatives keep, as `FieldAbstractPropagator` does, and what they compute for each state beside the motion.
-use super::{Error, Extra, FieldLaw, FieldState};
+use super::{Error, Extra, FieldLaw, FieldState, Orekit};
 use crate::math::scalar::Scalar;
 use crate::time::{Dated, FieldEpoch, FieldSpans};
 use std::sync::Arc;
@@ -55,7 +55,7 @@ impl<'l, T: Scalar> Common<'l, T> {
     pub fn first(&self) -> Result<FieldState<T>, Error> { self.complete(self.initial.clone()) }
 
     pub fn provide(&mut self, new: Provided<'l, T>, taken: &[Arc<str>]) -> Result<(), Error> {
-        if self.is_computed(new.name()) || taken.iter().any(|name| &**name == new.name()) { return Err(Error::Name(new.name().into())); }
+        if self.is_computed(new.name()) || taken.iter().any(|name| &**name == new.name()) { return Err(Error::new(Orekit::AdditionalStateNameAlreadyInUse, [new.name().into()])); }
         self.provided.push(new);
         Ok(())
     }

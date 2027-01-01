@@ -1,8 +1,9 @@
 //! Propagators made of others.
+use crate::errors::{Error, Orekit};
 use super::common::Site;
 use super::formula::{Adopted, After, Analytical, Formula, Point};
 use super::kept::Limited;
-use super::{Bounded, Error, Numbers, Path, Propagator, State, World};
+use super::{Bounded, Numbers, Path, Propagator, State, World, no_start, nowhere};
 use crate::attitude::Law;
 use crate::frames::Frame;
 use crate::math::Vector3;
@@ -54,9 +55,9 @@ impl<'a> Analytical<'a, Joined<'a>> {
             let i = parts.partition_point(|p| p.0 < start);
             if parts.get(i).is_some_and(|p| p.0 == start) { parts[i].1 = part; } else { parts.insert(i, (start, part)); }
         }
-        let (Some((_, first)), Some((_, last))) = (parts.first(), parts.last()) else { return Err(Error::NoState) };
+        let (Some((_, first)), Some((_, last))) = (parts.first(), parts.last()) else { return Err(no_start()) };
         let (frame, last) = (first.frame(), last.span()[1]);
-        if parts.iter().any(|p| p.1.frame() != frame) { return Err(Error::OtherFrame(world.tree.name(frame).into())); }
+        if parts.iter().any(|p| p.1.frame() != frame) { return Err(Error::refused(format!("the state is not in the frame {} of the propagator", world.tree.name(frame)))); }
         let law = Law::Joined(parts.iter().map(|(start, part)| (*start, part.law().clone())).collect());
         let parts = parts.into_iter().map(|(start, part)| (start, Arc::new(Mutex::new(part)))).collect();
         Self::with_numbers(world, frame, Joined { parts, last, turned: false }, law, &Numbers::default())
@@ -71,7 +72,7 @@ impl J2Effect {
     pub fn on_states<'a>(self) -> Effect<'a> {
         Arc::new(move |state: State| {
             if state.date <= self.date() && !self.before() { return Ok(state); }
-            let orbit = self.apply(state.date, state.orbit().ok_or(Error::Path)?).ok_or(Error::Model(state.date))?;
+            let orbit = self.apply(state.date, state.orbit().ok_or(Orekit::UndefinedOrbit)?).ok_or_else(|| nowhere(state.date))?;
             Ok(State::new(state.date, state.frame, Path::Orbit(orbit), state.attitude, state.mass))
         })
     }
@@ -102,7 +103,7 @@ impl Formula for Adapted<'_> {
 impl<'a> Analytical<'a, Adapted<'a>> {
     pub fn adapted(reference: Box<dyn Propagator<'a> + 'a>, effects: Vec<Effect<'a>>) -> Result<Self, Error> {
         let (world, frame, law) = (reference.world(), reference.frame(), reference.law().clone());
-        let start = reference.initial().ok_or(Error::NoState)?.date;
+        let start = reference.initial().ok_or_else(no_start)?.date;
         Self::with_numbers(world, frame, Adapted { reference: Arc::new(Mutex::new(reference)), effects, start }, law, &Numbers::default())
     }
 }

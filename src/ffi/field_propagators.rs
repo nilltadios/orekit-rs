@@ -24,10 +24,8 @@ use crate::tle::FieldTle;
 use crate::forces::{Segment, Spans, Thrust};
 use crate::propagation::{Cost, Variables};
 use crate::propagator::Ticket;
-use crate::propagation::field::{
-    AlongFrame, AlongPath, Along, Analytical, Answer, Between, BrouwerLyddane, Celestial, Control, Detector, EcksteinHechler, Elements, Engine, Equations, Error, Event, EventHandler, Events, Extra, FieldBroadcast, FieldEleven, FieldAttitude, FieldLaw, FieldPath, FieldState,
-    FixedStepHandler, Flattening, Force, Handlers, Impulse, Integrated, Intelsat, Interpolator, Interval, Navigation, Kepler, MeanForce, Measure, Method, Numerical, Provided, Provider, Push, Recorder, Step, StepHandler, Stored, Whereabouts,
-};
+use crate::errors::{Error, Orekit, Own};
+use crate::propagation::field::{AlongFrame, AlongPath, Along, Analytical, Answer, Between, BrouwerLyddane, Celestial, Control, Detector, EcksteinHechler, Elements, Engine, Equations, Event, EventHandler, Events, Extra, FieldBroadcast, FieldEleven, FieldAttitude, FieldLaw, FieldPath, FieldState, FixedStepHandler, Flattening, Force, Handlers, Impulse, Integrated, Intelsat, Interpolator, Interval, Navigation, Kepler, MeanForce, Measure, Method, Numerical, Provided, Provider, Push, Recorder, Step, StepHandler, Stored, Whereabouts, };
 use crate::time::{Dated, Epoch, FieldEpoch, Interpolation};
 use std::cell::{Cell, RefCell};
 use super::slice;
@@ -96,7 +94,7 @@ impl<T: Row> Log<'_, T> {
     pub fn note(&self, code: f64, state: &FieldState<T>) -> Result<(), Error> {
         self.mark(code);
         self.date(&state.at());
-        let place = state.path.stamped().ok_or(Error::Orbit)?.place;
+        let place = state.path.stamped()?.place;
         self.all(place.position.0);
         self.all(place.velocity.0);
         self.all(state.attitude.stamped.turn.rotation.0);
@@ -143,7 +141,7 @@ impl<T: Row> Provider<T> for Data<'_, T> {
             0 => Extra::Numbers(vec![state.mass * 2.0 + self.c, t]),
             1 => match state.extra.get(NAMES[self.number as usize]) { Some(Extra::Numbers(n)) if !n.is_empty() => Extra::Numbers(vec![n[0] + self.c]), _ => Extra::Numbers(vec![self.c]) },
             2 => Extra::Other(Arc::new(self.number)),
-            _ if t.value() > self.c.value() => return Err(Error::Told("too late".into())),
+            _ if t.value() > self.c.value() => return Err(Error::told("too late")),
             _ => Extra::Numbers(vec![t]),
         })
     }
@@ -156,7 +154,7 @@ impl<T: Row> StepHandler<T> for Seer<'_, T> {
     fn begin(&mut self, start: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { self.log.note(self.code, start)?; self.log.date(target); Ok(()) }
     fn step(&mut self, step: &dyn Step<T>) -> Result<(), Error> {
         self.last -= 1;
-        if self.last == 0 { return Err(Error::Told("no more".into())); }
+        if self.last == 0 { return Err(Error::told("no more")); }
         self.log.mark(if step.forward() { 1.0 } else { 2.0 });
         self.log.note(self.code + 1.0, step.previous()?)?;
         self.log.note(self.code + 2.0, step.current()?)?;
@@ -221,15 +219,15 @@ impl<T: Row> Watcher<'_, T> {
         Ok(match what {
             3 => FieldState { mass: state.mass - amount, ..new },
             4 => {
-                let (FieldPath::Orbit(orbit, frame), Some(place)) = (&state.path, state.path.stamped()) else { return Err(Error::Path) };
+                let (FieldPath::Orbit(orbit, frame), Ok(place)) = (&state.path, state.path.stamped()) else { return Err(Orekit::UndefinedOrbit.into()) };
                 let FieldPlace { position, velocity, acceleration } = place.place;
                 let place = FieldPlace { position, velocity: velocity.scale(T::ONE + amount * 1e-5), acceleration };
-                let orbit = FieldOrbit::from_place(orbit.variables, place, orbit.at, orbit.mu).ok().ok_or(Error::Orbit)?;
+                let orbit = FieldOrbit::from_place(orbit.variables, place, orbit.at, orbit.mu)?;
                 FieldState::new(&self.log.growing.tree, FieldPath::Orbit(orbit, *frame), state.attitude, state.mass)?
             }
             5 => new.with(NAMES[which as usize % 3], vec![amount]),
             6 => state.shifted_by(amount)?,
-            _ => self.states[which as usize % self.states.len()].clone().ok_or(Error::Orbit)?,
+            _ => self.states[which as usize % self.states.len()].clone().ok_or_else(no_state)?,
         })
     }
 }
@@ -242,7 +240,7 @@ impl<T: Row> EventHandler<T> for Watcher<'_, T> {
         self.seen[event.detector] += 1;
         let [_, _, number, what, which] = self.plans[event.detector];
         if self.seen[event.detector] != number { return Ok(Answer::Continue); }
-        Ok(match what { 0 => Answer::Continue, 1 => Answer::Stop, 2 => Answer::Restart, 8 => return Err(Error::Told("enough".into())), 9 => self.impulse(event, which, self.amounts[event.detector])?, 10 => Answer::LookAgain, _ => Answer::Reset(self.other(event.state, what, which, self.amounts[event.detector])?) })
+        Ok(match what { 0 => Answer::Continue, 1 => Answer::Stop, 2 => Answer::Restart, 8 => return Err(Error::told("enough")), 9 => self.impulse(event, which, self.amounts[event.detector])?, 10 => Answer::LookAgain, _ => Answer::Reset(self.other(event.state, what, which, self.amounts[event.detector])?) })
     }
     fn finish(&mut self, detector: usize, end: &FieldState<T>) -> Result<(), Error> { self.log.note(130.0 + detector as f64, end)?; Ok(()) }
 }
@@ -292,7 +290,7 @@ impl<T: Row> Force<T> for Shove<T> {
         let t = state.at().since_epoch(self.from);
         let turn = &state.attitude.stamped.turn;
         let ahead = |c: T| turn.rotation.apply_inverse(Triple::fixed(Vector3::PLUS_I)).scale(c / state.mass);
-        let place = || Ok::<_, Error>(state.path.stamped().ok_or(Error::Orbit)?.place);
+        let place = || Ok::<_, Error>(state.path.stamped()?.place);
         Ok(Some(match self.what {
             0 => Push { acceleration: Triple([self.c * 1e-6, self.c * -2e-6, self.c * 3e-6]), flow: Some(self.c * self.c * -1e-7) },
             1 => ahead(self.c).into(),
@@ -303,7 +301,7 @@ impl<T: Row> Force<T> for Shove<T> {
                 Push { acceleration: ahead(self.c), flow: Some(self.c * self.c * -1e-6) }
             }
             4 => turn.rate.cross(place()?.position).scale(self.c * 1e-9).into(),
-            5 if t.value() > self.c.value() * 1000.0 => return Err(Error::Told("too late".into())),
+            5 if t.value() > self.c.value() * 1000.0 => return Err(Error::told("too late")),
             5 => Triple::ZERO.into(),
             _ => Push { acceleration: Triple::ZERO, flow: Some(self.c) },
         }))
@@ -339,21 +337,23 @@ macro_rules! with_model { ($model:expr, $m:ident => $then:expr) => { match $mode
     Model::Hechler($m) => $then, Model::HechlerPart($m) => $then, Model::Lyddane($m) => $then, Model::LyddanePart($m) => $then, Model::Tle($m) => $then, Model::TlePart($m) => $then, Model::Intelsat($m) => $then, Model::IntelsatPart($m) => $then, Model::Navigation($m) => $then, Model::NavigationPart($m) => $then } }; }
 
 /// So often no detector is asked in one propagation, unless Orekit looks for the same events for ever.
+fn no_state() -> Error { Error::refused("this state does not exist") }
+
 const MOST: usize = 100_000;
 
 fn function<'d, T: Row>(what: i32, c: T, from: Epoch, asked: &'d Cell<usize>) -> impl Fn(&FieldTree<'_, T>, &FieldState<T>) -> Result<T, Error> + 'd {
     move |_, state| {
         asked.set(asked.get() + 1);
-        if asked.get() > MOST { return Err(Error::Endless(state.at().date)); }
+        if asked.get() > MOST { return Err(Error::endless("the function was asked too often")); }
         let t = state.at().since_epoch(from);
-        let place = state.path.stamped().ok_or(Error::Orbit)?.place;
+        let place = state.path.stamped()?.place;
         Ok(match what {
             0 => t - c,
             1 => place.position.0[2],
             2 => place.position.dot(place.velocity),
             3 => (t - c) * (t - c),
             4 => Scalar::sin(t * 6.283185307179586 / c),
-            5 if t.value() > c.value() => return Err(Error::Told("too late".into())),
+            5 if t.value() > c.value() => return Err(Error::told("too late")),
             5 => place.position.0[0],
             _ => state.mass - c,
         })
@@ -395,10 +395,10 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
 
     let harmonics = unsafe { case.averaged.field.as_ref().map(|f| f.harmonics()) };
     let made = (|| {
-        let first = states[0].clone().ok_or(Error::Orbit)?;
+        let first = states[0].clone().ok_or_else(no_state)?;
         // each in a function of its own, whose stack is free again before the propagation
         match (case.model, first.path) {
-            (0, FieldPath::Orbit(orbit, frame)) => apart(|| Ok(Model::Kepler(Box::new(Analytical::kepler(tree, orbit, frame)?)))),
+            (0, FieldPath::Orbit(orbit, frame)) => apart(|| Ok::<_, Error>(Model::Kepler(Box::new(Analytical::kepler(tree, orbit, frame)?)))),
             (1, FieldPath::Orbit(orbit, frame)) => apart(|| Ok(Model::Kepler(Box::new(Analytical::kepler_with(tree, orbit, frame, laws[0].clone(), mu, mass)?)))),
             (kind @ (5 | 6), FieldPath::Orbit(orbit, frame)) => apart(|| {
                 let [radius, gm, c @ ..] = n.absolute;
@@ -406,7 +406,7 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
                 Ok(if kind == 5 { Model::Hechler(Box::new(Analytical::averaged(tree, orbit, frame, laws[0].clone(), field, mu, m2, mass, is_mean)?)) }
                 else { Model::Lyddane(Box::new(Analytical::averaged(tree, orbit, frame, laws[0].clone(), field, mu, m2, mass, is_mean)?)) })
             }),
-            (7, FieldPath::Orbit(orbit, _)) => apart(|| Ok(Model::Tle(Box::new(Analytical::tle_with(tree, FieldTle::from_orbit(&orbit, mu).ok_or(Error::Orbit)?, growing.frames[some(case.frame)], laws[0].clone(), mass)?)))),
+            (7, FieldPath::Orbit(orbit, _)) => apart(|| Ok(Model::Tle(Box::new(Analytical::tle_with(tree, FieldTle::from_orbit(&orbit, mu)?, growing.frames[some(case.frame)], laws[0].clone(), mass)?)))),
             // the numbers are those of the providers, detectors, forces and equations: enough for eleven
             (8, path) => apart(|| {
                 let c: Vec<T> = provided_numbers.iter().copied().chain(amounts.iter().flatten().copied()).chain(forces.iter().map(|f| f.c)).collect();
@@ -425,21 +425,21 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
                     harmonics: [[small(5, 1.0e-6), small(6, 1.0e-6)], [small(7, 1.0e-2), small(8, 1.0e-2)], [small(9, 1.0e-6), small(10, 1.0e-6)]],
                 };
                 Ok(if n.angle == 1 {
-                    let state = states[0].as_ref().ok_or(Error::Orbit)?;
+                    let state = states[0].as_ref().ok_or_else(no_state)?;
                     Model::Navigation(Box::new(Analytical::navigation_from(tree, state, &message, fixed, laws[0].clone())?))
                 } else {
-                    let FieldPath::Orbit(orbit, _) = path else { return Err(Error::Path) };
-                    let k = orbit.convert(Variables::Keplerian(Anomaly::Eccentric)).ok().ok_or(Error::Orbit)?;
+                    let FieldPath::Orbit(orbit, _) = path else { return Err(Orekit::UndefinedOrbit.into()) };
+                    let k = orbit.convert(Variables::Keplerian(Anomaly::Eccentric))?;
                     let [a, e, i, pa, raan, _] = k.elements().values;
-                    (message.mu, message.elements) = (k.mu, [a, e, i, pa, raan, k.angle(Anomaly::Mean).ok().ok_or(Error::Orbit)?]);
+                    (message.mu, message.elements) = (k.mu, [a, e, i, pa, raan, k.angle(Anomaly::Mean)?]);
                     Model::Navigation(Box::new(Analytical::navigation_with(tree, message, growing.frames[some(case.frame)], fixed, laws[0].clone(), mass)?))
                 })
             }),
-            (0 | 1 | 5..=7, _) => return Err(Error::Path),
+            (0 | 1 | 5..=7, _) => return Err(Orekit::UndefinedOrbit.into()),
             (4 | 10, _) => apart(|| {
                 let [min, max, first, fixed, most] = n.steps;
                 let method = if n.method == 8 { Method::DormandPrince853(Control { min, max, absolute: n.absolute.to_vec(), relative: n.relative.to_vec(), first: (first > 0.0).then_some(first) }) } else { Method::RungeKutta4(fixed) };
-                let initial = states[0].clone().ok_or(Error::Orbit)?;
+                let initial = states[0].clone().ok_or_else(no_state)?;
                 let mut model = if case.model == 4 {
                     let mut model = Numerical::new(tree, method, laws[0].clone(), initial);
                     model.set_variables(Variables::from_ids(n.set, n.angle));
@@ -461,7 +461,7 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
                     Numerical::averaged(tree, method, laws[0].clone(), initial, acting, [n.set, n.angle].map(|k| if k == 1 { Kind::Osculating } else { Kind::Mean }))?
                 };
                 model.most = Some(most as u32);
-                if n.attraction & 2 != 0 { model.without_center(); model.reset(states[0].as_ref().ok_or(Error::Orbit)?)?; }
+                if n.attraction & 2 != 0 { model.without_center(); model.reset(states[0].as_ref().ok_or_else(no_state)?)?; }
                 if n.attraction & 1 != 0 { model.set_attraction(mu); }
                 model.goes_on = n.goes_on == 1;
                 model.stores = true;
@@ -471,7 +471,7 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
             (model, _) => apart(|| {
                 let how = Interpolator::new(Interpolation { points: some(case.points), threshold: case.threshold }, growing.frames[some(case.frame)]);
                 // the last state is for events
-                let known: Vec<_> = states[..states.len() - 1].iter().cloned().collect::<Option<_>>().ok_or(Error::Orbit)?;
+                let known: Vec<_> = states[..states.len() - 1].iter().cloned().collect::<Option<_>>().ok_or_else(no_state)?;
                 Ok(Model::Stored(Box::new(if model == 2 { Analytical::stored(tree, known, how)? } else { Analytical::stored_with(tree, known, how, laws[0].clone())? })))
             }),
         }
@@ -506,10 +506,10 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
                 for state in &recorder.states { let _ = log.note(60.0, state); }
                 log.whole((*end).as_ref());
                 // the propagator may be left halfway
-                if let Err(Error::Endless(_) | Error::Lost(_)) = *end { log.mark(-7.0); return log.rows.take(); }
+                if end.as_ref().as_ref().is_err_and(|e| e.is(Own::Endless) || e.is(Own::Told)) { log.mark(-7.0); return log.rows.take(); }
             }
             2 => with_model!(&model, m => apart(|| log.whole(m.initial().as_ref()))),
-            3 => match &model { Model::Numerical(_) => log.whole(Err(&Error::Fixed)), Model::Kepler(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::Stored(m) => apart(|| log.whole(m.state(&date).as_ref())),
+            3 => match &model { Model::Numerical(_) => log.whole(Err(&Orekit::NonResetableState.into())), Model::Kepler(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::Stored(m) => apart(|| log.whole(m.state(&date).as_ref())),
                 Model::KeplerPart(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::StoredPart(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::NumericalPart(m) => apart(|| log.whole(m.state(&date).as_ref())),
                 Model::Hechler(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::HechlerPart(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::Lyddane(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::LyddanePart(m) => apart(|| log.whole(m.state(&date).as_ref())),
                 Model::Tle(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::TlePart(m) => apart(|| log.whole(m.state(&date).as_ref())),
@@ -528,8 +528,8 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
             7 => { let name = if which == 3 { "" } else { NAMES[which] }; with_model!(&mut model, m => m.withdraw(name)); }
             8 => with_model!(&mut model, m => m.set_law(laws[which].clone())),
             9 => {
-                let done = states[which].clone().ok_or(Error::Orbit).and_then(|state| with_model!(&mut model, m => apart(|| m.reset(&state))));
-                if done.is_err() { failed(&log); }
+                let done = states[which].clone().and_then(|state| with_model!(&mut model, m => apart(|| m.reset(&state)).ok()));
+                if done.is_none() { failed(&log); }
             }
             _ => {
                 let part = match &model {

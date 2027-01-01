@@ -204,7 +204,7 @@ impl Ephemeris {
     fn field_equator<T: Scalar>(&self, center: Center, m: &FieldMoment<T>) -> Option<FieldRotation<T>> {
         if let Some(turns) = self.formula_of(center) { return turns.equator(&m.date); }
         let from = self.pole_of(center).map(|p| p.field_vectors(m)).or_else(|| pole_and_node(center, m))?;
-        FieldRotation::aligning(from, [Vector3::PLUS_K, Vector3::PLUS_I].map(unit))
+        FieldRotation::aligning(from, [Vector3::PLUS_K, Vector3::PLUS_I].map(unit)).ok()
     }
 
     fn field_meridian<T: Scalar>(&self, center: Center, m: &FieldMoment<T>) -> T {
@@ -236,7 +236,7 @@ impl Ephemeris {
         boxed_some(|| {
             let FieldPlace { position: p, velocity: v, .. } = *orbit;
             let share = balance(p.norm(), self.gm_of(secondary) / self.gm_of(primary), beyond)?;
-            let turn = FieldTurn::still(FieldRotation::aligning([p, v], [Vector3::PLUS_I, Vector3::PLUS_J].map(unit))?);
+            let turn = FieldTurn::still(FieldRotation::aligning([p, v], [Vector3::PLUS_I, Vector3::PLUS_J].map(unit)).ok()?);
             Some(FieldTransform::from(FieldPlace::new(-p.by(share), Triple::ZERO)).then(&turn.into()))
         })
     }
@@ -245,7 +245,7 @@ impl Ephemeris {
     fn field_rotating_at_rest<T: Scalar>(&self, primary: Center, secondary: Center, ratio: f64, m: &FieldMoment<T>) -> Option<Box<FieldStaticTransform<T>>> {
         let orbit = self.field_orbit(primary, secondary, m)?;
         boxed_some(|| {
-            let rotation = FieldRotation::aligning([orbit.position, orbit.momentum()], [Vector3::PLUS_I, Vector3::new(0.0, 0.0, -1.0)].map(unit))?;
+            let rotation = FieldRotation::aligning([orbit.position, orbit.momentum()], [Vector3::PLUS_I, Vector3::new(0.0, 0.0, -1.0)].map(unit)).ok()?;
             let shift = FieldStaticTransform { translation: -along(orbit.position.norm() * ratio), rotation: FieldRotation::IDENTITY };
             Some(FieldStaticTransform { translation: Triple::ZERO, rotation }.then(&shift))
         })
@@ -254,7 +254,7 @@ impl Ephemeris {
     /// The same with rates. As in Orekit, the rates of the angles about x, y and z stand for the angular velocity.
     fn field_rotating<T: Scalar>(&self, primary: Center, secondary: Center, ratio: f64, m: &FieldMoment<T>) -> Option<Box<FieldTransform<T>>> {
         fn step<T: Scalar>(p: Triple<T>, momentum: Triple<T>, ratio: f64) -> Option<(FieldRotation<T>, Triple<T>)> {
-            Some((FieldRotation::aligning([p, momentum], [Vector3::PLUS_I, Vector3::PLUS_K].map(unit))?, -along(p.norm() * ratio)))
+            Some((FieldRotation::aligning([p, momentum], [Vector3::PLUS_I, Vector3::PLUS_K].map(unit)).ok()?, -along(p.norm() * ratio)))
         }
         let orbit = self.field_orbit(primary, secondary, m)?;
         boxed_some(|| {

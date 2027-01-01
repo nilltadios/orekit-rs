@@ -1,7 +1,10 @@
 //! See [`crate::analytical::EcksteinHechler`].
+use crate::orbits::not_closed;
+use crate::analytical::too_eccentric;
+use crate::errors::{Error, Orekit};
 use super::moving::Moving;
 use super::{mean_elements, normalized, Circular, Equinoctial, State, Timely, Varying};
-use crate::analytical::{Rejected, Search, Zonal};
+use crate::analytical::{Search, Zonal};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::gradient::Triple;
@@ -53,21 +56,21 @@ pub struct Model<T: Varying> {
 
 impl<T: Varying> Model<T> {
     /// The model whose osculating state at the start is this one.
-    pub fn from_osculating(start: State<T>, mu: f64, field: &Zonal, search: Search) -> Result<Self, Rejected> {
+    pub fn from_osculating(start: State<T>, mu: f64, field: &Zonal, search: Search) -> Result<Self, Error> {
         let orbit = Circular::from_state(start, mu)?;
-        let mean = mean_elements(orbit, orbit.equinoctial()?, field.radius, search, 1.0, |mean| Self::elements_for(*mean, field), Circular::from_equinoctial)?;
+        let mean = mean_elements("Eckstein-Hechler", orbit, orbit.equinoctial()?, field.radius, search, 1.0, |mean| Self::elements_for(*mean, field), Circular::from_equinoctial)?;
         Self::from_mean(mean, field, true)
     }
 
     /// Osculating elements at the date of these mean ones.
-    pub fn elements_for(mean: Circular<T>, field: &Zonal) -> Result<Equinoctial<T>, Rejected> {
+    pub fn elements_for(mean: Circular<T>, field: &Zonal) -> Result<Equinoctial<T>, Error> {
         let found = Self::from_mean(mean, field, false)?.at_start();
-        if found.ex.value() * found.ex.value() + found.ey.value() * found.ey.value() >= 1.0 { return Err(Rejected::NotElliptic); }
+        if found.ex.value() * found.ex.value() + found.ey.value() * found.ey.value() >= 1.0 { return Err(not_closed("CircularOrbit")); }
         found.equinoctial()
     }
 
     /// Without what `moves` the orbit, it holds at the start only.
-    pub fn from_mean(mean: Circular<T>, field: &Zonal, moves: bool) -> Result<Self, Rejected> {
+    pub fn from_mean(mean: Circular<T>, field: &Zonal, moves: bool) -> Result<Self, Error> {
         let one = T::ONE;
         let Circular { a, ex, ey, i, .. } = mean;
         let q = T::from(field.radius) / a;
@@ -77,9 +80,10 @@ impl<T: Varying> Model<T> {
         let s2 = s1 * s1;
         let s4 = s2 * s2;
         let s6 = s2 * s4;
-        if s2.value() < 1.0e-10 { return Err(Rejected::AlmostEquatorial); }
-        if (s2.value() - 4.0 / 5.0).abs() < 1.0e-3 { return Err(Rejected::AlmostCriticalInclination); }
-        if (ex.square() + ey.square()).sqrt().value() > 0.1 { return Err(Rejected::TooEccentric); }
+        if s2.value() < 1.0e-10 { return Err(Error::new(Orekit::AlmostEquatorialOrbit, [i.value().to_degrees().into()])); }
+        if (s2.value() - 4.0 / 5.0).abs() < 1.0e-3 { return Err(Error::new(Orekit::AlmostCriticallyInclinedOrbit, [i.value().to_degrees().into()])); }
+        let e = (ex.square() + ey.square()).sqrt().value();
+        if e > 0.1 { return Err(too_eccentric(e)); }
         let poly = |x: T, f: f64, c: f64| (x * f).plus(c);
 
         let rdpom = g2 * -0.75 * poly(s2, -5.0, 4.0);

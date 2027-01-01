@@ -1,10 +1,11 @@
 //! Derivatives of the states of navigation satellites by position and velocity at the reference date, by the corrections that
 //! are broadcast, and by the Keplerian elements.
+use crate::orbits::wrong_conic;
+use crate::errors::{Error, Hipparchus};
 use super::refit::{mismatched, Orbiting};
 use super::{wrapped, Broadcast};
 use crate::analytical::partials::moving::{self, Moving};
 use crate::analytical::partials::{number, rows, Rows, Start, State};
-use crate::analytical::Rejected;
 use crate::coordinates::FieldPlace;
 use crate::frames::dual::{exponent, Timed};
 use crate::frames::{gcrf_to_eme2000, Chain, Earth, FullTransform, Spin, StaticTransform};
@@ -33,12 +34,12 @@ type Corrections<T> = [T; 12];
 
 /// The matrices by position and velocity at the reference date, `N` = 6, or also by all parameters, `N` = 21. The columns of the latter
 /// hold the Keplerian elements, not the start, as Orekit does (finding F262).
-pub fn matrices<const N: usize>(message: &Broadcast, frame: Inertial, earth: &Earth, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Rejected> {
+pub fn matrices<const N: usize>(message: &Broadcast, frame: Inertial, earth: &Earth, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Error> {
     matrices_of(&(*message).into(), frame, earth, dates, out)
 }
 
 /// The same for a satellite that may have got another state on the way.
-pub fn matrices_of<const N: usize>(&Orbiting { ref message, mu }: &Orbiting, frame: Inertial, earth: &Earth, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Rejected> {
+pub fn matrices_of<const N: usize>(&Orbiting { ref message, mu }: &Orbiting, frame: Inertial, earth: &Earth, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Error> {
     const { assert!(N == 6 || N == 6 + PARAMETERS) };
     let (date, down) = (message.toe.date, frame.below_gcrf());
     let back = frame.from_earth(earth, date);
@@ -155,18 +156,18 @@ pub(super) fn turn<T: moving::Base>(spin: &Spin, [p, v]: [[T; 3]; 2]) -> [[T; 3]
 }
 
 /// The Keplerian elements that give an inertial state at the reference date with the corrections of the message, with their derivatives.
-fn elements<const N: usize>(message: &Broadcast, mu: f64, state: State<Gradient<N>>, frozen: Frozen) -> Result<[Gradient<N>; 6], Rejected> {
+fn elements<const N: usize>(message: &Broadcast, mu: f64, state: State<Gradient<N>>, frozen: Frozen) -> Result<[Gradient<N>; 6], Error> {
     let target = turn(&frozen.from_inertial, state.map(|t| t.0));
     let mut elements = first_guess(message, mu, target);
     // on an orbit that is almost a straight line, rounding can take the eccentricity above 1
-    if mismatched(elements[0].v, elements[1].v) { return Err(Rejected::ConicMismatch); }
+    if mismatched(elements[0].v, elements[1].v) { return Err(wrong_conic(elements[0].v, elements[1].v)); }
     // the derivatives by the corrections are left out here
     let corrections = message.corrections(|_, v| <Nested<N> as moving::Base>::constant(v));
     for _ in 0..100 {
         let variables = from_fn(|i| Nested { v: elements[i], d: from_fn(|k| if k == i { Gradient::ONE } else { Gradient::ZERO }) });
         let now = turn(&frozen.from_earth, fixed_by(mu, message, variables, &corrections, 0.0));
         let rest: [Gradient<N>; 6] = from_fn(|i| target[i / 3][i % 3] - now[i / 3][i % 3].v);
-        let step = solve(from_fn(|j| from_fn(|i| now[i / 3][i % 3].d[j])), rest).ok_or(Rejected::Singular)?;
+        let step = solve(from_fn(|j| from_fn(|i| now[i / 3][i % 3].d[j])), rest).ok_or(Hipparchus::SingularMatrix)?;
         let mut factor = 1.0;
         let next = loop {
             let next: [Gradient<N>; 6] = from_fn(|i| elements[i] + step[i] * factor);
@@ -311,7 +312,7 @@ mod tests {
         let elements = [26345272.77435343, 0.9999999999999999, 1.4882642663214942, 3.6656204458369643, 5.293200419440687, 0.8568265241324716];
         let message = Broadcast { system: System::Gps, message: Message::Lnav, prn: 1, issue: 0, toe, toc: toe, sent: toe, elements,
             rates: [0.0; 3], motion: [0.0; 2], harmonics: [[0.0; 2]; 3], clock: [0.0; 3], tgd: 0.0, delays: [0.0; 2], accuracy: 0.0, health: 0.0 };
-        assert_eq!(matrices(&message, Inertial::Gcrf, &earth, &[toe.date], &mut [[[0.0; 6]; 6]]), Err(Rejected::ConicMismatch));
+        assert!(matrices(&message, Inertial::Gcrf, &earth, &[toe.date], &mut [[[0.0; 6]; 6]]).unwrap_err().is(Orekit::OrbitAEMismatchWithConicType));
     }
 
     /// Without optimization the numbers with 21 times 6 derivatives need more stack than a test has.

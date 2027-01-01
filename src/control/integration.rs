@@ -96,7 +96,7 @@ pub(super) fn follow<D: Model>(flight: &mut Flight<D>, initial: &State, end: f64
     } else { steps.max.copysign(end) };
     loop {
         if past(t + h) { h = end - t; }
-        if !h.is_finite() || t + h == t { return Err(Failure::StepTooSmall(h.abs())); }
+        if !h.is_finite() || t + h == t { return Err(Failure::WayTooShort(h.abs())); }
         let from = (t, path.last);
         let (y, k) = step(method, t, h, &path.last, first, |t, y| flight.slope(t, y));
         if flight.empty { return Err(Failure::Singular); }
@@ -107,7 +107,7 @@ pub(super) fn follow<D: Model>(flight: &mut Flight<D>, initial: &State, end: f64
             if e.is_nan() { return Err(Failure::NotANumber(t + h)); }
             next = h * (0.9 * pow(e, -0.2)).clamp(0.2, 10.);
             if e >= 1. {
-                if next.abs() < steps.min { return Err(Failure::StepTooSmall(next.abs())); }
+                if next.abs() < steps.min { return Err(Failure::StepTooSmall(next.abs(), steps.min)); }
                 h = next.clamp(-steps.max, steps.max);
                 continue;
             }
@@ -129,7 +129,7 @@ pub(super) fn follow<D: Model>(flight: &mut Flight<D>, initial: &State, end: f64
         if (t - end).abs() < end.abs().next_up() - end.abs() { return Ok(path); }
         if cut.is_some() { first = flight.slope(t, &path.last); }
         if adaptive {
-            if next.abs() < steps.min && !past(t + next) { return Err(Failure::StepTooSmall(next.abs())); }
+            if next.abs() < steps.min && !past(t + next) { return Err(Failure::StepTooSmall(next.abs(), steps.min)); }
             h = next.clamp(-steps.max, steps.max);
         }
     }

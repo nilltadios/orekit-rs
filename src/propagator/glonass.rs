@@ -1,7 +1,8 @@
 //! Numerical propagation of a GLONASS satellite from its message (`GLONASSNumericalPropagator`).
+use crate::errors::{Error, Orekit};
 use super::integrated::{state, with_equations, Arrived, Dynamics, Integrated, Leg};
 use super::kept::Kept;
-use super::{Error, Path, Propagator, State, World};
+use super::{Path, Propagator, State, World, nowhere};
 use crate::attitude::{Law, Motion};
 use crate::frames::Frame;
 use crate::gnss::{glonass::{fixed, sent, Course, Settings, MU}, StateMessage};
@@ -25,10 +26,10 @@ impl<'a> Integrated<'a, FromMessage> {
     }
 }
 
-fn orbit(date: Epoch, p: Vector3, v: Vector3, a: Vector3) -> Result<Orbit, Error> { Orbit::from_motion(Variables::Cartesian, p, v, a, MU).ok().ok_or(Error::Model(date)) }
+fn orbit(date: Epoch, p: Vector3, v: Vector3, a: Vector3) -> Result<Orbit, Error> { Orbit::from_motion(Variables::Cartesian, p, v, a, MU).ok().ok_or_else(|| nowhere(date)) }
 
 impl<'a> Dynamics<'a> for FromMessage {
-    fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or(Error::Path) }
+    fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or_else(|| Orekit::UndefinedOrbit.into()) }
     fn variables(&self) -> Option<Variables> { Some(Variables::Cartesian) }
 
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {

@@ -339,9 +339,9 @@ pub unsafe extern "C" fn orekit_rs_field_lof(
             let lof_b = lof_of(lof_b).expect("LOF B");
             let enc = FieldEncounterLof::new(plane_of(plane_code), other);
             let mut r = Results(row);
-            put_arr(lof_a.field_rotation(&origin).map(|q| q.0), &mut r);
-            put_transform(lof_a.field_transform(&origin), &mut r);
-            put_transform(lof_a.field_transform_to(lof_b, &origin), &mut r);
+            put_arr(lof_a.field_rotation(&origin).map(|q| q.0).ok(), &mut r);
+            put_transform(lof_a.field_transform(&origin).ok(), &mut r);
+            put_transform(lof_a.field_transform_to(lof_b, &origin).ok(), &mut r);
             put_arr(enc.rotation_from_inertial(origin).map(|q| q.0), &mut r);
             put_transform(enc.transform_from_inertial(origin), &mut r);
             put_transform(enc.transform_from_lof(lof_a, origin), &mut r);

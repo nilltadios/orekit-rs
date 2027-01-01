@@ -7,13 +7,14 @@ use super::several::{about, Numbers};
 use super::{rounded, Errors, Estimates, Filtered, Guess, Measurement, Noise, Observation, Quantity, Spread, Unfit};
 use crate::builders::PropagatorBuilder;
 use crate::covariance::Place;
+use crate::errors::Error;
 use crate::frames::{Earth, Tree};
 use crate::math::matrix::{by_transposed, dot, dot_in_pieces, identity, inverse, multiply, product, solve, transposed, Matrix6, IDENTITY};
 use crate::math::Vector3;
 use crate::measurements::{Clock, Satellite};
 use crate::orbits::{Anomaly, Elements, Equinoctial, Orbit};
-use crate::propagation::{Failure, Variables};
-use crate::propagator::{Along, Error, Harvester, Propagator, State, Step, StepHandler, Wanted};
+use crate::propagation::Variables;
+use crate::propagator::{Along, Harvester, Propagator, State, Step, StepHandler, Wanted};
 use crate::time::Epoch;
 use crate::tle::Tle;
 
@@ -29,14 +30,11 @@ struct Ready<'a> {
     first: Option<Option<Matrix6>>,
 }
 
-/// What a filter can do no more with, as an exception of Orekit.
-fn unfit(e: Error) -> Unfit { if let Error::Integration(f) = e { Unfit::Propagation(f) } else { Unfit::Stuck } }
-
 impl<'a> Ready<'a> {
     fn new(builder: &PropagatorBuilder<'a>, mut propagator: Box<dyn Propagator<'a> + 'a>) -> Result<Self, Unfit> {
         // Orekit fails without a column for each parameter that is looked for, such as the central attraction
-        let columns = builder.columns().ok_or(Unfit::Propagation(Failure::NoDerivatives))?;
-        let matrices = propagator.matrices(Wanted { name: NAME.into(), first: None, columns }).map_err(unfit)?;
+        let columns = builder.columns().ok_or(Unfit::NoDerivatives)?;
+        let matrices = propagator.matrices(Wanted { name: NAME.into(), first: None, columns }).map_err(Unfit::from)?;
         Ok(Self { propagator, matrices, tle: builder.elements(), first: builder.by_numbers() })
     }
 
@@ -72,8 +70,8 @@ fn is_direct(o: &Observation) -> bool { matches!(o.quantity, Quantity::Position 
 /// Whether the parts of a measurement can be told for these states.
 fn can_measure(m: &Measurement, state: impl Fn(usize) -> Option<Variables>, frame: impl Fn(usize) -> crate::frames::Frame) -> Result<(), Unfit> {
     for o in m.parts().iter().filter(|o| !is_direct(o)) { for &k in o.satellites() {
-        if frame(k) != Tree::GCRF { return Err(Unfit::Propagation(Failure::Frame("signals are followed in GCRF only"))); }
-        if !matches!(state(k), Some(Variables::Cartesian | Variables::Equinoctial(_))) { return Err(Unfit::Propagation(Failure::Frame("signals are followed from orbits with Cartesian or equinoctial elements only"))); }
+        if frame(k) != Tree::GCRF { return Err(Unfit::Propagation(Error::refused("signals are followed in GCRF only"))); }
+        if !matches!(state(k), Some(Variables::Cartesian | Variables::Equinoctial(_))) { return Err(Unfit::Propagation(Error::refused("signals are followed from orbits with Cartesian or equinoctial elements only"))); }
     } }
     Ok(())
 }
@@ -139,7 +137,7 @@ pub fn fit_built<'a>(earth: &Earth, builders: &mut [PropagatorBuilder<'a>], meas
 }
 
 /// Parameters of one name become one, and all builders look for it if one does. The drag of two-line elements and of Brouwer-Lyddane is that of the first builder even if nobody looks for it (F482 in docs/UPSTREAM-FINDINGS.md).
-fn share(builders: &mut [PropagatorBuilder]) -> Result<(), crate::builders::Error> {
+fn share(builders: &mut [PropagatorBuilder]) -> Result<(), Error> {
     let mut all: Vec<(String, f64, bool)> = Vec::new();
     for d in builders.iter().flat_map(|b| b.others()) {
         match all.iter_mut().find(|n| n.0 == *d.name) { Some(n) => n.2 |= d.selected, None => all.push((d.name.to_string(), d.value(), d.selected)) }
@@ -187,7 +185,7 @@ impl Way for Course<'_, '_> {
             let mut made = Ready::new(b, made)?;
             let dates: Vec<Epoch> = next.iter().zip(&involved).filter(|(_, of)| of.contains(&k)).map(|(n, _)| n.0).collect();
             let mut stops = Stops { dates: &dates, states: Vec::with_capacity(dates.len()) };
-            made.propagator.run(from, to, Along { steps: Some(&mut stops), ..Along::default() }).map_err(unfit)?;
+            made.propagator.run(from, to, Along { steps: Some(&mut stops), ..Along::default() }).map_err(Unfit::from)?;
             if stops.states.len() < dates.len() { return Err(Unfit::Stuck); }
             ready.push((made, stops.states.into_iter(), b.angle(), b.frame()));
         }
@@ -208,13 +206,13 @@ impl Way for Course<'_, '_> {
                     let (Some(e), (made, _, angle, _)) = (about(o, e, k), &ready[k]) else { continue };
                     let (there, by) = seen(all(k), e.steps, &e.slopes, *angle).ok_or(Unfit::Stuck)?;
                     if !self.own[k].orbit.is_empty() {
-                        let matrix = made.matrices.matrix(&there).map_err(unfit)?.ok_or(Unfit::Stuck)?;
+                        let matrix = made.matrices.matrix(&there).map_err(Unfit::from)?.ok_or(Unfit::Stuck)?;
                         let by = multiply(&by, &matrix);
                         let by = made.at_start()?.map_or(by, |first| multiply(&by, &first));
                         columns.extend(self.own[k].orbit.iter().map(|&(j, at)| (at, by.map(|row| row[j]))));
                     }
                     if !self.own[k].others.is_empty() {
-                        let all = made.matrices.columns(&there).map_err(unfit)?.ok_or(Unfit::Stuck)?;
+                        let all = made.matrices.columns(&there).map_err(Unfit::from)?.ok_or(Unfit::Stuck)?;
                         columns.extend(self.own[k].others.iter().zip(all).map(|((_, at), c)| (*at, by.map(|row| dot(&row, &c)))));
                     }
                 }
@@ -324,7 +322,7 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
     /// Corrects all by a measurement.
     pub fn update(&mut self, m: &Measurement) -> Result<Vec<Filtered>, Unfit> {
         let mut ready = match self.ready.take() { Some(ready) => ready, None => self.ready()? };
-        let predicted = ready.propagator.propagate(m.date()).map_err(unfit)?;
+        let predicted = ready.propagator.propagate(m.date()).map_err(Unfit::from)?;
         self.check(m, &predicted)?;
         self.take(&predicted)?;
         let angle = self.builder.angle();
@@ -336,14 +334,14 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
         let mut now = None;
         if !self.six.is_empty() {
             now = ready.by_numbers(&predicted)?;
-            let by_place = ready.matrices.matrix(&predicted).map_err(unfit)?.ok_or(Unfit::Stuck)?;
+            let by_place = ready.matrices.matrix(&predicted).map_err(Unfit::from)?.ok_or(Unfit::Stuck)?;
             // from position and velocity to the numbers that are looked for, if they are others
             let back = |rows: &mut Matrix| now.as_ref().is_none_or(|now: &Matrix6| solve(&mut transposed(&now.map(|r| r.to_vec())), rows, 0.0));
             let mut rows: Matrix = ready.at_start()?.map_or(by_place, |first| multiply(&by_place, &first)).iter().map(|r| r.to_vec()).collect();
             if !back(&mut rows) { return Err(Unfit::Singular); }
             let mut columns: Matrix = vec![Vec::new(); 6];
             if own > 0 {
-                let all = ready.matrices.columns(&predicted).map_err(unfit)?.ok_or(Unfit::Stuck)?;
+                let all = ready.matrices.columns(&predicted).map_err(Unfit::from)?.ok_or(Unfit::Stuck)?;
                 columns = (0..6).map(|i| all.iter().map(|c| c[i]).collect()).collect();
                 if !back(&mut columns) { return Err(Unfit::Singular); }
             }
@@ -362,7 +360,7 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
         for (o, e) in m.parts().iter().zip(&estimates) {
             let (there, by) = seen(&predicted, e.0.steps, &e.0.slopes, angle).ok_or(Unfit::Stuck)?;
             let by_numbers = now.map_or(by, |now| multiply(&by, &now));
-            let columns = if own > 0 { ready.matrices.columns(&there).map_err(unfit)?.ok_or(Unfit::Stuck)? } else { Vec::new() };
+            let columns = if own > 0 { ready.matrices.columns(&there).map_err(Unfit::from)?.ok_or(Unfit::Stuck)? } else { Vec::new() };
             for j in 0..o.quantity.width() {
                 let sigma = numbers.sigma[sight.len()];
                 let own = self.six.iter().map(|s| by_numbers[j][s.0]).chain(columns.iter().map(|c| dot(&by[j], c))).chain((0..self.others.len()).map(|i| e.0.by_number(o, j, i)));
@@ -402,7 +400,7 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
             self.settle(point, true)?;
             let mut propagator = self.build()?;
             let first = propagator.initial().ok_or(Unfit::Stuck)?;
-            let there = propagator.propagate(m.date()).map_err(unfit)?;
+            let there = propagator.propagate(m.date()).map_err(Unfit::from)?;
             self.check(m, &there)?;
             self.take(&there)?;
             for (k, (_, name)) in self.six.iter().enumerate() {

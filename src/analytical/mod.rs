@@ -13,6 +13,8 @@ pub mod partials;
 pub use brouwer_lyddane::BrouwerLyddane;
 pub use eckstein_hechler::{Circular, EcksteinHechler};
 
+use crate::orbits::not_closed;
+use crate::errors::{Error, Orekit};
 use crate::math::fast::{atan, cos, hypot, normalize_angle, sin, sin_cos, tan};
 use crate::math::lanes::Lanes;
 use crate::time::Epoch;
@@ -27,30 +29,16 @@ pub struct Zonal { pub radius: f64, pub mu: f64, pub c: [f64; 5] }
 #[derive(Clone, Copy, Debug)]
 pub struct Search { pub tolerance: f64, pub limit: u32 }
 
-/// Why there is no model for an orbit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
-pub enum Rejected {
-    BelowReferenceRadius = 1,
-    TooEccentric,
-    /// No mean elements found within the allowed iterations.
-    NotConverged,
-    AlmostEquatorial,
-    AlmostCriticalInclination,
-    /// The elements left the range of ellipses during the search.
-    NotElliptic,
-    /// The signs of a and 1 - e disagree.
-    ConicMismatch,
-    NegativeEccentricity,
-    /// A true anomaly beyond the asymptotes of a hyperbola.
-    AnomalyOutOfRange,
-    /// Kepler's equation was not solved.
-    EccentricLatitude,
-    /// A matrix that has to be inverted is singular.
-    Singular,
-    /// The state cannot be changed, or there are no matrices.
-    Fixed,
-}
+/// What Orekit says of the search for mean elements of an orbit whose semi-major axis is smaller than the radius of a theory.
+pub(crate) fn above(a: f64, radius: f64) -> Result<(), Error> { if a < radius { Err(Error::new(Orekit::TrajectoryInsideBrillouinSphere, [a.into()])) } else { Ok(()) } }
+
+/// For a search that takes too long. Orekit has counted once more before it gives up.
+#[cold]
+pub(crate) fn not_found(theory: &str, limit: u32) -> Error { Error::new(Orekit::UnableToComputeMeanParameters, [theory.into(), (limit + 1).into()]) }
+
+/// For an eccentricity that is too large for a theory.
+#[cold]
+pub(crate) fn too_eccentric(e: f64) -> Error { Error::new(Orekit::TooLargeEccentricityForPropagationModel, [e.into()]) }
 
 /// States (x, y, z, vx, vy, vz) by formula.
 pub trait Model: Sync {
@@ -74,7 +62,7 @@ pub fn spread<A: Sync, B: Send>(items: &[A], out: &mut [B], width: usize, thread
 
 /// States of many orbits at many dates: `out` holds all dates of the first orbit, then of the second and so on.
 /// Returns how many states are NaN, those of rejected orbits included.
-pub fn propagate<M: Model>(models: &[Result<M, Rejected>], dates: &[Epoch], out: &mut [[f64; 6]], threads: usize) -> usize {
+pub fn propagate<M: Model>(models: &[Result<M, Error>], dates: &[Epoch], out: &mut [[f64; 6]], threads: usize) -> usize {
     let failed = AtomicUsize::new(0);
     spread(models, out, dates.len(), threads, |model, out| {
         match model {
@@ -108,10 +96,10 @@ pub(crate) fn one_orbit<M: Model>(model: &M, dates: &[Epoch], out: &mut [[f64; 6
 
 /// Mean elements for which `theory` gives the osculating ones, by fixed-point iteration on equinoctial elements
 /// (a, ex, ey, hx, hy, true longitude argument).
-pub(crate) fn mean_elements<E: Copy>(osculating: E, target: [f64; 6], radius: f64, search: Search,
-    theory: impl Fn(E) -> Result<[f64; 6], Rejected>, convert: impl Fn([f64; 6]) -> Option<E>) -> Result<E, Rejected> {
+pub(crate) fn mean_elements<E: Copy>(name: &str, osculating: E, target: [f64; 6], radius: f64, search: Search,
+    theory: impl Fn(E) -> Result<[f64; 6], Error>, convert: impl Fn([f64; 6]) -> Result<E, Error>) -> Result<E, Error> {
     let [a, ex, ey, hx, hy, _] = target;
-    if a < radius { return Err(Rejected::BelowReferenceRadius); }
+    above(a, radius)?;
     let (e, h) = (search.tolerance * (1.0 + hypot(ex, ey)), search.tolerance * (1.0 + hypot(hx, hy)));
     let small = [search.tolerance * a.abs(), e, e, h, h, search.tolerance * PI];
     let (mut x, mut mean) = (target, osculating);
@@ -121,10 +109,10 @@ pub(crate) fn mean_elements<E: Copy>(osculating: E, target: [f64; 6], radius: f6
         delta[5] = normalize_angle(delta[5], 0.0);
         if delta.iter().zip(small).all(|(d, s)| d.abs() < s) { return Ok(mean); }
         for (x, d) in x.iter_mut().zip(delta) { *x += d; }
-        if x[1] * x[1] + x[2] * x[2] >= 1.0 { return Err(Rejected::NotElliptic); }
-        mean = convert(x).ok_or(Rejected::NotElliptic)?;
+        if x[1] * x[1] + x[2] * x[2] >= 1.0 { return Err(not_closed("EquinoctialOrbit")); }
+        mean = convert(x)?;
     }
-    Err(Rejected::NotConverged)
+    Err(not_found(name, search.limit))
 }
 
 /// Equinoctial inclination vector; NaN for retrograde equatorial orbits, where it is infinite.
@@ -199,7 +187,7 @@ mod tests {
     fn threads_and_rejected_orbits_do_not_disturb_the_others() {
         let start = Epoch::J2000;
         let models: Vec<_> = (0..7).map(|i| EcksteinHechler::from_mean(start, Circular::new([7.2e6, 1.0e-3, 0.0, 0.3 * i as f64, 0.0, 0.0], Anomaly::True), &EARTH)).collect();
-        assert_eq!(models[0].unwrap_err(), Rejected::AlmostEquatorial);
+        assert!(models[0].as_ref().unwrap_err().is(Orekit::AlmostEquatorialOrbit));
         let dates: Vec<_> = (0..9).map(|i| start.shifted(600.0 * i as f64)).collect();
         let (mut one, mut many) = (vec![[0.0; 6]; 63], vec![[0.0; 6]; 63]);
         assert_eq!(propagate(&models, &dates, &mut one, 1), 9);

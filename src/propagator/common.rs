@@ -1,8 +1,10 @@
 //! What all propagators keep, as `AbstractPropagator` does.
+use crate::errors::{Error, Orekit};
+use crate::propagation::Failure;
 use super::equations::{places, Companion};
 use super::matrices::Wanted;
 use super::provided::{fill, Provided};
-use super::{Error, Numbers, Path, State, World};
+use super::{Numbers, Path, State, World, nowhere, no_attitude};
 use crate::analytical::flight::Spans;
 use crate::attitude::{self, Around, Law, Motion};
 use crate::bodies::{Body, Moment};
@@ -53,12 +55,14 @@ pub(super) struct Common<'a> {
     pub wanted: Option<Arc<Wanted>>,
     /// Whether the next integration begins with an attitude without its rate. Orekit forgets to go back to the whole one where a state cannot be found (finding F465).
     pub still: Cell<bool>,
+    /// Why the last integration came to nothing.
+    pub fault: Cell<Option<Failure>>,
     /// Whether states have the rate of the mass. Orekit forgets it for mean elements and for the messages of GLONASS (finding F466).
     pub mass_rates: bool,
 }
 
 impl<'a> Common<'a> {
-    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new(), latest: Latest::default(), integrated: Vec::new(), wanted: None, still: Cell::new(false), mass_rates: true } }
+    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new(), latest: Latest::default(), integrated: Vec::new(), wanted: None, still: Cell::new(false), fault: Cell::new(None), mass_rates: true } }
 
     pub fn site(&self) -> Site<'_, 'a> { Site { world: self.world, frame: self.frame, latest: &self.latest } }
 
@@ -66,7 +70,7 @@ impl<'a> Common<'a> {
     pub fn anew(&self, initial: Option<State>) -> Self { Self { start: initial.as_ref().map(|s| s.date), initial, provided: self.provided.clone(), mass_rates: self.mass_rates, ..Self::new(self.world, self.frame, self.law.clone()) } }
 
     /// States must be in the frame of the propagator.
-    pub fn accepts(&self, state: &State) -> Result<(), Error> { if state.frame == self.frame { Ok(()) } else { Err(Error::OtherFrame(self.world.tree.name(self.frame).into())) } }
+    pub fn accepts(&self, state: &State) -> Result<(), Error> { if state.frame == self.frame { Ok(()) } else { Err(Error::refused(format!("the state is not in the frame {} of the propagator", self.world.tree.name(self.frame)))) } }
 
     pub fn set(&mut self, state: State) {
         self.start = Some(state.date);
@@ -74,7 +78,7 @@ impl<'a> Common<'a> {
     }
 
     /// The initial state with all numbers.
-    pub fn initial(&self) -> Result<State, Error> { self.complete(self.initial.clone().ok_or(Error::NoState)?) }
+    pub fn initial(&self) -> Result<State, Error> { self.complete(self.initial.clone().ok_or(Orekit::InitialStateNotSpecifiedForOrbitPropagation)?) }
 
     /// Another name for something that is computed.
     pub fn provide(&mut self, new: Provided<'a>) -> Result<(), Error> {
@@ -89,13 +93,13 @@ impl<'a> Common<'a> {
         Ok(())
     }
     /// Whether a name can be used.
-    fn free(&self, name: &str) -> Result<(), Error> { if self.manages(name) { Err(Error::Name(name.into())) } else { Ok(()) } }
+    fn free(&self, name: &str) -> Result<(), Error> { if self.manages(name) { Err(Error::new(Orekit::AdditionalStateNameAlreadyInUse, [name.into()])) } else { Ok(()) } }
     fn manages(&self, name: &str) -> bool { self.provided.iter().any(|p| p.name() == name) || self.integrated.iter().any(|e| e.name() == name) }
     /// The numbers that are neither computed nor integrated.
     pub fn others<'x>(&'x self, data: &'x Numbers) -> impl Iterator<Item = (&'x Arc<str>, &'x [f64])> { data.iter().filter(|(name, _)| !self.manages(name)) }
     /// Tells what is computed that a propagation begins.
     pub fn announce(&self, target: Epoch) -> Result<(), Error> {
-        let first = self.initial.as_ref().ok_or(Error::NoState)?;
+        let first = self.initial.as_ref().ok_or(Orekit::InitialStateNotSpecifiedForOrbitPropagation)?;
         self.provided.iter().try_for_each(|p| match p { Provided::Numbers(p) => p.begin(first, target), Provided::Change(_) => Ok(()) })
     }
 
@@ -129,11 +133,11 @@ impl<'a> Common<'a> {
     }
 
     /// The attitude for a path that the law gets by itself.
-    pub fn attitude_alone(&self, date: Epoch, path: Path) -> Result<Motion, Error> { self.attitude(date, &path.alone().ok_or(Error::Model(date))?) }
+    pub fn attitude_alone(&self, date: Epoch, path: Path) -> Result<Motion, Error> { self.attitude(date, &path.alone().ok_or_else(|| nowhere(date))?) }
     /// The same without its rate, which Orekit rounds in another way.
     pub fn rotation_alone(&self, date: Epoch, path: Path) -> Result<Rotation, Error> {
-        let path = path.alone().ok_or(Error::Model(date))?;
-        let rotation = self.law.rotation(date, &mut Here { site: self.site(), date, path: &path }).ok_or(Error::Attitude(date))?;
+        let path = path.alone().ok_or_else(|| nowhere(date))?;
+        let rotation = self.law.rotation(date, &mut Here { site: self.site(), date, path: &path }).ok_or_else(|| no_attitude(date))?;
         // Orekit goes from the frame to itself there, which may change the sign of a zero
         Ok(if let Law::Turning(..) = self.law { rotation.compose(Rotation::IDENTITY, Convention::FrameTransform) } else { rotation })
     }
@@ -150,12 +154,12 @@ impl<'a> Common<'a> {
 pub(crate) fn placed(law: &Law, world: World, frame: Frame, date: Epoch, orbit: &Orbit, mass: f64) -> Result<State, Error> {
     let path = Path::Orbit(*orbit);
     let latest = Latest::default();
-    Ok(State::new(date, frame, path, attitude(law, Site { world, frame, latest: &latest }, date, &path.alone().ok_or(Error::Model(date))?)?, mass))
+    Ok(State::new(date, frame, path, attitude(law, Site { world, frame, latest: &latest }, date, &path.alone().ok_or_else(|| nowhere(date))?)?, mass))
 }
 
 /// The attitude that a law gives in a frame to a satellite that is on this path at this date.
 pub(super) fn attitude(law: &Law, site: Site, date: Epoch, path: &Path) -> Result<Motion, Error> {
-    law.motion(date, &mut Here { site, date, path }).ok_or(Error::Attitude(date))
+    law.motion(date, &mut Here { site, date, path }).ok_or_else(|| no_attitude(date))
 }
 
 struct Here<'x, 'a> { site: Site<'x, 'a>, date: Epoch, path: &'x Path }

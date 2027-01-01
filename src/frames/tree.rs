@@ -30,10 +30,10 @@ pub use moving::{on_elements, on_orbit, ElementsPath, Mover, OrbitPath, Path};
 pub use steps::{Level, Provider};
 use super::{between, Conventions, Earth, EarthFrame, Eop, FullTransform, Interpolating, Shifting, StaticTransform, Transform};
 use crate::bodies::{BodyFrame, Ephemeris};
+use crate::errors::{Error, Orekit};
 use crate::time::{Epoch, Utc};
 use change::{Peer, Waiting};
 use std::cell::Cell;
-use std::fmt;
 use steps::At;
 
 /// A frame of the [`Tree`] that gave it out, and of no other.
@@ -72,52 +72,6 @@ enum Way<'a> {
 /// Earth orientation data of a frame.
 #[derive(Clone, Copy)]
 enum Data<'a> { Bare(Conventions), Given(&'a Earth) }
-
-/// What cannot be done with frames, in the words of Orekit.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FrameError {
-    /// Name and depth of a frame, and how far up its ancestor was looked for.
-    NoAncestor { frame: String, depth: usize, levels: usize },
-    /// Names of an orphan and of what it was attached to before.
-    AlreadyAttached(String, String),
-    /// Name of an orphan without a way to GCRF.
-    NotAttached(String),
-    /// Names of the frame to update, and of the two others.
-    AncestorOfBoth(String, [String; 2]),
-    AncestorOfNeither(String, [String; 2]),
-    /// Name of a frame that cannot be updated; Orekit has another class for those that can.
-    NotFixed(String),
-    /// Name of a frame in which no orbit may be given.
-    NotInertial(String),
-    /// Orekit makes no orbit of this kind from the position and velocity.
-    NoOrbit,
-    /// Name of a frame whose change is known at plain dates only.
-    NoDerivatives(String),
-    /// Name of a frame that is not defined at the date: beyond the ephemeris, or where the bodies do not span its axes.
-    Undefined(String),
-    /// Name of a frame between whose samples nothing can be interpolated.
-    NotInterpolated(String),
-}
-
-impl fmt::Display for FrameError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoAncestor { frame, depth, levels } => write!(f, "frame {frame} has depth {depth}, it cannot have an ancestor {levels} levels above"),
-            Self::AlreadyAttached(frame, parent) => write!(f, "frame {frame} is already attached to frame {parent}"),
-            Self::NotAttached(frame) => write!(f, "frame {frame} is not attached to the main frames tree"),
-            Self::AncestorOfBoth(frame, [a, b]) => write!(f, "frame {frame} is an ancestor of both frames {a} and {b}"),
-            Self::AncestorOfNeither(frame, [a, b]) => write!(f, "frame {frame} is an ancestor of neither frame {a} nor {b}"),
-            Self::NotFixed(frame) => write!(f, "frame {frame} does not hang by a fixed transform"),
-            Self::NotInertial(frame) => write!(f, "non pseudo-inertial frame \"{frame}\""),
-            Self::NoOrbit => write!(f, "no orbit of this kind through the position and velocity"),
-            Self::NoDerivatives(frame) => write!(f, "the change to frame {frame} is not known at dates with derivatives"),
-            Self::Undefined(frame) => write!(f, "frame {frame} is not defined at this date"),
-            Self::NotInterpolated(frame) => write!(f, "the change to frame {frame} cannot be interpolated"),
-        }
-    }
-}
-
-impl std::error::Error for FrameError {}
 
 impl<'a> Tree<'a> {
     /// The root.
@@ -168,11 +122,15 @@ impl<'a> Tree<'a> {
     pub fn depth(&self, frame: Frame) -> usize { self.node(frame).depth }
 
     /// The frame some levels above.
-    pub fn ancestor(&self, frame: Frame, levels: usize) -> Result<Frame, FrameError> {
+    pub fn ancestor(&self, frame: Frame, levels: usize) -> Result<Frame, Error> {
         let mut up = Some(frame);
         for _ in 0..levels.min(self.depth(frame) + 1) { up = up.and_then(|f| self.parent(f)); }
-        up.ok_or_else(|| FrameError::NoAncestor { frame: self.name(frame).into(), depth: self.depth(frame), levels })
+        up.ok_or_else(|| Error::new(Orekit::FrameNoNthAncestor, [self.name(frame).into(), self.depth(frame).into(), levels.into()]))
     }
+
+    /// What Orekit says where a frame that turns is given in place of an inertial one.
+    #[cold]
+    pub(crate) fn turning(&self, frame: Frame) -> Error { Error::new(Orekit::NonPseudoInertialFrame, [self.name(frame).into()]) }
 
     /// Whether a frame is below another one, at any depth.
     pub fn is_below(&self, frame: Frame, other: Frame) -> bool {

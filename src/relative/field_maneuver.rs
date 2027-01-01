@@ -238,12 +238,12 @@ impl<T: Scalar> FieldCircularMotion<T> {
             v_bar.times(-1.0),
             point_inclination,
             Convention::VectorOperator,
-        )?;
+        ).ok()?;
         let raan_rotation = FieldRotation::from_axis_angle(
             local_vertical,
             point_raan,
             Convention::VectorOperator,
-        )?;
+        ).ok()?;
         Some(raan_rotation.compose(inclination_rotation, Convention::VectorOperator))
     }
 
@@ -532,7 +532,7 @@ impl<T: Scalar> FieldNaturalCircumnavigation<T> {
         let target_pv = target_orbit.place_at(&injection_date).ok()?.place;
         let chaser_pv = chaser_orbit.place().ok()?;
         let relative_chaser_pvt = CW_LOF
-            .field_transform(&target_pv)?
+            .field_transform(&target_pv).ok()?
             .apply(chaser_pv)
             .at(injection_date);
         Some(Self { target_orbit, chaser_orbit, relative_chaser_pvt })
@@ -556,14 +556,14 @@ impl<T: Scalar> FieldNaturalCircumnavigation<T> {
 
         let mut velocity_after_man = scale_v(r_bar, -delta_v);
         if inclination.value() != 0.0 {
-            let rotation = FieldRotation::from_axis_angle(v_bar, inclination, Convention::VectorOperator)?;
+            let rotation = FieldRotation::from_axis_angle(v_bar, inclination, Convention::VectorOperator).ok()?;
             velocity_after_man = scale_v(rotation.apply(velocity_after_man), Scalar::cos(inclination).inverse());
         }
 
         let relative_chaser_pvt = FieldPlace::new(injection_position, velocity_after_man).at(start_date);
         let target_pv = target_orbit.place_at(&start_date).ok()?.place;
         let inertial_place = CW_LOF
-            .field_transform(&target_pv)?
+            .field_transform(&target_pv).ok()?
             .inverse()
             .apply(relative_chaser_pvt.place);
         let chaser_orbit = FieldOrbit::from_place(Variables::Cartesian, inertial_place, start_date, target_orbit.mu).ok()?;
@@ -749,7 +749,7 @@ pub fn convert_to_impulse_maneuver<T: Scalar>(
         let delta_v = m
             .theory
             .lof()
-            .field_transform(&target_pv)?
+            .field_transform(&target_pv).ok()?
             .inverse()
             .at_rest()
             .vector(m.delta_v);

@@ -6,7 +6,8 @@ use super::Context;
 use super::bodies::{center, frame, FrameOf};
 use crate::bodies::Ephemeris;
 use crate::coordinates::{FieldPlace, FieldTurn, Triple};
-use crate::frames::{FieldKinematicTransform, FieldProvider, FieldStaticTransform, FieldTransform, FieldTree, Frame, FrameError, FullTransform};
+use crate::errors::Error;
+use crate::frames::{FieldKinematicTransform, FieldProvider, FieldStaticTransform, FieldTransform, FieldTree, Frame, FullTransform};
 use crate::math::field_roots::{solve, surround};
 use crate::math::roots::Accuracy;
 use crate::math::scalar::Scalar;
@@ -27,9 +28,9 @@ impl Coasting {
 }
 
 impl<T: Scalar> FieldProvider<T> for Coasting {
-    fn full(&self, _: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, FrameError> { Ok(self.at(0, date)) }
-    fn kinematic(&self, _: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldKinematicTransform<T>, FrameError> { Ok(self.at(1, date).kinematic()) }
-    fn fixed(&self, _: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldStaticTransform<T>, FrameError> { Ok(self.at(2, date).at_rest()) }
+    fn full(&self, _: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, Error> { Ok(self.at(0, date)) }
+    fn kinematic(&self, _: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldKinematicTransform<T>, Error> { Ok(self.at(1, date).kinematic()) }
+    fn fixed(&self, _: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<FieldStaticTransform<T>, Error> { Ok(self.at(2, date).at_rest()) }
 }
 
 /// The tree for one kind of numbers, where the frames of the user know what they do.
@@ -47,7 +48,7 @@ pub(super) fn given(growing: &Growing) -> impl Iterator<Item = (Frame, Coasting)
     })
 }
 
-fn one<T: Scalar>(tree: &FieldTree<'_, T>, what: i32, from: Frame, to: Frame, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, FrameError> {
+fn one<T: Scalar>(tree: &FieldTree<'_, T>, what: i32, from: Frame, to: Frame, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, Error> {
     let at_rest = |t: FieldStaticTransform<T>| FieldTransform { place: FieldPlace::new(t.translation, Triple::ZERO), turn: FieldTurn::still(t.rotation) };
     let kinematic = |t: FieldKinematicTransform<T>| FieldTransform { place: FieldPlace::new(t.translation, t.velocity), turn: FieldTurn::uniform(t.rotation, t.rate) };
     match what {

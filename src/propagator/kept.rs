@@ -1,7 +1,8 @@
 //! Motion that is stored: what an integrated propagation leaves behind, tables, and several of them joined or corrected.
+use crate::errors::{Error, Orekit};
 use super::common::{Common, Site};
 use super::formula::{Analytical, Formula, Point};
-use super::{Bounded, Error, Numbers, Path, State, World};
+use super::{Bounded, Numbers, Path, State, World, never_there, no_numbers, nowhere, out_of_range};
 use crate::attitude::{self, Law};
 use crate::frames::Frame;
 use crate::math::{Rotation, Vector3};
@@ -78,10 +79,10 @@ impl Formula for Kept<'_> {
     /// As in Orekit, equations that came after the propagation have zeros as far as they begin inside or right at the end of the row, and there is no state if one begins beyond it.
     fn also(&self, state: &mut State, near: &mut Option<usize>) -> Result<(), Error> {
         if self.names.is_empty() { return Ok(()); }
-        let (count, both) = self.beside(state.date, near).ok_or(Error::Outside(state.date))?;
+        let (count, both) = self.beside(state.date, near).ok_or_else(|| never_there(state.date))?;
         let mut from = 0;
         for (name, dimension) in &self.names {
-            if from > count { return Err(Error::Numbers((**name).into())); }
+            if from > count { return Err(no_numbers(name)); }
             let [x, rates] = both.each_ref().map(|all| (from..from + dimension).map(|i| all.get(i).copied().unwrap_or(0.0)).collect::<Vec<_>>());
             state.data.put(name.clone(), x);
             state.rates.put(name.clone(), rates);
@@ -91,16 +92,16 @@ impl Formula for Kept<'_> {
     }
     fn reaches(&self, date: Epoch) -> bool { self.span[0] <= date && date <= self.span[1] || self.recording.reaches(date.since(self.start)) }
     fn at(&self, date: Epoch, _: Site, near: &mut Option<usize>) -> Result<Point, Error> {
-        if self.is_beyond(date) { return Err(Error::Outside(date)); }
-        let (y, slope) = self.recording.at_from(date.since(self.start), near).ok_or(Error::Outside(date))?;
+        if self.is_beyond(date) { return Err(out_of_range(date, self.span)); }
+        let (y, slope) = self.recording.at_from(date.since(self.start), near).ok_or_else(|| never_there(date))?;
         let y = match &self.short {
             // there must be a mean orbit too
-            Some(short) => path(self.about, &y, Some(&slope)).map(|_| short.add_to(self.dated(date, near), &y)).ok_or(Error::Model(date))?,
+            Some(short) => path(self.about, &y, Some(&slope)).map(|_| short.add_to(self.dated(date, near), &y)).ok_or_else(|| nowhere(date))?,
             None => y,
         };
-        if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }
-        let path = path(self.about, &y, Some(&slope)).ok_or(Error::Model(date))?;
-        Ok(Point { mass_rate: if self.steady { 0.0 } else { slope[6] }, facing: Some(path.alone().ok_or(Error::Model(date))?), data: self.data.clone(), ..Point::new(path, y[6]) })
+        if y[6] <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [y[6].into()])); }
+        let path = path(self.about, &y, Some(&slope)).ok_or_else(|| nowhere(date))?;
+        Ok(Point { mass_rate: if self.steady { 0.0 } else { slope[6] }, facing: Some(path.alone().ok_or_else(|| nowhere(date))?), data: self.data.clone(), ..Point::new(path, y[6]) })
     }
 }
 
@@ -136,7 +137,7 @@ impl Formula for Listed {
     const TURNS: bool = true;
     fn start(&self) -> Epoch { self.table.span().0 }
     fn at(&self, date: Epoch, _: Site, _: &mut ()) -> Result<Point, Error> {
-        let there = self.table.at(date).ok_or(Error::Outside(date))?;
+        let there = self.table.at(date).ok_or_else(|| never_there(date))?;
         Ok(Point { mass_rate: there.mass_rate, attitude: self.turns.then_some(there.attitude), ..Point::new(Path::Orbit(there.orbit), there.mass) })
     }
     fn reaches(&self, date: Epoch) -> bool { let (first, last) = self.table.span(); first <= date && date <= last || self.table.reaches(date) }

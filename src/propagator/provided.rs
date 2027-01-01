@@ -1,6 +1,7 @@
 //! What is computed for each state beside the motion: the counterpart of `AdditionalDataProvider` and `AbstractStateModifier`.
+use crate::errors::Error;
 use super::joined::Effect;
-use super::{Error, State};
+use super::{State};
 use crate::time::Epoch;
 use std::sync::Arc;
 

@@ -1,7 +1,8 @@
 //! Frames that change after they were made: other transforms, frames that are attached later, frozen ones, and memories between two frames.
 use super::field::Kind;
-use super::{Frame, FrameError, FullTransform, Level, Provider, StaticTransform, Transform, Tree, Way};
+use super::{Frame, FullTransform, Level, Provider, StaticTransform, Transform, Tree, Way};
 use crate::ccsds::Motion;
+use crate::errors::{Error, Orekit, Part};
 use crate::frames::Chain;
 use crate::time::Epoch;
 use std::collections::BTreeMap;
@@ -33,13 +34,13 @@ pub(super) struct Waiting<'a> {
 impl<'a> Tree<'a> {
     /// Replaces the transform of a frame that hangs by a fixed one, so that at a date the change between two other frames, one of
     /// which must be below it or the frame itself, is the given one. A `change` equal to [`FullTransform::IDENTITY`] is taken for the constant of Orekit.
-    pub fn update(&mut self, frame: Frame, from: Frame, to: Frame, change: FullTransform, date: Epoch) -> Result<(), FrameError> {
-        let name = |f| self.name(f).to_string();
-        let (Some(parent), Way::Fixed(_)) = (self.parent(frame), &self.node(frame).way) else { return Err(FrameError::NotFixed(name(frame))) };
+    pub fn update(&mut self, frame: Frame, from: Frame, to: Frame, change: FullTransform, date: Epoch) -> Result<(), Error> {
+        let name = |f: Frame| Part::from(self.name(f));
+        let (Some(parent), Way::Fixed(_)) = (self.parent(frame), &self.node(frame).way) else { return Err(Error::refused(format!("frame {} does not hang by a fixed transform", self.name(frame)))) };
         let within = |f| f == frame || self.is_below(f, frame);
         let (a, b, a_to_b) = match (within(from), within(to)) {
-            (true, true) => return Err(FrameError::AncestorOfBoth(name(frame), [name(from), name(to)])),
-            (false, false) => return Err(FrameError::AncestorOfNeither(name(frame), [name(from), name(to)])),
+            (true, true) => return Err(Error::new(Orekit::FrameAncestorOfBothFrames, [frame, from, to].map(name))),
+            (false, false) => return Err(Error::new(Orekit::FrameAncestorOfNeitherFrame, [frame, from, to].map(name))),
             (true, false) => (to, from, if change == FullTransform::IDENTITY { change } else { change.inverse() }),
             (false, true) => (from, to, change),
         };
@@ -67,7 +68,7 @@ impl<'a> Tree<'a> {
     fn waiting(&mut self, orphan: Orphan) -> &mut Waiting<'a> { &mut self.orphans[orphan.0 as usize] }
 
     /// Hangs an orphan below another one. If that one is connected to GCRF, or will be, so is this one, with all below it.
-    pub fn adopt(&mut self, parent: Orphan, child: Orphan, change: impl Into<Hanging<'a>>, inertial: bool) -> Result<(), FrameError> {
+    pub fn adopt(&mut self, parent: Orphan, child: Orphan, change: impl Into<Hanging<'a>>, inertial: bool) -> Result<(), Error> {
         let name = self.waiting(parent).name.clone();
         self.promise(child, name, change.into(), inertial)?;
         self.waiting(parent).children.push(child);
@@ -76,15 +77,15 @@ impl<'a> Tree<'a> {
     }
 
     /// Hangs an orphan, with all below it, below a frame of the tree.
-    pub fn attach(&mut self, orphan: Orphan, parent: Frame, change: impl Into<Hanging<'a>>, inertial: bool) -> Result<(), FrameError> {
+    pub fn attach(&mut self, orphan: Orphan, parent: Frame, change: impl Into<Hanging<'a>>, inertial: bool) -> Result<(), Error> {
         self.promise(orphan, self.name(parent).into(), change.into(), inertial)?;
         self.settle(orphan, parent);
         Ok(())
     }
 
-    fn promise(&mut self, orphan: Orphan, parent: String, change: Hanging<'a>, inertial: bool) -> Result<(), FrameError> {
+    fn promise(&mut self, orphan: Orphan, parent: String, change: Hanging<'a>, inertial: bool) -> Result<(), Error> {
         let waiting = self.waiting(orphan);
-        if let Some(parent) = &waiting.parent { return Err(FrameError::AlreadyAttached(waiting.name.clone(), parent.clone())); }
+        if let Some(parent) = &waiting.parent { return Err(Error::new(Orekit::FrameAlreadyAttached, [waiting.name.clone().into(), parent.clone().into()])); }
         (waiting.parent, waiting.way) = (Some(parent), Some((change.0, inertial)));
         Ok(())
     }
@@ -102,9 +103,9 @@ impl<'a> Tree<'a> {
     pub fn children(&self, orphan: Orphan) -> &[Orphan] { &self.orphans[orphan.0 as usize].children }
 
     /// The frame that an orphan became, once it is connected to GCRF.
-    pub fn frame_of(&self, orphan: Orphan) -> Result<Frame, FrameError> {
+    pub fn frame_of(&self, orphan: Orphan) -> Result<Frame, Error> {
         let waiting = &self.orphans[orphan.0 as usize];
-        waiting.frame.ok_or_else(|| FrameError::NotAttached(waiting.name.clone()))
+        waiting.frame.ok_or_else(|| Error::new(Orekit::FrameNotAttached, [waiting.name.clone().into()]))
     }
 }
 

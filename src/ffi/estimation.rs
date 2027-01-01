@@ -12,7 +12,7 @@ use crate::lof::Lof;
 use crate::math::polynomial::Polynomial;
 use crate::math::Vector3;
 use crate::measurements::{Corrections, Kind, Link, OneWay, PARAMETERS};
-use crate::propagation::{Failure, Forces, Steps};
+use crate::propagation::{Forces, Steps};
 use crate::time::{Epoch, FieldEpoch};
 use super::slice;
 
@@ -159,11 +159,11 @@ unsafe fn with_models(ctx: &Context, satellites: &[Satellite], given: &Observati
 /// -1 if there is no propagation, -2 if a signal cannot be followed, -3 if the measurements do not determine the orbit, -4 after too
 /// many iterations, -5 for unknown measurements or biases or no measurements, -6 if the method is stuck, -7 if a covariance is negative.
 fn code(e: Unfit) -> i32 {
-    match e { Unfit::Propagation(_) => -1, Unfit::Measurement(_) => -2, Unfit::Singular => -3, Unfit::TooManyIterations => -4, Unfit::NoMeasurements => -5, Unfit::Stuck => -6, Unfit::Negative => -7 }
+    match e { Unfit::Propagation(_) | Unfit::NoDerivatives => -1, Unfit::Measurement(_) => -2, Unfit::Singular => -3, Unfit::TooManyIterations => -4, Unfit::NoMeasurements => -5, Unfit::Stuck => -6, Unfit::Negative => -7 }
 }
 
 /// The same for what follows the derivatives of an orbit: -8 if Orekit loses them on the way.
-pub(super) fn code_with_derivatives(e: Unfit) -> i32 { if let Unfit::Propagation(Failure::NoDerivatives) = e { -8 } else { code(e) } }
+pub(super) fn code_with_derivatives(e: Unfit) -> i32 { if e == Unfit::NoDerivatives { -8 } else { code(e) } }
 
 /// Writes numbers one after the other; those missing are not a number.
 pub(super) fn write(out: &mut [f64], numbers: impl IntoIterator<Item = f64>) {

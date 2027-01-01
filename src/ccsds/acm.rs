@@ -325,7 +325,7 @@ fn motions(h: &History) -> Option<Series> {
         let rotation = match kind {
             "QUATERNION" => Rotation::normalized(e[3], e[0], e[1], e[2]),
             "EULER_ANGLES" => from_angles(order?, [e[0], e[1], e[2]]),
-            _ => Rotation::from_matrix([[e[0], e[3], e[6]], [e[1], e[4], e[7]], [e[2], e[5], e[8]]], 1.0e-10)?,
+            _ => Rotation::from_matrix([[e[0], e[3], e[6]], [e[1], e[4], e[7]], [e[2], e[5], e[8]]], 1.0e-10).ok()?,
         };
         let motion = match rate {
             "ANGVEL" => Motion::uniform(rotation, Vector3::new(d[0], d[1], d[2])),

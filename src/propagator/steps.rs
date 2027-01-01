@@ -1,5 +1,6 @@
 //! What can look at a propagation while it runs, step by step: the counterpart of the package `propagation.sampling`.
-use super::{Error, State};
+use crate::errors::Error;
+use super::{State};
 use crate::time::Epoch;
 use std::cell::OnceCell;
 
@@ -15,7 +16,7 @@ pub trait Step {
     fn at(&self, date: Epoch) -> Result<State, Error>;
     /// The state that these integrated numbers and rates mean at a date, with all that is computed for it. Only steps of propagators that integrate have one.
     #[doc(hidden)]
-    fn of_numbers(&self, _date: Epoch, _numbers: &[f64], _rates: &[f64]) -> Result<State, Error> { Err(Error::Equations) }
+    fn of_numbers(&self, _date: Epoch, _numbers: &[f64], _rates: &[f64]) -> Result<State, Error> { Err(Error::refused("only a propagator that integrates can integrate more numbers")) }
 }
 
 /// Sees every step (`OrekitStepHandler`). An error ends the propagation.

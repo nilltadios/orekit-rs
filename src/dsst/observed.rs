@@ -1,9 +1,10 @@
 //! Mean elements on their way with a handler of steps, as Orekit shows them (`DSSTPropagator`).
+use crate::errors::Error;
 use super::course::Course;
 use super::osculating::{converted, Slots, Terms, SEARCH};
 use super::{Auxiliary, Averaged, Forces, Motion, Orbit, Partials, State};
 use crate::propagation::{observed::{carry, Freight, Landed, Pace, Turned}, Parameter, Recording, Scheme};
-use crate::propagator::{self, Error, StepHandler, Watch};
+use crate::propagator::{self, StepHandler, Watch, nowhere};
 use crate::time::Epoch;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -34,7 +35,7 @@ pub(crate) fn averaged(equations: &mut Averaged, date: Epoch, given: &crate::orb
 
 pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f64, freight: Option<Freight>, see: &Seen, handler: Option<&mut (dyn StepHandler + '_)>, watch: Option<&mut Watch>) -> Result<Gone<'a>, Error> {
     let Way { forces, averaged: place, from, target, steps, osculating: [given, short], keep, parameters } = way;
-    let (end, nothing) = (target.since(from), || Error::Model(from));
+    let (end, nothing) = (target.since(from), || nowhere(from));
     let mut mean = Orbit::of(orbit).ok_or_else(nothing)?;
     let averaged = made(place, forces, from, &mean, mass);
     let mut own = *orbit;

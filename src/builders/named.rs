@@ -1,5 +1,5 @@
 //! The parameters of forces with their names in Orekit, and forces with other values of them.
-use super::Error;
+use crate::errors::{Error, Orekit};
 use crate::atmosphere::Drag;
 use crate::bodies::{Body, Center};
 use crate::dsst;
@@ -8,7 +8,7 @@ use crate::forces::{Force, More, COEFFICIENT};
 use crate::parameters::Driver;
 use crate::propagation::{Forces, Gravity, Maneuvers, Scheme, Sunlight, Variables};
 use crate::math::matrix::Matrix6;
-use crate::propagator::{Arrived, Dynamics, Error as Failure, Harvester, Leg, Numerical, Path, State, Wanted};
+use crate::propagator::{Arrived, Dynamics, Harvester, Leg, Numerical, Path, State, Wanted};
 use crate::tides::{OceanTides, SolidTides, Tides};
 
 pub(super) const CENTRE: &str = "central attraction coefficient";
@@ -77,8 +77,8 @@ impl<'a> Settled<'a> {
         for (i, force) in self.more.iter_mut().flat_map(|m| &mut m.forces).enumerate() {
             let prefix = prefix(&names.more, i);
             match force {
-                Force::Air { hull, .. } if hull.changes() => return Err(Error::Changing),
-                Force::Empirical(e) if e.changes() => return Err(Error::Changing),
+                Force::Air { hull, .. } if hull.changes() => return Err(changing()),
+                Force::Empirical(e) if e.changes() => return Err(changing()),
                 // one without a name is called as said here
                 Force::Engine(e) => { e.name.get_or_insert_with(|| prefix.into()); }
                 _ => {}
@@ -135,18 +135,21 @@ pub(super) fn averaged<'a>(forces: &dsst::Forces<'a>, ask: &mut impl Ask) -> (ds
     (f, bodies)
 }
 
+#[cold]
+fn changing() -> Error { Error::refused("a force whose parameters change on the way has no place in a builder") }
+
 /// Numerical propagation that owns what the parameters have changed.
 pub(super) struct Own<'a> { pub forces: Settled<'a>, pub variables: Variables, pub steps: Scheme<7> }
 
 impl<'a> Dynamics<'a> for Own<'a> {
     const NUMERICAL: bool = true;
 
-    fn accepts(&self, state: &State) -> Result<(), Failure> { state.orbit().map(|_| ()).ok_or(Failure::Path) }
-    fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Failure> { Numerical::harvester_of(self.variables, wanted) }
+    fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or(Orekit::UndefinedOrbit.into()) }
+    fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Numerical::harvester_of(self.variables, wanted) }
     fn variables(&self) -> Option<Variables> { Some(self.variables) }
-    fn first_matrix(&self, from: &State, first: &Matrix6) -> Result<Matrix6, Failure> { Numerical::first_matrix_of(self.variables, from, first) }
-    fn first_column(&self, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Failure> { Numerical::first_column_of(self.variables, from, first) }
+    fn first_matrix(&self, from: &State, first: &Matrix6) -> Result<Matrix6, Error> { Numerical::first_matrix_of(self.variables, from, first) }
+    fn first_column(&self, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Error> { Numerical::first_column_of(self.variables, from, first) }
     fn first(&self, from: &State) -> Option<Path> { Numerical::first_of((self.variables, self.forces.forces().mu), from) }
-    fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Failure> { leg.by(&self.forces.forces(), self.variables, &self.steps) }
+    fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> { leg.by(&self.forces.forces(), self.variables, &self.steps) }
 }
 

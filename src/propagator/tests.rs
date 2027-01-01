@@ -1,4 +1,5 @@
-use super::{Along, Answer, Error, Event, Events, Integrated, Path, Propagator, Recorder, State, World};
+use crate::errors::Orekit;
+use super::{Along, Answer, Event, Events, Integrated, Path, Propagator, Recorder, State, World, never_there};
 use crate::attitude::{Attitude, Law, Motion, Table};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::{Detector, Effect, Fleet, Measure, Scene};
@@ -34,7 +35,7 @@ fn events_of_a_step_that_ends_without_attitude() {
     assert!(done.is_ok() && all.len() == 39);
     let last = ends.states.iter().map(|s| s.date.since(start)).filter(|t| (t / 50.0 - (t / 50.0).round()).abs() > 1e-3 && *t < 1000.0).fold(0.0, f64::max);
     let (done, heard, _) = fly(1000.0);
-    assert!(matches!(done, Err(Error::Attitude(_))), "{done:?}");
+    assert!(matches!(done, Err(ref why) if why.to_string().contains("attitude")), "{done:?}");
     assert_eq!(heard, all[..heard.len()]);
     assert!(last > 600.0 && heard.last().is_some_and(|&t| t < last) && all[heard.len()] > last && all[heard.len()] < 1000.0, "{heard:?} {last}");
 }
@@ -63,6 +64,6 @@ fn an_end_without_length_is_not_passed() {
         way.run(start, start.shifted(1000.5), Along { events: Some(Events { scene: &scene, detectors: &middle, handler: &mut handler }), steps: None, keep: false }).map(|s| s.date)
     };
     assert_eq!(fly(Answer::Stop), Ok(start.shifted(500.0)));
-    assert_eq!(fly(Answer::Continue), Err(Error::Outside(start.shifted(1000.5))));
+    assert_eq!(fly(Answer::Continue), Err(never_there(start.shifted(1000.5))));
     assert_eq!(heard, 2);
 }

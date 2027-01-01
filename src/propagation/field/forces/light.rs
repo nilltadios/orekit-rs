@@ -2,7 +2,7 @@
 use super::super::events::Detector;
 use super::super::measures::{Ground, Interval, Measure, Occultation};
 use super::super::numerical::{Force, Push};
-use super::super::{AtOrigin, Celestial, Error, FieldState, Whereabouts};
+use super::super::{AtOrigin, Celestial, Error, FieldState, Hipparchus, Whereabouts};
 use super::craft::{lit, Looks};
 use super::gravity::{place, position};
 use crate::coordinates::{FieldRotation, Triple};
@@ -66,7 +66,7 @@ impl<'a> Sunshine<'a> {
     fn edge<T: Scalar>(&self, tree: &FieldTree<'_, T>, s: &FieldState<T>, [radius, size]: [f64; 2], umbra: bool) -> Result<T, Error> {
         let p = position(s)?;
         let sun = self.sun_for_edge(tree, s)?;
-        let along = -p.dot(sun.unit().ok_or(Error::Path)?);
+        let along = -p.dot(sun.unit()?);
         let near = sun.norm().inverse();
         let sine = near * if umbra { size - radius } else { size + radius };
         let cosine = (-sine.square() + 1.0).sqrt();
@@ -126,11 +126,11 @@ impl<T: Scalar> Force<T> for Sunshine<'_> {
             round => {
                 let share = match round {
                     Cast::Cone { radius, sun: size } => {
-                        if p.norm().value() == 0.0 || from_sun.norm().value() == 0.0 { return Err(Error::Path); }
+                        if p.norm().value() == 0.0 || from_sun.norm().value() == 0.0 { return Err(Hipparchus::ZeroNorm.into()); }
                         cone(p, sun, *radius, *size)
                     }
                     Cast::Cylinder { radius } => {
-                        let to_sun = sun.unit().ok_or(Error::Path)?;
+                        let to_sun = sun.unit()?;
                         let along = p.dot(to_sun);
                         if along.value() < 0.0 && (p - to_sun.scale(along)).norm().value() <= *radius { T::ZERO } else { T::ONE }
                     }
@@ -162,7 +162,7 @@ pub struct Radiation<'a> { pub coefficients: Solar<'a>, pub sun: Celestial<'a>, 
 impl<T: Scalar> Force<T> for Radiation<'_> {
     fn push(&self, tree: &FieldTree<'_, T>, state: &FieldState<T>) -> Result<Option<Push<T>>, Error> {
         let (p, sun) = (position(state)?, self.sun.position_at(tree, &state.at(), state.frame())?);
-        let unit = |v: Triple<T>| v.unit().ok_or(Error::Path);
+        let unit = |v: Triple<T>| v.unit();
         let z = place(state)?.place.momentum();
         let y = unit(z.cross(sun))?;
         let x = unit(y.cross(z))?;
@@ -195,12 +195,12 @@ impl<T: Scalar> Force<T> for Glow<'_> {
         let season = |size: f64| cosine * size + sine * 0.0 + 0.0;
         let (albedo, emissivity) = (season(0.10), season(-0.07));
         let varying = |x: T, first: T, [mean, second]: [f64; 2]| (T::ONE * x + 0.0) * first + ((T::from(1.5) * x + 0.0) * x + -0.5) * second + mean;
-        let below = p.unit().ok_or(Error::Path)?.times(radius);
+        let below = p.unit()?.times(radius);
         let aside = p.orthogonal();
         let r = p.norm();
         let horizon = (r.inverse() * radius).acos();
         let (cells, step) = model.cells();
-        let turn = |axis, angle| FieldRotation::from_axis_angle(axis, angle, Convention::VectorOperator).ok_or(Error::Path);
+        let turn = |axis, angle| FieldRotation::from_axis_angle(axis, angle, Convention::VectorOperator);
         let turns = (0..cells).map(|i| turn(below, T::from((f64::from(i) + 0.5) * step))).collect::<Result<Vec<_>, _>>()?;
         let mut sum = Triple::ZERO;
         let mut inner = T::ZERO;

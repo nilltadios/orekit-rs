@@ -10,7 +10,8 @@ use crate::math::Vector3;
 use crate::orbits::field::FieldOrbit;
 use crate::orbits::{Anomaly, Orbit};
 use crate::math::scalar::{Derivative1, Derivative2};
-use crate::propagation::field::{place_by_date, velocity_by_date, AtOrigin, AtRest, Error, FieldPath, Whereabouts};
+use crate::errors::Error;
+use crate::propagation::field::{place_by_date, velocity_by_date, AtOrigin, AtRest, FieldPath, Whereabouts};
 use crate::propagation::Variables;
 use crate::signal::{Close, Digits, FieldPoint, Point, Travel, Warm};
 use crate::time::{Epoch, FieldEpoch};
@@ -186,8 +187,8 @@ pub unsafe extern "C" fn orekit_rs_motions(tree: &Growing, kind: i32, n: usize, 
     type ByDate<T> = fn(&Growing, &Moves, Frame, &FieldEpoch<T>, &mut Results);
     fn by_date<T: Row>(growing: &Growing, m: &Moves, to: Frame, at: &FieldEpoch<T>, r: &mut Results) where Derivative1<T>: Row, Derivative2<T>: Row {
         let (first, second) = (field_tree(growing), field_tree(growing));
-        match velocity_by_date(|at| m.somewhere(&first, to, at).ok_or(Error::Path), at) { Ok(v) => r.vector(v), Err(_) => r.nothing::<T>(3) }
-        match place_by_date(|at| m.somewhere(&second, to, at).ok_or(Error::Path), at) { Ok(p) => r.place(p.place), Err(_) => r.nothing::<T>(9) }
+        match velocity_by_date(|at| m.somewhere(&first, to, at).ok_or_else(|| Error::refused("nothing moves here")), at) { Ok(v) => r.vector(v), Err(_) => r.nothing::<T>(3) }
+        match place_by_date(|at| m.somewhere(&second, to, at).ok_or_else(|| Error::refused("nothing moves here")), at) { Ok(p) => r.place(p.place), Err(_) => r.nothing::<T>(9) }
     }
     #[allow(clippy::too_many_arguments)]
     unsafe fn all<T: Row>(growing: &Growing, by_date: Option<ByDate<T>>, bare: bool, n: usize, choices: *const [i32; CHOICES], dates: *const [i64; 2], movers: *const [[f64; MOVER]; 2], x: *const f64, out: *mut f64) {

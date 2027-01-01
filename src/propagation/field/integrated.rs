@@ -2,7 +2,7 @@
 use super::formula::{Analytical, Formula};
 use super::numerical::Model;
 use super::ode::{Point, Stretch};
-use super::{Error, Extra, FieldLaw, FieldPath, FieldState};
+use super::{Error, Extra, FieldLaw, FieldPath, FieldState, Orekit};
 use crate::frames::{FieldTree, Frame};
 use crate::math::scalar::Scalar;
 use crate::time::FieldEpoch;
@@ -75,8 +75,12 @@ pub struct Integrated<'l, T: Scalar> {
 impl<T: Scalar> Integrated<'_, T> {
     fn point(&self, at: &FieldEpoch<T>) -> Result<Rc<Point<T>>, Error> {
         let [min, max] = &self.span;
-        if at.is_before(&min.shifted(-BEYOND)) || at.is_after(&max.shifted(BEYOND)) { return Err(Error::Outside(at.date)); }
-        self.steps.at(at.since(&self.start)).ok_or(Error::Outside(at.date))
+        let (before, after) = (at.is_before(&min.shifted(-BEYOND)), at.is_after(&max.shifted(BEYOND)));
+        if before || after {
+            let (message, gap) = if before { (Orekit::OutOfRangeEphemeridesDateBefore, min.since(at)) } else { (Orekit::OutOfRangeEphemeridesDateAfter, at.since(max)) };
+            return Err(Error::new(message, [at.date.into(), min.date.into(), max.date.into(), gap.value().into()]));
+        }
+        self.steps.at(at.since(&self.start)).ok_or_else(|| Error::unchecked("the ephemeris has no steps"))
     }
 }
 

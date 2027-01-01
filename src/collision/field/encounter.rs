@@ -72,14 +72,14 @@ impl<T: Scalar> FieldEncounterLof<T> {
     pub fn rotation_from_inertial(&self, origin: FieldPlace<T>) -> Option<FieldRotation<T>> {
         match self.plane {
             Plane::Default => {
-                let z_axis = (self.other.velocity - origin.velocity).unit()?;
+                let z_axis = (self.other.velocity - origin.velocity).unit().ok()?;
                 let y_axis = z_axis.cross(self.other.position - origin.position);
-                FieldRotation::aligning([y_axis, z_axis], [Triple::fixed(Vector3::PLUS_J), Triple::fixed(Vector3::PLUS_K)])
+                FieldRotation::aligning([y_axis, z_axis], [Triple::fixed(Vector3::PLUS_J), Triple::fixed(Vector3::PLUS_K)]).ok()
             }
             Plane::Valsecchi => {
-                let x_axis = origin.velocity.cross(self.other.velocity).unit()?;
-                let y_axis = (self.other.velocity - origin.velocity).unit()?;
-                FieldRotation::aligning([x_axis, y_axis], [Triple::fixed(Vector3::PLUS_I), Triple::fixed(Vector3::PLUS_J)])
+                let x_axis = origin.velocity.cross(self.other.velocity).unit().ok()?;
+                let y_axis = (self.other.velocity - origin.velocity).unit().ok()?;
+                FieldRotation::aligning([x_axis, y_axis], [Triple::fixed(Vector3::PLUS_I), Triple::fixed(Vector3::PLUS_J)]).ok()
             }
         }
     }
@@ -97,7 +97,7 @@ impl<T: Scalar> FieldEncounterLof<T> {
     /// Transform from a standard local orbital frame `from` to this encounter frame,
     /// matching `LOF.transformFromLOFInToLOFOut(from, encounterFrame, date, origin)`.
     pub fn transform_from_lof(&self, from: Lof, origin: FieldPlace<T>) -> Option<FieldTransform<T>> {
-        let to_inertial = from.field_transform(&origin).map(|t| t.inverse())?;
+        let to_inertial = from.field_transform(&origin).map(|t| t.inverse()).ok()?;
         let inertial_to_self = self.transform_from_inertial(origin)?;
         Some(to_inertial.then(&inertial_to_self))
     }
@@ -105,7 +105,7 @@ impl<T: Scalar> FieldEncounterLof<T> {
     /// Transform from this encounter frame to a standard local orbital frame `to`.
     pub fn transform_to_lof(&self, to: Lof, origin: FieldPlace<T>) -> Option<FieldTransform<T>> {
         let to_inertial = self.transform_to_inertial(origin)?;
-        let inertial_to_target = to.field_transform(&origin)?;
+        let inertial_to_target = to.field_transform(&origin).ok()?;
         Some(to_inertial.then(&inertial_to_target))
     }
 
@@ -202,7 +202,7 @@ impl<T: Scalar> FieldStateCovariance<T> {
                 if lof_in == lof_out {
                     return Some(*self);
                 }
-                let jac = lof_in.field_transform_to(lof_out, &orbit.place().ok()?)?.kinematic().jacobian();
+                let jac = lof_in.field_transform_to(lof_out, &orbit.place().ok()?).ok()?.kinematic().jacobian();
                 Some(Self::in_lof(transform_covariance(&jac, &self.matrix), self.epoch, lof_out))
             }
             FieldCovarianceFrame::Encounter(enc_in) => {
@@ -211,7 +211,7 @@ impl<T: Scalar> FieldStateCovariance<T> {
             }
             FieldCovarianceFrame::Inertial(_) => {
                 let cartesian = self.change_type(orbit, Variables::Cartesian)?.matrix;
-                let jac = lof_out.field_transform(&orbit.place().ok()?)?.kinematic().jacobian();
+                let jac = lof_out.field_transform(&orbit.place().ok()?).ok()?.kinematic().jacobian();
                 Some(Self::in_lof(transform_covariance(&jac, &cartesian), self.epoch, lof_out))
             }
         }
@@ -250,7 +250,7 @@ impl<T: Scalar> FieldStateCovariance<T> {
         match self.frame {
             FieldCovarianceFrame::Inertial(_) => Some(*self),
             FieldCovarianceFrame::Local(lof_in) => {
-                let jac = lof_in.field_transform(&orbit.place().ok()?).map(|t| t.inverse())?.kinematic().jacobian();
+                let jac = lof_in.field_transform(&orbit.place().ok()?).map(|t| t.inverse()).ok()?.kinematic().jacobian();
                 Some(Self::in_inertial(transform_covariance(&jac, &self.matrix), self.epoch, Variables::Cartesian))
             }
             FieldCovarianceFrame::Encounter(enc_in) => {
@@ -354,7 +354,7 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
     }
 
     fn ref_inertial_to_tnw(&self) -> Option<FieldTransform<T>> {
-        Lof { axes: Axes::Tnw, inertial: false }.field_transform(&self.reference.place().ok()?)
+        Lof { axes: Axes::Tnw, inertial: false }.field_transform(&self.reference.place().ok()?).ok()
     }
 
     fn ref_tnw_to_encounter(&self) -> Option<FieldTransform<T>> {

@@ -1,7 +1,7 @@
 //! The model of Eckstein and Hechler with derivatives, as `FieldEcksteinHechlerPropagator`: zonal terms to degree 6 for nearly circular orbits.
 use super::zonal::{Averaged, Theory};
-use super::Error;
-use crate::analytical::{Rejected, Zonal};
+use super::{Error, Orekit};
+use crate::analytical::Zonal;
 use crate::coordinates::{FieldPlace, Triple};
 use crate::lof::Number;
 use crate::math::scalar::{Derivative2, Scalar};
@@ -28,6 +28,7 @@ pub struct Model<T> {
 impl<T: Scalar> Theory<T> for Model<T> {
     const VARIABLES: Variables = Variables::Circular(Anomaly::True);
     const TRIES: u32 = 100;
+    const NAME: &str = "Eckstein-Hechler";
     fn mean_variables(_: Variables) -> Variables { Self::VARIABLES }
 
     fn new(mean: FieldOrbit<T>, field: &Zonal, mu: T, _: T) -> Result<Self, Error> {
@@ -43,9 +44,10 @@ impl<T: Scalar> Theory<T> for Model<T> {
         let s2 = s1 * s1;
         let s4 = s2 * s2;
         let s6 = s2 * s4;
-        if s2.value() < 1.0e-10 { return Err(Rejected::AlmostEquatorial.into()); }
-        if (s2.value() - 4.0 / 5.0).abs() < 1.0e-3 { return Err(Rejected::AlmostCriticalInclination.into()); }
-        if mean.get(Element::Eccentricity).ok().ok_or(Error::Orbit)?.value() > 0.1 { return Err(Rejected::TooEccentric.into()); }
+        if s2.value() < 1.0e-10 { return Err(Error::new(Orekit::AlmostEquatorialOrbit, [i.value().to_degrees().into()])); }
+        if (s2.value() - 4.0 / 5.0).abs() < 1.0e-3 { return Err(Error::new(Orekit::AlmostCriticallyInclinedOrbit, [i.value().to_degrees().into()])); }
+        let e = mean.get(Element::Eccentricity)?.value();
+        if e > 0.1 { return Err(Error::new(Orekit::TooLargeEccentricityForPropagationModel, [e.into()])); }
 
         // secular terms
         let rdpom = g2 * -0.75 * (s2 * -5.0 + 4.0);
@@ -98,10 +100,10 @@ impl<T: Scalar> Theory<T> for Model<T> {
 
     fn osculating(&self, at: &FieldEpoch<T>, mu: T) -> Result<FieldOrbit<T>, Error> {
         let values = self.elements(at)?.map(|x| T::whole(x.v));
-        FieldOrbit::new(FieldElements { variables: Variables::Circular(Anomaly::Mean), values }, *at, mu).ok().ok_or(Error::Orbit)
+        FieldOrbit::new(FieldElements { variables: Variables::Circular(Anomaly::Mean), values }, *at, mu)
     }
     /// Its velocity and acceleration are the derivatives of the position.
-    fn orbit(&self, at: &FieldEpoch<T>, mu: T) -> Result<FieldOrbit<T>, Error> { FieldOrbit::from_place(Variables::Cartesian, self.place(at)?, *at, mu).ok().ok_or(Error::Orbit) }
+    fn orbit(&self, at: &FieldEpoch<T>, mu: T) -> Result<FieldOrbit<T>, Error> { FieldOrbit::from_place(Variables::Cartesian, self.place(at)?, *at, mu) }
 }
 
 impl<T: Scalar> Model<T> {
@@ -109,7 +111,7 @@ impl<T: Scalar> Model<T> {
     fn elements(&self, at: &FieldEpoch<T>) -> Result<[Derivative2<T::Part>; 6], Error> {
         type By<T> = Derivative2<<T as Scalar>::Part>;
         let [a, ex, ey, i, node, _] = self.mean.values;
-        let latitude = self.mean.angle(Anomaly::Mean).ok().ok_or(Error::Orbit)?;
+        let latitude = self.mean.angle(Anomaly::Mean)?;
         let Self { eps1, eps2, .. } = *self;
         let n = Derivative2::<T::Part>::variable(at.since(&self.mean.at).part()).times(self.n.part());
         let turn = n.times((self.perigee_rate[0] + self.perigee_rate[1]).part());

@@ -1,6 +1,8 @@
 //! Numbers that are integrated beside the motion: the counterpart of `AdditionalDerivativesProvider` and `CombinedDerivatives`.
+use crate::errors::Error;
+use crate::analytical::flight::no_matrices;
 use super::common::Common;
-use super::{Error, State};
+use super::{State, no_numbers};
 use crate::attitude::Motion;
 use crate::propagation::observed::{Flow, Jump, Load, Turned};
 use crate::propagation::Parameter;
@@ -65,7 +67,7 @@ pub(super) fn places<'x, 'a>(all: &'x All<'a>) -> impl Iterator<Item = (&'x Comp
 /// The numbers of a state.
 pub(super) fn numbers(all: &All, state: &State) -> Result<Vec<f64>, Error> {
     let mut row = Vec::new();
-    for e in all { row.extend(state.data.get(e.name()).and_then(|x| x.get(..e.dimension())).ok_or_else(|| Error::Numbers(e.name().into()))?); }
+    for e in all { row.extend(state.data.get(e.name()).and_then(|x| x.get(..e.dimension())).ok_or_else(|| no_numbers(e.name()))?); }
     Ok(row)
 }
 
@@ -104,7 +106,7 @@ impl Load for Company<'_, '_> {
                 continue;
             }
             waited = 0;
-            let (own, flow) = (&x[place.clone()], flow.as_ref().ok_or(Error::Matrices));
+            let (own, flow) = (&x[place.clone()], flow.as_ref().ok_or_else(no_matrices));
             let e = match e {
                 Companion::Own(e) => e,
                 Companion::Matrix(name) => {
@@ -120,7 +122,7 @@ impl Load for Company<'_, '_> {
             };
             let Rates { own, motion: more } = e.rates(&state)?;
             let count = place.len();
-            if own.len() < count || more.len() > 7 { return Err(Error::Numbers(e.name().into())); }
+            if own.len() < count || more.len() > 7 { return Err(no_numbers(e.name())); }
             out[place].copy_from_slice(&own[..count]);
             state.rates.put(e.name(), own);
             for (rate, more) in motion.iter_mut().zip(more) { *rate += more; }

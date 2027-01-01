@@ -1,6 +1,7 @@
 //! Unit-quaternion rotations with Hipparchus' sign conventions.
 use super::vector::linear_combination;
 use super::{fast, Vector3};
+use crate::errors::{Error, Hipparchus};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
@@ -61,9 +62,9 @@ impl Rotation {
         Self::from_orthogonal([row(v.map(|v| v.x)), row(v.map(|v| v.y)), row(v.map(|v| v.z))])
     }
 
-    /// The rotation nearest to a matrix, whose correction changes by at most `threshold` in the last step. None if the
-    /// matrix is too far from a rotation.
-    pub fn from_matrix(m: [[f64; 3]; 3], threshold: f64) -> Option<Self> {
+    /// The rotation nearest to a matrix, whose correction changes by at most `threshold` in the last step. The matrix
+    /// must not be too far from a rotation.
+    pub fn from_matrix(m: [[f64; 3]; 3], threshold: f64) -> Result<Self, Error> {
         let (mut x, mut last) = (m, 0.0);
         for _ in 0..11 {
             let p: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| m[0][i] * x[0][j] + m[1][i] * x[1][j] + m[2][i] * x[2][j]));
@@ -72,11 +73,12 @@ impl Rotation {
             if (correction - last).abs() <= threshold {
                 let minor = |a: usize, b: usize| o[a][1] * o[b][2] - o[b][1] * o[a][2];
                 let determinant = o[0][0] * minor(1, 2) - o[1][0] * minor(0, 2) + o[2][0] * minor(0, 1);
-                return (determinant >= 0.0).then(|| Self::from_orthogonal(o));
+                if determinant < 0.0 { return Err(Error::new(Hipparchus::ClosestOrthogonalMatrixHasNegativeDeterminant, [determinant.into()])); }
+                return Ok(Self::from_orthogonal(o));
             }
             (x, last) = (o, correction);
         }
-        None
+        Err(Error::new(Hipparchus::UnableToOrthogonolizeMatrix, [10.into()]))
     }
 
     fn from_orthogonal(m: [[f64; 3]; 3]) -> Self {

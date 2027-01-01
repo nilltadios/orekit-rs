@@ -7,7 +7,7 @@ use crate::math::gradient::Real;
 use crate::math::scalar::Scalar;
 use crate::math::{Convention, Vector3};
 use crate::propagation::field::ode::{integrate, Control, Method, Problem, Stretch};
-use crate::propagation::field::Error;
+use crate::errors::{Error, Hipparchus};
 use crate::time::{Epoch, FieldEpoch};
 
 /// The counterpart of [`TorqueFree`] for one kind of numbers. The angle about the angular momentum is integrated anew for each of these.
@@ -29,10 +29,10 @@ impl<T: Scalar> Problem<T> for Quadrature<'_, T> {
     fn step(&mut self, part: &Stretch<T>, _: bool, _: bool) -> Result<(), Error> { self.steps.push(part.clone()); Ok(()) }
 }
 
-fn zxz<T: Scalar>(phi: T, theta: T, psi: T) -> Option<FieldRotation<T>> {
+fn zxz<T: Scalar>(phi: T, theta: T, psi: T) -> Result<FieldRotation<T>, Hipparchus> {
     let turn = |axis, angle| FieldRotation::from_axis_angle(Triple::fixed(axis), angle, Convention::FrameTransform);
     let last = turn(Vector3::PLUS_I, theta)?.compose(turn(Vector3::PLUS_K, psi)?, Convention::FrameTransform);
-    Some(turn(Vector3::PLUS_K, phi)?.compose(last, Convention::FrameTransform))
+    Ok(turn(Vector3::PLUS_K, phi)?.compose(last, Convention::FrameTransform))
 }
 
 impl TorqueFree {
@@ -40,11 +40,11 @@ impl TorqueFree {
     pub(crate) fn is(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.given, &other.given) }
 
     /// The same motion for dates with derivatives. `None` where Orekit fails.
-    pub fn with_derivatives<T: Scalar>(&self) -> Option<FieldTorqueFree<T>> { FieldTorqueFree::new(self.start, &self.given.0, self.given.1) }
+    pub fn with_derivatives<T: Scalar>(&self) -> Result<FieldTorqueFree<T>, Error> { FieldTorqueFree::new(self.start, &self.given.0, self.given.1) }
 }
 
 impl<T: Scalar> FieldTorqueFree<T> {
-    fn new(start: Epoch, motion: &Motion, inertia: [Inertia; 3]) -> Option<Self> {
+    fn new(start: Epoch, motion: &Motion, inertia: [Inertia; 3]) -> Result<Self, Error> {
         let [(_, a1), (_, a2), (_, a3)] = inertia;
         let [i1, i2, i3] = inertia.map(|i| T::from(i.0));
         let [n1, n2, n3] = [a1, a2, a3].map(|a| Triple::<T>::fixed(a).unit());
@@ -90,17 +90,17 @@ impl<T: Scalar> FieldTorqueFree<T> {
             let t = jacobi.arccn(x / amplitudes[0]) / time_scale;
             if y.value() >= 0.0 { -t } else { t }
         };
-        if !period.value().is_finite() || !reference.value().is_finite() { return None; }
+        if !period.value().is_finite() || !reference.value().is_finite() { return Err(Error::refused("the motion of this body has no period")); }
         let slope = m2.sqrt() / i3;
         let mut problem = Quadrature { jacobi: &jacobi, time_scale, reference, b: slope * i32 * i31, c: i1 * i32, d: i3 * i21, steps: Vec::new() };
         let size = period.value();
         // as in Orekit, the absolute tolerance is negative for a negative period
         let control = Control { min: (1.0e-6 * size).abs(), max: (1.0e-2 * size).abs(), absolute: vec![slope.value() * size * 1.0e-13], relative: vec![1.0e-13], first: None };
-        integrate(&mut problem, &Method::DormandPrince853(control), None, T::ZERO, vec![T::ZERO], period).ok()?;
+        integrate(&mut problem, &Method::DormandPrince853(control), None, T::ZERO, vec![T::ZERO], period)?;
         let steps = problem.steps;
-        let end = steps.last()?.to.t;
-        let per_period = steps.last()?.at(end).y[0];
-        Some(Self { start, reference: FieldEpoch::from(start).shifted_by(reference), moments, amplitudes, jacobi, time_scale, period, slope, to_aligned, to_body, steps, per_period })
+        let end = steps.last().expect("the integration has steps").to.t;
+        let per_period = steps.last().expect("the integration has steps").at(end).y[0];
+        Ok(Self { start, reference: FieldEpoch::from(start).shifted_by(reference), moments, amplitudes, jacobi, time_scale, period, slope, to_aligned, to_body, steps, per_period })
     }
 
     /// The integral some seconds after the start, in the first period.
@@ -110,8 +110,7 @@ impl<T: Scalar> FieldTorqueFree<T> {
         self.steps[self.steps.partition_point(after).min(self.steps.len() - 1)].at(t).y[0]
     }
 
-    /// `None` only for numbers that are none.
-    pub fn at(&self, date: &FieldEpoch<T>) -> Option<FieldTurn<T>> {
+    pub fn at(&self, date: &FieldEpoch<T>) -> Result<FieldTurn<T>, Error> {
         let v = self.jacobi.values(date.since(&self.reference) * self.time_scale);
         let ([s1, s2, s3], [i1, i2, _], t) = (self.amplitudes, self.moments, self.time_scale);
         let rate = Triple([v.cn * s1, v.sn * s2, v.dn * s3]);
@@ -123,6 +122,6 @@ impl<T: Scalar> FieldTorqueFree<T> {
         let periods = (dt / self.period).value().floor() as i32 as f64;
         let phi = dt * self.slope + (self.per_period * periods + self.integral(dt - self.period * periods));
         let turned = zxz(phi, theta, psi)?.compose(self.to_aligned, Convention::VectorOperator);
-        Some(FieldTurn { rotation: self.to_body.compose(turned, Convention::VectorOperator), rate: self.to_body.apply(rate), acceleration: self.to_body.apply(acceleration) })
+        Ok(FieldTurn { rotation: self.to_body.compose(turned, Convention::VectorOperator), rate: self.to_body.apply(rate), acceleration: self.to_body.apply(acceleration) })
     }
 }

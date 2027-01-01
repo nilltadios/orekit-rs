@@ -5,7 +5,8 @@ use crate::coordinates::{FieldTurn, Triple};
 use crate::frames::{FieldStaticTransform, FieldTransform, FieldTree, Frame};
 use crate::math::field_gradient::FieldGradient;
 use crate::math::scalar::Scalar;
-use crate::propagation::field::{Error, Whereabouts};
+use crate::errors::Error;
+use crate::propagation::field::Whereabouts;
 use crate::time::FieldEpoch;
 use std::array::from_fn;
 
@@ -173,7 +174,7 @@ impl<T: Scalar> Engine<T> {
     fn thrust(&self) -> Result<Triple<T>, Error> {
         if let Cost::EnergyWithoutMass = self.cost { return Ok(self.along); }
         let Some(force) = self.force() else { return Ok(Triple([T::ZERO; 3])) };
-        let direction = self.along.unit().ok_or(Error::Attitude)?;
+        let direction = self.along.unit()?;
         Ok(direction.scale(match self.cost { Cost::Duration { .. } => force, Cost::Fuel { .. } => self.mass.inverse() * force, _ => force / self.mass }))
     }
 

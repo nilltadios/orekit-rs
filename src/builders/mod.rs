@@ -14,56 +14,13 @@ pub use orbit::OrbitFactory;
 pub use propagating::PropagatorBuilder;
 pub use tle::TleFactory;
 
-use crate::frames::FrameError;
-use crate::{parameters, propagator};
+use crate::errors::Error;
 
-/// Why something cannot be made.
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
-pub enum Error {
-    /// There is no such orbit, or it has no elements of the wanted kind.
-    NoOrbit,
-    /// The derivatives of the elements, from which their scales come, do not exist for this orbit.
-    Singular,
-    /// A method of Adams cannot remember this number of steps.
-    Remembered(usize),
-    Parameter(parameters::Error),
-    Frame(FrameError),
-    /// No parameter has this name.
-    Unknown(String),
-    /// There are not as many numbers as selected parameters.
-    Count { given: usize, selected: usize },
-    /// A frame in which these propagators have no states.
-    Elsewhere,
-    /// The start or the stop of a burn cannot be selected together with its middle or its duration.
-    Both,
-    /// A force whose parameters change on the way.
-    Changing,
-    /// The propagator cannot start.
-    Propagator(propagator::Error),
-}
+/// Where a propagator has no states in the frame of the orbit.
+#[cold]
+fn elsewhere() -> Error { Error::refused("propagators of this kind have no states in that frame") }
 
-impl From<parameters::Error> for Error { fn from(why: parameters::Error) -> Self { Self::Parameter(why) } }
-impl From<FrameError> for Error { fn from(why: FrameError) -> Self { Self::Frame(why) } }
+/// What no builder of this kind is made of.
+#[cold]
+fn no_builder() -> Error { Error::unchecked("there is no such builder") }
 
-impl From<propagator::Error> for Error { fn from(why: propagator::Error) -> Self { Self::Propagator(why) } }
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NoOrbit => f.write_str("there is no such orbit"),
-            Self::Singular => f.write_str("the derivatives of the elements do not exist for this orbit"),
-            Self::Remembered(n) => write!(f, "a method cannot remember {n} steps"),
-            Self::Parameter(why) => write!(f, "a parameter is refused: {why:?}"),
-            Self::Frame(why) => why.fmt(f),
-            Self::Unknown(name) => write!(f, "there is no parameter {name}"),
-            Self::Count { given, selected } => write!(f, "{given} numbers for {selected} selected parameters"),
-            Self::Elsewhere => f.write_str("propagators of this kind have no states in that frame"),
-            Self::Both => f.write_str("the start or the stop of a burn cannot be selected together with its middle or its duration"),
-            Self::Changing => f.write_str("a force whose parameters change on the way has no place in a builder"),
-            Self::Propagator(why) => why.fmt(f),
-        }
-    }
-}
-
-impl std::error::Error for Error {}

@@ -1,9 +1,11 @@
 //! Propagators that integrate: the counterpart of `AbstractIntegratedPropagator`.
+use crate::errors::{Error, Orekit};
+use crate::analytical::flight::no_matrices;
 use super::common::Common;
 use super::equations::{numbers as beside, parameters, Companion, Company, Equations};
 use super::kept::{path, Kept};
 use super::matrices::{column_by_place, matrix_by_place, By, Column, Harvester, Numerically, Wanted};
-use super::{Along, Analytical, Bounded, Error, Path, Propagator, Provided, State, StepHandler, Watch, World};
+use super::{Along, Analytical, Bounded, Path, Propagator, Provided, State, StepHandler, Watch, World, nowhere, no_attitude};
 use crate::attitude::{Attitude, Guidance, Law, Motion, Target, Yaw};
 use crate::ellipsoid::Ellipsoid;
 use crate::lof::Axes;
@@ -44,7 +46,7 @@ pub trait Dynamics<'a>: Send {
     /// What happens before each propagation with matrices, even one that ends where it begins.
     fn looks(&mut self, _from: &State) -> Result<(), Error> { Ok(()) }
     /// Makes what reads the matrices of this motion.
-    fn harvester(&self, _wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Err(Error::Matrices) }
+    fn harvester(&self, _wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Err(no_matrices()) }
     /// The first matrix, or a column, as it is integrated.
     fn first_matrix(&self, _from: &State, first: &Matrix6) -> Result<Matrix6, Error> { Ok(*first) }
     fn first_column(&self, _from: &State, first: &[f64; 6]) -> Result<[f64; 6], Error> { Ok(*first) }
@@ -84,7 +86,7 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
             self.common.set(first);
         }
         for Column { name, by, first } in &wanted.columns {
-            let By::Force(parameter) = by else { return Err(Error::Matrices) };
+            let By::Force(parameter) = by else { return Err(no_matrices()) };
             let name: Arc<str> = name.as_str().into();
             if !self.common.integrated.iter().any(|e| matches!(e, Companion::Column { name: other, .. } if *other == name)) {
                 self.common.integrate(Companion::Column { name: name.clone(), parameter: *parameter })?;
@@ -111,15 +113,16 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
             if let Some(watch) = &mut watch { watch.finish(&from)?; }
             return Ok(from);
         }
-        if from.mass <= 0.0 { return Err(Error::Mass(from.mass)); }
+        if from.mass <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [from.mass.into()])); }
         let numbers = beside(&self.common.integrated, &from);
         self.dynamics.begins(&from, numbers.is_ok());
         numbers?;
         // the law must turn the satellite from the first moment on, even if nothing else asks how
-        let path = self.dynamics.first(&from).ok_or(Error::Model(from.date))?;
+        let path = self.dynamics.first(&from).ok_or_else(|| nowhere(from.date))?;
         if self.common.still.get() { self.common.rotation_alone(from.date, path)?; } else { self.common.attitude_alone(from.date, path)?; }
+        self.common.fault.set(None);
         let gone = self.dynamics.go(Leg { common: &self.common, from, target, steps, watch: watch.as_mut(), keep, ahead });
-        if let (true, Err(Error::Integration(why @ (Failure::Singular | Failure::NoAttitude | Failure::NoForce)))) = (D::NUMERICAL, &gone) { self.common.still.set(*why != Failure::NoForce); }
+        if let (true, Some(why @ (Failure::Singular | Failure::NoAttitude | Failure::NoForce))) = (D::NUMERICAL, self.common.fault.take()) { self.common.still.set(why != Failure::NoForce); }
         let (end, kept) = gone?;
         self.kept = kept;
         let heard = watch.map_or(Ok(()), |mut w| w.finish(&end));
@@ -140,7 +143,7 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
     fn initial(&self) -> Option<State> { self.common.initial().ok() }
     fn start(&self) -> Option<Epoch> { self.common.start }
     fn provided(&self) -> &[Provided<'a>] { &self.common.provided }
-    fn provide(&mut self, new: Provided<'a>) -> Result<(), Error> { if let Provided::Change(_) = new { Err(Error::Change) } else { self.common.provide(new) } }
+    fn provide(&mut self, new: Provided<'a>) -> Result<(), Error> { if let Provided::Change(_) = new { Err(Error::refused("the states of an integration cannot be changed on the way")) } else { self.common.provide(new) } }
     fn withdraw(&mut self, name: &str) { self.common.provided.retain(|p| p.name() != name); }
     fn integrate(&mut self, new: Arc<dyn Equations + 'a>) -> Result<(), Error> { self.common.integrate(Companion::Own(new)) }
     fn integrated(&self) -> Vec<(&str, usize)> { self.common.integrated.iter().map(|e| (e.name(), e.dimension())).collect() }
@@ -170,14 +173,14 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
         if [TimeOffset::NEG_INFINITY, TimeOffset::POS_INFINITY].contains(&start.0) {
             // which is noticed once the equations have begun
             if self.common.integrated.is_empty() { self.common.begin(); } else { self.leg(start, Along::default(), true)?; }
-            return Err(Error::Infinite);
+            return Err(Orekit::CannotStartPropagationFromInfinity.into());
         }
         if first != start { self.leg(start, Along::default(), true)?; }
         self.leg(target, along, false)
     }
 
     fn go(&mut self, target: Epoch, along: Along) -> Result<State, Error> {
-        let start = self.start().ok_or(Error::NoState)?;
+        let start = self.start().ok_or(Orekit::InitialStateNotSpecifiedForOrbitPropagation)?;
         let end = self.run(start, target, along)?;
         self.dynamics.told(self.common.world, end)
     }
@@ -222,8 +225,8 @@ const TILTED: f64 = 1.0e6;
 
 /// The same without any further numbers, and without rates where these are not known.
 pub(super) fn alone(common: &Common, about: Option<(Variables, f64)>, date: Epoch, y: &[f64; 7], slope: Option<&[f64; 7]>, turned: Turned) -> Result<State, Error> {
-    if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }
-    let path = path(about, y, slope).ok_or(Error::Model(date))?;
+    if y[6] <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [y[6].into()])); }
+    let path = path(about, y, slope).ok_or_else(|| nowhere(date))?;
     let attitude = match turned { Turned::Whole => common.attitude_alone(date, path)?, Turned::Still => Motion::still(common.rotation_alone(date, path)?), Turned::Not => {
             // Orekit asks the law all the same, which can fail that far away or tilted because there is no acceleration for such an orbit
             let tilted = matches!(about, Some((Variables::Equinoctial(_), _))) && (y[3].abs() > TILTED || y[4].abs() > TILTED);
@@ -251,7 +254,7 @@ fn integrate<'a>(leg: Leg<'_, 'a, '_>, forces: &Forces, free: Option<&Free>, abo
     let show = |t: f64, y: &[f64; 7], slope: &[f64; 7], turned: Turned, beside: [&[f64]; 2]| state(common, about, start.shifted(t), y, slope, turned, beside);
     let unasked = |date, elements| common.fails_nowhere(date, about, elements);
     let (done, recording, landed) = with_equations(common, about, &from, true, |freight, parameters|
-        travel(forces, free, about.map_or(Variables::Cartesian, |a| a.0), start, y, end, steps, Beside { laws, unasked: &unasked, show: &show, handler, watch, keep, freight, parameters }))?;
+        travel(forces, free, about.map_or(Variables::Cartesian, |a| a.0), start, y, end, steps, Beside { laws, unasked: &unasked, show: &show, handler, watch, keep, freight, fault: &common.fault, parameters }))?;
     let last = state(common, about, if done.t == end { target } else { start.shifted(done.t) }, &done.y, &done.slope, Turned::Whole, landed.x())?;
     Ok((last, recording.map(|r| Kept::new(start, done.t, target, about, r, None).with(landed))))
 }
@@ -279,7 +282,7 @@ impl<'a> Numerical<'a> {
 impl<'a> Dynamics<'a> for Numerical<'a> {
     const NUMERICAL: bool = true;
 
-    fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or(Error::Path) }
+    fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or_else(|| Orekit::UndefinedOrbit.into()) }
 
     fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Self::harvester_of(self.variables, wanted) }
     fn variables(&self) -> Option<Variables> { Some(self.variables) }
@@ -296,13 +299,13 @@ impl<'a> Leg<'_, 'a, '_> {
     pub(crate) fn by(self, forces: &Forces, variables: Variables, steps: &Scheme<7>) -> Result<Arrived<'a>, Error> {
         let leg = self;
         let (common, from) = (leg.common, leg.from.clone());
-        let y = numbers(&from, Some(variables)).ok_or(Error::Model(from.date))?;
+        let y = numbers(&from, Some(variables)).ok_or_else(|| nowhere(from.date))?;
         // the law also has a say where forces look at it, and where it changes to another one by itself
         let matters = matches!(common.law, Law::Joined(_)) || forces.more.is_some_and(|m| m.oriented() || m.burns()) || forces.maneuvers.is_some_and(|m| m.follow_the_satellite() || m.impulses.iter().any(|i| i.own));
         // Orekit then differentiates the law, which is known for those that come with the forces alone
         let matrices = common.integrated.iter().any(|e| matches!(e, Companion::Matrix(_)));
         if matters && matrices && !follows(&common.law, forces) { return Err(Failure::NoDerivatives.into()); }
-        let plan = if matters { Some(Guidance::new(vec![common.law.clone()], 0, Vec::new()).ok_or(Error::Attitude(from.date))?) } else { None };
+        let plan = if matters { Some(Guidance::new(vec![common.law.clone()], 0, Vec::new()).ok_or_else(|| no_attitude(from.date))?) } else { None };
         let still = forces.maneuvers.filter(|m| leg.ahead && !m.impulses.is_empty()).map(|m| Maneuvers { impulses: Vec::new(), ..m.clone() });
         let forces = &Forces { maneuvers: still.as_ref().or(forces.maneuvers), ..*forces };
         let own = Scene { earth: common.world.earth, grids: None, ellipsoid: Ellipsoid::WGS84, ephemeris: common.world.ephemeris, others: Fleet::Tle(&[]), attitude: Attitude::Fixed(Rotation::IDENTITY), magnetic: [None; 2] };
@@ -331,7 +334,7 @@ impl<'a> Integrated<'a, Coasting<'a>> {
 impl<'a> Dynamics<'a> for Coasting<'a> {
     const NUMERICAL: bool = true;
 
-    fn accepts(&self, state: &State) -> Result<(), Error> { match state.path { Path::Free(_) => Ok(()), Path::Orbit(_) => Err(Error::Path) } }
+    fn accepts(&self, state: &State) -> Result<(), Error> { match state.path { Path::Free(_) => Ok(()), Path::Orbit(_) => Err(Orekit::UndefinedOrbit.into()) } }
 
     fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Ok(Box::new(Numerically { name: wanted.name.as_str().into(), names: wanted.names(), variables: None })) }
     fn first_column(&self, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Error> { column_by_place(from, None, first) }

@@ -7,7 +7,10 @@ pub(crate) mod brouwer_lyddane;
 pub(crate) mod eckstein_hechler;
 pub(crate) mod moving;
 
-use super::{BrouwerLyddane, EcksteinHechler, Rejected, Search, Zonal};
+use crate::orbits::{beyond_hyperbola, not_closed, wrong_conic};
+use crate::analytical::{above, not_found};
+use crate::errors::Error;
+use super::{BrouwerLyddane, EcksteinHechler, Search, Zonal};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
@@ -39,7 +42,7 @@ pub fn kepler(start: &Start, dates: &[Epoch], out: &mut [Rows<6>]) {
 }
 
 /// The Brouwer-Lyddane model with the drag coefficient `m2` (rad/s^2), by which `N` = 7 gives the derivatives in a last column.
-pub fn brouwer_lyddane<const N: usize>(field: &Zonal, m2: f64, start: &Start, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Rejected> {
+pub fn brouwer_lyddane<const N: usize>(field: &Zonal, m2: f64, start: &Start, dates: &[Epoch], out: &mut [Rows<N>]) -> Result<(), Error> {
     const { assert!(N == 6 || N == 7) };
     let model = brouwer_lyddane::Model::from_osculating(start.state(), start.mu, field, BrouwerLyddane::SEARCH)?;
     let m2 = if N == 7 { Gradient::variable(6, m2) } else { number(m2) };
@@ -47,7 +50,7 @@ pub fn brouwer_lyddane<const N: usize>(field: &Zonal, m2: f64, start: &Start, da
     Ok(())
 }
 
-pub fn eckstein_hechler(field: &Zonal, start: &Start, dates: &[Epoch], out: &mut [Rows<6>]) -> Result<(), Rejected> {
+pub fn eckstein_hechler(field: &Zonal, start: &Start, dates: &[Epoch], out: &mut [Rows<6>]) -> Result<(), Error> {
     // a smaller tolerance than for plain numbers
     let search = Search { tolerance: 1.0e-13, ..EcksteinHechler::SEARCH };
     let model = eckstein_hechler::Model::from_osculating(start.state(), start.mu, field, search)?;
@@ -135,10 +138,10 @@ pub(crate) type Equinoctial<T> = [T; 6];
 
 /// Mean elements for which `theory` gives the osculating ones; see [`super::mean_elements`]. Only the values decide when it stops. The differences count `damping`
 /// times, which is 1 if nothing else is said.
-pub(crate) fn mean_elements<T: Varying, E>(osculating: E, target: Equinoctial<T>, radius: f64, search: Search, damping: f64,
-    theory: impl Fn(&E) -> Result<Equinoctial<T>, Rejected>, convert: impl Fn(&Equinoctial<T>) -> E) -> Result<E, Rejected> {
+pub(crate) fn mean_elements<T: Varying, E>(name: &str, osculating: E, target: Equinoctial<T>, radius: f64, search: Search, damping: f64,
+    theory: impl Fn(&E) -> Result<Equinoctial<T>, Error>, convert: impl Fn(&Equinoctial<T>) -> E) -> Result<E, Error> {
     let [a, ex, ey, hx, hy, _] = target.map(T::value);
-    if a < radius { return Err(Rejected::BelowReferenceRadius); }
+    above(a, radius)?;
     let length = |x: f64, y: f64| (crate::math::fast::hypot(x, y) + 1.0) * search.tolerance;
     let (e, h) = (length(ex, ey), length(hx, hy));
     let small = [a.abs() * search.tolerance, e, e, h, h, PI * search.tolerance];
@@ -149,10 +152,10 @@ pub(crate) fn mean_elements<T: Varying, E>(osculating: E, target: Equinoctial<T>
         delta[5] = normalized(delta[5], 0.0);
         if delta.iter().zip(small).all(|(d, s)| d.value().abs() < s) { return Ok(mean); }
         for (x, d) in x.iter_mut().zip(delta) { *x = *x + d * damping; }
-        if x[1].value() * x[1].value() + x[2].value() * x[2].value() >= 1.0 { return Err(Rejected::NotElliptic); }
+        if x[1].value() * x[1].value() + x[2].value() * x[2].value() >= 1.0 { return Err(not_closed("EquinoctialOrbit")); }
         mean = convert(&x);
     }
-    Err(Rejected::NotConverged)
+    Err(not_found(name, search.limit))
 }
 
 /// The components of the inclination vector.
@@ -192,9 +195,9 @@ impl<T: Varying> Keplerian<T> {
     pub fn angle(&self, kind: Anomaly) -> T { anomaly(self.kind, self.anomaly, self.e, kind) }
 
     /// Whether these are elements of an orbit.
-    fn check(&self) -> Result<(), Rejected> {
-        if (self.a * (-self.e).plus(1.0)).value() < 0.0 { return Err(Rejected::ConicMismatch); }
-        if self.a.value() <= 0.0 && (self.e * self.angle(Anomaly::True).sin_cos().1).plus(1.0).value() <= 0.0 { return Err(Rejected::AnomalyOutOfRange); }
+    fn check(&self) -> Result<(), Error> {
+        if (self.a * (-self.e).plus(1.0)).value() < 0.0 { return Err(wrong_conic(self.a.value(), self.e.value())); }
+        if self.a.value() <= 0.0 && (self.e * self.angle(Anomaly::True).sin_cos().1).plus(1.0).value() <= 0.0 { return Err(beyond_hyperbola(self.angle(Anomaly::True).value(), self.e.value())); }
         Ok(())
     }
 
@@ -205,10 +208,10 @@ impl<T: Varying> Keplerian<T> {
         [self.a, self.e * c, self.e * s, hx, hy, perigee + self.angle(Anomaly::True)]
     }
 
-    pub fn state(&self, mu: f64) -> Result<State<T>, Rejected> {
+    pub fn state(&self, mu: f64) -> Result<State<T>, Error> {
         self.check()?;
         let Self { a, e, i, perigee, node, .. } = *self;
-        if a.value() <= 0.0 { return Err(Rejected::NotElliptic); }
+        if a.value() <= 0.0 { return Err(Error::told("no derivatives on a hyperbola")); }
         let ((sn, cn), (sp, cp), (si, ci)) = (node.sin_cos(), perigee.sin_cos(), i.sin_cos());
         let (cc, cs, sc, ss) = (cn * cp, cn * sp, sn * cp, sn * sp);
         let axes = [Triple([cc - ci * ss, sc + ci * cs, si * sp]), Triple([-(cs + ci * sc), ci * cc - ss, si * cp])];
@@ -220,12 +223,12 @@ impl<T: Varying> Keplerian<T> {
 }
 
 /// Equinoctial elements for position and velocity.
-pub(crate) fn equinoctial_from_state<T: Varying>([p, v]: State<T>, mu: f64) -> Result<Equinoctial<T>, Rejected> {
+pub(crate) fn equinoctial_from_state<T: Varying>([p, v]: State<T>, mu: f64) -> Result<Equinoctial<T>, Error> {
     let (one, mu) = (T::ONE, T::from(mu));
     let (r, v2) = (p.norm(), v.norm_sq());
     let ratio = r * v2 / mu;
     let a = r / (-ratio).plus(2.0);
-    if a.value() < 0.0 { return Err(Rejected::NotElliptic); }
+    if a.value() < 0.0 { return Err(not_closed("EquinoctialOrbit")); }
     let [wx, wy, wz] = p.cross(v).normalize().0;
     let ([x, y, z], d) = (p.0, one / (one + wz));
     let (c, s) = ((x - d * z * wx) / r, (y - d * z * wy) / r);
@@ -263,7 +266,7 @@ pub(crate) fn state<T: Varying>(&[a, ex, ey, hx, hy, l]: &Equinoctial<T>, mu: f6
 pub(crate) struct Circular<T> { pub a: T, pub ex: T, pub ey: T, pub i: T, pub node: T, pub latitude: T, pub kind: Anomaly }
 
 impl<T: Varying> Circular<T> {
-    pub fn from_state(state: State<T>, mu: f64) -> Result<Self, Rejected> {
+    pub fn from_state(state: State<T>, mu: f64) -> Result<Self, Error> {
         let elements = equinoctial_from_state(state, mu)?;
         Ok(Self::new(&elements, |_| Triple::from(Vector3::PLUS_K).angle(state[0].cross(state[1]))))
     }
@@ -278,11 +281,11 @@ impl<T: Varying> Circular<T> {
         Self { a, ex: ex * c + ey * s, ey: ey * c - ex * s, i: i(h), node, latitude: l - node, kind: Anomaly::True }
     }
 
-    pub fn angle(&self, kind: Anomaly) -> Result<T, Rejected> {
-        argument(Origin::Latitude, self.kind, self.latitude, self.ex, self.ey, kind).ok().ok_or(Rejected::EccentricLatitude)
+    pub fn angle(&self, kind: Anomaly) -> Result<T, Error> {
+        argument(Origin::Latitude, self.kind, self.latitude, self.ex, self.ey, kind)
     }
 
-    fn equinoctial(&self) -> Result<Equinoctial<T>, Rejected> {
+    fn equinoctial(&self) -> Result<Equinoctial<T>, Error> {
         let (s, c) = self.node.sin_cos();
         let [hx, hy] = inclination_vector(self.i, self.node);
         Ok([self.a, self.ex * c - self.ey * s, self.ey * c + self.ex * s, hx, hy, self.angle(Anomaly::True)? + self.node])
@@ -348,6 +351,6 @@ mod tests {
         let k = orbits::Keplerian::new([5.0e6, 0.02, 1.2, 0.5, 2.0, 3.0], Anomaly::Mean);
         let (position, velocity) = k.position_velocity(EARTH.mu);
         let start = Start { date: Epoch::J2000, position, velocity, mu: EARTH.mu };
-        assert_eq!(eckstein_hechler(&EARTH, &start, &[], &mut []), Err(Rejected::BelowReferenceRadius));
+        assert!(eckstein_hechler(&EARTH, &start, &[], &mut []).unwrap_err().is(Orekit::TrajectoryInsideBrillouinSphere));
     }
 }

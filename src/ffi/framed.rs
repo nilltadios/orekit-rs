@@ -18,7 +18,8 @@ use crate::coordinates::{FieldAbsolute, FieldPlace};
 use crate::orbits::field::FieldOrbit;
 use crate::orbits::Orbit;
 use crate::orbits::Anomaly;
-use crate::propagation::field::{Along, Analytical, AtOrigin, Control, Detector, Error, FieldLaw, FieldPath, FieldState, Interval, Measure, Method, Numerical, Step, StepHandler, Whereabouts};
+use crate::errors::Error;
+use crate::propagation::field::{Along, Analytical, AtOrigin, Control, Detector, FieldLaw, FieldPath, FieldState, Interval, Measure, Method, Numerical, Step, StepHandler, Whereabouts};
 use crate::propagation::{Action, Variables};
 use crate::time::{Dated, Epoch, FieldEpoch};
 use super::slice;
@@ -363,7 +364,7 @@ pub unsafe extern "C" fn orekit_rs_relayed_attitudes(growing: &mut Growing, ephe
         let Ok(orbit) = (if how >= 2 { orbit.and_then(|o| o.convert(variables)) } else { orbit }) else { return 0 };
         let put = |s: &FieldState<T>, row: &mut [f64]| {
             let (mut r, turn) = (Results(row), s.attitude.stamped.turn);
-            match s.path.position() { Some(p) => r.vector(p), None => r.nothing::<T>(3) }
+            match s.path.position() { Ok(p) => r.vector(p), Err(_) => r.nothing::<T>(3) }
             r.all(turn.rotation.0); r.vector(turn.rate); r.vector(turn.acceleration);
         };
         let mut follow = |go: &mut dyn FnMut(&FieldEpoch<T>, Along<'_, T>) -> Result<FieldState<T>, Error>| for (i, (&leg, part)) in legs.iter().zip(out.chunks_exact_mut((m + 1) * ROW * T::SIZE)).enumerate() {

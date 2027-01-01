@@ -141,7 +141,7 @@ impl Orbit {
                         let (se, ce) = (p.dot(v) / (a * self.mu).sqrt(), share - 1.0);
                         (ce * ce + se * se).sqrt().d
                     }
-                    Inclination => p.cross(v).angle_to_fixed(Vector3::PLUS_K).ok_or(Hipparchus::ZeroNorm)?.d,
+                    Inclination => p.cross(v).angle_to_fixed(Vector3::PLUS_K)?.d,
                     SemiMajorAxis => { let r = p.norm(); (r / -(r * v.norm_sq() / self.mu - 2.0)).d }
                     _ => {
                         if self.upright()?.is_none() { return Ok(f64::NAN); }

@@ -8,7 +8,8 @@
 use crate::math::fast::{pow, powi, rint};
 use crate::math::matrix::{decompose, identity, least_squares, solve as solve_linear};
 use crate::math::special::erf;
-use crate::parameters::{Driver, Drivers, Error};
+use crate::errors::Error;
+use crate::parameters::{Driver, Drivers};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -150,7 +151,7 @@ pub fn free(all: &Drivers, ambiguities: &[usize]) -> Vec<usize> {
 }
 
 /// Why the [`Solver`] cannot fix ambiguities.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Unfixed {
     /// The parameter with this name was not estimated.
     Unknown(String),

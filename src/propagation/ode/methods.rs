@@ -57,7 +57,7 @@ pub(in super::super) enum Shape { DormandPrince853, Classical, Euler, Midpoint, 
 pub(super) fn ulp(x: f64) -> f64 { x.abs().next_up() - x.abs() }
 
 /// Orekit's integrators refuse to go only a little way.
-pub(super) fn far_enough(t: f64, end: f64) -> Result<(), Failure> { if (t - end).abs() < 1000.0 * ulp(t.abs().max(end.abs())) { Err(Failure::StepTooSmall((t - end).abs())) } else { Ok(()) } }
+pub(super) fn far_enough(t: f64, end: f64) -> Result<(), Failure> { if (t - end).abs() < 1000.0 * ulp(t.abs().max(end.abs())) { Err(Failure::WayTooShort((t - end).abs())) } else { Ok(()) } }
 
 /// An integration under way: its problem, the events and the current step.
 pub(super) struct Run<'p, P, const N: usize> { pub problem: Counted<'p, P>, events: Vec<EventState<f64>>, occurred: Vec<Occurrence>, changes: Vec<(Occurrence, [f64; N])>, started: bool, pub end: f64, pub step: Step<N> }
@@ -102,7 +102,7 @@ impl<const N: usize> Steps<N> {
     pub(super) fn tolerance(&self, i: usize, scale: f64) -> f64 { self.absolute[i] + self.relative[i] * scale }
     /// Keeps a step within the limits. One that is too small is an error, unless it may be small: then it is the least one.
     pub(super) fn filter(&self, h: f64, forward: bool, small: bool) -> Result<f64, Failure> {
-        if h.abs() < self.min && !small { return Err(Failure::StepTooSmall(h.abs())); }
+        if h.abs() < self.min && !small { return Err(Failure::StepTooSmall(h.abs(), self.min)); }
         let h = if h.abs() >= self.min || h.is_nan() { h } else if forward { self.min } else { -self.min };
         Ok(if h > self.max { self.max } else if h < -self.max { -self.max } else { h })
     }
@@ -166,14 +166,14 @@ fn moved<const N: usize>(y: &[f64; N], h: f64, weights: &[f64], k: &[[f64; N]; 1
 fn evenly<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64; N], end: f64, method: Even, length: f64) -> Result<Outcome<N>, Failure> {
     // the limit on the number of steps is not in Orekit, which goes on for ever
     let steps = end.abs() / length;
-    if steps.is_nan() || steps > 1e8 { return Err(Failure::StepTooSmall(length)); }
+    if steps.is_nan() || steps > 1e8 { return Err(Failure::TooManySteps(length)); }
     let shape = match method { Even::Midpoint => Shape::Midpoint, Even::Gill => Shape::Gill, Even::ThreeEighths => Shape::ThreeEighths, Even::Luther => Shape::Luther, Even::Euler | Even::ClassicalRungeKutta => Shape::Euler };
     let mut run = Run::new(problem, y, end, shape)?;
     let tableau = Tableau::of(shape);
     run.step.h = run.fitting(length.copysign(end));
     loop {
         tableau.stages(&mut run)?;
-        if run.step.y1.iter().any(|x| x.is_nan()) { return Err(Failure::NotANumber(run.step.t1)); }
+        if run.step.y1.iter().any(|x| x.is_nan()) { return Err(Failure::Unnoticed(run.step.t1)); }
         run.step.k[12] = run.slope(run.step.t1, &{ run.step.y1 })?;
         if run.accept(false)?.done { return Ok(run.outcome()); }
         run.step.h = run.fitting(run.step.h);

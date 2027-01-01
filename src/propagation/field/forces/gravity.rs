@@ -12,8 +12,8 @@ use crate::time::Dated;
 use std::cell::RefCell;
 use std::array::from_fn;
 
-pub(super) fn place<T: Scalar>(state: &FieldState<T>) -> Result<StampedPlace<T>, Error> { state.path.stamped().ok_or(Error::Orbit) }
-pub(super) fn position<T: Scalar>(state: &FieldState<T>) -> Result<Triple<T>, Error> { state.path.position().ok_or(Error::Orbit) }
+pub(super) fn place<T: Scalar>(state: &FieldState<T>) -> Result<StampedPlace<T>, Error> { state.path.stamped() }
+pub(super) fn position<T: Scalar>(state: &FieldState<T>) -> Result<Triple<T>, Error> { state.path.position() }
 
 /// Whether these are the first variables of a `Gradient`, as at the start of a propagation with the derivatives by the state. Orekit then takes other ways.
 pub(super) fn are_variables<T: Scalar>(numbers: &[T]) -> bool {
@@ -106,7 +106,7 @@ impl<T: Scalar> Force<T> for Attraction<'_> {
             Seen::With => {
                 let body = self.body.stamped_at(tree, &at, state.frame())?.place;
                 let sight = body.position - p;
-                sight.unit().ok_or(Error::Path)?.by(gm / sight.norm_sq()) + body.acceleration
+                sight.unit()?.by(gm / sight.norm_sq()) + body.acceleration
             }
         }.into()))
     }
@@ -164,7 +164,7 @@ pub struct Inertia(pub Frame);
 impl<T: Scalar> Force<T> for Inertia {
     fn push(&self, tree: &FieldTree<'_, T>, state: &FieldState<T>) -> Result<Option<Push<T>>, Error> {
         let FieldTransform { place: origin, turn } = tree.transform(self.0, state.frame(), &state.at())?;
-        let (p, v) = (position(state)?, state.path.velocity().ok_or(Error::Orbit)?);
+        let (p, v) = (position(state)?, state.path.velocity()?);
         let own = Triple::sum_of([2.0, 1.0, 1.0], [turn.rate.cross(v), turn.rate.cross(turn.rate.cross(p)), turn.acceleration.cross(p)]);
         Ok(Some((turn.rotation.apply(origin.acceleration) - own).into()))
     }

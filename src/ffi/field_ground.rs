@@ -39,10 +39,10 @@ fn point<T: Row>(p: Option<FieldGeodetic<T>>, r: &mut Results) { vector(p.map(|p
 
 fn axes<T: Row>(x: &mut Numbers, [from, to]: [Lof; 2], r: &mut Results) {
     let place: FieldPlace<T> = x.place();
-    for rotation in [from.field_rotation(&place), from.field_rotation_to(to, &place)] { match rotation { Some(q) => r.all(q.0), None => r.nothing::<T>(4) } }
-    change(from.field_transform(&place), r);
-    change(from.field_transform(&place).map(|t| t.inverse()), r);
-    change(from.field_transform_to(to, &place), r);
+    for rotation in [from.field_rotation(&place), from.field_rotation_to(to, &place)] { match rotation { Ok(q) => r.all(q.0), Err(_) => r.nothing::<T>(4) } }
+    change(from.field_transform(&place).ok(), r);
+    change(from.field_transform(&place).map(|t| t.inverse()).ok(), r);
+    change(from.field_transform_to(to, &place).ok(), r);
 }
 
 /// Local orbital frames of `n` satellites, each with the names of two kinds of axes in 24 bytes, filled up with zeros.
@@ -82,7 +82,7 @@ fn shapes<T: Row>(shape: &Ellipsoid, x: &mut Numbers, own: bool, to_body: Option
     let seen = to_body.filter(|_| !own).map_or(p, |t| t.position(p));
     point(Some(shape.field_geodetic(seen)), r);
     r.vector(shape.field_position(&first));
-    let line = FieldLine::through(p, q);
+    let line = FieldLine::through(p, q).ok();
     let hit = line.as_ref().and_then(|line| shape.field_intersection(line, p, to_body));
     vector(hit, r);
     point(hit.map(|p| shape.field_on_surface(p)), r);
@@ -102,7 +102,7 @@ fn shapes<T: Row>(shape: &Ellipsoid, x: &mut Numbers, own: bool, to_body: Option
     r.put(T::from(f64::from(u8::from(solid.field_is_inside(p)))));
     match solid.field_plane_section(p, q) { Some(e) => section(&e, &place, angle, r), None => r.nothing::<T>(SECTION) }
     vector(solid.field_limb(p, q), r);
-    match shape.field_station(&first) { Some(s) => { r.vector(s.translation); r.all(s.rotation.0); } None => r.nothing::<T>(7) }
+    match shape.field_station(&first).ok() { Some(s) => { r.vector(s.translation); r.all(s.rotation.0); } None => r.nothing::<T>(7) }
 }
 
 /// What there is about ellipsoids for `n` items, each with one of the shapes, seen from GCRF in a frame of the tree; frame 0 stands for that of the ellipsoid itself.

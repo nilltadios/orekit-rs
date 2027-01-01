@@ -1,10 +1,10 @@
 //! Integrators from settings and the orbit or motion that they are to follow.
-use super::Error;
-use crate::frames::{Frame, FrameError, Tree};
+use crate::errors::{Error, Orekit};
+use crate::frames::{Frame, Tree};
 use crate::math::fast::min;
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Orbit};
-use crate::propagation::{Adaptive, Even, Scheme, Steps, Variables, MOST_REMEMBERED};
+use crate::propagation::{Adaptive, Even, Failure, Scheme, Steps, Variables, MOST_REMEMBERED};
 use std::array::from_fn;
 
 /// Error of the mass that is allowed in a step (kg), where none is given.
@@ -48,9 +48,9 @@ impl Errors {
         }
         if variables == Variables::Cartesian { return Ok(cartesian); }
         let Tolerances { absolute, relative } = cartesian;
-        let rows = orbit.convert(angle).and_then(|o| o.jacobian(angle)).ok().ok_or(Error::NoOrbit)?;
+        let rows = orbit.convert(angle).and_then(|o| o.jacobian(angle))?;
         let carried: [f64; 7] = from_fn(|i| rows.get(i).map_or(absolute[6], |row| (1..6).fold(row[0].abs() * absolute[0], |sum, j| sum + row[j].abs() * absolute[j])));
-        if carried[..6].iter().any(|x| x.is_nan()) { return Err(Error::Singular); }
+        if carried[..6].iter().any(|x| x.is_nan()) { return Err(Error::new(Orekit::SingularJacobianForOrbitType, [variables.name().into()])); }
         let least = relative[..6].iter().fold(relative[6], |a, &b| min(a, b));
         Ok(Tolerances { absolute: carried, relative: [least, least, least, least, least, least, relative[6]] })
     }
@@ -69,7 +69,7 @@ impl Errors {
 /// let builder = IntegratorBuilder::Adaptive { method: Adaptive::DormandPrince54, min: 0.001, max: 300.0, errors: Errors::Position(0.01) };
 /// // what an integrating propagator takes
 /// let scheme = builder.for_orbit(&orbit, variables)?;
-/// # Ok::<(), orekit_rs::builders::Error>(())
+/// # Ok::<(), orekit_rs::errors::Error>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum IntegratorBuilder {
@@ -87,7 +87,7 @@ impl IntegratorBuilder {
 
     /// For motions near this position and velocity in a frame. As in Orekit steps of the same length need a frame that is inertial.
     pub fn for_motion(&self, frame: Frame, tree: &Tree, p: Vector3, v: Vector3) -> Result<Scheme<7>, Error> {
-        if matches!(self, Self::Even(..)) && !tree.is_inertial(frame) { return Err(FrameError::NotInertial(tree.name(frame).into()).into()); }
+        if matches!(self, Self::Even(..)) && !tree.is_inertial(frame) { return Err(tree.turning(frame)); }
         self.with(|errors| Ok(errors.of_motion(p, v)))
     }
 
@@ -96,7 +96,7 @@ impl IntegratorBuilder {
             Self::Even(method, length) => Ok(Scheme::Even(*method, *length)),
             Self::Adaptive { method, min, max, errors } => {
                 let Tolerances { absolute, relative } = tolerances(errors)?;
-                if let Adaptive::AdamsBashforth(n) | Adaptive::AdamsMoulton(n) = method && !(2..=MOST_REMEMBERED).contains(n) { return Err(Error::Remembered(*n)); }
+                if let Adaptive::AdamsBashforth(n) | Adaptive::AdamsMoulton(n) = method && !(2..=MOST_REMEMBERED).contains(n) { return Err(Failure::Remembered(*n).into()); }
                 Ok(Scheme::Adaptive(*method, Steps { min: min.abs(), max: max.abs(), absolute, relative }))
             }
         }
@@ -115,9 +115,9 @@ mod tests {
         let (p, v) = (Vector3::new(7.0e6, 0.0, 0.0), Vector3::new(0.0, 7.5e3, 0.0));
         let even = IntegratorBuilder::Even(Even::Luther, 60.0);
         assert!(even.for_motion(Tree::GCRF, &tree, p, v).is_ok());
-        assert_eq!(even.for_motion(turning, &tree, p, v).unwrap_err(), Error::Frame(FrameError::NotInertial("turning".into())));
+        assert!(even.for_motion(turning, &tree, p, v).unwrap_err().is(Orekit::NonPseudoInertialFrame));
         let adaptive = |method| IntegratorBuilder::Adaptive { method, min: 1.0, max: 100.0, errors: Errors::Proportional(1.0) };
         assert!(adaptive(Adaptive::HighamHall54).for_motion(turning, &tree, p, v).is_ok());
-        assert_eq!(adaptive(Adaptive::AdamsMoulton(1)).for_motion(turning, &tree, p, v).unwrap_err(), Error::Remembered(1));
+        assert!(adaptive(Adaptive::AdamsMoulton(1)).for_motion(turning, &tree, p, v).unwrap_err().is(crate::errors::Hipparchus::IntegrationMethodNeedsAtLeastTwoPreviousPoints));
     }
 }

@@ -1,7 +1,8 @@
 //! What detectors look at: a satellite at one date, and the frames and bodies around it. Everything is computed when a
 //! detector first asks for it, and what depends on the date alone is shared by satellites at common dates.
+use crate::errors::Error;
 use super::moon;
-use crate::analytical::{BrouwerLyddane, EcksteinHechler, Model, Rejected};
+use crate::analytical::{BrouwerLyddane, EcksteinHechler, Model};
 use crate::attitude::Attitude;
 use crate::bodies::{Body, BodyAxes, BodyFrame, Center, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
@@ -29,8 +30,8 @@ pub enum Fleet<'a> {
     Tle(&'a [Sgp4]),
     /// Two-body motion, each orbit with the date of its elements.
     Kepler { orbits: &'a [(Epoch, Keplerian)], mu: f64 },
-    BrouwerLyddane { models: &'a [Result<BrouwerLyddane, Rejected>], mu: f64 },
-    EcksteinHechler { models: &'a [Result<EcksteinHechler, Rejected>], mu: f64 },
+    BrouwerLyddane { models: &'a [Result<BrouwerLyddane, Error>], mu: f64 },
+    EcksteinHechler { models: &'a [Result<EcksteinHechler, Error>], mu: f64 },
 }
 
 /// Position and velocity, with the semi-major axis or all elements if they describe the motion.

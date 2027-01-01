@@ -1,7 +1,8 @@
 //! Analytical orbit models.
+use crate::errors::Error;
 use super::{dsst::Field, events::Reader, interpolation::Row, scale, Context};
 use crate::analytical::averaged::Theory;
-use crate::analytical::{glonass, intelsat, propagate, spread, BrouwerLyddane, Circular, EcksteinHechler, Rejected, Search, Zonal};
+use crate::analytical::{glonass, intelsat, propagate, spread, BrouwerLyddane, Circular, EcksteinHechler, Search, Zonal};
 use crate::attitude::{Motion, State};
 use crate::dsst;
 use crate::ellipsoid::Ellipsoid;
@@ -18,15 +19,15 @@ pub struct Orbit { elements: [f64; 6], mu: f64, m2: f64, start: Epoch, kind: i64
 
 /// Models of a list of orbits, some of which may have been rejected.
 pub enum Models {
-    BrouwerLyddane(Vec<Result<BrouwerLyddane, Rejected>>),
-    EcksteinHechler(Vec<Result<EcksteinHechler, Rejected>>),
+    BrouwerLyddane(Vec<Result<BrouwerLyddane, Error>>),
+    EcksteinHechler(Vec<Result<EcksteinHechler, Error>>),
 }
 
 /// Builds the models of `n` orbits: Brouwer-Lyddane from Keplerian elements if `theory` is 0, else Eckstein-Hechler
 /// from circular elements. The elements are osculating ones if `osculating` is not zero. `field` holds the reference
 /// radius, the central attraction and un-normalized C20 to C60. A negative `limit` stands for the usual `tolerance` and
 /// limit. Writes the mean elements (NaN if rejected), with the kind of their last element, and 0 or the reason of
-/// rejection (`Rejected`). Null if a kind is unknown.
+/// rejection (`errors::number`). Null if a kind is unknown.
 /// # Safety
 /// `field` must point to 7 doubles, `orbits` to `n` orbits, `mean` to `6n` doubles, `kinds` and `status` to `n` integers.
 #[unsafe(no_mangle)]
@@ -38,9 +39,9 @@ pub unsafe extern "C" fn orekit_rs_analytical_new(theory: i32, osculating: i32, 
     let [radius, mu, c @ ..] = *field;
     let field = Zonal { radius, mu, c };
     let search = |usual| if limit < 0 { usual } else { Search { tolerance, limit: limit as u32 } };
-    let mut report = |i: usize, model: Result<([f64; 6], Anomaly), Rejected>| match model {
+    let mut report = |i: usize, model: Result<([f64; 6], Anomaly), Error>| match model {
         Ok((m, kind)) => (mean[i], kinds[i], status[i]) = (m, kind as i32, 0),
-        Err(e) => (mean[i], kinds[i], status[i]) = ([f64::NAN; 6], 0, e as i32),
+        Err(e) => (mean[i], kinds[i], status[i]) = ([f64::NAN; 6], 0, super::errors::number(&e)),
     };
     let models = if theory == 0 {
         let search = search(BrouwerLyddane::SEARCH);
@@ -48,7 +49,7 @@ pub unsafe extern "C" fn orekit_rs_analytical_new(theory: i32, osculating: i32, 
             let k = Keplerian::new(o.elements, kind);
             if osculating != 0 { BrouwerLyddane::from_osculating(o.start, k, o.mu, &field, o.m2, search) } else { BrouwerLyddane::from_mean(o.start, k, &field, o.m2) }
         });
-        for (i, m) in models.iter().enumerate() { report(i, m.map(|m| (m.mean().elements(), m.mean().kind))); }
+        for (i, m) in models.iter().enumerate() { report(i, m.as_ref().map_err(Error::clone).map(|m| (m.mean().elements(), m.mean().kind))); }
         Models::BrouwerLyddane(models)
     } else {
         let search = search(EcksteinHechler::SEARCH);
@@ -56,7 +57,7 @@ pub unsafe extern "C" fn orekit_rs_analytical_new(theory: i32, osculating: i32, 
             let c = Circular::new(o.elements, kind);
             if osculating != 0 { EcksteinHechler::from_osculating(o.start, c, &field, search) } else { EcksteinHechler::from_mean(o.start, c, &field) }
         });
-        for (i, m) in models.iter().enumerate() { report(i, m.map(|m| (m.mean().elements(), m.mean().kind))); }
+        for (i, m) in models.iter().enumerate() { report(i, m.as_ref().map_err(Error::clone).map(|m| (m.mean().elements(), m.mean().kind))); }
         Models::EcksteinHechler(models)
     };
     Box::into_raw(Box::new(models))
@@ -64,8 +65,8 @@ pub unsafe extern "C" fn orekit_rs_analytical_new(theory: i32, osculating: i32, 
 
 fn anomaly(o: &Orbit) -> Option<Anomaly> { Anomaly::from_id(i32::try_from(o.kind).ok()?) }
 
-fn build<M: Clone + Send>(orbits: &[Orbit], threads: i32, model: impl Fn(&Orbit, Anomaly) -> Result<M, Rejected> + Sync) -> Vec<Result<M, Rejected>> {
-    let mut models = vec![Err(Rejected::NotConverged); orbits.len()];
+fn build<M: Clone + Send>(orbits: &[Orbit], threads: i32, model: impl Fn(&Orbit, Anomaly) -> Result<M, Error> + Sync) -> Vec<Result<M, Error>> {
+    let mut models = vec![Err(Error::refused("no kind of anomaly")); orbits.len()];
     spread(orbits, &mut models, 1, threads.max(1) as usize, |o, out| if let Some(kind) = anomaly(o) { out[0] = model(o, kind) });
     models
 }

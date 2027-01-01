@@ -1,5 +1,6 @@
 //! Several satellites that are propagated at the same time and seen together, step by step (`PropagatorsParallelizer`, `MultisatStepNormalizer`).
-use super::{Along, Error, EventHandler, Events, Propagator, State, Step, StepHandler};
+use crate::errors::Error;
+use super::{Along, EventHandler, Events, Propagator, State, Step, StepHandler, never_there, no_start, nowhere};
 use crate::events::{Detector, Scene};
 use crate::time::Epoch;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -80,7 +81,7 @@ enum Ask { Next, Ends([Epoch; 2]), At(Epoch) }
 /// What it answers, or tells by itself. The states at an end are the one inside of its step and what becomes of that at the end of a shorter one.
 enum Tell { Began(State), Step { end: Epoch, forward: bool }, Ends(Result<[(State, State); 2], Error>), At(Result<State, Error>), Ended, Gone(Error) }
 
-fn stopped<T>(_: T) -> Error { Error::Handler("another propagation has ended all".into()) }
+fn stopped<T>(_: T) -> Error { Error::told("another propagation has ended all") }
 
 /// The handler in the thread of a propagation, which waits in each step until nobody has a question about it any more.
 struct Hand<'h, 'a> { own: Option<&'h mut (dyn StepHandler + Send + 'h)>, numbering: Option<Numbering<'a>>, tell: Sender<Tell>, ask: Receiver<Ask> }
@@ -90,7 +91,7 @@ impl Hand<'_, '_> {
     fn cut(&self, step: &dyn Step, date: Epoch) -> Result<(State, State), Error> {
         let inside = step.at(date)?;
         let Some(numbering) = &self.numbering else { return Ok((inside.clone(), inside)) };
-        let [numbers, rates] = numbering(&inside).ok_or(Error::Model(date))?;
+        let [numbers, rates] = numbering(&inside).ok_or_else(|| nowhere(date))?;
         let end = step.of_numbers(inside.date, &numbers, &rates)?;
         Ok((inside, end))
     }
@@ -128,7 +129,7 @@ impl Track {
     /// Waits for the next step or the end.
     fn wait(&mut self) -> Result<(), Error> {
         loop {
-            match self.tell.recv().map_err(|_| Error::Handler("a propagation has no step".into()))? {
+            match self.tell.recv().map_err(|_| Error::told("a propagation has no step"))? {
                 Tell::Began(state) => self.start = Some(state),
                 Tell::Step { end, forward } => { (self.end, self.forward) = (end, forward); return Ok(()); }
                 Tell::Ended => { self.ended = true; return Ok(()); }
@@ -152,12 +153,12 @@ impl Track {
 }
 
 impl Step for Track {
-    fn previous(&self) -> Result<&State, Error> { self.shown[0].as_ref().ok_or(Error::NoState) }
-    fn current(&self) -> Result<&State, Error> { self.shown[1].as_ref().ok_or(Error::NoState) }
+    fn previous(&self) -> Result<&State, Error> { self.shown[0].as_ref().ok_or_else(no_start) }
+    fn current(&self) -> Result<&State, Error> { self.shown[1].as_ref().ok_or_else(no_start) }
     fn interpolated(&self) -> [bool; 2] { [self.integrated; 2] }
     fn forward(&self) -> bool { self.forward }
     fn at(&self, date: Epoch) -> Result<State, Error> {
-        if self.ended { return self.last.as_ref().filter(|last| last.0.date == date).map(|last| last.0.clone()).ok_or(Error::Outside(date)); }
+        if self.ended { return self.last.as_ref().filter(|last| last.0.date == date).map(|last| last.0.clone()).ok_or_else(|| never_there(date)); }
         self.ask.send(Ask::At(date)).map_err(stopped)?;
         if let Tell::At(state) = self.tell.recv().map_err(stopped)? { state } else { Err(stopped(())) }
     }

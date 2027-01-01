@@ -135,7 +135,7 @@ impl Way for Several<'_> {
                 let state = places.state(k, values, s.state);
                 let changed = s.model.changed(&coefficients, k, &self.timings);
                 follow(&changed.forces(), s.model.parameters, s.start, &state, ends, &s.model.steps(&state, places.attraction(k, &values[places.orbits..])), &dates, |_, date, at| seen.push(Picture::new(date, &at, coefficients.len())))
-                    .map_err(Unfit::Propagation)?;
+                    .map_err(Unfit::from)?;
             }
             pictures.push(seen.into_iter());
         }

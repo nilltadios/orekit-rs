@@ -1,7 +1,7 @@
 //! Attitude laws at dates with derivatives, as the functions of `AttitudeProvider` for `FieldAbsoluteDate`.
 use super::{Detector, Error, FieldAttitude, FieldPath, FieldState};
 use crate::coordinates::{FieldAbsolute, FieldPlace, FieldRotation, FieldTurn, StampedPlace, Triple};
-use crate::frames::{Chain, FieldStaticTransform, FieldTransform, FieldTree, Frame, FrameError};
+use crate::frames::{Chain, FieldStaticTransform, FieldTransform, FieldTree, Frame};
 use crate::lof::Lof;
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
 use crate::math::{Convention, Rotation, Vector3};
@@ -90,7 +90,7 @@ pub struct AlongPath { pub axes: Lof, pub offset: Rotation, pub inertial: Frame 
 impl AlongPath {
     /// The axes at this place, and what comes before them.
     fn check<T: Scalar>(&self, tree: &FieldTree<'_, T>) -> Result<(), Error> {
-        if tree.plain().is_inertial(self.inertial) { Ok(()) } else { Err(FrameError::NotInertial(tree.plain().name(self.inertial).into()).into()) }
+        if tree.plain().is_inertial(self.inertial) { Ok(()) } else { Err(tree.plain().turning(self.inertial).into()) }
     }
 }
 
@@ -98,14 +98,14 @@ impl<T: Scalar> FieldLaw<T> for AlongPath {
     fn attitude(&self, tree: &FieldTree<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, frame: Frame) -> Result<FieldAttitude<T>, Error> {
         self.check(tree)?;
         let place = path.stamped_at(tree, at, self.inertial)?.place;
-        let axes = self.axes.field_transform(&place).ok_or(Error::Attitude)?;
+        let axes = self.axes.field_transform(&place)?;
         let FieldTurn { rotation, rate, acceleration } = tree.transform_boxed::<FieldTransform<T>>(frame, self.inertial, at)?.then(&axes).turn;
         let turn = FieldTurn { rotation: rotation.turned_by(self.offset), rate: self.offset.apply_to(rate), acceleration: self.offset.apply_to(acceleration) };
         Ok(FieldAttitude { frame, stamped: turn.at(*at) })
     }
     fn rotation(&self, tree: &FieldTree<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, frame: Frame) -> Result<FieldRotation<T>, Error> {
         self.check(tree)?;
-        let axes = self.axes.field_rotation(&path.stamped_at(tree, at, self.inertial)?.place).ok_or(Error::Attitude)?;
+        let axes = self.axes.field_rotation(&path.stamped_at(tree, at, self.inertial)?.place)?;
         let turned = tree.transform_boxed::<FieldStaticTransform<T>>(frame, self.inertial, at)?.rotation;
         Ok(turned.compose(axes, Convention::FrameTransform).turned_by(self.offset))
     }

@@ -35,7 +35,7 @@ pub use sky::{Mark, Sky};
 pub use switching::{Blender, Blending, Event, Switching, Transition};
 
 use super::{celestial, spinning, Motion, State, Table, TorqueFree};
-use crate::frames::{Frame, FrameError, FullTransform, Mover, Path, StaticTransform, Tree};
+use crate::frames::{Frame, FullTransform, Mover, Path, StaticTransform, Tree};
 use crate::gnss::attitude::Steering;
 use crate::lof::Lof;
 use crate::math::{Convention, Rotation, Vector3};
@@ -220,7 +220,7 @@ fn joined(laws: &[(Epoch, Framed)], date: Epoch) -> Option<&Framed> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Refused {
     /// A frame that must be inertial is not.
-    Frame(FrameError),
+    Frame(crate::errors::Error),
     /// The phasing axis of yaw steering is the one that points at the ground.
     Phasing,
 }
@@ -235,7 +235,7 @@ impl std::error::Error for Refused {}
 
 /// An error for a frame that is not inertial.
 fn still(tree: &Tree<'_>, frame: Frame) -> Result<(), Refused> {
-    if tree.is_inertial(frame) { Ok(()) } else { Err(Refused::Frame(FrameError::NotInertial(tree.name(frame).into()))) }
+    if tree.is_inertial(frame) { Ok(()) } else { Err(Refused::Frame(tree.turning(frame))) }
 }
 
 /// A rotation that was found: two directions along one line give none, and Orekit fails there.

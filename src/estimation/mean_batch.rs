@@ -7,7 +7,7 @@ use crate::frames::Earth;
 use crate::math::matrix::inverse;
 use crate::measurements::Satellite;
 use crate::orbits::{Anomaly, Orbit};
-use crate::propagation::{Failure, Parameter, Steps, Variables};
+use crate::propagation::{Parameter, Steps, Variables};
 use crate::time::Epoch;
 
 /// How mean elements change, and what to look for besides them.
@@ -28,7 +28,7 @@ pub struct MeanOrbits<'a> {
 
 /// Finds the elements that fit the observations best, starting from a first guess with the mean longitude argument. As in Orekit, one attraction of the Earth counts for all forces and for the orbit, see F286 in docs/UPSTREAM-FINDINGS.md.
 pub fn fit_mean(orbits: &MeanOrbits, start: Epoch, state: &State, observations: &[Observation], method: Method, limits: Limits) -> Result<Fit, Unfit> {
-    if !orbits.forces.have_derivatives(orbits.parameters) { return Err(Unfit::Propagation(Failure::NoDerivatives)); }
+    if !orbits.forces.have_derivatives(orbits.parameters) { return Err(Unfit::NoDerivatives); }
     let MeanOrbits { forces, scale, parameters, others, .. } = orbits;
     let mut named = Named::of_orbits(*forces);
     named.join();
@@ -62,7 +62,7 @@ impl Way for Course<'_> {
             };
             see(k, Some(Sight { when: estimate.when(at.date), values: vec![estimate.value], partials: &partials }));
         });
-        self.averaged = Some(averaged.map_err(Unfit::Propagation)?);
+        self.averaged = Some(averaged.map_err(Unfit::from)?);
         Ok(())
     }
 

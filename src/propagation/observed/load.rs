@@ -1,7 +1,8 @@
 //! Numbers that are integrated beside a motion (`SecondaryODE`). They follow its steps, whose size they do not decide, but they may change how it moves.
+use crate::errors::{Error, Orekit};
 use super::{accompany, first, Flow, Host, Jump, Pace, Shown, Silent, Turned};
 use crate::propagation::{Action, Event, Failure, Occurrence, Outcome, Problem, State, Step};
-use crate::propagator::{self, Error, StepHandler, Watch};
+use crate::propagator::{self, StepHandler, Watch};
 use crate::time::Epoch;
 use std::sync::Arc;
 
@@ -123,10 +124,10 @@ pub(crate) fn carry<P: Host<7>>(problem: P, freight: Option<Freight>, show: &Lad
         return Ok((done, problem, Landed::default()));
     };
     load.begin(end, y, &x)?;
-    if end.is_infinite() { return Err(Error::Infinite); }
+    if end.is_infinite() { return Err(Orekit::CannotStartPropagationFromInfinity.into()); }
     // the number of places is one of a few sizes; those that are left over stay zero
     macro_rules! with { ($places:literal) => { carried::<P, { 7 + $places }>(problem, load, &x, show, handler, watch, start, y, end, pace, keep) } }
-    match x.len() { 0..=12 => with!(12), 13..=60 => with!(60), 61..=MOST => with!(240), n => Err(Error::TooMany(n)) }
+    match x.len() { 0..=12 => with!(12), 13..=60 => with!(60), 61..=MOST => with!(240), n => Err(Error::refused(format!("{n} numbers beside the motion are too many"))) }
 }
 
 /// How many numbers can go along.

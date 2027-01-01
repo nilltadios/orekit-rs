@@ -1,7 +1,8 @@
 //! Navigation satellites that go on from another state: Orekit's `GNSSPropagator.buildOrbitalElements`.
+use crate::orbits::wrong_conic;
+use crate::errors::{Error, Hipparchus};
 use super::partials::{fixed_by, turn, Frozen, Inertial};
 use super::{wrapped, Broadcast};
-use crate::analytical::Rejected;
 use crate::frames::{Earth, FullTransform, Spin};
 use crate::math::fast::{atan2, hypot, sin_cos};
 use crate::math::gradient::Gradient;
@@ -58,16 +59,16 @@ impl Orbiting {
     }
 
     /// Other elements with the same corrections, reference date and clock, so that the satellite has the position and velocity of this orbit; see finding F266 for the date at which it has them.
-    pub fn through(mut self, date: Epoch, orbit: &Orbit, frame: Inertial, earth: &Earth) -> Result<Self, Rejected> { self.refit(date, orbit, frame, earth).map(|()| self) }
+    pub fn through(mut self, date: Epoch, orbit: &Orbit, frame: Inertial, earth: &Earth) -> Result<Self, Error> { self.refit(date, orbit, frame, earth).map(|()| self) }
 
     /// Takes elements for this state with the corrections of the message. The reference date stays, and as in Orekit (finding F266) the
     /// satellite comes to the position and velocity then, not at the date of the state.
-    pub(crate) fn refit(&mut self, date: Epoch, orbit: &Orbit, frame: Inertial, earth: &Earth) -> Result<(), Rejected> {
+    pub(crate) fn refit(&mut self, date: Epoch, orbit: &Orbit, frame: Inertial, earth: &Earth) -> Result<(), Error> {
         let frozen = Frozen::apart(earth.gcrf_to_itrf(date, None), earth.gcrf_to_itrf(self.message.toe.date, None), frame.below_gcrf());
         let (p, v) = frozen.from_inertial.position_velocity(orbit.position, orbit.velocity);
         let mut message = self.message;
         message.elements = first_guess(&message, p, v, orbit.mu);
-        if mismatched(message.elements[0], message.elements[1]) { return Err(Rejected::ConicMismatch); }
+        if mismatched(message.elements[0], message.elements[1]) { return Err(wrong_conic(message.elements[0], message.elements[1])); }
         for _ in 0..100 {
             let variables: [Gradient<6>; 6] = from_fn(|i| Gradient::variable(i, message.elements[i]));
             let [q, w] = turn(&frozen.from_earth, fixed_by(orbit.mu, &message, variables, &message.corrections(|_, v| Gradient { v, d: [0.0; 6] }), wrapped(0.0, message.system.cycle())));
@@ -79,7 +80,7 @@ impl Orbiting {
             let (mut columns, mut step): ([[f64; 6]; 6], _) = (from_fn(|j| from_fn(|i| now[i].d[j])), [0.0; 6]);
             if !least_squares(&mut columns, &mut rest, &mut step, 1.0e-12) {
                 // the step holds the diagonal here, and Orekit goes on if that is not a number
-                if step.iter().any(|d| d.abs() <= 1.0e-12) { return Err(Rejected::Singular); }
+                if step.iter().any(|d| d.abs() <= 1.0e-12) { return Err(Hipparchus::SingularMatrix.into()); }
                 message.elements = [f64::NAN; 6];
                 break;
             }

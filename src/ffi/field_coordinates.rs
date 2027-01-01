@@ -41,8 +41,8 @@ fn places<T: Row>(x: &mut Numbers, date: Epoch, exact: TimeOffset, p: &[f64; PLA
     r.vector(Triple::from_angles(a[0], a[1]));
     r.vector(u.cross_fixed(plain[1][0]));
     r.all([u.alpha(), u.delta(), u.dot_fixed(plain[1][0])]);
-    for angle in [u.angle_to(v), u.angle_to_fixed(plain[1][0])] { match angle { Some(a) => r.put(a), None => r.nothing::<T>(1) } }
-    match u.unit() { Some(u) => r.vector(u), None => r.nothing::<T>(3) }
+    for angle in [u.angle_to(v), u.angle_to_fixed(plain[1][0])] { match angle { Ok(a) => r.put(a), Err(_) => r.nothing::<T>(1) } }
+    match u.unit() { Ok(u) => r.vector(u), Err(_) => r.nothing::<T>(3) }
     // at a date
     let at = FieldEpoch::from(date).shifted_by(shift);
     let stamped = b[0].at(at);

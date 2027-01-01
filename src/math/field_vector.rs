@@ -3,6 +3,7 @@
 pub use super::gradient::Triple;
 use super::scalar::Scalar;
 use super::Vector3;
+use crate::errors::Hipparchus;
 use std::array::from_fn;
 
 fn parts(v: Vector3) -> [f64; 3] { [v.x, v.y, v.z] }
@@ -55,25 +56,25 @@ impl<T: Scalar> Triple<T> {
     pub fn alpha(self) -> T { self.0[1].atan2(self.0[0]) }
     pub fn delta(self) -> T { (self.0[2] / self.norm()).asin() }
 
-    /// The vector of length one. None for a zero, where Hipparchus throws an exception.
-    pub fn unit(self) -> Option<Self> {
+    /// The vector of length one. There is none for a zero.
+    pub fn unit(self) -> Result<Self, Hipparchus> {
         let norm = self.norm();
-        (norm.value() != 0.0).then(|| self.scale(norm.inverse()))
+        if norm.value() == 0.0 { Err(Hipparchus::CannotNormalizeAZeroNormVector) } else { Ok(self.scale(norm.inverse())) }
     }
 
-    /// The angle between two vectors. None if one of them is zero, where Hipparchus throws an exception.
-    pub fn angle_to(self, b: Self) -> Option<T> { ((self.norm() * b.norm()).value() != 0.0).then(|| self.angle(b)) }
+    /// The angle between two vectors, of which none must be zero.
+    pub fn angle_to(self, b: Self) -> Result<T, Hipparchus> { if (self.norm() * b.norm()).value() == 0.0 { Err(Hipparchus::ZeroNorm) } else { Ok(self.angle(b)) } }
 
     /// The same for a vector without derivatives.
-    pub fn angle_to_fixed(self, v: Vector3) -> Option<T> {
+    pub fn angle_to_fixed(self, v: Vector3) -> Result<T, Hipparchus> {
         let n = self.norm() * v.norm();
-        if n.value() == 0.0 { return None; }
+        if n.value() == 0.0 { return Err(Hipparchus::ZeroNorm); }
         let dot = self.dot_fixed(v);
         if dot.value().abs() > n.value() * 0.9999 {
             let a = (self.cross_fixed(v).norm() / n).asin();
-            return Some(if dot.value() >= 0.0 { a } else { -(a - T::from(std::f64::consts::PI)) });
+            return Ok(if dot.value() >= 0.0 { a } else { -(a - T::from(std::f64::consts::PI)) });
         }
-        Some((dot / n).acos())
+        Ok((dot / n).acos())
     }
 
     /// From this vector to another one, for a share between zero and one. None for any other share, but for a rounding error.

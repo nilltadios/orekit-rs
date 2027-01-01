@@ -138,7 +138,7 @@ impl Geoid {
     /// fails.
     pub fn field_intersection<T: Scalar>(&self, line: &FieldLine<T>, close: Triple<T>, to_body: Option<&FieldStaticTransform<T>>, work: &mut GravityWork) -> Option<FieldGeodetic<T>> {
         // Orekit makes the line anew also in the same frame
-        let line = match to_body { Some(change) => change.line(line), None => FieldLine::through(line.origin, line.at_fixed(1.0e6)) }?;
+        let line = match to_body { Some(change) => change.line(line), None => FieldLine::through(line.origin, line.at_fixed(1.0e6)) }.ok()?;
         let close = to_body.map_or(close, |t| t.position(close));
         let line = if line.abscissa(close).value() < 0.0 { FieldLine { direction: -line.direction, ..line } } else { line };
         let d2 = line.at_fixed(0.0).norm_sq();
