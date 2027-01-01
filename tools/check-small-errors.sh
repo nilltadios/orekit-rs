@@ -46,6 +46,8 @@ try() { # test, file, text to replace (must occur once), new text
   # two stations of a turn-around range that both have a delay in the ionosphere
   [[ $test == Estimation && $2 =~ rposition ]] && cases=17
   [[ $test == InitialOrbit ]] && cases=3000
+  # the frame of a first guess shows in one of 700
+  [[ $test == Measurement && $2 == *"turn(d, p)"* ]] && cases=700
   # a step without length during a burst, or a rhythm that ends where it starts, are rare
   [[ $test == Generation && $3 =~ \>=\ 0\.0 ]] && cases=2000
   # one case of 4000 has a last step as short as a rounding error in which a measurement is made, and some of 20000 have that among
@@ -320,6 +322,10 @@ try Measurement $m "one((observer.clock.offset(date)? - satellite.clock.offset(e
 try Measurement $m "let p = self.ellipsoid.geodetic(origin);" "let p = self.ellipsoid.geodetic(-self.base.offset);"
 try Measurement $m "(q - p).normalize().dot(w - v)) / 2.0)" "(receiver - p).normalize().dot(w - v)) / 2.0)"
 try Measurement $m "((down + up) + (out + start))" "(down + up + out + start)"
+try Measurement $m "if self.is_free() || self.acceleration.norm_sq() != 0.0 {" "if self.acceleration.norm_sq() != 0.0 {"
+try Measurement src/measurements/partials.rs "self.straight(rest).straight(first)" "self.straight(rest + first)"
+try Measurement src/measurements/partials.rs "if orbit.mu == 0.0 { p } else { turn(d, p) }" "turn(d, p)"
+try Measurement src/measurements/partials.rs "self.p + (self.v + self.a.scale(dt / 2.0)).scale(dt)" "self.straight(dt).p"
 try Measurement $m "let there = satellite.after(dt - up - out)?;" "let there = back.after(-up - out)?;"
 try Measurement $m "one((transit.since(start) + date.since(transit) + " "one((up + down + "
 try Measurement $m "emitter.at(earth, transit.shifted(-up))" "emitter.at(earth, transit)"

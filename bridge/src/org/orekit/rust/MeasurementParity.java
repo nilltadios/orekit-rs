@@ -4,6 +4,8 @@ import java.io.*;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.function.*;
+import java.util.stream.IntStream;
+
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.bodies.*;
 import org.orekit.errors.OrekitException;
@@ -276,10 +278,13 @@ public final class MeasurementParity {
         return new Pair(m, rust, both(way == Way.KNOWN ? two.subList(0, 1) : two), real ? Map.of(local, 0, other, 3) : Map.of());
     }
 
-    static long compareLinks(PrintStream out, String name, RustContext ctx, OneAxisEllipsoid earth, List<Pair> all) {
+    static long compareLinks(PrintStream out, String name, RustContext ctx, OneAxisEllipsoid earth, List<Pair> all) { return compareLinks(out, name, ctx, earth, MU, all); }
+
+    /** With the attraction {@code mu} of the central body, or 0 if there is none. */
+    static long compareLinks(PrintStream out, String name, RustContext ctx, OneAxisEllipsoid earth, double mu, List<Pair> all) {
         List<Between> rust = all.stream().map(Pair::rust).toList();
-        long failures = compare(out, name, 1, 1, RustMeasurements.links(ctx, earth, MU, rust, false), i -> all.get(i).java.estimateWithoutDerivatives(0, 0, all.get(i).states).getEstimatedValue());
-        return failures + compare(out, name + ", with derivatives", 1, 20, RustMeasurements.links(ctx, earth, MU, rust, true), i -> {
+        long failures = compare(out, name, 1, 1, RustMeasurements.links(ctx, earth, mu, rust, false), i -> all.get(i).java.estimateWithoutDerivatives(0, 0, all.get(i).states).getEstimatedValue());
+        return failures + compare(out, name + ", with derivatives", 1, 20, RustMeasurements.links(ctx, earth, mu, rust, true), i -> {
             Pair m = all.get(i);
             EstimatedMeasurement<?> e = m.java.estimate(0, 0, m.states);
             double[] row = new double[20];
@@ -415,12 +420,16 @@ public final class MeasurementParity {
         return new Case(m, rust, new SpacecraftState(orbit), parts, moves);
     }
 
-    static long compareGround(PrintStream out, String name, RustContext ctx, OneAxisEllipsoid earth, List<Case> all) {
+
+    static long compareGround(PrintStream out, String name, RustContext ctx, OneAxisEllipsoid earth, List<Case> all) { return compareGround(out, name, ctx, earth, MU, all); }
+
+    /** With the attraction {@code mu} of the central body, or 0 if there is none. */
+    static long compareGround(PrintStream out, String name, RustContext ctx, OneAxisEllipsoid earth, double mu, List<Case> all) {
         List<Measurement> rust = all.stream().map(Case::rust).toList();
         Kind kind = rust.get(0).kind();
         int width = kind == Kind.AZIMUTH_ELEVATION || kind == Kind.RA_DEC ? 2 : 1;
-        long failures = compare(out, name, width, 1, RustMeasurements.values(ctx, earth, MU, rust), i -> all.get(i).java.estimateWithoutDerivatives(0, 0, new SpacecraftState[] {all.get(i).state}).getEstimatedValue());
-        return failures + compare(out, name + ", with derivatives", width, EACH, RustMeasurements.valuesWithDerivatives(ctx, earth, MU, rust), i -> {
+        long failures = compare(out, name, width, 1, RustMeasurements.values(ctx, earth, mu, rust), i -> all.get(i).java.estimateWithoutDerivatives(0, 0, new SpacecraftState[] {all.get(i).state}).getEstimatedValue());
+        return failures + compare(out, name + ", with derivatives", width, EACH, RustMeasurements.valuesWithDerivatives(ctx, earth, mu, rust), i -> {
             Case m = all.get(i);
             EstimatedMeasurement<?> e = m.java.estimate(0, 0, new SpacecraftState[] {m.state});
             double[] row = new double[EACH * width];
@@ -432,6 +441,13 @@ public final class MeasurementParity {
             return row;
         });
     }
+
+    /** A satellite without a central body, which keeps its acceleration, with the attitude of {@code s}. */
+    static SpacecraftState free(AbsoluteDate date, PVCoordinates state, SpacecraftState s) { return new SpacecraftState(new AbsolutePVCoordinates(GCRF, new TimeStampedPVCoordinates(date, state)), s.getAttitude()); }
+
+    static Case free(Case c) { return c == null ? null : new Case(c.java, c.rust, free(c.rust.stateDate(), c.rust.state(), c.state), c.numbers, c.moves); }
+
+    static Pair free(Pair p) { return p == null ? null : new Pair(p.java, p.rust, IntStream.range(0, p.states.length).mapToObj(k -> free(p.rust.states().get(k).getDate(), p.rust.states().get(k), p.states[k])).toArray(SpacecraftState[]::new), p.numbers); }
 
     /** The value and its derivatives with respect to the state and the parameters. */
     private static final int EACH = 7 + RustMeasurements.PARAMETERS;
@@ -495,7 +511,7 @@ public final class MeasurementParity {
                 jobs.add(out -> {
                     List<Case> all = new ArrayList<>();
                     for (int i = 0; i < n; i++) all.add(ground(r, i, start, earth, kind, twoWay, real, false));
-                    return compareGround(out, name(kind, twoWay) + (real ? ", real clocks and offsets" : ""), ctx, earth, all);
+                    return compareGround(out, name(kind, twoWay) + (real ? ", real clocks and offsets" : ""), ctx, earth, MU, all);
                 });
                 if (!real) jobs.add(out -> {
                     SplittableRandom q = Seeds.random(2000 + 10 * kind.ordinal() + (twoWay ? 1 : 0));
@@ -516,16 +532,33 @@ public final class MeasurementParity {
                 jobs.add(out -> {
                     List<Case> all = new ArrayList<>();
                     for (int i = 0; i < n; i++) all.add(ground(r, i, start, earth, kind, twoWay, true, false, true, true));
-                    return compareGround(out, name(kind, twoWay) + ", turned Earth", ctx, earth, all);
+                    return compareGround(out, name(kind, twoWay) + ", turned Earth", ctx, earth, MU, all);
                 });
             }
-            jobs.add(out -> compareGround(out, name(Kind.BISTATIC_RANGE_RATE, false) + ", a rounded date", ctx, earth, List.of(rounded(earth))));
+            for (boolean real : new boolean[] {false, true}) for (Kind kind : Kind.values()) for (int way = 0; way < (kind.ordinal() < 2 ? 2 : 1); way++) {
+                boolean twoWay = way == 1;
+                SplittableRandom r = Seeds.random(5000 + 10 * kind.ordinal() + way + (real ? 100 : 0));
+                jobs.add(out -> {
+                    List<Case> all = new ArrayList<>();
+                    for (int i = 0; i < n / 3; i++) all.add(free(ground(r, i, start, earth, kind, twoWay, real, false)));
+                    return compareGround(out, name(kind, twoWay) + ", no central body" + (real ? ", real clocks and offsets" : ""), ctx, earth, 0, all);
+                });
+            }
+            for (Link kind : Link.values()) for (Way way : Way.values()) if (way != Way.KNOWN && (kind == Link.RANGE || way != Way.TWO)) {
+                SplittableRandom r = Seeds.random(6000 + 10 * kind.ordinal() + way.ordinal());
+                jobs.add(out -> {
+                    List<Pair> all = new ArrayList<>();
+                    for (int i = 0; i < n / 3; i++) all.add(free(link(r, i, start, kind, way, i % 4 > 1)));
+                    return compareLinks(out, name(kind, way) + ", no central body", ctx, earth, 0, all);
+                });
+            }
+            jobs.add(out -> compareGround(out, name(Kind.BISTATIC_RANGE_RATE, false) + ", a rounded date", ctx, earth, MU, List.of(rounded(earth))));
             for (boolean real : new boolean[] {false, true}) for (Link kind : Link.values()) for (Way way : Way.values()) if (kind == Link.RANGE || way != Way.TWO) {
                 SplittableRandom r = Seeds.random(1000 + 10 * kind.ordinal() + way.ordinal() + (real ? 100 : 0));
                 jobs.add(out -> {
                     List<Pair> all = new ArrayList<>();
                     for (int i = 0; i < n; i++) all.add(link(r, i, start, kind, way, real));
-                    return compareLinks(out, name(kind, way) + (real ? ", real clocks" : ""), ctx, earth, all);
+                    return compareLinks(out, name(kind, way) + (real ? ", real clocks" : ""), ctx, earth, MU, all);
                 });
             }
             failures = inOrder(jobs);

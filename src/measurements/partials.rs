@@ -189,6 +189,7 @@ impl<const N: usize> Orbit<N> {
     pub fn fixed(s: &Satellite) -> Self { Self { p: s.position.into(), v: s.velocity.into(), ..Self::whole(s, 0) } }
     pub fn shifted(self, dt: Gradient<N>) -> Option<Self> {
         let date = self.date.later(dt);
+        if self.mu == 0.0 { return Some(self.straight(dt)); }
         if let Some(e) = self.elements { return self.on(if dt == Gradient::ZERO { e.anew() } else { self.moved(e, dt)? }, date); }
         if dt == Gradient::ZERO { return Some(Self { date, ..self }); }
         let mu = number(self.mu);
@@ -213,6 +214,7 @@ impl<const N: usize> Orbit<N> {
     }
     pub fn position(self, at: Moment<N>) -> Option<V<N>> {
         let dt = at.since(self.date);
+        if self.mu == 0.0 { return Some(if dt == Gradient::ZERO { self.p } else { self.p + (self.v + self.a.scale(dt / 2.0)).scale(dt) }); }
         let p = match self.elements {
             // as Orekit without the rates there, for which an iteration may never settle
             Some(e) if dt != Gradient::ZERO => match self.pushed(e)? { Some(a) => e.pushed_position(a, dt), None => Some(e.shifted(dt)?.place()?.0) },
@@ -231,6 +233,7 @@ impl<const N: usize> Orbit<N> {
         let whole = date.date.since_exact(self.date.date);
         let rest = date.since(self.date) - number(whole.to_f64());
         let (first, date) = (number(whole.to_f64()), Moment { date: self.date.date.shifted_exact(whole), ..self.date });
+        if self.mu == 0.0 { return Some(Self { date, ..self.straight(rest).straight(first) }); }
         // Orekit does this even for no time at all
         if let Some(e) = self.elements { return Self { elements: Some(self.moved(e, first)?), extra: None, date, ..self }.shifted(rest); }
         Self { date, ..self.shifted(first)? }.shifted(rest)
@@ -618,8 +621,8 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
                 let varies = m.shift.d.iter().any(|&d| d != 0.0);
                 if axes == Rotation::IDENTITY && varies { v } else { Triple(apply(if varies { moving } else { still }, v.0)) }
             };
-            // Orekit takes the satellite in the other frame here but not the station; the result is an estimate only
-            let guess = delay(receiver, date, Gradient::ZERO, false, |d| Some(turn(d, orbit.position(d)?)))?;
+            // Orekit takes the satellite in the other frame here but not the station; the result is an estimate only. Without a central body it forgets that frame (F233 in docs/UPSTREAM-FINDINGS.md)
+            let guess = delay(receiver, date, Gradient::ZERO, false, |d| orbit.position(d).map(|p| if orbit.mu == 0.0 { p } else { turn(d, p) }))?;
             let emission = date.later(-guess);
             let sight = turn(date, signal.sight(emission)?.normalize());
             let [x, y, z] = sight.0;

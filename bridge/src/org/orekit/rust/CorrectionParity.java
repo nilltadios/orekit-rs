@@ -396,6 +396,21 @@ public final class CorrectionParity {
                             i -> all.get(i).java(), i -> new SpacecraftState[] {all.get(i).state()});
                     });
                 }
+                for (Kind kind : Kind.values()) for (int way = 0; way < (kind.ordinal() < 2 ? 2 : 1); way++) {
+                    boolean twoWay = way == 1;
+                    SplittableRandom r = Seeds.random(40_000 + 100 * kind.ordinal() + 10 * way + sorts.indexOf(sort));
+                    jobs.add(out -> {
+                        List<Case> all = cases(n / 4, r, sort, (i, some) -> free(corrected(r, i, ground(r, i, start, earth, kind, twoWay, true, true, false, false), some, earth)));
+                        return all.isEmpty() ? 0 : compareGround(out, effect + ", " + name(kind, twoWay) + ", no central body", ctx, earth, 0, all);
+                    });
+                }
+                for (Link kind : Link.values()) for (Way way : Way.values()) if (way != Way.KNOWN && (kind == Link.RANGE || way != Way.TWO)) {
+                    SplittableRandom r = Seeds.random(45_000 + 100 * kind.ordinal() + 10 * way.ordinal() + sorts.indexOf(sort));
+                    jobs.add(out -> {
+                        List<Pair> all = cases(n / 4, r, sort, (i, some) -> free(corrected(r, i, link(r, i, start, kind, way, true), some, earth)));
+                        return all.isEmpty() ? 0 : compareLinks(out, effect + ", " + name(kind, way) + ", no central body", ctx, earth, 0, all);
+                    });
+                }
                 for (Link kind : Link.values()) for (Way way : Way.values()) if (kind == Link.RANGE || way != Way.TWO) {
                     SplittableRandom r = Seeds.random(5000 + 100 * kind.ordinal() + 10 * way.ordinal() + sorts.indexOf(sort));
                     jobs.add(out -> {

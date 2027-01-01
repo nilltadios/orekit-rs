@@ -284,6 +284,8 @@ public final class MeanEstimationParity {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 100;
         // a title has spaces
         String titles = String.join(" ", args).replaceFirst("\\S+ ?", "");
+        // -Dcase=1 runs this one only
+        int only = Integer.getInteger("case", -1);
         boolean compared = false;
         var data = Setup.orekitData();
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -307,7 +309,7 @@ public final class MeanEstimationParity {
                 Settings set = world.settings(name);
                 // one more for every 20 has a tiny step at the last measurement, one loses the satellite there, and two have stations that move
                 int more = (n + 19) / 20, known = name.equals("all 6x6") && !extended ? 1 : 0, total = n + 4 * more + known;
-                var results = IntStream.range(0, total).parallel().mapToObj(i -> {
+                var results = IntStream.range(0, total).filter(i -> only < 0 || i == only).parallel().mapToObj(i -> {
                     // the last one ends on a hyperbola, whose semi-major axis Orekit makes zero
                     boolean hyperbola = known > 0 && i == total - 1;
                     var r = hyperbola ? Seeds.random(title.hashCode() + 1_000_003L * 1277) : Seeds.random(title.hashCode() + 1_000_003L * i);

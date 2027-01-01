@@ -341,6 +341,9 @@ public final class RinexWriterParity {
         return s.toString();
     }
 
+    /** Whether random headers may scale more than twelve types at once, which Orekit does not apply when it reads them (F61) and for which the port refuses a file unless it is asked to go on. */
+    static boolean longScales;
+
     /** An observation file with most lines that a header can have. */
     static String randomObservations() {
         double version = pick(OBSERVATION_VERSIONS);
@@ -419,7 +422,7 @@ public final class RinexWriterParity {
         if (!old) for (char c : systems) {
             List<String> listed = types.get(c);
             for (int n = R.nextInt(3); n > 0; n--) {
-                int k = chance(4) ? Math.min(listed.size(), 12) : chance(4) ? listed.size() : R.nextInt(Math.min(listed.size(), 12) + 1);
+                int k = chance(4) ? Math.min(listed.size(), 12) : longScales && chance(4) ? listed.size() : R.nextInt(Math.min(listed.size(), 12) + 1);
                 StringBuilder b = new StringBuilder(String.format("%c %4d  %2s", c, pick(List.of(1, 10, 100, 1000)), k == 0 ? "" : k));
                 // twelve in a line
                 for (int i = 0; i < k; i++) b.append(i > 0 && i % 12 == 0 ? "\n          " : "").append(' ').append(listed.get(i));
@@ -778,6 +781,7 @@ public final class RinexWriterParity {
     }
 
     public static void main(String[] args) throws IOException {
+        longScales = true;
         Locale.setDefault(Locale.US);
         ctx = new RustContext(Setup.orekitData());
         int rounds = args.length > 0 ? Integer.parseInt(args[0]) : 1500;

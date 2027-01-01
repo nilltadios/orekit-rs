@@ -975,10 +975,23 @@ These were differences too until they were repaired. They show how rare an input
 | NRLMSISE-00 with variations that are off, and an activity near the largest number | 6 of 1,200 values of one of 60 settings (`MsisSettingsParity 60`), once the comparison had made-up activity | zero times infinity, which Orekit does not compute for a variation that is off |
 | zeros of a measurement for a date whose derivatives are all zero (C6) | 4 of 12,600 values, all from one orbit in the plane of the equator | a change to the same frame, which Orekit computes in full |
 | slopes that are not finite in steps that are much too long (F290) | by reading Hipparchus; comparisons then had single cases among thousands | the port left out slopes that count for nothing |
+| measurements of a satellite without a central body | `AbstractParticipant` has lines that no comparison reached | the port moved satellites on orbits only. With an attraction of zero they now keep their acceleration, as in `AbsolutePVCoordinates` |
 | filters with a covariance or noise that has not a row and a column for each unknown | by asking why no comparison reaches `KalmanEstimatorUtil.checkDimension`: all comparisons gave matrices of the right size | the port used the part that fits, where Orekit refuses the matrix |
 | a CDM in XML whose `relativeMetadataData` holds nothing but blanks | one damaged message of `CcsdsParity`, which had passed with other random numbers | such an element is read like a value, and the port had no rule for it at this place |
 | infinite times, products of times, and the first day that can be counted (H6 to H8) | by reading both sources; 40,497 questions of `CalendarParity` had not shown them | other checks than in Orekit |
 | chains of more than some 250 frames that ask each other | by thinking of it; no comparison has such chains by itself | the stack was full, and the process ended |
+
+### Reported differences that the port does not have
+
+These had been noted as differences. Each was run again.
+
+| Noted | Result |
+|---|---|
+| `FreeEventParity 1600 seed=11`, case 242 | a fault of the comparison, which gave Orekit two objects for one frame: the way from one to the other, over the frame above both, costs the last digits. With one object the whole run is identical |
+| `NamedEstimationParity 200` with seeds 4 and 6 (with 6 it is the fit of case 171) | a fault of the comparison, which read the estimates of the last evaluation in Orekit also where the fit had rejected it, and compared them with those of the accepted one (see also F317). It now takes the accepted one |
+| `SeveralEstimationParity`, case 27 | not seen again with the usual random numbers and ten other series. That comparison had the same fault, which is repaired there too, but whether it was the cause is not known |
+| `PropagatorParity 3000 31 NUMERICAL`, case 2443; `BROUWER_LYDDANE`, case 5149; `STORED`, cases 5017 and 4380 | not seen again. The first is identical with the command as it was noted. For the others no series of random numbers was noted; they are identical in every series from 0 to 7500. Their cause is not known, so that they cannot be called repaired |
+| the propagators with derivatives, seed 10, case 14 (six parameters, second derivatives, two sets of zonal terms and the Moon) | not seen again: `FieldPropagatorParity 15`, `FieldNumericalPropagatorParity 15` and `FieldDsstPropagatorParity 15` are identical with `seed=10`. Its cause is not known either |
 
 ## Code without results
 
