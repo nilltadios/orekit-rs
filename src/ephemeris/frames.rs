@@ -77,6 +77,19 @@ impl EphemerisFile {
         let frame = self.segments[segment].frame.place(tree, from)?;
         Ok([frame, inertial_above(tree, frame)])
     }
+
+    /// A satellite, or with `alone` a single segment, put into frames as by [`Track::placed`]. If several things are missing, the error is that which Orekit finds first: it asks for the first
+    /// frame, and then looks at the data and the frame of one segment after the other.
+    pub fn placed<'t>(&self, tree: &mut Tree<'t>, alone: bool, number: usize, mut frames: impl FnMut(&mut Tree<'t>, usize) -> Result<[Frame; 2], Error>, mu: f64) -> Result<Placed<Track<'_>>, Error> {
+        let own = [number];
+        let all = if alone { self.segments.get(number).map(|_| &own[..]) } else { self.satellites.get(number).map(|s| &s.segments[..]) };
+        if let Some(&first) = all.and_then(|all| all.first()) { frames(tree, first)?; }
+        for &i in all.unwrap_or_default() {
+            self.segments[i].check()?;
+            frames(tree, i)?;
+        }
+        if alone { self.only(number)? } else { self.track(number)? }.placed(tree, frames, mu)
+    }
 }
 
 impl Sp3 {

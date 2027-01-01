@@ -30,7 +30,7 @@ pub struct Writer<'u> {
     style: Style,
     /// Keys of the text format are padded to this width, which depends on the kind of message.
     width: usize,
-    times: Times<'u>,
+    pub(super) times: Times<'u>,
     /// Dates are written with this one, which has UTC until the first metadata.
     clock: Clock<'u>,
     /// Whether the key EPOCH may have a number of seconds from the date of the mission.

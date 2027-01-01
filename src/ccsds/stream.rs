@@ -3,7 +3,7 @@
 //! in which the dates and frames of the data replace its own; what Orekit loses of them, or writes that is no valid XML, is the same here.
 use super::aem::{Aem, Attitudes};
 use super::block::{Block, Value};
-use super::frames::invalid;
+use super::frames::{invalid, Names};
 use super::names::FrameKind::{Celestial, Spacecraft};
 use super::names::{celestial_frame, FrameName};
 use super::ndm::File;
@@ -16,6 +16,7 @@ use super::Header;
 use crate::ellipsoid::Ellipsoid;
 use crate::errors::{Error, Hipparchus, Orekit};
 use crate::ephemeris::{oem_writer, EphemerisFile, Frame, Metadata, Oem, Point};
+use crate::frames::{Earth, Tree};
 use crate::math::{fast, Vector3};
 use crate::orbits::{Anomaly, Elements, Equinoctial, Keplerian};
 use crate::time::Epoch;
@@ -165,7 +166,7 @@ impl<'u> Stream<'u> {
         match &mut self.kind {
             Kind::Orbits(_) => oem_writer::write_points(&mut self.out, points, if accelerations { 2 } else { 1 })?,
             Kind::Trajectories(t) => for p in points {
-                let elements = t.elements(p)?;
+                let elements = t.elements(p, self.out.times.earth)?;
                 ocm::write_line(&mut self.out, p.date, &elements[..t.units.len()], &t.units);
             },
             Kind::Attitudes(_) => return Err(Error::refused("the message has attitudes and no orbits")),
@@ -256,6 +257,17 @@ fn name_of(frame: &Frame) -> Outcome<String> {
     mapped_frame(&name).ok_or_else(|| invalid(&name))
 }
 
+/// For a frame that turns where orbital elements need one that does not. Without data of the Earth it has the name of the message and not that of Orekit.
+#[cold]
+fn turning(name: &FrameName, earth: Option<&Earth>) -> Error {
+    let known = earth.and_then(|earth| {
+        let mut tree = Tree::new(&earth.utc);
+        let frame = Names::new(Some(earth), None).frame(&mut tree, Some(name)).ok()?;
+        Some(tree.turning(frame))
+    });
+    known.unwrap_or_else(|| Error::new(Orekit::NonPseudoInertialFrame, [name.name.as_str().into()]))
+}
+
 impl Trajectories {
     fn new(template: &Ocm, body: Option<Ellipsoid>) -> Outcome<Self> {
         let zero = template.metadata.date("EPOCH_TZERO").ok_or_else(|| Error::unchecked("a template without EPOCH_TZERO"))?;
@@ -284,14 +296,14 @@ impl Trajectories {
     }
 
     /// Whether orbital elements make sense in the frame.
-    fn inertial(&self) -> Outcome {
+    fn inertial(&self, earth: Option<&Earth>) -> Outcome {
         let frame = self.trajectory.frame("TRAJ_REF_FRAME").filter(|f| f.kind == Celestial).ok_or_else(|| Error::refused("the frame of the trajectory is not known"))?;
         let turns = ["GRC", "GTOD", "TDR", "WGS84", "FIXED_EARTH"].contains(&frame.name.as_str()) || frame.name.starts_with("ITRF");
-        if turns { Err(Error::told(format!("orbital elements need a frame that does not turn, unlike {}", frame.name))) } else { Ok(()) }
+        if turns { Err(turning(frame, earth)) } else { Ok(()) }
     }
 
     /// A state in the elements of the trajectory.
-    fn elements(&mut self, point: &Point) -> Outcome<[f64; 9]> {
+    fn elements(&mut self, point: &Point, earth: Option<&Earth>) -> Outcome<[f64; 9]> {
         let [[x, y, z], [vx, vy, vz], [ax, ay, az]] = point.state;
         if self.z < 0.0 && z >= 0.0 { self.crossings += 1; }
         self.z = z;
@@ -299,7 +311,7 @@ impl Trajectories {
         let (p, v) = (Vector3::new(x, y, z), Vector3::new(vx, vy, vz));
         let mut out = [0.0; 9];
         if kind.starts_with("KEPLERIAN") || kind.starts_with("EQUINOCTIAL") {
-            self.inertial()?;
+            self.inertial(earth)?;
         }
         match kind {
             "CARTP" | "CARTPV" | "CARTPVA" => out = [x, y, z, vx, vy, vz, ax, ay, az],

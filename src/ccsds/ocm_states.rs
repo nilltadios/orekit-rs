@@ -10,10 +10,19 @@ use crate::errors::Error;
 
 impl Ocm {
     /// The trajectories as an ephemeris file with one satellite, or one of them alone. As in Orekit, all are interpolated by Hermite polynomials through one point more than INTERPOLATION_DEGREE, whatever INTERPOLATION says.
-    /// The gravitational parameter is that which was given to the reader, not the one in the message. `body` is the ellipsoid of geodetic coordinates, whose center is that of the frame.
-    pub fn orbits(&self, body: Option<Ellipsoid>, only: Option<usize>) -> Outcome<EphemerisFile> {
-        let all = match only { Some(i) => self.trajectories.get(i..=i).ok_or_else(|| Error::unchecked("no such trajectory"))?, None => &self.trajectories };
-        let segments = all.iter().map(|t| self.segment(t, body)).collect::<Result<Vec<_>, _>>()?;
+    /// The gravitational parameter is that which was given to the reader, not the one in the message. `body` is the ellipsoid of geodetic coordinates, whose center is that of the frame. The frames are those of
+    /// [`Ocm::frames`]: if several things are missing, the error is that which Orekit finds first, which asks for the first frame, and then looks at the elements and the frame of one trajectory after the other.
+    pub fn orbits<'a>(&self, names: &mut Names<'a>, tree: &mut Tree<'a>, body: Option<Ellipsoid>, only: Option<usize>) -> Outcome<EphemerisFile> {
+        let all = only.map_or(0..self.trajectories.len(), |i| i..i + 1);
+        if all.end > self.trajectories.len() { return Err(Error::unchecked("no such trajectory")); }
+        if !all.is_empty() { self.frames(names, tree, all.start)?; }
+        let mut segments = Vec::with_capacity(all.len());
+        for i in all {
+            let segment = self.segment(&self.trajectories[i], body)?;
+            segment.check()?;
+            self.frames(names, tree, i)?;
+            segments.push(segment);
+        }
         Ok(EphemerisFile { satellites: vec![Satellite { id: self.satellite().into(), segments: (0..segments.len()).collect() }], segments })
     }
 

@@ -217,16 +217,14 @@ pub unsafe extern "C" fn orekit_rs_names_states(names: &mut Names<'static>, tree
     out: *mut [Vector3; 3]) -> i32 {
     match file {
         File::Oem(oem) => {
-            let track = match if alone != 0 { oem.file.only(i) } else { oem.file.track(i) } { Ok(t) => t, Err(e) => return tree.refuse(e) };
-            let placed = track.placed(&mut tree.tree, |tree, i| oem.frames(names, tree, i), mu);
+            let placed = oem.file.placed(&mut tree.tree, alone != 0, i, |tree, i| oem.frames(names, tree, i), mu);
             unsafe { give(tree, placed, to, what, n, dates, out) }
         }
         File::Ocm(ocm) => {
             // of a trajectory alone, only that one is there
             let (only, first) = if alone != 0 { (Some(i), i) } else { (None, 0) };
-            let orbits = match ocm.orbits(ellipsoid(radius, flattening), only) { Ok(o) => o, Err(e) => return tree.refuse(e) };
-            let track = match if alone != 0 { orbits.only(0) } else { orbits.track(0) } { Ok(t) => t, Err(e) => return tree.refuse(e) };
-            let placed = track.placed(&mut tree.tree, |tree, i| ocm.frames(names, tree, first + i), mu);
+            let orbits = match ocm.orbits(names, &mut tree.tree, ellipsoid(radius, flattening), only) { Ok(o) => o, Err(e) => return tree.refuse(e) };
+            let placed = orbits.placed(&mut tree.tree, alone != 0, 0, |tree, i| ocm.frames(names, tree, first + i), mu);
             unsafe { give(tree, placed, to, what, n, dates, out) }
         }
         _ => tree.fail("neither an OEM nor an OCM"),
@@ -258,8 +256,7 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_placed(file: &EphemerisKind, t
     mu: f64, to: i32, what: i32, count: usize, dates: *const Epoch, out: *mut [Vector3; 3]) -> i32 {
     // the satellite of a CPF is its segment
     let (alone, file) = (alone != 0 || matches!(file, EphemerisKind::Cpf(_)), file.file());
-    let track = match if alone { file.only(i) } else { file.track(i) } { Ok(t) => t, Err(e) => return tree.refuse(e) };
-    let placed = unsafe { sources(n, contexts, ephemeris, |from| track.placed(&mut tree.tree, |tree, i| file.frames(tree, from, i), mu)) };
+    let placed = unsafe { sources(n, contexts, ephemeris, |from| file.placed(&mut tree.tree, alone, i, |tree, i| file.frames(tree, from, i), mu)) };
     unsafe { give(tree, placed, to, what, count, dates, out) }
 }
 

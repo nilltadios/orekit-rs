@@ -248,7 +248,7 @@ public final class CcsdsFramesParity {
         int from = home.rust();
         Object want = made(() -> {
             FrameFacade f = c.getReferenceFrame();
-            StateCovariance own = f.asOrbitRelativeFrame().isPresent() ? new StateCovariance(c.getCovarianceMatrix(), date, Objects.requireNonNullElseGet(f.asOrbitRelativeFrame().get().getLofType(), () -> { throw new IllegalArgumentException("no axes"); }))
+            StateCovariance own = f.asOrbitRelativeFrame().isPresent() ? new StateCovariance(c.getCovarianceMatrix(), date, Objects.requireNonNullElseGet(f.asOrbitRelativeFrame().get().getLofType(), () -> { throw new org.orekit.errors.OrekitException(org.orekit.errors.OrekitMessages.INTERNAL_ERROR, "no axes"); }))
                 : new StateCovariance(c.getCovarianceMatrix(), date, c.getFrame(), OrbitParamsType.CARTESIAN, PositionAngleType.MEAN);
             return (lof == null ? own.changeCovarianceFrame(orbit, target.orekit()) : own.changeCovarianceFrame(orbit, lof)).getMatrix();
         });

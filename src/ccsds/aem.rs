@@ -273,11 +273,11 @@ impl Attitudes {
 
     /// The start, if the segment can be interpolated.
     fn check(&self) -> Outcome<Epoch> {
+        if self.metadata.text("ATTITUDE_TYPE").is_none() { return Err(Error::unchecked("metadata without ATTITUDE_TYPE")); }
         let (n, found) = (self.samples(), self.series.epochs.len());
         enough(found, n)?;
         if n as usize * 2 > MOST_CONDITIONS { return Err(Error::refused(format!("interpolation through {n} attitudes is not supported"))); }
         if self.undated { return Err(Error::unchecked(UNDATED)); }
-        if self.metadata.text("ATTITUDE_TYPE").is_none() { return Err(Error::unchecked("metadata without ATTITUDE_TYPE")); }
         self.start().ok_or_else(|| Error::unchecked("metadata without START_TIME"))
     }
 
@@ -550,9 +550,9 @@ impl<'u> Parser<'u> for Reader<'u> {
 
     fn metadata(&mut self, t: &Token) -> Outcome<bool> {
         self.core.next = if self.core.xml { State::Structure } else { State::Own(LINES) };
-        if t.kind == Kind::Raw { return Ok(false); }
         (self.layout, self.clock) = (None, None);
-        if self.metadata.is_none() && METADATA.position(t.name).is_none() { return Ok(false); }
+        if t.kind == Kind::Raw { return Ok(false); }
+        if self.metadata.is_none() && t.name != "COMMENT" && METADATA.position(t.name).is_none() { return Ok(false); }
         let metadata = self.metadata.as_mut().ok_or_else(|| Error::unchecked("no metadata"))?;
         if t.name == "REF_FRAME_B" && t.kind == Kind::Entry { return second_frame(metadata, t, "REF_FRAME_A").map(|_| true); }
         let context = Context::mission(self.core.reads, Some(metadata));

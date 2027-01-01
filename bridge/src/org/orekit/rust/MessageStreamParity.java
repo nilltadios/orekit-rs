@@ -162,7 +162,7 @@ public final class MessageStreamParity {
 
     /** One message, by both sides. */
     static void stream(Kind kind, OrbitElementsType elements, String type) throws Exception {
-        List<Frame> frames = List.of(FramesFactory.getEME2000(), FramesFactory.getGCRF(), FramesFactory.getTEME(), FramesFactory.getITRF(IERSConventions.IERS_2010, true), FramesFactory.getTOD(true), FramesFactory.getICRF(), FramesFactory.getGTOD(true));
+        List<Frame> frames = List.of(FramesFactory.getEME2000(), FramesFactory.getGCRF(), FramesFactory.getTEME(), FramesFactory.getITRF(ITRFVersion.ITRF_2014, IERSConventions.IERS_2010, true), FramesFactory.getTOD(true), FramesFactory.getICRF(), FramesFactory.getGTOD(IERSConventions.IERS_2010, true));
         String name = one(FRAMES), template = change.apply(switch (kind) { case OEM -> oem("2020-001A", name); case OCM -> ocm("2020-001A", name, elements); default -> aem(type); });
         Style style = one(List.of(Style.values()));
         boolean own = kind == Kind.AEM || random.nextInt(4) > 0, accelerations = random.nextBoolean(), body = elements == OrbitElementsType.GEODETIC || random.nextBoolean();
@@ -247,7 +247,6 @@ public final class MessageStreamParity {
         if (segments.isEmpty()) return "";
         try (Arena arena = Arena.ofConfined(); RustMessageStream out = new RustMessageStream(ctx, template, style, body ? RADIUS : Double.NaN, FLATTENING, segments.getFirst().getStart(), segments.getLast().getStop())) {
             for (var s : segments) {
-                if (named && s.getAvailableDerivatives() == CartesianDerivativesFilter.USE_P) throw new IOException("no velocities");
                 out.start(named ? FrameFacade.map(s.getFrame()).getName() : null, s.getStart(), s.getStop(), s.getInterpolationSamples(), null, s.getMu());
                 out.points(s.getCoordinates().size(), points(arena, s.getCoordinates()), s.getAvailableDerivatives() == CartesianDerivativesFilter.USE_PVA);
                 out.end();
@@ -272,9 +271,10 @@ public final class MessageStreamParity {
             Object parsed = java(oem ? Kind.OEM : Kind.OCM, template);
             try (RustCcsds from = rust(oem ? Kind.OEM : Kind.OCM, template)) {
                 var satellite = java.getSatellites().get(id);
+                // of a file that only Orekit reads, Rust gets the segments, which it cannot refuse if there are none or no velocities
+                if (rust == null && (satellite == null || oem && satellite.getSegments().stream().anyMatch(s -> s.getAvailableDerivatives() == CartesianDerivativesFilter.USE_P))) continue;
                 same(name + " " + id + " as " + (oem ? "OEM" : "OCM " + type) + " " + style, of(() -> written(parsed, java, null, style, body)), rust(() -> {
                     if (rust != null) return new String(RustMessageStream.whole(ctx, from, rust, style, body ? RADIUS : Double.NaN, FLATTENING, MU), StandardCharsets.UTF_8);
-                    if (satellite == null) throw new IOException("no such satellite");
                     return pieces(from, satellite.getSegments(), oem, style, body);
                 }));
             }

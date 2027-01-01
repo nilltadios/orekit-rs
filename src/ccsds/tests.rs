@@ -62,7 +62,7 @@ fn frames_by_name() {
     assert_eq!(ask("EARTH", "ICRF"), Ok(crate::frames::Tree::GCRF));
     assert_eq!(ask("EARTH", "J2000"), ask("EARTH", "EME2000"));
     for (center, name, error) in [("EARTH", "RTN", "frame RTN is not valid in this CCSDS file context"), ("EARTH", "SC_BODY_1", "frame SC_BODY_1 is not valid in this CCSDS file context"),
-        ("CERES", "GCRF", "no data loaded for celestial body CERES"), ("EARTH", "TOD", "no IERS conventions have been set before parsing"), ("MOON", "GCRF", "no ephemeris of the celestial bodies")] {
+        ("CERES", "GCRF", "no data loaded for celestial body CERES"), ("EARTH", "TOD", "no IERS conventions have been set before parsing"), ("MOON", "GCRF", "not possible with orekit-rs, unlike Orekit: no ephemeris of the celestial bodies")] {
         assert_eq!(ask(center, name), Err(error.into()));
     }
 }

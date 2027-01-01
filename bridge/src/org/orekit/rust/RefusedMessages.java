@@ -13,7 +13,7 @@ import org.orekit.utils.*;
 
 /** The parts of {@link RefusalsParity} about the frames and satellites that messages name. */
 final class RefusedMessages {
-    private static final AbsoluteDate DATE = new AbsoluteDate(2003, 5, 7, TimeScalesFactory.getUTC());
+    private static final AbsoluteDate DATE = new AbsoluteDate(2003, 5, 7, TimeScalesFactory.getTAI());
     private static final List<String> FRAMES = List.of("GCRF", "EME2000", "J2000", "TEME", "TOD", "GTOD", "TDR", "GRC", "ITRF", "ITRF2014", "ITRF-97", "ITRF2008", "ITRF1789", "WGS84", "TNW", "RSW_ROTATING", "LVLH", "NSW_ROTATING", "NSW_INERTIAL",
         "PQW_INERTIAL", "SEZ_ROTATING", "SEZ_INERTIAL", "VNC_INERTIAL", "SC_BODY", "SC_BODY_1", "GYRO 2", "CSS_A", "STARTRACKER_7", "nowhere", "MADE UP");
     private static final List<String> CENTERS = List.of("EARTH", "EARTH", "PHOBOS", "nowhere");
