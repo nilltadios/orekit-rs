@@ -411,7 +411,7 @@ pub unsafe extern "C" fn orekit_rs_geoid_points(geoid: &Geoid, n: usize, items: 
         let [p, a, b, close] = [p, a, b, close].map(|[x, y, z]| Vector3::new(x, y, z));
         let (three, of) = (|p: Vector3| [p.x, p.y, p.z], |g: Geodetic| [g.latitude, g.longitude, g.altitude]);
         let place = Geodetic { latitude: place[0], longitude: place[1], altitude: place[2] };
-        [of(geoid.geodetic(p, work)), three(geoid.position(&place, work)), three(geoid.below(p, work)), geoid.intersection(&Line::through(a, b), close, work).map_or([f64::NAN; 3], of)]
+        [of(geoid.geodetic(p, work)), three(geoid.position(&place, work)), three(geoid.below(p, work)), Line::through(a, b).ok().and_then(|line| geoid.intersection(&line, close, work)).map_or([f64::NAN; 3], of)]
     });
 }
 

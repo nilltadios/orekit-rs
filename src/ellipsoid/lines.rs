@@ -125,13 +125,13 @@ mod tests {
         let ground = earth.project(satellite, &STILL);
         let g = earth.geodetic(ground);
         assert!(g.altitude.abs() < 1e-8);
-        let hit = earth.intersection(&Line::through(satellite, ground), satellite, &STILL).unwrap();
+        let hit = earth.intersection(&Line::through(satellite, ground).unwrap(), satellite, &STILL).unwrap();
         assert!((hit - ground).norm() < 1e-7);
         // the limb is where the line of sight is horizontal
         let limb = Triaxial::from(earth).limb(satellite, Vector3::new(0.0, 0.0, 1e8)).unwrap();
         assert!((satellite - limb).normalize().dot(earth.geodetic(limb).zenith()).abs() < 1e-14);
-        assert!(earth.intersection(&Line::through(satellite, limb.scale(1.0001)), satellite, &STILL).is_none());
-        let high = earth.at_altitude(&Line::through(ground, satellite), 1e5, satellite, &STILL).unwrap();
+        assert!(earth.intersection(&Line::through(satellite, limb.scale(1.0001)).unwrap(), satellite, &STILL).is_none());
+        let high = earth.at_altitude(&Line::through(ground, satellite).unwrap(), 1e5, satellite, &STILL).unwrap();
         assert!((earth.geodetic(high).altitude - 1e5).abs() < 1e-6);
     }
 

@@ -6,10 +6,14 @@ import java.util.function.BiConsumer;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.data.DataContext;
 import org.orekit.files.ccsds.definitions.*;
+import org.orekit.files.ccsds.ndm.ParsedUnitsBehavior;
 import org.orekit.files.ccsds.section.Metadata;
+import org.orekit.files.ccsds.utils.ContextBinding;
+import org.orekit.files.ccsds.utils.lexical.*;
 import org.orekit.frames.Frame;
 import org.orekit.time.*;
 import org.orekit.utils.*;
+import org.orekit.utils.units.Unit;
 
 /** The parts of {@link RefusalsParity} about the frames and satellites that messages name. */
 final class RefusedMessages {
@@ -32,7 +36,14 @@ final class RefusedMessages {
         parts.put("designators", (p, n) -> { for (int i = 0; i < n / 10; i++) designator(p); });
     }
 
-    private static FrameFacade read(String name, boolean conventions) { return FrameFacade.parse(name.toUpperCase(java.util.Locale.US), conventions ? IERSConventions.IERS_2010 : null, true, DataContext.getDefault(), true, true, true); }
+    /** A frame as the readers take it from a message. Without conventions these only say that they cannot read the name, so there it is given to the function that they call. */
+    private static FrameFacade read(String name, boolean conventions) {
+        if (!conventions) return FrameFacade.parse(read(name, true).getName(), null, true, DataContext.getDefault(), true, true, true);
+        FrameFacade[] out = new FrameFacade[1];
+        ContextBinding context = new ContextBinding(() -> IERSConventions.IERS_2010, () -> true, DataContext::getDefault, () -> ParsedUnitsBehavior.CONVERT_COMPATIBLE, () -> null, () -> TimeSystem.UTC, () -> 0, () -> 1);
+        new ParseToken(TokenType.ENTRY, "FRAME", name, Unit.NONE, 1, "x").processAsFrame(f -> out[0] = f, context, true, true, true);
+        return out[0];
+    }
 
     /** The frame of a name, without conventions alone, otherwise also around a center. */
     private static void frame(RefusalsParity.Part p) {

@@ -183,7 +183,8 @@ impl<T: Varying> Keplerian<T> {
         let ratio = r * v.norm_sq() / mu;
         let a = r / (-ratio).plus(2.0);
         let (es, ec) = (p.dot(v) / (a * mu).sqrt(), ratio.plus(-1.0));
-        let e = (es * es + ec * ec).sqrt();
+        // of a hyperbola only the eccentricity is a number, for the error of a theory that does not hold for it
+        let e = if a.value() > 0.0 { (es * es + ec * ec).sqrt() } else { (-(m2 / (a * mu))).plus(1.0).sqrt() };
         let eccentric = es.atan2(ec);
         let (s, c) = node.sin_cos();
         let line = Triple([c, s, T::ZERO]);

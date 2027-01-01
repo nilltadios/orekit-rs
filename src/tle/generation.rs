@@ -29,9 +29,9 @@ impl Tle {
 
     /// Only the elements, with angles as the search leaves them.
     pub(crate) fn mean_of(template: &Tle, epoch: Epoch, a: Option<f64>, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Keplerian, Error> {
+        above(a.unwrap_or_else(|| { let r = p.norm(); r / (2.0 - r * v.norm_sq() / MU) }), Self::RADIUS)?;
         let given = Keplerian::from_state(p, v, MU, Anomaly::Eccentric)?;
-        above(a.unwrap_or(given.a), Self::RADIUS)?;
-        if !(given.a > 0.0 && given.e < 1.0) { return Err(not_closed("EquinoctialOrbit")); }
+        if given.a < 0.0 { return Err(not_closed("EquinoctialOrbit")); }
         let theory = |mean: Keplerian| {
             let (p, v) = Sgp4::new(template.with_elements(&mean, epoch, utc)).at(epoch)?;
             let r = p.norm();
@@ -63,6 +63,8 @@ impl Tle {
     /// `half_turns` gives an angle that is multiplied by a number of seconds in units of half a turn.
     pub(super) fn written(&self, first: &str, half_turns: impl Fn(f64, f64) -> f64) -> Result<[String; 2], Error> {
         let (Some(head), Some(satellite), Some(kind)) = (first.get(..18), first.get(2..7), first.get(62..63)) else { return Err(Error::refused("the first line with the designations is too short")) };
+        // there is no letter for more
+        if self.satellite >= 340_000 { return Err(Error::new(Orekit::TleInvalidParameter, [self.satellite.into(), "satelliteNumber-1".into(), "null".into()])); }
         let put = |name, text: String, with, size| self.padded(name, text, with, size);
         let degrees = |name, angle: f64| put(name, format!("{:.4}", to_degrees(angle)), ' ', 8);
         let t = self.epoch_utc;

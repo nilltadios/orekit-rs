@@ -933,7 +933,7 @@ public final class PropagatorParity {
             names.add(new org.orekit.forces.gravity.NewtonianAttraction(EventParity.MU).getParametersDrivers().getFirst(), RustPartials.Parameter.CENTRAL_ATTRACTION);
             for (String k : kinds) {
                 if (!ForcePartialsParity.KNOWN.contains(k)) continue;
-                var one = ForceParity.draw(k, r, new ForceParity.Around(o, at, length));
+                var one = k.startsWith("engine") ? force(k, r, new ForceParity.Around(o, at, length)) : ForceParity.draw(k, r, new ForceParity.Around(o, at, length));
                 if (!names.fits(one.java())) continue;
                 names.add(forces.size(), one.java());
                 forces.add(one);

@@ -6,6 +6,7 @@ import java.util.function.BiConsumer;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.util.*;
 import org.orekit.bodies.*;
+import org.orekit.data.DataContext;
 import org.orekit.frames.*;
 import org.orekit.models.earth.*;
 import org.orekit.models.earth.atmosphere.*;
@@ -199,28 +200,36 @@ final class RefusedEarth {
         OneAxisEllipsoid earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, itrf);
         CssiSpaceWeatherData weather = new CssiSpaceWeatherData(CssiSpaceWeatherData.DEFAULT_SUPPORTED_NAMES);
         JB2008SpaceEnvironmentData indices = new JB2008SpaceEnvironmentData(JB2008SpaceEnvironmentData.DEFAULT_SUPPORTED_NAMES_SOLFSMY, JB2008SpaceEnvironmentData.DEFAULT_SUPPORTED_NAMES_DTC);
-        CelestialBody sun = CelestialBodyFactory.getSun();
-        Atmosphere[] models = {new HarrisPriester(sun, earth), new DTM2000(weather, sun, earth), new JB2008(indices, sun, earth), new NRLMSISE00(weather, sun, earth)};
         AbsoluteDate[] ends = {weather.getMinDate(), weather.getMaxDate(), indices.getMinDate(), indices.getMaxDate(), new AbsoluteDate(1990, 1, 1, utc), new AbsoluteDate(2150, 1, 22, utc)};
         for (int i = 0; i < n; i++) {
             int kind = p.below(4);
             AbsoluteDate date = date(p, ends);
             Vector3D x = new Vector3D(6378137 + (p.one(3) ? p.within(5e4, 1.5e5) : p.within(1e5, 1e6)), new Vector3D(p.within(-4, 4), p.within(-1.5, 1.5)));
-            p.ask("air", () -> models[kind].getDensity(date, x, itrf), with(new Object[] {kind + 4, date, x}, files()));
+            CelestialBody sun = fresh("SUN");
+            Atmosphere model = switch (kind) { case 0 -> new HarrisPriester(sun, earth); case 1 -> new DTM2000(weather, sun, earth); case 2 -> new JB2008(indices, sun, earth); default -> new NRLMSISE00(weather, sun, earth); };
+            p.ask("air", () -> model.getDensity(date, x, itrf), with(new Object[] {kind + 4, date, x}, files()));
         }
     }
 
     // bodies
 
+    /** A body that was asked for one date far from the ends of the ephemeris: what Orekit says of others depends on the dates that it was asked for before. */
+    private static CelestialBody fresh(String name) {
+        var all = DataContext.getDefault();
+        CelestialBody body = new LazyLoadedCelestialBodies(all.getDataProvidersManager(), all.getTimeScales(), FRAME).getBody(name);
+        body.getPosition(DATE, FRAME);
+        return body;
+    }
+
     private static void bodies(RefusalsParity.Part p, int n) {
         UTCScale utc = TimeScalesFactory.getUTC();
         AbsoluteDate[] ends = {new AbsoluteDate(1990, 1, 1, utc), new AbsoluteDate(2150, 1, 22, utc)};
-        CelestialBody[] bodies = {CelestialBodyFactory.getMercury(), CelestialBodyFactory.getVenus(), CelestialBodyFactory.getEarthMoonBarycenter(), CelestialBodyFactory.getMars(), CelestialBodyFactory.getJupiter(),
-            CelestialBodyFactory.getSaturn(), CelestialBodyFactory.getUranus(), CelestialBodyFactory.getNeptune(), CelestialBodyFactory.getPluto(), CelestialBodyFactory.getMoon(), CelestialBodyFactory.getSun()};
+        String[] bodies = {"MERCURY", "VENUS", "EARTH_MOON", "MARS", "JUPITER", "SATURN", "URANUS", "NEPTUNE", "PLUTO", "MOON", "SUN"};
         for (int i = 0; i < n; i++) {
             int body = p.below(bodies.length);
             AbsoluteDate date = date(p, ends);
-            p.ask("body", () -> bodies[body].getPosition(date, FRAME), with(new Object[] {body, date}, files()));
+            CelestialBody known = fresh(body == 2 ? CelestialBodyFactory.EARTH_MOON : bodies[body]);
+            p.ask("body", () -> known.getPosition(date, FRAME), with(new Object[] {body, date}, files()));
         }
     }
 

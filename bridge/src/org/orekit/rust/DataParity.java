@@ -211,8 +211,12 @@ public final class DataParity {
 
     static byte[] rust(List<Path> places, IERSConventions c) throws IOException { try (RustContext context = RustEarthFrames.data(places, c, false)) { return bytes(RustEarthFrames.entries(context)); } }
 
+    /** For the dates in errors. */
+    private static RustContext clock;
+
     /** Orekit leaves out files that it cannot read. Rust refuses them by name, and must read what Orekit does once they are deleted. */
     static TimeFilesParity.Outcome orientation(String name, List<Path> places, IERSConventions c) {
+        RustErrors.CLOCK.set(clock);
         TimeFilesParity.Outcome o = TimeFilesParity.compare(name + " " + c, List.of(""), () -> orekit(places, c), () -> rust(places, c));
         if (!o.kind().contains("Rust only")) return o;
         try {
@@ -324,6 +328,7 @@ public final class DataParity {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 2000;
         Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources").toAbsolutePath();
         Path data = Setup.orekitData();
+        clock = RustEarthFrames.context(data, IERSConventions.IERS_2010, false);
         List<Path> folders, tests;
         try (Stream<Path> all = Files.list(resources)) { folders = all.filter(Files::isDirectory).sorted().toList(); }
         TimeFilesParity.report("folders of the tests", folders.stream().flatMap(f -> Stream.of("", ".history", ".all", ".dat").map(end -> compare(f.getFileName().toString(), List.of(f), end, true, List.of("badclkrst_U")))));

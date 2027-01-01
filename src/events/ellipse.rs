@@ -178,7 +178,7 @@ impl<'a> BodyView<'a> {
         let away = direction.scale(from.norm());
         let towards = to_body.position(away);
         // Orekit normalizes the direction twice
-        let line = Line::through(from, towards);
+        let line = Line::through(from, towards)?;
         let hit = body.crossing(line.origin, line.direction, from).map(|p| body.on_surface(p));
         let behind = |g: &Geodetic| (towards - from).dot(body.position(g) - from) < 0.0;
         if let Some(g) = hit.filter(|g| !behind(g)) { *met = true; return Ok(g); }

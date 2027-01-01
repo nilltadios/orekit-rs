@@ -52,7 +52,7 @@ fn changes<T: Row>(x: &mut Numbers, seconds: f64, r: &mut Results) {
     let line = FieldLine::through(p.position, p.velocity);
     let mut put_line = |line: Option<FieldLine<T>>| match line { Some(l) => { r.vector(l.origin); r.vector(l.direction); } None => r.nothing::<T>(6) };
     put_line(line.and_then(|l| sa.line(&l)).ok());
-    put_line(if (plain[1] - plain[0]).norm_sq() == 0.0 { None } else { sa.line_fixed(&Line::through(plain[0], plain[1])).ok() });
+    put_line(Line::through(plain[0], plain[1]).and_then(|l| sa.line_fixed(&l)).ok());
     match line { Ok(l) => { r.put(l.abscissa(p.acceleration)); r.vector(l.at(dt)); } Err(_) => r.nothing::<T>(4) }
     let (p1, v1) = ka.position_velocity(p.position, p.velocity);
     for v in [p1, v1] { r.vector(v); }

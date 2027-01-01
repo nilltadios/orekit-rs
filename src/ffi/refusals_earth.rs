@@ -104,7 +104,7 @@ fn ellipsoid(mut q: Words) -> Result<(), Error> {
         (1, true) => { Triaxial::from(earth).field_plane_section(x, y)?; }
         (2, false) => { earth.lowest_between(a, b)?; }
         (2, true) => { earth.field_lowest_between(x, y)?; }
-        (_, false) => { earth.at_altitude(&Line::through(a, b), altitude, a, &StaticTransform { translation: Vector3::ZERO, rotation: Rotation::IDENTITY })?; }
+        (_, false) => { earth.at_altitude(&Line::through(a, b)?, altitude, a, &StaticTransform { translation: Vector3::ZERO, rotation: Rotation::IDENTITY })?; }
         (_, true) => { earth.field_at_altitude(&FieldLine::through(x, y)?, altitude, x, None)?; }
     }
     Ok(())

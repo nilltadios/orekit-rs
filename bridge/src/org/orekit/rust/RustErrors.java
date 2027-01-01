@@ -29,7 +29,10 @@ public final class RustErrors {
 
     private RustErrors() { }
 
-    private static MemorySegment handle(RustContext c) { return c == null ? MemorySegment.NULL : c.handle; }
+    /** What gives the UTC of dates in errors where a comparison has no context of its own, in this thread. */
+    static final ThreadLocal<RustContext> CLOCK = new ThreadLocal<>();
+
+    private static MemorySegment handle(RustContext c) { return c != null ? c.handle : CLOCK.get() != null ? CLOCK.get().handle : MemorySegment.NULL; }
 
     private static Error error(MemorySegment out, long n) {
         if (n < 0) return null;
@@ -77,6 +80,8 @@ public final class RustErrors {
             case org.orekit.errors.LocalizedException e -> e.getSpecifier();
             default -> null;
         };
+        // Java checks an entry of a ZIP archive when it has read all of it, which may be before or after Orekit finds an error in its text
+        if (!(message instanceof Enum<?>) && java instanceof org.orekit.errors.OrekitException && String.valueOf(java.getMessage()).startsWith("invalid entry ")) return new Error(OURS, java.getMessage());
         // what the XML parser of Java says is none of Orekit's messages
         if (!(message instanceof Enum<?> m) || java.getCause() instanceof org.xml.sax.SAXException) return null;
         return new Error(List.of("INTERNAL_ERROR", "SIMPLE_MESSAGE").contains(m.name()) && java.getStackTrace()[0].getClassName().startsWith("org.orekit.rust.") ? OURS : m.name(), java.getMessage());

@@ -43,6 +43,8 @@ struct Track {
     coefficients: Vec<f64>,
     /// Whether the readings are in TCB, as in some INPOP files.
     tcb: bool,
+    /// How many pieces each record of the file has.
+    per_record: usize,
 }
 
 const NOWHERE: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
@@ -210,7 +212,7 @@ impl<'a> File<'a> {
                 return Err(outside(name));
             }
             let duration = TimeOffset::from_f64(days).div(pieces as i64).mul(86400);
-            (track.duration, track.terms) = (duration.to_f64(), terms);
+            (track.duration, track.terms, track.per_record) = (duration.to_f64(), terms, pieces);
             for i in 0..pieces {
                 let start = piece_start(Scale::Tdb, from, duration, i);
                 // files split in two repeat a record
@@ -231,6 +233,19 @@ impl<'a> File<'a> {
 }
 
 impl Track {
+    /// The start of the last piece as it is in the file, where the one that is kept may be later by an attosecond.
+    fn last_start(&self) -> Epoch {
+        let (start, reading) = self.starts[self.starts.len() - 1];
+        Epoch(reading - if self.tcb { Scale::Tcb } else { Scale::Tdb }.offset_from_tai(start))
+    }
+
+    /// Where Orekit looks for a piece before the first one if it has those of the records that begin up to a date.
+    fn before(&self, end: Epoch) -> Epoch {
+        let records = self.starts.iter().step_by(self.per_record.max(1)).take_while(|s| s.0 <= end).count();
+        let (n, first) = ((records * self.per_record.max(1)).min(self.starts.len()), self.starts[0].0);
+        first.shifted(-if n < 2 { 1.0 } else { (if n == self.starts.len() { self.last_start() } else { self.starts[n - 1].0 }).since(first) / (n - 1) as f64 })
+    }
+
     /// UnivariateDerivative1 divides by a constant by multiplying by its reciprocal.
     fn differentiated(&self, at: Moment) -> [Dual; 3] {
         let Some((x, coefficients)) = self.offset(at) else { return [Dual::constant(f64::NAN); 3] };
@@ -327,17 +342,19 @@ impl Ephemeris {
     }
 
     /// Why there is nothing of a body at a date, if there is not. Orekit reads what it finds up to fifty days around a date and then goes on from there: so it finds the end of the files, or nothing at all
-    /// farther away.
+    /// farther away. Before the start it looks for a piece more, as long as those that it has are on average, and names the date of that. These are its words where it was asked for another date before, but
+    /// not for one close by, from which it goes on otherwise.
     #[cold]
     pub(crate) fn fault(&self, body: Body, at: Moment) -> Option<Error> {
         const NEAR: f64 = 50.0 * 86400.0;
         let tracks = || std::iter::once(&self.tracks[body as usize]).chain(self.others.iter().filter(|o| o.0 == body).map(|o| &o.1)).filter(|t| !t.starts.is_empty());
         if tracks().any(|t| t.offset(at).is_some()) { return None; }
         let Some(first) = tracks().map(|t| t.starts[0].0).reduce(|a, b| if b < a { b } else { a }) else { return Some(Error::refused("a body that was not read from the ephemeris")) };
-        let (last, end) = tracks().map(|t| { let start = t.starts[t.starts.len() - 1].0; (start, start.shifted(t.duration)) }).reduce(|a, b| if b.0 > a.0 { b } else { a })?;
+        let (last, end) = tracks().map(|t| { let start = t.last_start(); (start, start.shifted(t.duration)) }).reduce(|a, b| if b.0 > a.0 { b } else { a })?;
         let date = at.date;
         Some(if first.since(date) > NEAR || date.since(end) > NEAR { Error::new(Orekit::NoDataGenerated, [date.into()]) }
-            else if date < first || date > last { beyond(date, first, last) }
+            else if date < first { Error::new(Orekit::NoDataGenerated, [tracks().find(|t| t.starts[0].0 == first)?.before(date.shifted(NEAR)).into()]) }
+            else if date > last { beyond(date, first, last) }
             else { Error::refused("a date between the files of an ephemeris") })
     }
 

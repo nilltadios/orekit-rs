@@ -104,8 +104,12 @@ impl Atmosphere<'_> {
         match self {
             Self::HarrisPriester { ephemeris, .. } => sun(ephemeris).or_else(|| low(harris_priester::altitude(ellipsoid, p), tables::ALT_RHO[0][0]))
                 .or_else(|| (!p.x.is_nan()).then(|| Hipparchus::CannotNormalizeAZeroNormVector.into())),
-            Self::JacchiaBowman { ephemeris, activity, .. } => match activity { Known::Table(t) => t.at(date).err().map(|e| unknown(e, t.dates(), date)), Known::Always(_) => None }
-                .or_else(|| sun(ephemeris)).or_else(|| low(altitude(), 90000.0)),
+            Self::JacchiaBowman { ephemeris, activity, .. } => {
+                // that there is no activity at a date comes first, that there is none some days before it last
+                let missing = match activity { Known::Table(t) => t.at(date).err().map(|e| unknown(e, t.dates(), date)), Known::Always(_) => None };
+                let (first, last) = if missing.as_ref().is_some_and(|e| e.is(Orekit::NoSolarActivityAtDate)) { (missing, None) } else { (None, missing) };
+                first.or_else(|| sun(ephemeris)).or_else(|| low(altitude(), 90000.0)).or(last)
+            }
             Self::Dtm2000 { ephemeris, activity } => match activity { Known::Table(t) => t.for_dtm2000(&earth.utc, date).err().map(|e| unknown(e, t.dates(), date)), Known::Always(_) => None }
                 .or_else(|| sun(ephemeris)).or_else(|| low(altitude(), 120000.0)),
             Self::Exponential { .. } => None,
@@ -128,8 +132,11 @@ impl Atmosphere<'_> {
     #[inline]
     pub(crate) fn density_with(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, sun: impl Fn(&Ephemeris) -> Vector3, seasons: &mut msis::Seasons) -> f64 {
         match self {
-            Self::HarrisPriester { ephemeris, exponent } =>
-                harris_priester::density(ellipsoid, *exponent, sun(ephemeris), p),
+            Self::HarrisPriester { ephemeris, exponent } => {
+                let sun = sun(ephemeris);
+                // far above there is no air, but a date without a Sun remains one
+                if sun.x.is_nan() { f64::NAN } else { harris_priester::density(ellipsoid, *exponent, sun, p) }
+            }
             Self::JacchiaBowman { version, ephemeris, activity } => {
                 let Some(indices) = (match activity { Known::Table(t) => t.at(date).ok(), Known::Always(i) => Some(*i) }) else { return f64::NAN };
                 jacchia_bowman(*version, &earth.utc, ellipsoid, date, p, sun(ephemeris), &indices)

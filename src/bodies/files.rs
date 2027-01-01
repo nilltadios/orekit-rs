@@ -374,7 +374,7 @@ fn read_records(header: &Header, meaning: &Meaning, start: i64, tracks: &mut [Tr
             outside[id] = true;
             continue;
         }
-        (tracks[id].duration, tracks[id].terms, tracks[id].tcb) = (piece(days, pieces).to_f64(), terms, meaning.tcb);
+        (tracks[id].duration, tracks[id].terms, tracks[id].tcb, tracks[id].per_record) = (piece(days, pieces).to_f64(), terms, meaning.tcb, pieces);
     }
     for record in head.bytes[(2 * size).min(head.bytes.len())..].chunks_exact(*size) {
         let record = Record { bytes: record, big: head.big };

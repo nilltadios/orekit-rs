@@ -96,6 +96,7 @@ impl Tle {
         if !lines.iter().zip(FORMS).all(|(line, forms)| forms.iter().any(|form| fits(form, line))) { return Ok(false); }
         for (line, i) in lines.into_iter().zip(1..) {
             let (sum, last) = (checksum(line).to_string(), &line[68..]);
+            if last == " " { return Err(Error::unchecked("a line without a sum")); }
             if last != sum { return Err(Error::new(Orekit::TleChecksumError, [i.into(), sum.into(), last.into(), line.into()])); }
         }
         Ok(true)
@@ -110,10 +111,10 @@ impl Tle {
         l2.check()?;
         let satellite = l1.satellite()?;
         if satellite != l2.satellite()? { return Err(Error::new(Orekit::TleLinesDoNotReferToSameObject, [line1.into(), line2.into()])); }
-        let new_year = Date { year: l1.year(18)? - 1, month: 12, day: 31 };
-        let date = Date::from_j2000_day(new_year.j2000_day() + l1.int(20, 3)? as i32);
+        let (year, day) = (l1.year(18)?, l1.int(20, 3)? as i32);
         // 1e-8 day is exactly 864 microseconds
         let micros = l1.int(24, 8)? as i64 * 864;
+        let date = Date::from_day_of_year(year, day)?;
         let s = micros / 1_000_000;
         let epoch_utc = DateTime { date, hour: (s / 3600) as i32, minute: (s % 3600 / 60) as i32,
             second: TimeOffset { seconds: s % 60, attos: micros % 1_000_000 * 1_000_000_000_000 } };

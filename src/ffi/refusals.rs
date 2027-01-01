@@ -24,7 +24,7 @@ impl Words<'_> {
     pub(super) fn numbers<const N: usize>(&mut self) -> [f64; N] { std::array::from_fn(|_| self.number()) }
     pub(super) fn vector(&mut self) -> Vector3 { let [x, y, z] = self.numbers(); Vector3::new(x, y, z) }
     /// A date by its seconds and attoseconds.
-    pub(super) fn date(&mut self) -> Epoch { let mut part = || self.0.next().and_then(|w| w.parse().ok()).expect("a part of a date"); Epoch(TimeOffset::new(part(), part())) }
+    pub(super) fn date(&mut self) -> Epoch { let mut part = || self.0.next().and_then(|w| w.parse().ok()).expect("a part of a date"); let (seconds, attos) = (part(), part()); Epoch(if attos < 0 { TimeOffset { seconds, attos } } else { TimeOffset::new(seconds, attos) }) }
     pub(super) fn text(&mut self) -> &str { self.0.next().unwrap_or("") }
     fn variables(&mut self) -> Variables { Variables::from_ids(self.whole(), self.whole()).expect("kind of elements") }
     fn angle(&mut self) -> Anomaly { Anomaly::from_id(self.whole()).expect("kind of angle") }
