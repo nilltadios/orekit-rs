@@ -9937,8 +9937,9 @@ CASES=30
 # a letter at the end of a number that Java reads with a Scanner
 try GnssFiles src/gnss/clock.rs "scanned(words.next()?)?" "number(words.next()?)?"
 # what an integration does with slopes that serve nothing and are not numbers (F290)
-CASES=40
-try ForceEstimation src/propagation/ode.rs "if step.is_lost(P::CONTROLLED) { return Err(Failure::NotANumber(step.t0 + h)); }" ""
+# where slopes are not in doubt before a step is refused, only the unit test slopes_that_serve_nothing_end_an_integration shows it
+CASES=16
+try FreeMotion src/propagation/ode.rs "let lost = every_point && step.is_lost(P::CONTROLLED);" "let lost = false;"
 unset CASES
 # infinite times, products of times, and the first and last days that can be counted
 try Calendar src/time/offset.rs "if !self.is_finite() && !self.is_nan() && o.is_finite() {" "if false {"
