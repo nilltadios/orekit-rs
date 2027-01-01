@@ -77,9 +77,9 @@ public final class MeanForcesParity {
 
     static long drag(RustContext ctx, RustEphemeris planets, String model, int n) {
         String name = model + " drag";
-        RustForces.Air air = ForceParity.sky(model, new SplittableRandom(model.hashCode())).rust();
+        RustForces.Air air = ForceParity.sky(model, Seeds.random(model.hashCode())).rust();
         return both(ctx, settings(planets, null, null, null, ForceParity.DATE).with(air), name, job -> {
-            Atmosphere java = ForceParity.sky(model, new SplittableRandom(model.hashCode())).java();
+            Atmosphere java = ForceParity.sky(model, Seeds.random(model.hashCode())).java();
             return List.of(new DSSTAtmosphericDrag(java, job.dragCoefficient(), job.dragArea(), MU));
         }, n, ForceParity.DATE);
     }

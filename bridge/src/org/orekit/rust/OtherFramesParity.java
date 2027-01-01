@@ -89,8 +89,8 @@ public final class OtherFramesParity {
             for (Tides t : kinds) tides.add(new RustTides(field.getAe(), field.getMu(), t.solid, t.ocean));
             Known one = turning.get(3), above = turning.get(8);
             Frame own;
-            try (RustFrameTree tree = new RustFrameTree(ctx)) { own = below(new SplittableRandom(5), tree, above.in(tree), date, "own ground", false).orekit(); }
-            earths = Stream.of(new Known(itrf, tree -> RustPlace.EARTH), one, new Known(own, tree -> below(new SplittableRandom(5), tree, above.in(tree), date, "own ground", false).rust()))
+            try (RustFrameTree tree = new RustFrameTree(ctx)) { own = below(Seeds.random(5), tree, above.in(tree), date, "own ground", false).orekit(); }
+            earths = Stream.of(new Known(itrf, tree -> RustPlace.EARTH), one, new Known(own, tree -> below(Seeds.random(5), tree, above.in(tree), date, "own ground", false).rust()))
                 .map(ground -> new Home(null, ground, RADIUS, FLATTENING, field, gravity, inertial, turning)).toList();
             for (Center c : List.of(Center.MOON, Center.MARS, Center.SUN, Center.VENUS, Center.JUPITER)) others.add(Home.around(c, date, world.ephemeris));
             places = Stream.concat(earths.stream(), others.stream()).toList();
@@ -130,7 +130,7 @@ public final class OtherFramesParity {
         static Home around(Center c, AbsoluteDate date, RustEphemeris ephemeris) {
             CelestialBody body = BodyFramesParity.body(c);
             double[] size = switch (c) { case MOON -> new double[] {1738000, 0.0012}; case MARS -> new double[] {3396190, 1 / 169.9}; case VENUS -> new double[] {6051800, 0}; case JUPITER -> new double[] {71492000, 1 / 15.41}; default -> new double[] {695700000, 0}; };
-            SplittableRandom r = new SplittableRandom(c.ordinal());
+            SplittableRandom r = Seeds.random(c.ordinal());
             double[][] cs = new double[9][], ss = new double[9][];
             for (int n = 0; n < 9; n++) {
                 cs[n] = r.doubles(n + 1, -1e-5, 1e-5).toArray();
@@ -314,7 +314,7 @@ public final class OtherFramesParity {
 
     /** The usual forces. */
     static void usual(Setting s, int i, Count n) throws Exception {
-        SplittableRandom r = new SplittableRandom(1_000_003L * i + 77_777_777L * series + 1);
+        SplittableRandom r = Seeds.random(1_000_003L * i + 77_777_777L * series + 1);
         AbsoluteDate start = s.date.shiftedBy(r.nextDouble() * 1e6);
         double mu = s.home.mu(), length = (r.nextInt(3) == 0 ? -1 : 1) * (600 + r.nextDouble() * 2e4);
         try (RustFrameTree tree = new RustFrameTree(s.ctx)) {
@@ -430,7 +430,7 @@ public final class OtherFramesParity {
     static void low(Setting s, int i, Count n) throws Exception { forces(s, i, n, true); }
 
     static void forces(Setting s, int i, Count n, boolean low) throws Exception {
-        SplittableRandom r = new SplittableRandom(1_000_003L * i + 77_777_777L * series + 2);
+        SplittableRandom r = Seeds.random(1_000_003L * i + 77_777_777L * series + 2);
         AbsoluteDate start = s.date.shiftedBy(r.nextDouble() * 1e6);
         double mu = s.home.mu(), length = (r.nextInt(3) == 0 ? -1 : 1) * (1000 + r.nextDouble() * 2e4);
         try (RustFrameTree tree = new RustFrameTree(s.ctx)) {
@@ -463,7 +463,7 @@ public final class OtherFramesParity {
 
     /** Detectors, some of which stop the propagation, with the states at dates before that. */
     static void events(Setting s, int i, Count n) throws Exception {
-        SplittableRandom r = new SplittableRandom(1_000_003L * i + 77_777_777L * series + 3);
+        SplittableRandom r = Seeds.random(1_000_003L * i + 77_777_777L * series + 3);
         AbsoluteDate start = s.date.shiftedBy(r.nextDouble() * 1e6);
         double mu = s.home.mu(), length = (r.nextInt(3) == 0 ? -1 : 1) * (4000 + r.nextDouble() * 2e4);
         try (RustFrameTree tree = new RustFrameTree(s.ctx)) {
@@ -544,7 +544,7 @@ public final class OtherFramesParity {
 
     /** Motion without a central body in any frame, also in those that turn, with everything that can act on it. */
     static void free(Setting s, int i, Count n) throws Exception {
-        SplittableRandom r = new SplittableRandom(1_000_003L * i + 77_777_777L * series + 4);
+        SplittableRandom r = Seeds.random(1_000_003L * i + 77_777_777L * series + 4);
         AbsoluteDate start = s.date.shiftedBy(r.nextDouble() * 1e6);
         Home h = s.home;
         Center center = h.body == null ? Center.EARTH : h.body;
@@ -552,7 +552,7 @@ public final class OtherFramesParity {
         // in a frame that turns with a planet a distant origin has rough rates, and what a distant body adds there seems huge: only for a short time
         boolean turns = turn % 2 == 1, broken = turn % 40 == 7, distant = turn % 6 == 3;
         double mu = h.mu(), length = (r.nextInt(3) == 0 ? -1 : 1) * (distant ? 1 + 60 * r.nextDouble() : 600 + r.nextDouble() * 1e4);
-        try (RustFrameTree tree = new RustFrameTree(s.ctx); RustTides raised = h.body == null ? null : new RustTides(h.radius, mu, new RustTides.Solid(OtherTidesParity.love(new SplittableRandom(i), 4), OtherTidesParity.raisers(new SplittableRandom(i), center)), null)) {
+        try (RustFrameTree tree = new RustFrameTree(s.ctx); RustTides raised = h.body == null ? null : new RustTides(h.radius, mu, new RustTides.Solid(OtherTidesParity.love(Seeds.random(i), 4), OtherTidesParity.raisers(Seeds.random(i), center)), null)) {
             Around drawn = Around.draw(r, s, tree, start);
             // every other one in a frame that turns: a known one or one of the user below it
             Pair still = drawn.frame, frame = !turns ? still : r.nextInt(3) > 0 ? any(r, h.turning).in(tree) : below(r, tree, any(r, h.turning).in(tree), start, "own turning", false);
@@ -610,7 +610,7 @@ public final class OtherFramesParity {
             if (tided && h.body == null) models.addAll(s.kinds.get(tides).in(s, body));
             // those of another body come with the pulls
             if (tided && h.body != null) models.addAll(pulls.size(), OtherTidesParity.attraction(BodyFramesParity.frame(fixed), List.of(OtherTidesParity.solid(BodyFramesParity.frame(fixed), s.exact.ut1, h.radius, mu,
-                new RustTides.Solid(OtherTidesParity.love(new SplittableRandom(i), 4), OtherTidesParity.raisers(new SplittableRandom(i), center))))));
+                new RustTides.Solid(OtherTidesParity.love(Seeds.random(i), 4), OtherTidesParity.raisers(Seeds.random(i), center))))));
 
             AttitudeProvider law;
             do law = at.law(r); while (!FreeManeuverParity.starts(law, new FreeMotionParity.Trip(new LocalFramesParity.Pair(frame.orekit(), null), null, null, null, null, job)));
@@ -681,7 +681,7 @@ public final class OtherFramesParity {
 
     /** Mean elements, given and wanted as mean or osculating ones. */
     static void mean(Setting s, int i, Count n) throws Exception {
-        SplittableRandom r = new SplittableRandom(1_000_003L * i + 77_777_777L * series + 5);
+        SplittableRandom r = Seeds.random(1_000_003L * i + 77_777_777L * series + 5);
         AbsoluteDate start = s.date.shiftedBy(r.nextDouble() * 1e6);
         Home h = s.home;
         double mu = h.mu(), share = (r.nextInt(3) == 0 ? -1 : 1) * r.nextDouble();
@@ -766,7 +766,7 @@ public final class OtherFramesParity {
 
     /** State transition matrices, and columns for some parameters. */
     static void matrices(Setting s, int i, Count n) throws Exception {
-        SplittableRandom r = new SplittableRandom(1_000_003L * i + 77_777_777L * series + 6);
+        SplittableRandom r = Seeds.random(1_000_003L * i + 77_777_777L * series + 6);
         AbsoluteDate start = s.date.shiftedBy(r.nextDouble() * 1e6);
         Home h = s.home;
         double mu = h.mu(), length = (r.nextInt(3) == 0 ? -1 : 1) * (600 + r.nextDouble() * 1e4);

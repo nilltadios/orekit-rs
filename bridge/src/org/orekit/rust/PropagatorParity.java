@@ -1118,7 +1118,7 @@ public final class PropagatorParity {
                     (focus == Focus.SPEED ? all.sequential() : all.parallel()).forEach(i -> {
                         // the first half is for the JVM to finish compiling
                         if (focus == Focus.SPEED && i == cases / 2) n.calls = n.orekit = n.rust = 0;
-                        try { one(w, kind, new SplittableRandom(1_000_003L * kind.ordinal() + i + 1_000_000_007L * series), messages == null ? null : messages.get(i), i, series > 0 && series % 2 == 0, focus, n); }
+                        try { one(w, kind, Seeds.random(1_000_003L * kind.ordinal() + i + 1_000_000_007L * series), messages == null ? null : messages.get(i), i, series > 0 && series % 2 == 0, focus, n); }
                         catch (Exception | Error e) { synchronized (n) { if (n.bad++ == 0) { n.first = "case " + i + ": " + e; e.printStackTrace(); } } }
                     });
                     ForceParity.failures += n.bad;

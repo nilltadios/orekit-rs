@@ -18,7 +18,7 @@ import org.orekit.utils.*;
 /** Revisit the two sides of a discontinuity, first by integrating and then in a stored orbit. */
 public final class ReuseParity {
     private static void flight(World w, Arena arena, int when, boolean matrices, boolean fixed) {
-        Script s = new Script(w, new SplittableRandom(7), Kind.NUMERICAL);
+        Script s = new Script(w, Seeds.random(7), Kind.NUMERICAL);
         s.frame = w.frames().getFirst();
         AbsoluteDate at = ForceParity.DATE, start = at.shiftedBy(120), kick = at.shiftedBy(when);
         double mu = EventParity.MU;
