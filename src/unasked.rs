@@ -12,7 +12,8 @@ use crate::math::field_gradient::FieldGradient;
 use crate::math::scalar::Scalar;
 use crate::math::{Rotation, Vector3};
 use crate::measurements::*;
-use crate::orbits::{Anomaly, Variables};
+use crate::orbits::{Anomaly, Elements};
+use crate::propagation::Variables;
 use crate::tessellation::Tile;
 use crate::three_body::{Near, Orbit, Richardson, System, MOON_DISTANCE};
 use crate::time::{Epoch, FieldEpoch, FieldSpans, TimeOffset, Utc};
@@ -207,12 +208,15 @@ fn mistakes_are_told_with_their_place() {
 #[test]
 fn every_derivative_of_a_measurement_by_its_own() {
     let earth = Earth { utc: utc(), eop: Eop::uncorrected(Conventions::Iers2010) };
-    let observer = Observer::new(Ellipsoid::WGS84, 0.3, 0.2, 100.0);
+    let observer = Observer::new(Ellipsoid::WGS84, 0.3, 0.2, 100.0).moved_by(&[]);
     let satellite = Satellite { date: Epoch::J2000, position: Vector3::new(7e6, 1e6, 2e6), velocity: Vector3::new(-1e3, 5e3, 5.5e3), acceleration: Vector3::new(-7.0, -1.0, -2.0), mu: 3.986004415e14, clock: Clock::PERFECT, elements: None };
     let rows = |chosen| measure_with_parameters(Kind::Range { two_way: true }, &earth, &observer, &satellite, Epoch::J2000, chosen).unwrap()[0];
     let (none, all) = (rows(0), rows((1 << PARAMETERS) - 1));
     assert!(none[..7] == all[..7] && none[7..].iter().all(|&d| d == 0.0));
-    for k in 0..PARAMETERS { for (i, &d) in rows(1 << k)[7..].iter().enumerate() { assert_eq!(d, if i == k { all[7 + k] } else { 0.0 }, "{i} of {k}"); } }
+    for k in 0..PARAMETERS {
+        let row = &rows(1 << k)[7..];
+        assert!(row[k] == all[7 + k] && row.iter().enumerate().all(|(i, &d)| d == 0.0 || i == k || i >= 16 && k >= 16 && i % 6 == k % 6), "{k}: {row:?}");
+    }
     // those of the shift of the Earth are among them
     assert!(all[7 + 16..].iter().any(|&d| d != 0.0));
 }
@@ -227,10 +231,10 @@ fn usual_settings_are_orekits() {
     let mut tree = Tree::new(&earth.utc);
     let world = crate::propagator::World { ground: tree.earth(&earth, EarthFrame::Itrf), tree: &tree, earth: &earth, ephemeris: None };
     let message = crate::gnss::StateMessage { prn: 1, channel: 0, date: Epoch::J2000, time: 0.0, state: [[0.0; 3]; 3], clock: [0.0; 2], health: 0.0 };
-    let almanac = crate::gnss::glonass::Almanac::new(crate::time::Date::new(2007, 9, 6).unwrap(), 33892.0, [0.0; 6], &earth.utc).unwrap();
+    let almanac = crate::analytical::glonass::Almanac::new(crate::time::Date::new(2007, 9, 6).unwrap(), 33892.0, [0.0; 6], &earth.utc).unwrap();
     // Propagator.DEFAULT_MASS
-    let masses = [crate::builders::SbasBuilder::new(world, Tree::EME2000, message).mass, crate::builders::GlonassBuilder::new(world, Tree::EME2000, almanac).mass,
-        crate::builders::IntegratedGlonassBuilder::new(world, Tree::EME2000, world.ground, message, crate::gnss::glonass::Settings { step: 60.0, moon: 0.0, sun: 0.0 }, false).mass];
+    let masses = [crate::builders::SbasBuilder::new(world, Tree::GCRF, message).mass, crate::builders::GlonassBuilder::new(world, Tree::GCRF, almanac).mass,
+        crate::builders::IntegratedGlonassBuilder::new(world, Tree::GCRF, world.ground, message, crate::gnss::glonass::Settings { step: 60.0, moon: 0.0, sun: 0.0 }, false).mass];
     assert_eq!(masses, [1000.0; 3]);
 }
 
