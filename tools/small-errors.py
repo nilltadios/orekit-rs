@@ -266,14 +266,18 @@ def not_compiling(folder, lines):
         if l[:1] != "{": continue
         m = json.loads(l).get("message")
         if not isinstance(m, dict) or m.get("level") != "error" or not m["spans"]: continue
-        span = next((s for s in m["spans"] if s["is_primary"]), m["spans"][0])
-        on, text = r"(?:crate::changed::on\(|[A-Z0-9]__)(\d+)\b", open(f"{folder}/{span['file_name']}", "rb").read()
-        # the copy of a body that the place is in comes after its number; a choice between constants is in the place itself
-        inside = re.findall(on, text[span["byte_start"]:span["byte_end"]].decode(errors="replace"))
-        found = inside or re.findall(on, text[:span["byte_start"]].decode())[-1:]
+        # what the compiler evaluates fails at an assertion; the place that led to it is in the notes
+        notes = [s for c in m.get("children", []) for s in c["spans"]] if "evaluation" in m["message"] else []
+        on, found = r"(?:crate::changed::on\(|[A-Z0-9]__)(\d+)\b", []
+        for span in notes + [next((s for s in m["spans"] if s["is_primary"]), m["spans"][0])]:
+            if not os.path.exists(f"{folder}/{span['file_name']}"): continue
+            text = open(f"{folder}/{span['file_name']}", "rb").read()
+            # the copy of a body that the place is in comes after its number; a choice between constants is in the place itself
+            found = re.findall(on, text[span["byte_start"]:span["byte_end"]].decode(errors="replace")) or re.findall(on, text[:span["byte_start"]].decode())[-1:]
+            if found: break
         if found: bad |= set(map(int, found))
         else: others.append(m["rendered"])
-    if others and not bad: sys.exit("\n".join(others[:5]))
+    if others and not bad: raise RuntimeError("does not compile: " + "\n".join(others[:5]))
     return bad
 
 def build(folder, numbers, *what):
@@ -319,7 +323,7 @@ def attempt(wanted, ready=()):
         """The programs for these errors: one, or more when it is too much for one."""
         try: file, some, single = build(f"{FOLDER}/library", list_, "--test", "replay")
         except RuntimeError as e:
-            if len(list_) < 100: raise
+            if len(list_) < 4: return [(None, [], set(list_))]
             print(f"batch {name} of {len(list_)} errors is divided, it {str(e)[-300:]}", flush=True)
             return built(list_[::2], name + "a") + built(list_[1::2], name + "b")
         to = f"{FOLDER}/replay-{name}"; shutil.copy(file, to)
@@ -329,6 +333,9 @@ def attempt(wanted, ready=()):
         try:
             coming = [builder.submit(built, list_, str(k + 1)) for k, list_ in enumerate(batches)]
             for k, binary, some, single in itertools.chain(((-1, *one) for one in ready), ((k, *one) for k, b in enumerate(coming) for one in b.result())):
+                if not binary:
+                    for n in single: found[sign(all_[n])] = ("single", commit)
+                    keep(found); continue
                 start = time.time()
                 usual, reach = {}, collections.defaultdict(list)
                 for tape, (status, seconds, out) in zip(tapes, pool.map(lambda t: play(binary, t, "reach", 900), tapes)):

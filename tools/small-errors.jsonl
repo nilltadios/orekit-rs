@@ -8899,7 +8899,7 @@
 ["New", "src/measurements/partials.rs", "Unknowns::NONE, 0,", "Unknowns::NONE, 1,"]
 ["New", "src/measurements/partials.rs", "3]) - self.known_from(Turn", "3]) + self.known_from(Turn"]
 ["New", "src/measurements/partials.rs", "date, 0)?.0.map(G::row))", "date, 1)?.0.map(G::row))"]
-["New", "src/measurements/partials.rs", "6 + PARAMETERS }>().row()));", "6 }>().row()));"]
+["New", "src/measurements/partials.rs", "if chosen >> WITHOUT_SHIFT == 0 { return Some(estimate::<{ 6 + WITHOUT_SHIFT }>", "if chosen >> (WITHOUT_SHIFT + 1) == 0 { return Some(estimate::<{ 6 + WITHOUT_SHIFT }>"]
 ["New", "src/measurements/passage.rs", "ends[i.min(N - 1)]),", "ends[i.min(N)]),"]
 ["New", "src/measurements/passage.rs", "late - down;", "late + down;"]
 ["New", "src/measurements/passage.rs", "[arrival.shifted(-time),", "[arrival.shifted(time),"]
