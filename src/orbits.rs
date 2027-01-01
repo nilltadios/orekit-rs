@@ -181,6 +181,8 @@ pub trait Elements: Copy {
     }
     /// The same orbit `dt` seconds later, with the kind of angle Orekit then uses.
     fn shifted(&self, mu: f64, dt: f64) -> Self;
+    /// What Orekit says if its search for the angle that belongs to a mean one has no result.
+    fn unsolved() -> Error;
     fn response(&self, mu: f64) -> Response;
     /// Partial derivatives with this kind of angle, given the position and velocity of these elements.
     fn jacobian(&self, kind: Anomaly, mu: f64, p: Vector3, v: Vector3) -> Partials;
@@ -284,6 +286,7 @@ fn axes([(sr, cr), (sp, cp), (si, ci)]: [(f64, f64); 3]) -> [Vector3; 2] {
 }
 
 impl Elements for Keplerian {
+    fn unsolved() -> Error { smooth::no_hyperbola() }
     fn converted(p: Vector3, v: Vector3, mu: f64) -> Result<(Self, [Vector3; 2]), Error> { Ok((Self::from_cartesian_orbit(p, v, mu, Anomaly::Eccentric)?, [p, v])) }
     fn new([a, e, i, perigee, node, anomaly]: [f64; 6], kind: Anomaly) -> Self { Self { a, e, i, perigee, node, anomaly, kind } }
     fn elements(&self) -> [f64; 6] { [self.a, self.e, self.i, self.perigee, self.node, self.anomaly] }
@@ -295,7 +298,8 @@ impl Elements for Keplerian {
         if e < 0.0 { return Err(negative_eccentricity(e)); }
         // Orekit takes a semi-major axis that is not a number for one of a hyperbola here
         if a <= 0.0 || a.is_nan() {
-            let truth = self.angle(Anomaly::True);
+            // at an eccentricity of 1 the semi-major axis decides which equation holds, and that of a hyperbola leads to its very end
+            let truth = if a < 0.0 && e == 1.0 && self.kind != Anomaly::True && self.anomaly != 0.0 { PI.copysign(self.anomaly) } else { self.angle(Anomaly::True) };
             if 1.0 + e * fast::cos(truth) <= 0.0 { return Err(beyond_hyperbola(truth, e)); }
         }
         Ok(())
@@ -481,6 +485,15 @@ mod tests {
                 let x = convert_anomaly(Anomaly::Mean, m, e, Anomaly::Eccentric);
                 assert!((convert_anomaly(Anomaly::Eccentric, x, e, Anomaly::Mean) - m).abs() < 1e-13 * (1.0 + m.abs()));
             }
+        }
+    }
+
+    #[test]
+    fn an_eccentricity_of_1_is_the_end_of_a_hyperbola_and_no_error_of_an_ellipse() {
+        for m in [-400.0, -0.7, 1e-4, 0.3, 90.0] {
+            let check = |a| Keplerian::new([a, 1.0, 0.9, 0.4, 1.1, m], Anomaly::Mean).check();
+            assert!(check(-3e7).unwrap_err().is(Orekit::OrbitAnomalyOutOfHyperbolicRange));
+            assert!(check(3e7).is_ok());
         }
     }
 }

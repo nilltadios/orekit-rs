@@ -9,7 +9,7 @@ use crate::lof::Lof;
 use crate::magnetic::{Field, FieldWork};
 use crate::math::matrix::{transform_covariance, Matrix6};
 use crate::math::Vector3;
-use crate::orbits::Orbit;
+use crate::orbits::{not_closed, Orbit};
 use crate::propagation::Variables;
 use crate::time::Epoch;
 
@@ -152,6 +152,8 @@ pub fn change_type<L>(tree: &Tree<'_>, covariance: &Matrix6, orbit: &Orbit, abou
 /// The covariance after a time (s) of two-body motion, about the same as before: the counterpart of `StateCovariance.shiftedBy`. `orbit` is given in the inertial
 /// frame `home` at the date. Other forces on it only matter for frames that turn and local orbital ones. Errors are those of [`change_frame`], and if there is no orbit then.
 pub fn shifted<L: LocalFrame + Copy + PartialEq>(tree: &Tree<'_>, covariance: &Matrix6, date: Epoch, orbit: &Orbit, home: Frame, about: Reference<L>, dt: f64) -> Result<Matrix6, Error> {
+    // Orekit has no such covariance at all
+    if let Reference::Frame(frame, variables) = about && variables != Variables::Cartesian && !tree.is_inertial(frame) { return Err(no_elements(variables)); }
     let later = orbit.shifted(dt)?;
     let ahead = |c: &Matrix6, variables| Ok(transform_covariance(&transition(orbit, variables, dt)?, c));
     if let Reference::Frame(frame, variables) = about && tree.is_inertial(frame) { return ahead(covariance, variables); }
@@ -162,10 +164,16 @@ pub fn shifted<L: LocalFrame + Copy + PartialEq>(tree: &Tree<'_>, covariance: &M
 
 /// How these variables at another date depend on those now, in two-body motion.
 fn transition(orbit: &Orbit, variables: Variables, dt: f64) -> Result<Matrix6, Error> {
+    // the elements of a hyperbola become an orbit with derivatives in Orekit, which names the class of that
+    let open = |why: Error| match variables {
+        Variables::Circular(_) if why.is(Orekit::HyperbolicOrbitNotHandledAs) => not_closed("FieldCircularOrbit"),
+        Variables::Equinoctial(_) if why.is(Orekit::HyperbolicOrbitNotHandledAs) => not_closed("FieldEquinoctialOrbit"),
+        _ => why,
+    };
     let same = orbit.convert(variables)?;
     let mut values = same.values;
     if let Some(kind) = variables.angle() { values[5] = same.angle_alone(kind)?; }
-    Orbit::new(variables, values, orbit.mu)?.transition(dt)
+    Orbit::new(variables, values, orbit.mu).map_err(open)?.transition(dt)
 }
 
 #[cfg(test)]
