@@ -9,7 +9,7 @@ pub use named::{term_suffix, Model, Reading, Term};
 use crate::ephemeris::window;
 use crate::errors::{Error, Hipparchus, Orekit};
 use crate::math::gradient::Gradient;
-use crate::time::{beyond, too_few, Dated, Epoch, Interpolation, TimeOffset};
+use crate::time::{beyond, given_up, too_few, Dated, Epoch, Interpolation, TimeOffset};
 use std::array::from_fn;
 use std::ops::{Add, Neg, Sub};
 
@@ -127,6 +127,7 @@ impl<T> Clock<T> {
                 Ok(Offset { at: *at, bias, rate, acceleration })
             }
             Self::Sampled(s) => hermite(window(&s.offsets, s.points, at.date, |o| o.at.date).ok_or_else(|| { let [first, last] = s.validity(); beyond(at.date, first, last) })?.iter().map(|o| Offset { at: when(&o.at), bias: read(&o.bias), rate: read(&o.rate), acceleration: read(&o.acceleration) }), at),
+            Self::Aggregated(_) if at.date.0.is_nan() => Err(given_up(at.date)),
             Self::Aggregated(spans) => {
                 let model = spans[..spans.partition_point(|s| s.0 <= at.date)].last().and_then(|s| s.1.as_ref());
                 model.ok_or_else(|| Error::new(Orekit::NoDataGenerated, [at.date.into()]))?.offset_at(at, read, strict)

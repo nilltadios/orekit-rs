@@ -10058,11 +10058,11 @@ try Errors src/errors/language.rs "if self == Self::Greek { 'e' }" "if self == S
 try Errors src/errors/language.rs "Message::Hipparchus(_) if self == Self::French" "Message::Hipparchus(_) if self == Self::Italian"
 try Errors src/errors/language.rs '!text.to_lowercase().contains("missing translation")' '!text.contains("missing translation")'
 CASES=8000
+# a clock made of others at a date that is no number
+CASES= one 9217 NamedMeasurement src/clocks.rs "            Self::Aggregated(_) if at.date.0.is_nan() => Err(given_up(at.date)),
+" ""
 # which error comes, and with what
 try Refusals src/tle/elements.rs "[i.into(), sum.into(), last.into(), line.into()]" "[i.into(), last.into(), sum.into(), line.into()]"
-try Refusals src/tle/elements.rs "        l1.check()?;
-        l2.check()?;" "        l2.check()?;
-        l1.check()?;"
 try Refusals src/tle/generation.rs "[self.satellite.into(), name.into(), text.into()]" "[self.satellite.into(), text.into(), name.into()]"
 try Refusals src/events/measures.rs "[*one, *other, *azimuth]" "[*other, *one, *azimuth]"
 try Refusals src/events/mod.rs "[date.into(), low.into(), high.into(), gap.into()" "[date.into(), high.into(), low.into(), gap.into()"

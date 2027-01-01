@@ -26,6 +26,7 @@ pub use scales::{Leap, Scale, Utc};
 pub use spans::FieldSpans;
 pub use text::{duration_text, month_name, parse_month, zone_text, Interval};
 pub use timeline::{GiveUp, Limits, Timeline};
+pub(crate) use timeline::given_up;
 pub use unit::Unit;
 
 pub const JULIAN_DAY: f64 = 86400.0;

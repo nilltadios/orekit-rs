@@ -18,7 +18,7 @@ pub(super) fn collision(from: Epoch, to: Epoch, other: Epoch) -> Error { Error::
 
 /// A value that is not kept any more.
 #[cold]
-pub(super) fn given_up(date: Epoch) -> Error { Error::new(Orekit::ExpungedSpan, [date.into()]) }
+pub(crate) fn given_up(date: Epoch) -> Error { Error::new(Orekit::ExpungedSpan, [date.into()]) }
 
 impl Limits {
     /// Given the dates of the first and the last change: whether to give up a value, and if so whether that is the first one.
