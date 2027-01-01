@@ -9976,6 +9976,8 @@ try MsisSettings src/atmosphere/msis.rs "if !USUAL && switch == 0.0 { T::ZERO } 
 # products of times that are too large for a whole number of 64 bits
 try Calendar src/time/offset.rs "p as i128 - (1i128 << 64)" "p as i128 - (1i128 << 63)"
 try Calendar src/time/offset.rs "Some(-t.times(p.wrapping_neg())?)" "t.times(p.wrapping_neg())"
+# times as text that are infinite or no number
+try Calendar src/time/offset.rs 's.eq_ignore_ascii_case("NaN")' 's == "NaN"'
 # units in the text format, the parameter of the center, names of satellites, and sections of blanks
 try Ccsds src/ccsds/write.rs "saturating_sub(length)" "saturating_sub(length + 1)"
 try MessageSettings src/ccsds/odm.rs "[self.parsed, self.defaults.mu, self.of_center]" "[self.of_center, self.parsed, self.defaults.mu]"
