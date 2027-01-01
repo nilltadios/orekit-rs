@@ -47,20 +47,24 @@ public final class MessageStreamParity {
     static String maybe(String line) { return random.nextInt(3) == 0 ? line + "\n" : ""; }
 
     /** What a side makes of an input: a text, or the reason why not. */
-    record Result(String text, String problem) { }
+    record Result(String text, String problem, Exception why) { }
     interface Maker { String make() throws Exception; }
     static Result of(Maker maker) {
-        try { return new Result(maker.make(), null); }
-        catch (Exception e) { return new Result(null, e.getClass().getSimpleName() + " " + String.valueOf(e.getMessage()).lines().findFirst().orElse("")); }
+        try { return new Result(maker.make(), null, null); }
+        catch (Exception e) { return new Result(null, e.getClass().getSimpleName() + " " + String.valueOf(e.getMessage()).lines().findFirst().orElse(""), e); }
     }
+    /** The same by Rust, without the errors of something before. */
+    static Result rust(Maker maker) { RustErrors.last(ctx, ""); return of(maker); }
 
     static void same(String what, Result java, Result rust) {
+        if (java.text == null && LENIENT.stream().anyMatch(java.problem::contains)) { lenient++; return; }
         if (java.text == null && rust.text == null) {
             refused++;
             reasons.merge(java.problem.replaceAll("[-\\d.,:TZ]+", "#") + " / " + rust.problem.replaceAll("[-\\d.,:TZ]+", "#"), 1, Integer::sum);
+            String difference = RustErrors.difference(java.why, ctx, "", false);
+            if (difference != null && differ++ == 0) first = what + ": " + difference;
             return;
         }
-        if (java.text == null && LENIENT.stream().anyMatch(java.problem::contains)) { lenient++; return; }
         compared++;
         if (java.text != null && java.text.equals(rust.text)) return;
         if (differ++ > 0) return;
@@ -201,7 +205,7 @@ public final class MessageStreamParity {
             return out.toString();
         });
         try (Arena arena = Arena.ofConfined(); RustCcsds from = rust(kind, template); RustMessageStream out = new RustMessageStream(ctx, from, style, body ? RADIUS : Double.NaN, FLATTENING)) {
-            same(kind + " " + (elements == null ? type == null ? "" : type : elements) + " " + style + "\n" + (System.getProperty("trace") == null ? "" : template), java, of(() -> {
+            same(kind + " " + (elements == null ? type == null ? "" : type : elements) + " " + style + "\n" + (System.getProperty("trace") == null ? "" : template), java, rust(() -> {
                 StringBuilder text = new StringBuilder();
                 for (int i = 0; i < segments.size(); i++) {
                     List<SpacecraftState> states = segments.get(i);
@@ -268,7 +272,7 @@ public final class MessageStreamParity {
             Object parsed = java(oem ? Kind.OEM : Kind.OCM, template);
             try (RustCcsds from = rust(oem ? Kind.OEM : Kind.OCM, template)) {
                 var satellite = java.getSatellites().get(id);
-                same(name + " " + id + " as " + (oem ? "OEM" : "OCM " + type) + " " + style, of(() -> written(parsed, java, null, style, body)), of(() -> {
+                same(name + " " + id + " as " + (oem ? "OEM" : "OCM " + type) + " " + style, of(() -> written(parsed, java, null, style, body)), rust(() -> {
                     if (rust != null) return new String(RustMessageStream.whole(ctx, from, rust, style, body ? RADIUS : Double.NaN, FLATTENING, MU), StandardCharsets.UTF_8);
                     if (satellite == null) throw new IOException("no such satellite");
                     return pieces(from, satellite.getSegments(), oem, style, body);
@@ -282,7 +286,7 @@ public final class MessageStreamParity {
         Aem data = (Aem) java(Kind.AEM, text);
         Object parsed = java(Kind.AEM, template);
         try (RustCcsds from = rust(Kind.AEM, template); RustCcsds file = rust(Kind.AEM, text)) {
-            same("AEM " + style, of(() -> written(parsed, null, data, style, false)), of(() -> new String(RustMessageStream.whole(ctx, from, file, style, Double.NaN, 0, MU), StandardCharsets.UTF_8)));
+            same("AEM " + style, of(() -> written(parsed, null, data, style, false)), rust(() -> new String(RustMessageStream.whole(ctx, from, file, style, Double.NaN, 0, MU), StandardCharsets.UTF_8)));
         }
     }
 
@@ -363,6 +367,8 @@ public final class MessageStreamParity {
         });
         for (String type : CcsdsParity.TYPES) check("AEM of made-up attitudes as AEM with " + type, type.contains("ANGVEL") ? 0 : n / 20, () -> repeat(n / 5, () -> attitudes(aem(one(List.of(CcsdsParity.TYPES))), aem(type))));
         if (System.getProperty("trace") != null) reasons.forEach((why, times) -> System.out.println(times + " " + why));
+        System.out.println(RustErrors.compared());
+        RustErrors.OTHER.values().forEach(System.out::println);
         // the messages have different lengths otherwise
         if (failed == 0) speed();
         System.out.println(failed == 0 ? "ALL BYTES IDENTICAL" : failed + " TESTS FAILED");

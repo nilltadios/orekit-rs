@@ -305,7 +305,7 @@ fn unit(words: &str, how: &mut Reading) -> Option<f64> {
     let short = PREFIXES.iter().fold(words.to_uppercase(), |text, (name, symbol)| text.replace(name, symbol));
     let short = [("METERS", "m"), ("METER", "m"), ("SECONDS", "s"), ("SECOND", "s"), ("SEC", "s")].iter().fold(short, |text, (name, symbol)| text.replace(name, symbol));
     let unit = Unit::read(&short, how);
-    Some(unit.or_else(|| how.fail(Error::new(Orekit::UnknownUnit, [short.into()])))?.scale)
+    Some(how.part(unit)?.scale)
 }
 
 #[cfg(test)]

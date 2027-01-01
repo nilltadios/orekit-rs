@@ -2,6 +2,7 @@
 use super::{vector, EphemerisFile, Frame, Point, Satellite, Segment};
 use crate::ccsds::names::{celestial_frame, FrameKind, FrameName};
 use crate::ccsds::times::{read_time_system, Clock, Counter, Reads, Times};
+use crate::errors::{Error, Orekit, Part};
 use crate::reading::Reading;
 use std::cell::Cell;
 use crate::ccsds::token::*;
@@ -99,10 +100,10 @@ impl Oem {
     /// Reads a message. `default_degree` is used for segments without INTERPOLATION_DEGREE (Orekit's default is 1).
     ///
     /// As in Orekit, numbers that are missing in XML are NaN, and a covariance without all of its rows is left out, as are metadata without anything after them, unless they are the last ones.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, default_degree: i32) -> Result<Self, String> { Self::read(bytes, times, default_degree, &mut Reading::strict()) }
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, default_degree: i32) -> Outcome<Self> { Self::read(bytes, times, default_degree, &mut Reading::strict()) }
 
     /// The same, strictly or like Orekit, see [`crate::reading`].
-    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, default_degree: i32, how: &mut Reading) -> Result<Self, String> {
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, default_degree: i32, how: &mut Reading) -> Outcome<Self> {
         let noted = Cell::default();
         let mut reader = Reader {
             core: Core::new(bytes, &FORMAT, times.into(), how, &noted), default_degree, draft: None, block: None, vector: None, matrix: None, row: 0, in_covariance: false,
@@ -121,8 +122,8 @@ impl<'u> Parser<'u> for Reader<'u> {
             LINES => self.line(t),
             MATRIX => self.matrix_line(t),
             BLOCK => self.block(t),
-            VECTOR => self.vector(t),
-            _ => { self.core.next = State::Own(BLOCK); self.matrix_entry(t) }
+            VECTOR => offered(self.vector(t)),
+            _ => { self.core.next = State::Own(BLOCK); offered(self.matrix_entry(t)) }
         }
     }
 
@@ -135,41 +136,15 @@ impl<'u> Parser<'u> for Reader<'u> {
 
     fn metadata(&mut self, t: &Token) -> Outcome<bool> {
         self.core.next = State::Structure;
-        let (reads, m) = (self.core.reads, self.draft.as_mut().ok_or("no segment is open")?);
-        let date = |system: Option<&str>| clock(reads, system.ok_or("TIME_SYSTEM must come before dates")?)?.read(t.content);
-        let entry = t.kind == Kind::Entry;
-        match t.name {
-            "COMMENT" => return Ok(m.comments.add(t)),
-            "TIME_SYSTEM" | "OBJECT_NAME" | "OBJECT_ID" | "CENTER_NAME" | "REF_FRAME" | "REF_FRAME_EPOCH" | "START_TIME" | "STOP_TIME"
-                | "USEABLE_START_TIME" | "USEABLE_STOP_TIME" | "INTERPOLATION" | "INTERPOLATION_DEGREE" if !entry => return Ok(true),
-            "TIME_SYSTEM" => m.time_system = Some(read_time_system(&uppercase(t.content))?),
-            "OBJECT_NAME" => m.object_name = Some(uppercase(t.content)),
-            "OBJECT_ID" => m.object_id = Some(uppercase(t.content)),
-            "CENTER_NAME" => m.center = Some(uppercase(t.content)),
-            "REF_FRAME" => m.frame = Some({ let name = frame_text(t.content); celestial_frame(&name).unwrap_or(name) }),
-            "REF_FRAME_EPOCH" => m.frame_epoch = Some(uppercase(t.content)),
-            "START_TIME" => m.dates[0] = Some(date(m.time_system)?),
-            "STOP_TIME" => m.dates[1] = Some(date(m.time_system)?),
-            "USEABLE_START_TIME" => m.dates[2] = Some(date(m.time_system)?),
-            "USEABLE_STOP_TIME" => m.dates[3] = Some(date(m.time_system)?),
-            "INTERPOLATION" => {
-                let name = t.content.replace(' ', "_").to_uppercase();
-                m.interpolation = Some(INTERPOLATIONS.into_iter().find(|i| *i == name).ok_or("unknown interpolation")?);
-            }
-            "INTERPOLATION_DEGREE" => m.degree = t.content.parse().map_err(|_| "wrong degree")?,
-            _ => return Ok(false),
-        }
-        m.comments.closed = true;
-        Ok(true)
+        offered(self.description(t))
     }
 
     fn end_metadata(&mut self) -> Outcome {
-        let m = self.draft.as_mut().ok_or("no segment is open")?;
-        let system = m.time_system.ok_or("TIME_SYSTEM is missing")?;
-        if let Some(text) = &m.frame_epoch { m.frame_date = Some(clock(self.core.reads, system)?.read(text)?); }
-        let missing = [("OBJECT_NAME", m.object_name.is_none()), ("OBJECT_ID", m.object_id.is_none()), ("CENTER_NAME", m.center.is_none()),
+        let m = self.draft.as_mut().ok_or_else(|| Error::unchecked("no segment is open"))?;
+        if let Some(text) = &m.frame_epoch { m.frame_date = Some(clock(self.core.reads, m.time_system.ok_or_else(|| Error::unchecked("REF_FRAME_EPOCH without TIME_SYSTEM"))?)?.read(text)?); }
+        let keys = [("TIME_SYSTEM", m.time_system.is_none()), ("OBJECT_NAME", m.object_name.is_none()), ("OBJECT_ID", m.object_id.is_none()), ("CENTER_NAME", m.center.is_none()),
             ("REF_FRAME", m.frame.is_none()), ("START_TIME", m.dates[0].is_none()), ("STOP_TIME", m.dates[1].is_none())];
-        if let Some((key, _)) = missing.iter().find(|m| m.1) { return Err(format!("{key} is missing")); }
+        if let Some((key, _)) = keys.iter().find(|m| m.1) { return Err(missing(key)); }
         self.core.next = if self.core.xml { State::Structure } else { State::Own(LINES) };
         Ok(())
     }
@@ -182,12 +157,9 @@ impl<'u> Parser<'u> for Reader<'u> {
 
     fn end_data(&mut self) -> Outcome {
         (self.matrix, self.in_covariance) = (None, false);
-        let (m, block) = (self.draft.take().ok_or("no segment is open")?, self.block.take().ok_or("no data after the metadata")?);
+        let (m, block) = (self.draft.take().ok_or_else(|| Error::refused("data without metadata"))?, self.block.take().ok_or_else(|| Error::unchecked("no data after the metadata"))?);
         let ([Some(start), Some(stop), from, to], Some(object_name), Some(object_id), Some(center), Some(frame), Some(time_system)) =
-            (m.dates, m.object_name, m.object_id, m.center, m.frame, m.time_system) else { return Err("unfinished metadata".into()) };
-        if let Some(first) = self.metadata.first() && first.time_system != time_system {
-            return Err(format!("segments in both {} and {time_system}", first.time_system));
-        }
+            (m.dates, m.object_name, m.object_id, m.center, m.frame, m.time_system) else { return Err(Error::unchecked("unfinished metadata")) };
         let id = if object_id == "UNKNOWN" { &object_name } else { &object_id };
         let number = self.file.segments.len();
         match self.file.satellites.iter_mut().find(|s| s.id == *id) {
@@ -209,6 +181,35 @@ impl<'u> Parser<'u> for Reader<'u> {
 fn clock<'u>(reads: Reads<'u>, system: &str) -> Outcome<Clock<'u>> { reads.clock(system, reads.times.mission, Counter::PLAIN) }
 
 impl Reader<'_> {
+    fn description(&mut self, t: &Token) -> Outcome<bool> {
+        let (reads, m) = (self.core.reads, self.draft.as_mut().ok_or_else(|| Error::unchecked("no segment is open"))?);
+        let date = |system: Option<&str>| clock(reads, system.ok_or_else(|| Error::new(Orekit::CcsdsTimeSystemNotReadYet, [t.line.into(), Part::File]))?)?.read(t.content);
+        let entry = t.kind == Kind::Entry;
+        match t.name {
+            "COMMENT" => return Ok(m.comments.add(t)),
+            "TIME_SYSTEM" | "OBJECT_NAME" | "OBJECT_ID" | "CENTER_NAME" | "REF_FRAME" | "REF_FRAME_EPOCH" | "START_TIME" | "STOP_TIME"
+                | "USEABLE_START_TIME" | "USEABLE_STOP_TIME" | "INTERPOLATION" | "INTERPOLATION_DEGREE" if !entry => return Ok(true),
+            "TIME_SYSTEM" => m.time_system = Some(read_time_system(&uppercase(t.content))?),
+            "OBJECT_NAME" => m.object_name = Some(uppercase(t.content)),
+            "OBJECT_ID" => m.object_id = Some(uppercase(t.content)),
+            "CENTER_NAME" => m.center = Some(uppercase(t.content)),
+            "REF_FRAME" => m.frame = Some({ let name = frame_text(t.content); celestial_frame(&name).unwrap_or(name) }),
+            "REF_FRAME_EPOCH" => m.frame_epoch = Some(uppercase(t.content)),
+            "START_TIME" => m.dates[0] = Some(date(m.time_system)?),
+            "STOP_TIME" => m.dates[1] = Some(date(m.time_system)?),
+            "USEABLE_START_TIME" => m.dates[2] = Some(date(m.time_system)?),
+            "USEABLE_STOP_TIME" => m.dates[3] = Some(date(m.time_system)?),
+            "INTERPOLATION" => {
+                let name = t.content.replace(' ', "_").to_uppercase();
+                m.interpolation = Some(INTERPOLATIONS.into_iter().find(|i| *i == name).ok_or_else(|| t.wrong())?);
+            }
+            "INTERPOLATION_DEGREE" => m.degree = t.content.parse().map_err(|_| t.wrong())?,
+            _ => return Ok(false),
+        }
+        m.comments.closed = true;
+        Ok(true)
+    }
+
     /// A line with a state.
     fn line(&mut self, t: &Token) -> Outcome<bool> {
         self.core.next = State::Own(MATRIX);
@@ -218,16 +219,16 @@ impl Reader<'_> {
             return Ok(true);
         }
         if t.kind != Kind::Raw { return Ok(false); }
-        let system = self.draft.as_ref().and_then(|m| m.time_system).ok_or("no segment is open")?;
+        let system = self.draft.as_ref().and_then(|m| m.time_system).ok_or_else(|| Error::unchecked("no segment is open"))?;
         let mut fields = [""; 10];
         let mut n = 0;
         for word in words(t.content) {
-            *fields.get_mut(n).ok_or("too many columns")? = word;
+            if let Some(f) = fields.get_mut(n) { *f = word; }
             n += 1;
         }
-        if n != 7 && n != 10 { return Err(format!("{n} columns instead of 7 or 10")); }
-        let date = clock(self.core.reads, system)?.read(fields[0])?;
-        let read = |k: usize| vector(&fields[3 * k + 1..3 * k + 4], 1.0e3).ok_or("wrong number");
+        if n != 7 && n != 10 { return Err(t.wrong_line(&normalized(t.content))); }
+        let date = clock(self.core.reads, system)?.read(fields[0]).map_err(|e| in_line(e, t, t.content))?;
+        let read = |k: usize| vector(&fields[3 * k + 1..3 * k + 4], 1.0e3).ok_or_else(|| t.wrong_line(t.content));
         block.points.push(Point { date, state: [read(0)?, read(1)?, if n == 10 { read(2)? } else { [0.0; 3] }] });
         block.without_acceleration |= n == 7;
         Ok(true)
@@ -242,33 +243,35 @@ impl Reader<'_> {
         }
         if t.kind != Kind::Raw {
             if !self.in_covariance { return Ok(false); }
-            if self.matrix.is_none() { self.row = 0; } else if self.row > 0 { return Err("incomplete covariance".into()); }
+            if self.matrix.is_none() { self.row = 0; } else if self.row > 0 { return Err(t.wrong()); }
             self.matrix.get_or_insert_with(Matrix::new);
-            return self.matrix_entry(t);
+            return offered(self.matrix_entry(t));
         }
-        let (row, matrix) = (self.row, self.matrix.as_mut().ok_or("covariance without EPOCH")?);
         let text = normalized(t.content);
-        if text.split(' ').count() != row + 1 { return Err(format!("wrong number of columns in row {} of a covariance", row + 1)); }
-        for (j, word) in text.split(' ').enumerate() { matrix.set(row, j, 1.0e6 * read_number(word)?); }
+        // without a key before them there is no row that would fit
+        let Some(matrix) = self.matrix.as_mut() else { return Err(if self.row == 0 && plain_number(&text).is_ok() { Error::unchecked("a line of a covariance that has not begun") } else { t.wrong_line(&text) }) };
+        let row = self.row;
+        if text.split(' ').count() != row + 1 { return Err(t.wrong_line(&text)); }
+        for (j, word) in text.split(' ').enumerate() { matrix.set(row, j, 1.0e6 * plain_number(word).map_err(|_| t.wrong_line(&text))?); }
         self.row += 1;
         if self.row == 6 { self.end_matrix()?; }
         Ok(true)
     }
 
     fn end_matrix(&mut self) -> Outcome {
-        let m = self.matrix.take().ok_or("no covariance is open")?;
+        let m = self.matrix.take().ok_or_else(|| Error::unchecked("no covariance is open"))?;
         let covariance = Covariance { comments: m.comments.lines, epoch: m.epoch, frame: m.frame, matrix: m.values };
-        self.block.as_mut().ok_or("no segment is open")?.covariances.push(covariance);
+        self.block.as_mut().ok_or_else(|| Error::unchecked("no segment is open"))?.covariances.push(covariance);
         Ok(())
     }
 
     fn matrix_entry(&mut self, t: &Token) -> Outcome<bool> {
-        let m = self.matrix.as_mut().ok_or("no covariance is open")?;
+        let m = self.matrix.as_mut().ok_or_else(|| Error::unchecked("no covariance is open"))?;
         match t.name {
             "COMMENT" => return Ok(m.comments.add(t)),
             "EPOCH" | "COV_REF_FRAME" if t.kind != Kind::Entry => return Ok(true),
             "EPOCH" => {
-                let system = self.draft.as_ref().and_then(|m| m.time_system).ok_or("no segment is open")?;
+                let system = self.draft.as_ref().and_then(|m| m.time_system).ok_or_else(|| Error::unchecked("no segment is open"))?;
                 m.epoch = Some(clock(self.core.reads, system)?.read(t.content)?);
                 m.comments.closed = true;
             }
@@ -278,7 +281,7 @@ impl Reader<'_> {
             }
             _ => {
                 let Some((i, j)) = covariance_key(t.name) else { return Ok(false) };
-                if t.kind == Kind::Entry { m.set(i, j, read_value(t, Unit::km(2, (i / 3 + j / 3) as i8))?); }
+                if t.kind == Kind::Entry { m.set(i, j, read_value(t, Unit::km(2, (i / 3 + j / 3) as i8), ["km²", "km²/s", "km²/s²"][i / 3 + j / 3])?); }
             }
         }
         Ok(true)
@@ -286,7 +289,7 @@ impl Reader<'_> {
 
     /// Data of a segment in XML.
     fn block(&mut self, t: &Token) -> Outcome<bool> {
-        let block = self.block.as_mut().ok_or("no segment is open")?;
+        let block = self.block.as_mut().ok_or_else(|| Error::unchecked("no segment is open"))?;
         match (t.name, t.kind) {
             ("COMMENT", Kind::Entry) => block.comments.push(normalized(t.content)),
             ("COMMENT", _) => {}
@@ -295,7 +298,7 @@ impl Reader<'_> {
                 self.core.next = State::Own(VECTOR);
             }
             ("stateVector", _) => {
-                let v = self.vector.take().ok_or("no state vector is open")?;
+                let v = self.vector.take().ok_or_else(|| Error::unchecked("no state vector is open"))?;
                 let without_acceleration = v.values[6..].iter().all(Option::is_none);
                 let missing = |k: usize| if k > 5 && without_acceleration { 0.0 } else { f64::NAN };
                 block.undated |= v.epoch.is_none();
@@ -320,18 +323,18 @@ impl Reader<'_> {
 
     fn vector(&mut self, t: &Token) -> Outcome<bool> {
         self.core.next = State::Own(BLOCK);
-        let v = self.vector.as_mut().ok_or("no state vector is open")?;
+        let v = self.vector.as_mut().ok_or_else(|| Error::unchecked("no state vector is open"))?;
         match t.name {
             "COMMENT" => return Ok(v.comments.add(t)),
             "EPOCH" => if t.kind == Kind::Entry {
-                let system = self.draft.as_ref().and_then(|m| m.time_system).ok_or("no segment is open")?;
+                let system = self.draft.as_ref().and_then(|m| m.time_system).ok_or_else(|| Error::unchecked("no segment is open"))?;
                 v.epoch = Some(clock(self.core.reads, system)?.read(t.content)?);
                 v.comments.closed = true;
             },
             name => {
                 let Some(k) = ["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT", "X_DDOT", "Y_DDOT", "Z_DDOT"].iter().position(|c| *c == name) else { return Ok(false) };
                 if t.kind == Kind::Entry {
-                    v.values[k] = Some(read_value(t, Unit::km(1, k as i8 / 3))?);
+                    v.values[k] = Some(read_value(t, Unit::km(1, k as i8 / 3), ["km", "km/s", "km/s²"][k / 3])?);
                     v.comments.closed = true;
                 }
             }
@@ -339,9 +342,11 @@ impl Reader<'_> {
         Ok(true)
     }
 
-    fn finish(mut self) -> Result<Oem, String> {
-        if self.draft.is_some() && self.block.is_none() { return Err("metadata at the end of the message".into()); }
+    fn finish(mut self) -> Outcome<Oem> {
+        if self.draft.is_some() && self.block.is_none() { return Err(Error::unchecked("metadata at the end of the message")); }
         if self.draft.is_some() || self.block.is_some() { self.end_data()?; }
+        let mut systems = self.metadata.iter().map(|m| m.time_system);
+        if let Some(first) = systems.next() && let Some(other) = systems.find(|s| *s != first) { return Err(Error::new(Orekit::CcsdsInconsistentTimeSystems, [first.into(), other.into()])); }
         Ok(Oem { header: self.core.finish_header(), metadata: self.metadata, file: self.file })
     }
 }

@@ -2,6 +2,7 @@
 //! velocity and acceleration, translation, its velocity and its acceleration; what the wanted detail leaves out is zero.
 use super::bodies::{center, frame, read, write, FrameOf, SIZE};
 use super::interpolation::{Row, NO_ROW};
+use super::errors::said;
 use super::Context;
 use crate::bodies::Ephemeris;
 use crate::ccsds::Motion;
@@ -38,7 +39,12 @@ impl Growing {
     pub(super) fn answer(&mut self, result: Result<Frame, impl Display>) -> i32 {
         match result { Ok(frame) => self.give(frame), Err(e) => self.fail(e) }
     }
+    /// The same with an error that is kept as well.
+    pub(super) fn found(&mut self, result: Result<Frame, Error>) -> i32 {
+        match result { Ok(frame) => self.give(frame), Err(e) => self.refuse(e) }
+    }
     pub(super) fn fail(&mut self, e: impl Display) -> i32 { self.error = e.to_string(); -1 }
+    pub(super) fn refuse(&mut self, e: Error) -> i32 { let text = said(e); self.fail(text) }
     pub(super) fn done(&mut self, result: Result<(), impl Display>) -> i32 { result.map_or_else(|e| self.fail(e), |()| 0) }
 }
 

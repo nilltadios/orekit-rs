@@ -4,13 +4,15 @@ use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::ephemeris::{EphemerisFile, Frame, Point, Satellite, Segment};
 use crate::frames::{self, Tree};
 use crate::math::{fast, Vector3};
-use super::frames::{NameError, Names};
+use super::frames::Names;
+use super::token::Outcome;
+use crate::errors::Error;
 
 impl Ocm {
     /// The trajectories as an ephemeris file with one satellite, or one of them alone. As in Orekit, all are interpolated by Hermite polynomials through one point more than INTERPOLATION_DEGREE, whatever INTERPOLATION says.
     /// The gravitational parameter is that which was given to the reader, not the one in the message. `body` is the ellipsoid of geodetic coordinates, whose center is that of the frame.
-    pub fn orbits(&self, body: Option<Ellipsoid>, only: Option<usize>) -> Result<EphemerisFile, String> {
-        let all = match only { Some(i) => self.trajectories.get(i..=i).ok_or("no such trajectory")?, None => &self.trajectories };
+    pub fn orbits(&self, body: Option<Ellipsoid>, only: Option<usize>) -> Outcome<EphemerisFile> {
+        let all = match only { Some(i) => self.trajectories.get(i..=i).ok_or_else(|| Error::unchecked("no such trajectory"))?, None => &self.trajectories };
         let segments = all.iter().map(|t| self.segment(t, body)).collect::<Result<Vec<_>, _>>()?;
         Ok(EphemerisFile { satellites: vec![Satellite { id: self.satellite().into(), segments: (0..segments.len()).collect() }], segments })
     }
@@ -18,8 +20,8 @@ impl Ocm {
     /// Name of the object, or else one of its designators.
     pub fn satellite(&self) -> &str { ["OBJECT_NAME", "INTERNATIONAL_DESIGNATOR", "OBJECT_DESIGNATOR"].iter().find_map(|k| self.metadata.text(k)).unwrap_or("UNKNOWN") }
 
-    fn segment(&self, t: &History, body: Option<Ellipsoid>) -> Result<Segment, String> {
-        let (Some(&start), Some(&stop)) = (t.epochs.first(), t.epochs.last()) else { return Err("a trajectory without states".into()) };
+    fn segment(&self, t: &History, body: Option<Ellipsoid>) -> Outcome<Segment> {
+        let (Some(&start), Some(&stop)) = (t.epochs.first(), t.epochs.last()) else { return Err(Error::unchecked("a trajectory without states")) };
         let triple = |s: &[f64; 9], k: usize| [s[k], s[k + 1], s[k + 2]];
         let points = t.epochs.iter().enumerate().map(|(i, &date)| self.state(t, i, body).map(|s| Point { date, state: [triple(&s, 0), triple(&s, 3), triple(&s, 6)] })).collect::<Result<_, _>>()?;
         let derivatives = match t.metadata.text("TRAJ_TYPE") { Some("CARTP") => 0, Some("CARTPVA") => 2, _ => 1 };
@@ -28,7 +30,7 @@ impl Ocm {
     }
 
     /// The frame of a trajectory in a tree, and the inertial one of its orbits.
-    pub fn frames<'a>(&self, names: &mut Names<'a>, tree: &mut Tree<'a>, trajectory: usize) -> Result<[frames::Frame; 2], NameError> {
+    pub fn frames<'a>(&self, names: &mut Names<'a>, tree: &mut Tree<'a>, trajectory: usize) -> Outcome<[frames::Frame; 2]> {
         let frame = names.states(tree, &self.trajectories[trajectory].metadata)?;
         Ok([frame, names.inertial(tree, frame)])
     }

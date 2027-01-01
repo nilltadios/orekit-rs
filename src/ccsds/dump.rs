@@ -5,6 +5,7 @@ use super::times::Times;
 use super::names::{Center, FrameKind};
 use super::write::{Style, Writer};
 use super::{Header, User};
+use crate::errors::Error;
 use crate::time::{Epoch, Utc};
 use std::fmt::Write;
 
@@ -17,13 +18,13 @@ pub struct Columns<'a> { pub epochs: &'a [Epoch], pub kinds: &'a [u8], pub value
 pub trait Message {
     fn dump(&self, out: &mut Dump);
     /// Adds the message to a text; fails if something mandatory is missing.
-    fn put(&self, out: &mut Writer) -> Result<(), String>;
+    fn put(&self, out: &mut Writer) -> Result<(), Error>;
     /// The message as `KEY = value` text, the same as Orekit writes with its default settings.
-    fn write(&self, utc: &Utc) -> Result<String, String> { self.write_as(Style::TEXT, utc) }
+    fn write(&self, utc: &Utc) -> Result<String, Error> { self.write_as(Style::TEXT, utc) }
     /// The same bytes as Orekit writes, in the text format or in XML.
-    fn write_as(&self, style: Style, utc: &Utc) -> Result<String, String> { self.write_with(style, utc.into()) }
+    fn write_as(&self, style: Style, utc: &Utc) -> Result<String, Error> { self.write_with(style, utc.into()) }
     /// The same for messages in rarer time systems, or with dates that count from that of a mission.
-    fn write_with(&self, style: Style, times: Times) -> Result<String, String> {
+    fn write_with(&self, style: Style, times: Times) -> Result<String, Error> {
         let mut out = Writer::new(style, times);
         self.put(&mut out)?;
         out.finish()

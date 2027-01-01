@@ -58,21 +58,38 @@ public final class UnitsParity {
     static void unit(CrdParity.Lines l, double value, Supplier<Unit> unit) {
         try {
             Unit u = unit.get();
-            if (u == Unit.NONE) throw new OrekitException(org.orekit.errors.OrekitMessages.UNKNOWN_UNIT, "n/a");
             l.add("unit", u.getScale(), u.toSI(value), u.fromSI(value), u.sameDimensionSI().getName(), u.getMass().getNumerator(), u.getMass().getDenominator(), u.getLength().getNumerator(), u.getLength().getDenominator(),
                 u.getTime().getNumerator(), u.getTime().getDenominator(), u.getCurrent().getNumerator(), u.getCurrent().getDenominator(), u.getAngle().getNumerator(), u.getAngle().getDenominator());
-        } catch (OrekitException | MathRuntimeException | NullPointerException e) { l.add("none"); }
+        } catch (RuntimeException e) { l.add(error(e)); }
     }
+
+    /** What the port refuses, by what it says then. */
+    static final class Own extends RuntimeException {
+        Own(String name) { super(name); }
+    }
+
+    static String error(RuntimeException e) {
+        String line = e instanceof Own ? "!" + e.getMessage() : RustErrors.line(e);
+        ERRORS.merge(line.split("!")[1], 1, Integer::sum);
+        return line;
+    }
+
+    /** How often each error was compared. */
+    static final Map<String, Integer> ERRORS = new java.util.concurrent.ConcurrentSkipListMap<>();
 
     /** Numbers of more than 31 bits, for which Orekit silently takes others; read strictly, there is no unit. */
     static final Pattern TOO_LARGE = Pattern.compile("0*([1-9][0-9]{10,}|[3-9][0-9]{9}|2[2-9][0-9]{8}|21[5-9][0-9]{7}|214[89][0-9]{6}|2147[5-9][0-9]{5}|21474[9][0-9]{4}|214748[4-9][0-9]{3}|2147483[7-9][0-9]{2}|21474836[5-9][0-9]|214748364[89])");
 
     /** With such numbers there is no unit if they are read strictly. */
     static Unit read(String text, boolean strict) {
-        if (strict && TOO_LARGE.matcher(text).find()) throw new NullPointerException();
+        if (strict && TOO_LARGE.matcher(text).find()) throw new Own("DAMAGED");
         Unit u = Unit.parse(text);
-        if (u == Unit.NONE) throw new NullPointerException();
+        if (u == Unit.NONE) throw new Own("REFUSED");
         return u;
+    }
+
+    static boolean refused(String text) {
+        try { return Unit.parse(text) == Unit.NONE; } catch (RuntimeException e) { return true; }
     }
 
     static String orekit(boolean strict, String a, String b, int numerator, int denominator, double value) {
@@ -82,7 +99,7 @@ public final class UnitsParity {
         unit(l, value, () -> read(a, strict).multiply("", read(b, strict)));
         unit(l, value, () -> read(a, strict).divide("", read(b, strict)));
         unit(l, value, () -> read(a, strict).power("", new Fraction(numerator, denominator)));
-        try { l.add("converted", new UnitsConverter(read(a, strict), read(b, strict)).convert(value)); } catch (OrekitException | MathRuntimeException | NullPointerException e) { l.add("none"); }
+        try { l.add("converted", new UnitsConverter(read(a, strict), read(b, strict)).convert(value)); } catch (RuntimeException e) { l.add(error(e)); }
         return l.all.toString();
     }
 
@@ -92,13 +109,14 @@ public final class UnitsParity {
     static Result compare(SplittableRandom r, String a, String b) {
         int numerator = r.nextInt(-3, 4), denominator = r.nextInt(8) == 0 ? r.nextInt(-2, 7) : r.nextInt(1, 4);
         double value = (r.nextDouble() - 0.5) * Math.pow(10, r.nextInt(-5, 6));
-        boolean strict = r.nextInt(4) == 0;
+        // with something else that is wrong, it depends on which comes first
+        boolean strict = r.nextInt(4) == 0 && Stream.of(a, b).noneMatch(x -> TOO_LARGE.matcher(x).find() && refused(x));
         String java = orekit(strict, a, b, numerator, denominator, value), rust;
         try (RustReading how = strict ? RustReading.strict() : RustReading.likeOrekit()) {
             rust = RustUnits.text(a, b, numerator, denominator, value, how);
             // what is noted is what reading strictly refuses
-            if (!strict && java.lines().skip(1).limit(2).noneMatch("none"::equals) && how.problems().isEmpty() == TOO_LARGE.matcher(a + " " + b).find()) rust += "\nproblems: " + how.problems();
-            if (!strict && !how.problems().isEmpty() && java.contains("unit")) LARGE.increment();
+            if (!strict && java.lines().skip(1).limit(2).noneMatch(x -> x.startsWith("!")) && how.problems().isEmpty() == TOO_LARGE.matcher(a + " " + b).find()) rust += "\nproblems: " + how.problems();
+            if (!strict && !how.problems().isEmpty() && java.contains("\nunit|")) LARGE.increment();
         }
         return new Result(java.lines().filter(l -> l.startsWith("unit")).count(), java.equals(rust) ? List.of() : List.of("[" + a + "] and [" + b + "], power " + numerator + "/" + denominator + "\n  Orekit" + java.replace("\n", "\n    ") + "\n  Rust" + rust.replace("\n", "\n    ")));
     }
@@ -134,10 +152,11 @@ public final class UnitsParity {
             String deep = open.repeat(n1) + "m" + ")".repeat(n1);
             boolean java;
             try { java = Unit.parse(deep) != null; } catch (OrekitException | MathRuntimeException | StackOverflowError e) { java = false; }
-            if (java == RustUnits.text(deep, "m", 1, 1, 1).lines().skip(1).findFirst().orElse("none").equals("none")) bad1.add(n1 + " times " + open + ": Orekit " + (java ? "reads" : "refuses") + " it");
+            if (java == RustUnits.text(deep, "m", 1, 1, 1).lines().skip(1).findFirst().orElse("!").startsWith("!")) bad1.add(n1 + " times " + open + ": Orekit " + (java ? "reads" : "refuses") + " it");
         }
         System.out.printf("%s many parentheses: %d differ %s%n", bad1.isEmpty() ? "PASS" : "FAIL", bad1.size(), bad1);
         bad[0] += bad1.size();
+        System.out.println("errors: " + ERRORS);
         System.out.printf("%,d of them with a number that does not fit in 32 bits%n", LARGE.sum());
         if (LARGE.sum() < n / 40) { System.out.println("too few"); bad[0]++; }
         System.out.println(bad[0] == 0 ? "ALL BIT-IDENTICAL" : bad[0] + " VALUES DIFFER");

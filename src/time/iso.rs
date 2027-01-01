@@ -25,9 +25,11 @@ fn digits(text: &[u8], n: usize) -> Option<i32> {
 }
 
 fn parse_date(text: &str) -> Result<Date, Error> {
-    let year = text.strip_prefix('-').unwrap_or(text).split_once('-').map_or("", |(year, _)| year);
-    if year.len() > 4 && year.bytes().all(|c| c.is_ascii_digit()) && year.parse::<i32>().map_or(true, |y| y > MAX_YEAR) { return Err(Error::refused(format!("a date beyond the year {MAX_YEAR}"))); }
-    form_of_date(text).unwrap_or_else(|| Err(Error::new(Orekit::NonExistentDate, [text.into()])))
+    form_of_date(text).unwrap_or_else(|| {
+        let (year, day) = text.strip_prefix('-').unwrap_or(text).split_once('-').unwrap_or_default();
+        let beyond = !year.is_empty() && year.bytes().all(|c| c.is_ascii_digit()) && year.parse::<i32>().map_or(true, |y| y > MAX_YEAR) && form_of_date(&format!("2000-{day}")).is_some();
+        Err(if beyond { Error::refused(format!("a date beyond the year {MAX_YEAR}")) } else { Error::new(Orekit::NonExistentDate, [text.into()]) })
+    })
 }
 
 /// The date, if the text has one of its forms.

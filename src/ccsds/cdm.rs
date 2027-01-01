@@ -6,6 +6,7 @@ use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::odm::User;
 use super::times::{Counter, Times};
 use super::token::*;
+use crate::errors::Error;
 use crate::reading::Reading;
 use std::cell::Cell;
 use super::write::Writer;
@@ -143,10 +144,10 @@ struct Reader<'u> {
 impl Cdm {
     /// As in Orekit, a missing MISS_DISTANCE is zero, and the parameters of an object that are not part of the standard also
     /// become those of the objects before it.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> { Self::read(bytes, times, &mut Reading::strict()) }
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Outcome<Self> { Self::read(bytes, times, &mut Reading::strict()) }
 
     /// The same, strictly or like Orekit, see [`crate::reading`].
-    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, how: &mut Reading) -> Result<Self, String> {
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, how: &mut Reading) -> Outcome<Self> {
         let noted = Cell::default();
         let mut r = Reader {
             core: Core::new(bytes, &FORMAT, times.into(), how, &noted), relative: None, first: true, complete: false, metadata: None, comments: None, blocks: Default::default(), user: None,
@@ -154,7 +155,7 @@ impl Cdm {
         };
         r.read(bytes)?;
         r.end_data()?;
-        let relative = r.relative.filter(|_| !r.objects.is_empty()).ok_or("message without data")?;
+        let relative = r.relative.filter(|_| !r.objects.is_empty()).ok_or_else(|| Error::refused("message without data"))?;
         Ok(Self { header: r.core.finish_header(), relative, objects: r.objects })
     }
 }
@@ -231,7 +232,7 @@ impl Object {
         out.comments(self.state.comments());
         out.required(&self.state, &["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"])?;
         out.exit();
-        let c = self.covariance.as_ref().ok_or("object without covariance")?;
+        let c = self.covariance.as_ref().ok_or_else(|| Error::unchecked("object without covariance"))?;
         out.enter("covarianceMatrix", "");
         out.comments(c.comments());
         RTN.keys[..21].iter().try_for_each(|k| out.required(c, &[k.name]))?;
@@ -258,7 +259,7 @@ impl Reader<'_> {
             self.start_data()?;
             self.core.next = State::Own(DETERMINATIONS);
         }
-        let comments = self.comments.as_mut().ok_or("no object is open")?;
+        let comments = self.comments.as_mut().ok_or_else(|| Error::unchecked("no object is open"))?;
         let taken = t.name == "COMMENT" && !comments.closed;
         if taken {
             comments.add(t);
@@ -268,7 +269,7 @@ impl Reader<'_> {
     }
 
     /// Opens the block of a state, with the comments of the one before if that has nothing else.
-    fn open(&mut self, n: u8) -> Outcome {
+    fn open(&mut self, n: u8) {
         let i = n as usize;
         let table = match n {
             DETERMINATIONS => &DETERMINATION, PARAMETER => &PARAMETERS, STATES => &STATE, COVARIANCE => &RTN, DETAIL => &DETAILS,
@@ -277,13 +278,11 @@ impl Reader<'_> {
         };
         let created = self.blocks[i].is_none();
         if created {
-            if n == STATES || n == COVARIANCE { return Err(format!("no {} can be here", table.name)); }
             self.blocks[i] = Some(Block::new(table));
         }
         let (before, from) = self.blocks.split_at_mut(i);
-        let (Some(block), previous) = (&mut from[0], &mut before[i - 1]) else { return Ok(()) };
+        let (Some(block), previous) = (&mut from[0], &mut before[i - 1]) else { return };
         if created || n != OTHER_COVARIANCE { Block::adopt(previous, &mut block.notes); }
-        Ok(())
     }
 
     fn part(&mut self, n: u8, t: &Token) -> Outcome<bool> {
@@ -292,10 +291,16 @@ impl Reader<'_> {
         self.core.next = if self.core.xml { State::Own(PARTS) } else { then };
         self.complete |= n == COVARIANCE;
         if n == OTHER_COVARIANCE && !other { return Ok(false); }
-        self.open(n)?;
+        if (n == STATES || n == COVARIANCE) && self.blocks[n as usize].is_none() {
+            // these are never made anew
+            let table = if n == STATES { &STATE } else { &RTN };
+            let here = t.name == "COMMENT" || table.position(t.name).is_some() || self.metadata.is_none();
+            return if here { Err(Error::unchecked(format!("no {} can be here", table.name))) } else { Ok(false) };
+        }
+        self.open(n);
         let context = Context { reads: self.core.reads, system: Some("UTC"), origin: None, counter: Counter::PLAIN, known: self.metadata.is_some() };
-        let block = self.blocks[n as usize].as_mut().ok_or("no object is open")?;
-        if t.name == "COV_CONFIDENCE_METHOD" { block.present(&["COV_CONFIDENCE"])?; }
+        let block = self.blocks[n as usize].as_mut().ok_or_else(|| Error::unchecked("no object is open"))?;
+        if n == PARAMETER && t.name == "COV_CONFIDENCE_METHOD" && t.kind == Kind::Entry { block.present(&["COV_CONFIDENCE"])?; }
         block.take(t, &context)
     }
 
@@ -312,7 +317,7 @@ impl Reader<'_> {
         match t.name {
             "metadata" if start => self.core.next = State::Metadata,
             "relativeMetadataData" if t.kind == Kind::Stop => self.core.next = State::Metadata,
-            "relativeMetadataData" if start => self.start_metadata()?,
+            "relativeMetadataData" if start => if self.metadata.is_some() { return Ok(false) } else { self.start_metadata()? },
             "metadata" if t.kind == Kind::Stop => {
                 self.end_metadata()?;
                 self.core.next = State::Structure;
@@ -321,13 +326,13 @@ impl Reader<'_> {
                 if let Some(comments) = &mut self.comments { return Ok(comments.add(t)); }
                 if t.kind != Kind::Entry { return Ok(true); }
                 let block = if std::mem::take(&mut self.first) { &mut self.relative } else { &mut self.metadata };
-                block.as_mut().ok_or("comment without metadata")?.notes.add(t);
+                block.as_mut().ok_or_else(|| Error::unchecked("comment without metadata"))?.notes.add(t);
             }
             _ if self.first => return Ok(false),
             "segment" => {}
             "relativeStateVector" => self.core.next = State::Metadata,
             "odParameters" | "additionalParameters" | "stateVector" | "covarianceMatrix" | "userDefinedParameters" => {
-                self.comments.as_mut().ok_or("data without metadata")?.closed = true;
+                self.comments.as_mut().ok_or_else(|| Error::unchecked("data without metadata"))?.closed = true;
                 let part = match t.name {
                     "odParameters" => Some(DETERMINATIONS), "additionalParameters" => Some(PARAMETER), "stateVector" => Some(STATES),
                     "covarianceMatrix" => self.covariance_part(), _ => Some(USER),
@@ -354,7 +359,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     fn after_header(&mut self) { self.core.next = State::Own(PARTS); }
 
     fn start_metadata(&mut self) -> Outcome {
-        if self.metadata.is_some() { return Err("metadata within metadata".into()); }
+        if self.metadata.is_some() { return Err(elsewhere()); }
         if self.first { self.relative = Some(Block::new(&RELATIVE)); }
         let mut metadata = Block::new(&METADATA);
         metadata.set("ORBIT_CENTER", Value::Center(Center::new("EARTH")));
@@ -371,25 +376,24 @@ impl<'u> Parser<'u> for Reader<'u> {
         if self.metadata.is_none() { self.start_metadata()?; }
         self.core.next = State::Own(if self.core.xml { PARTS } else { GENERAL });
         let context = Context { reads: self.core.reads, system: Some("UTC"), origin: None, counter: Counter::PLAIN, known: true };
-        let (relative, metadata) = (self.relative.as_mut().ok_or("no relative metadata")?, self.metadata.as_mut().ok_or("no object is open")?);
+        let (relative, metadata) = (self.relative.as_mut().ok_or_else(|| Error::unchecked("no relative metadata"))?, self.metadata.as_mut().ok_or_else(|| Error::unchecked("no object is open"))?);
         if t.name == "COMMENT" && self.first && t.kind == Kind::Entry { return Ok(relative.notes.add(t)); }
         self.first = false;
-        if t.name != "COMMENT" && relative.take(t, &context)? { return Ok(true); }
-        if !metadata.take(t, &context)? { return Ok(false); }
+        if t.name != "COMMENT" && relative.take_here(t, &context)? { return Ok(true); }
+        if !metadata.take_here(t, &context)? { return Ok(false); }
         if t.kind == Kind::Entry && t.name == "OBJECT" { metadata.set("TIME_SYSTEM", Value::Choice("UTC")); }
         if t.kind == Kind::Entry && t.name == "ALT_COV_REF_FRAME" {
-            metadata.require(&["ALT_COV_TYPE"])?;
             let known = metadata.frame(t.name).is_some_and(|f| f.kind == Celestial && (f.name == "GCRF" || f.name == "EME2000" || f.name.contains("ITRF")));
-            if !known { return Err("wrong ALT_COV_REF_FRAME".into()); }
+            if !known || metadata.get("ALT_COV_TYPE").is_none() { return Err(t.wrong()); }
         }
         Ok(true)
     }
 
     fn end_metadata(&mut self) -> Outcome {
-        let (relative, metadata) = (self.relative.as_mut().ok_or("no relative metadata")?, self.metadata.as_ref().ok_or("no object is open")?);
+        let (relative, metadata) = (self.relative.as_mut().ok_or_else(|| Error::unchecked("no relative metadata"))?, self.metadata.as_ref().ok_or_else(|| Error::unchecked("no object is open"))?);
         metadata.require(&["OBJECT", "OBJECT_DESIGNATOR", "CATALOG_NAME", "OBJECT_NAME", "INTERNATIONAL_DESIGNATOR", "EPHEMERIS_NAME", "COVARIANCE_METHOD",
             "MANEUVERABLE", "REF_FRAME"])?;
-        relative.present(&["TCA"])?;
+        relative.require(&["TCA"])?;
         if relative.get("MISS_DISTANCE").is_none() { relative.set("MISS_DISTANCE", Value::Number(0.0)); }
         self.core.next = State::Structure;
         match (relative.text("SCREEN_TYPE"), relative.text("SCREEN_VOLUME_SHAPE")) {
@@ -415,12 +419,12 @@ impl<'u> Parser<'u> for Reader<'u> {
             return Ok(());
         };
         let [_, determination, parameters, state, covariance, other_covariance, covariance_details] = std::mem::take(&mut self.blocks);
-        let state = state.ok_or("object without state vector")?;
+        let state = state.ok_or_else(|| Error::unchecked("object without state vector"))?;
         state.require(&["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"])?;
         match (metadata.text("ALT_COV_TYPE"), &covariance, &other_covariance) {
-            (None, Some(c), _) | (Some("XYZ"), _, Some(c)) => c.require_all(0..21)?,
-            (Some(_), _, Some(c)) if c.get("CSIG3EIGVEC3").is_some_and(|v| matches!(v, Value::Numbers(v) if v.iter().all(|x| !x.is_nan()))) => {}
-            _ => return Err("object without covariance".into()),
+            (None, Some(c), _) | (Some("XYZ"), _, Some(c)) => c.table.keys[..21].iter().try_for_each(|k| c.require(&[k.name]))?,
+            (Some(_), _, Some(c)) if let Some(Value::Numbers(v)) = c.get("CSIG3EIGVEC3") => if v.iter().any(|x| x.is_nan()) { return Err(missing("CSIG3EIGVEC3")); },
+            _ => return Err(Error::unchecked("object without covariance")),
         }
         let user = self.user.take().filter(|u| !u.values.is_empty());
         if user.is_some() { for o in &mut self.objects { o.user = user.clone(); } }

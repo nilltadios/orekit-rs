@@ -436,12 +436,12 @@ enum Content { Unknown, Daily, Final }
 
 impl File<'_, '_> {
     fn xml(&mut self, text: &str, how: &mut Reading) -> Outcome {
-        let mut reader = Reader::new(text)?;
+        let mut reader = Reader::new(text).map_err(|e| e.to_string())?;
         // values of Bulletin A do not replace those that are there already
         let (mut content, mut rapid, mut day, mut buffer, mut misread) = (Content::Unknown, false, Day::NOTHING, String::new(), Vec::new());
         let (versions, file) = (self.all.versions, self.name.clone());
         let mut itrf = versions.of_file(&file);
-        while let Some(event) = reader.next()? {
+        while let Some(event) = reader.next().map_err(|e| e.to_string())? {
             match event {
                 Event::Text(t) => buffer += &t,
                 Event::Start { name, attributes } => {

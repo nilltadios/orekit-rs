@@ -8,9 +8,10 @@ use super::interpolation::Row;
 use super::tree::{text, Growing};
 use super::Context;
 use crate::bodies::Ephemeris;
-use crate::ccsds::{frame_text, uppercase, Center, File, FrameKind, FrameName, NameError, Names};
+use crate::ccsds::{frame_text, uppercase, Center, File, FrameKind, FrameName, Names};
 use crate::covariance::{change_frame, Reference, Representation};
 use crate::ephemeris::{Placed, Points, Sources};
+use crate::errors::Error;
 use crate::frames::{Earth, Frame};
 use crate::math::matrix::Matrix6;
 use crate::math::Vector3;
@@ -48,7 +49,7 @@ pub unsafe extern "C" fn orekit_rs_names_frame(names: &mut Names<'static>, tree:
     let allowed: Vec<FrameKind> = KINDS.into_iter().enumerate().filter(|(i, _)| allowed >> i & 1 != 0).map(|k| k.1).collect();
     let (center, name) = unsafe { (given(center, center_len).map(|c| Center::new(&uppercase(c))), given(name, len).map(|n| FrameName::read(frame_text(n), &allowed))) };
     let frame = if around == 0 { names.frame(&mut tree.tree, name.as_ref()) } else { names.centered(&mut tree.tree, center.as_ref(), name.as_ref()) };
-    tree.answer(frame)
+    tree.found(frame)
 }
 
 /// The name for messages of a frame (`what` is 0) or of its center (1); returns its length, or -1 if there is none.
@@ -71,7 +72,7 @@ pub unsafe extern "C" fn orekit_rs_names_transform(names: &Names<'static>, tree:
     let (from, to) = unsafe { (named(text(from, from_len)), named(text(to, to_len))) };
     let pivot = tree.frames[pivot as usize];
     let change = names.transform(&mut tree.tree, [&from, &to], pivot, *date, || *state).map(|t| write(out, t));
-    tree.done(change)
+    change.map_or_else(|e| tree.refuse(e), |()| 0)
 }
 
 /// Of part `i` of a message, the frame of the states (`what` is 0): of a segment of an OPM, OMM or OEM, a trajectory of an OCM or an object of a CDM; or else that of the
@@ -82,10 +83,10 @@ pub extern "C" fn orekit_rs_names_message(names: &mut Names<'static>, tree: &mut
         let name = match what { 1 => covariance_frame(file, i, j), 2 => outer(file, i), _ => other_frame(file, what, i) };
         names.frame(&mut tree.tree, name.as_ref())
     };
-    tree.answer(frame)
+    tree.found(frame)
 }
 
-fn states(names: &mut Names<'static>, tree: &mut Growing, file: &File, i: usize) -> Result<Frame, NameError> {
+fn states(names: &mut Names<'static>, tree: &mut Growing, file: &File, i: usize) -> Result<Frame, Error> {
     let metadata = match file {
         File::Opm(m) => m.segments.get(i).map(|s| &s.metadata),
         File::Omm(m) => m.segments.get(i).map(|s| &s.metadata),
@@ -94,7 +95,7 @@ fn states(names: &mut Names<'static>, tree: &mut Growing, file: &File, i: usize)
         File::Oem(m) if i < m.metadata.len() => return m.frame(names, &mut tree.tree, i),
         _ => None,
     };
-    names.states(&mut tree.tree, metadata.ok_or(NameError::Invalid("No reference frame".into()))?)
+    names.states(&mut tree.tree, metadata.ok_or_else(|| Error::unchecked("no such part"))?)
 }
 
 fn covariance_frame(file: &File, i: usize, j: usize) -> Option<FrameName> {
@@ -140,7 +141,7 @@ pub unsafe extern "C" fn orekit_rs_names_covariance(names: &Names<'static>, tree
     let (Some(matrix), Some(name), Some(orbit), Some(to)) = (matrix, covariance_frame(file, i, j), orbit.orbit(), unsafe { reference(tree, to, axes) }) else { return tree.fail("no such covariance") };
     let home = tree.frames[home as usize];
     match names.reference(&mut tree.tree, &name) {
-        Err(e) => tree.fail(e),
+        Err(e) => tree.refuse(e),
         Ok(from) => match change_frame(&tree.tree, &matrix, *date, &orbit, home, from, to) { Some((c, _)) => { *out = c; 0 } None => tree.fail("the covariance cannot be converted") },
     }
 }
@@ -177,7 +178,7 @@ pub extern "C" fn orekit_rs_names_orbit(names: &mut Names<'static>, tree: &mut G
     let (segments, mu) = match file { File::Opm(m) => (&m.segments, m.mu), File::Omm(m) => (&m.segments, m.mu), _ => return tree.fail("no orbit") };
     let Some(segment) = segments.get(i) else { return tree.fail("no such segment") };
     let frame = segment.orbit(names, &mut tree.tree, cartesian != 0, mu).map(|(orbit, frame)| { *out = Row::of(&orbit); frame });
-    tree.answer(frame)
+    tree.found(frame)
 }
 
 /// The attitude of a satellite of an AEM, or that of an ACM, at `n` dates in a frame of the tree, or with `part` that of one block or segment, the only one of an APM.
@@ -193,14 +194,14 @@ pub unsafe extern "C" fn orekit_rs_names_attitudes(names: &Names<'static>, tree:
     let satellite = unsafe { text(satellite, len) };
     for ((o, &date), state) in out.iter_mut().zip(dates).zip(states) {
         let found = match file {
-            File::Aem(m) => match part { Some(i) => m.segments.get(i).ok_or_else(|| "no such segment".into()), None => m.used(satellite, date) }.and_then(|s| Ok((s.outer(), s.at(date)?))),
+            File::Aem(m) => match part { Some(i) => m.segments.get(i).ok_or_else(|| Error::unchecked("no such segment")), None => m.used(satellite, date) }.and_then(|s| Ok((s.outer(), s.at(date)?))),
             File::Acm(m) => part.map_or_else(|| m.used(date), Ok).and_then(|i| Ok((m.outer(i), m.attitude_of(i, date)?))),
-            File::Apm(m) => m.segments.get(part.unwrap_or(0)).ok_or_else(|| "no such segment".into()).map(|s| (s.outer(), s.motion())),
-            _ => Err("no attitudes".into()),
+            File::Apm(m) => m.segments.get(part.unwrap_or(0)).ok_or_else(|| Error::unchecked("no such segment")).and_then(|s| Ok((s.outer(), Some(s.motion()?)))),
+            _ => Err(Error::refused("no attitudes")),
         };
         *o = match found {
-            Err(e) => return tree.fail(e),
-            Ok((Some(outer), Some(motion))) => match names.attitude(&mut tree.tree, outer, motion, to, date, || *state) { Ok(m) => m.to_array(), Err(e) => return tree.fail(e) },
+            Err(e) => return tree.refuse(e),
+            Ok((Some(outer), Some(motion))) => match names.attitude(&mut tree.tree, outer, motion, to, date, || *state) { Ok(m) => m.to_array(), Err(e) => return tree.refuse(e) },
             Ok(_) => [f64::NAN; 10],
         };
     }
@@ -216,15 +217,15 @@ pub unsafe extern "C" fn orekit_rs_names_states(names: &mut Names<'static>, tree
     out: *mut [Vector3; 3]) -> i32 {
     match file {
         File::Oem(oem) => {
-            let track = match if alone != 0 { oem.file.only(i) } else { oem.file.track(i) } { Ok(t) => t, Err(e) => return tree.fail(e) };
+            let track = match if alone != 0 { oem.file.only(i) } else { oem.file.track(i) } { Ok(t) => t, Err(e) => return tree.refuse(e) };
             let placed = track.placed(&mut tree.tree, |tree, i| oem.frames(names, tree, i), mu);
             unsafe { give(tree, placed, to, what, n, dates, out) }
         }
         File::Ocm(ocm) => {
             // of a trajectory alone, only that one is there
             let (only, first) = if alone != 0 { (Some(i), i) } else { (None, 0) };
-            let orbits = match ocm.orbits(ellipsoid(radius, flattening), only) { Ok(o) => o, Err(e) => return tree.fail(e) };
-            let track = match if alone != 0 { orbits.only(0) } else { orbits.track(0) } { Ok(t) => t, Err(e) => return tree.fail(e) };
+            let orbits = match ocm.orbits(ellipsoid(radius, flattening), only) { Ok(o) => o, Err(e) => return tree.refuse(e) };
+            let track = match if alone != 0 { orbits.only(0) } else { orbits.track(0) } { Ok(t) => t, Err(e) => return tree.refuse(e) };
             let placed = track.placed(&mut tree.tree, |tree, i| ocm.frames(names, tree, first + i), mu);
             unsafe { give(tree, placed, to, what, n, dates, out) }
         }
@@ -245,7 +246,7 @@ unsafe fn sources<R>(n: usize, contexts: *const &'static Context, ephemeris: *co
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ephemeris_file_frame(file: &EphemerisKind, tree: &mut Growing, n: usize, contexts: *const &'static Context, ephemeris: *const Ephemeris, segment: usize) -> i32 {
     let frame = unsafe { sources(n, contexts, ephemeris, |from| file.file().frames(&mut tree.tree, from, segment)) };
-    tree.answer(frame.map(|f| f[0]))
+    tree.found(frame.map(|f| f[0]))
 }
 
 /// States of an ephemeris file in a frame of the tree, as `orekit_rs_names_states`.
@@ -257,7 +258,7 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_placed(file: &EphemerisKind, t
     mu: f64, to: i32, what: i32, count: usize, dates: *const Epoch, out: *mut [Vector3; 3]) -> i32 {
     // the satellite of a CPF is its segment
     let (alone, file) = (alone != 0 || matches!(file, EphemerisKind::Cpf(_)), file.file());
-    let track = match if alone { file.only(i) } else { file.track(i) } { Ok(t) => t, Err(e) => return tree.fail(e) };
+    let track = match if alone { file.only(i) } else { file.track(i) } { Ok(t) => t, Err(e) => return tree.refuse(e) };
     let placed = unsafe { sources(n, contexts, ephemeris, |from| track.placed(&mut tree.tree, |tree, i| file.frames(tree, from, i), mu)) };
     unsafe { give(tree, placed, to, what, count, dates, out) }
 }
@@ -268,7 +269,7 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_placed(file: &EphemerisKind, t
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_sp3_frame(file: &Sp3, tree: &mut Growing, n: usize, contexts: *const &'static Context) -> i32 {
     let frame = unsafe { sources(n, contexts, std::ptr::null(), |from| file.place(&mut tree.tree, from)) };
-    tree.answer(frame)
+    tree.found(frame)
 }
 
 /// States of a satellite of an SP3 file, given in the frame `from`, as `orekit_rs_names_states`.
@@ -284,10 +285,10 @@ pub unsafe extern "C" fn orekit_rs_sp3_placed(file: &Sp3, tree: &mut Growing, fr
 
 /// Nine numbers for each date, NaN outside of the data: `what` is 0 for position, velocity and acceleration, 1 for the position alone, 2 for the velocity alone, 3 for the orbit in the
 /// inertial frame above that of the segment, whatever `to` is.
-unsafe fn give<P: Points>(tree: &mut Growing, placed: Result<Placed<P>, impl std::fmt::Display>, to: i32, what: i32, n: usize, dates: *const Epoch, out: *mut [Vector3; 3]) -> i32 {
+unsafe fn give<P: Points>(tree: &mut Growing, placed: Result<Placed<P>, Error>, to: i32, what: i32, n: usize, dates: *const Epoch, out: *mut [Vector3; 3]) -> i32 {
     const NOTHING: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
     let (dates, out) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts_mut(out, n)) };
-    let placed = match placed { Ok(p) => p, Err(e) => return tree.fail(e) };
+    let placed = match placed { Ok(p) => p, Err(e) => return tree.refuse(e) };
     let (to, t) = (tree.frames[to as usize], &tree.tree);
     for (o, &date) in out.iter_mut().zip(dates) {
         let found = match what {

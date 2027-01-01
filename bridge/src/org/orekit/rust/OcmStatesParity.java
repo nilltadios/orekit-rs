@@ -126,6 +126,8 @@ public final class OcmStatesParity {
         for (int i = 0; i < n; i++) if (compare(new CcsdsParity.Input(Kind.OCM, "message " + i, message().getBytes(StandardCharsets.UTF_8)), known)) read++;
         System.out.printf("%s OCM read by both: %d examples and %,d of %,d made-up ones; in %,d of them only with an ellipsoid that Orekit forgets%n", read > n * 3 / 4 ? "PASS" : "FAIL", examples, read, n, geodetic);
         answers.report();
+        System.out.println(RustErrors.compared());
+        RustErrors.OTHER.values().forEach(System.out::println);
         STATES.forEach((name, table) -> table.compare("orbits from an OCM, " + name));
         boolean good = BodyFramesParity.failures == 0 && read > n * 3 / 4;
         System.out.println(good ? "ALL BIT-IDENTICAL" : BodyFramesParity.failures + " VALUES DIFFER");

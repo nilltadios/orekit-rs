@@ -4,9 +4,11 @@ use super::ephemeris::{copy_text, Kind};
 use crate::reading::Reading;
 use crate::ccsds::{Defaults, Dump, File, Motion, Order, Style, Times, Token, TokenKind, Units, ROOTS};
 use crate::ellipsoid::Ellipsoid;
+use crate::errors::Error;
 use crate::math::Vector3;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
+use super::errors::{keep, said};
 use super::slice;
 
 /// What the dates of messages need, with the date of the mission, if there is one.
@@ -29,7 +31,7 @@ pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, 
     units: i32, changes: *const u8, changes_len: usize, message: *mut u8, room: usize, message_len: &mut usize, how: Option<&mut Reading>) -> *mut File {
     let (bytes, changes, defaults) = (unsafe { slice::from_raw_parts(text, len) }, unsafe { slice::from_raw_parts(changes, changes_len) }, Defaults { mu, mass });
     let changes = String::from_utf8_lossy(changes);
-    let filter = |t: &Token, read: &mut dyn FnMut(&Token) -> Result<(), String>| {
+    let filter = |t: &Token, read: &mut dyn FnMut(&Token) -> Result<(), Error>| {
         let mut own = changes.lines().map(|l| l.split('\t')).filter_map(|mut l| (t.kind != TokenKind::Raw && l.next() == Some(t.name)).then_some(l)).peekable();
         if own.peek().is_none() { return read(t); }
         for mut change in own { if let Some(name) = change.next() { read(&Token { name, content: change.next().unwrap_or(t.content), ..*t })?; } }
@@ -41,6 +43,7 @@ pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, 
     match File::read(root, bytes, times, defaults, how.unwrap_or(&mut Reading::strict())) {
         Ok(file) => Box::into_raw(Box::new(file)),
         Err(e) => {
+            let e = said(e);
             *message_len = e.len().min(room);
             unsafe { std::ptr::copy_nonoverlapping(e.as_ptr(), message, *message_len) };
             std::ptr::null_mut()
@@ -83,7 +86,7 @@ pub extern "C" fn orekit_rs_ccsds_text(file: &File) -> *mut Text {
 /// Writes the message to a text to be read with the functions below, see `style` and `ccsds::Style`.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_ccsds_write(ctx: &Context, file: &File, format: i32, offset: f64, mission: Option<&Epoch>) -> *mut Text {
-    Box::into_raw(Box::new(file.message().write_with(style(format, offset), times(ctx, mission))))
+    Box::into_raw(Box::new(file.message().write_with(style(format, offset), times(ctx, mission)).map_err(said)))
 }
 
 /// Length of the text, or of the error message with its sign changed (and one less).
@@ -120,7 +123,7 @@ pub extern "C" fn orekit_rs_ccsds_table(file: &File, i: usize, out: &mut Rows) -
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ccsds_sgp4(ctx: &Context, file: &File, n: usize, epochs: *const Epoch, out: *mut [f64; 6]) -> i32 {
     let File::Omm(omm) = file else { return 1 };
-    let Ok(tle) = omm.tle(&ctx.earth.utc) else { return 1 };
+    let tle = match omm.tle(&ctx.earth.utc) { Ok(tle) => tle, Err(e) => { keep(e); return 1 } };
     let model = Sgp4::new(tle);
     let (epochs, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(out, n)) };
     for (o, &date) in out.iter_mut().zip(epochs) {
@@ -138,7 +141,7 @@ pub unsafe extern "C" fn orekit_rs_ccsds_elements(names: *const u8, len: usize, 
     let names = String::from_utf8_lossy(unsafe { slice::from_raw_parts(names, len) });
     let mut names = names.split('|');
     let (Some(attitude), Some(rate), order) = (names.next(), names.next(), names.next().and_then(Order::new)) else { return -1 };
-    let Some(all) = Motion::from_slice(unsafe { &*motion }).elements(attitude, rate, order) else { return -1 };
+    let all = match Motion::from_slice(unsafe { &*motion }).elements(attitude, rate, order) { Ok(all) => all, Err(e) => { keep(e); return -1 } };
     unsafe { std::ptr::copy_nonoverlapping(all.as_ptr(), out, all.len()) };
     all.len() as i32
 }
@@ -157,14 +160,14 @@ pub unsafe extern "C" fn orekit_rs_ccsds_attitude(file: &File, name: *const u8, 
             File::Acm(acm) if acm.metadata.text("OBJECT_NAME") == Some(name) => acm.attitude(date),
             _ => return 1,
         };
-        let Ok(found) = found else { return 1 };
+        let found = match found { Ok(found) => found, Err(e) => { keep(e); return 1 } };
         *o = found.map_or([f64::NAN; 10], Motion::to_array);
     }
     0
 }
 
 /// Positions (m), velocities and accelerations of the trajectory number `i` of an OCM, 9 numbers for each of its lines, NaN
-/// where Orekit refuses the elements. Returns 1 if there is no such trajectory.
+/// where Orekit refuses the elements; the error of the first such line is kept. Returns 1 if there is no such trajectory.
 /// # Safety
 /// `out` must have room for as many lines as the table has.
 #[unsafe(no_mangle)]
@@ -172,7 +175,9 @@ pub unsafe extern "C" fn orekit_rs_ccsds_states(file: &File, i: usize, radius: f
     let File::Ocm(ocm) = file else { return 1 };
     let Some(trajectory) = ocm.trajectories.get(i) else { return 1 };
     let (out, body) = (unsafe { slice::from_raw_parts_mut(out, trajectory.epochs.len()) }, ellipsoid(radius, flattening));
-    for (line, o) in out.iter_mut().enumerate() { *o = ocm.state(trajectory, line, body).unwrap_or([f64::NAN; 9]); }
+    let mut refused = None;
+    for (line, o) in out.iter_mut().enumerate() { *o = ocm.state(trajectory, line, body).unwrap_or_else(|e| { refused.get_or_insert(e); [f64::NAN; 9] }); }
+    if let Some(e) = refused { keep(e); }
     0
 }
 

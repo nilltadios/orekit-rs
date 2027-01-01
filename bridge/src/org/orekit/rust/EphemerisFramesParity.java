@@ -120,7 +120,7 @@ public final class EphemerisFramesParity {
     static Pair named(Trees t, EphemerisFile.EphemerisSegment<?> s, RustEphemerisFile rust, Sources sources, int i, String where) {
         Object want = made(s::getFrame), got = made(() -> rust.frame(t.tree(), sources, i));
         if (!(want instanceof String w)) return frame(t, s::getFrame, () -> rust.frame(t.tree(), sources, i), date(), where);
-        answers.add(w.replaceAll("^.*?\\((.*\\)?)\\) has not been.*$", "no frame for $1"), got, where);
+        if (got instanceof String) errors(where); else answers.add(w, "", where);
         return null;
     }
 
@@ -135,7 +135,10 @@ public final class EphemerisFramesParity {
             String where = file + " in " + name;
             Object made = made(() -> new SP3Parser(MU, samples, n -> IGSUtils.guessFrame(exact.getFrames(), n)).parse(new DataSource(file, () -> new ByteArrayInputStream(text))));
             try (RustSp3 rust = new RustSp3(sources.contexts().getLast(), text); Trees t = Trees.make(known)) {
-                if (made instanceof String w) { answers.add(w, made(() -> rust.frame(t.tree(), sources)), where); continue; }
+                if (made instanceof String w) {
+                    if (made(() -> rust.frame(t.tree(), sources)) instanceof String) errors(where); else answers.add(w, "", where);
+                    continue;
+                }
                 SP3 java = (SP3) made;
                 read++;
                 for (int n = 0; n < 8; n++) {
@@ -166,6 +169,8 @@ public final class EphemerisFramesParity {
         sp3(copies, known);
         System.out.println(read + " files read by both");
         answers.report();
+        System.out.println(RustErrors.compared());
+        RustErrors.OTHER.values().forEach(System.out::println);
         changes.compare("frames of files to other ones");
         STATES.forEach((name, table) -> table.compare("ephemerides in other frames, " + name));
         boolean same = BodyFramesParity.failures == 0 && read > 0;

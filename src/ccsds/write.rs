@@ -2,7 +2,8 @@
 use super::block::{Block, Type, Value};
 use super::odm::User;
 use super::times::{Clock, Counter, Times};
-use super::token::{Format, Outcome};
+use super::token::{internal, Format, Outcome};
+use crate::errors::{Error, Orekit, Part};
 use crate::units;
 use super::Header;
 use crate::ephemeris::{decimal, push_number};
@@ -39,7 +40,7 @@ pub struct Writer<'u> {
     /// Whether the root element names its schema.
     pub schema: bool,
     /// Why the text would not be the message.
-    problem: Option<String>,
+    problem: Option<Error>,
 }
 
 const SCHEMA: &str = " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" \
@@ -54,16 +55,16 @@ impl<'u> Writer<'u> {
     }
 
     /// The text so far, which is then empty.
-    pub fn take(&mut self) -> Result<String, String> { match &self.problem { None => Ok(std::mem::take(&mut self.text)), Some(e) => Err(e.clone()) } }
+    pub fn take(&mut self) -> Outcome<String> { match &self.problem { None => Ok(std::mem::take(&mut self.text)), Some(e) => Err(e.clone()) } }
 
-    pub fn finish(self) -> Result<String, String> { self.problem.map_or(Ok(self.text), Err) }
+    pub fn finish(self) -> Outcome<String> { self.problem.map_or(Ok(self.text), Err) }
 
     pub fn xml(&self) -> bool { self.style.xml }
 
     /// Starts a message of about `room` bytes with its header. Orekit writes the present time where a message has no
     /// creation date; here that is an error.
     pub fn start(&mut self, format: &Format, width: usize, room: usize, h: &Header) -> Outcome {
-        let created = h.creation_date.ok_or("the message has no CREATION_DATE")?;
+        let created = h.creation_date.ok_or_else(|| Error::refused("the message has no CREATION_DATE"))?;
         h.check_versions(format)?;
         self.text.reserve(if self.style.xml { 4 * room } else { room });
         (self.width, self.clock, self.counted) = (width, Clock::utc(self.times.utc), matches!(format.root, "oem" | "aem" | "apm"));
@@ -146,7 +147,7 @@ impl<'u> Writer<'u> {
 
     /// Text of the message. Orekit writes some of it so that it is no XML any more; here that is an error.
     pub fn push_text(&mut self, text: &str) {
-        if self.style.xml && text.contains(['&', '<']) { self.problem = Some(format!("{text} would need to be escaped in XML")); }
+        if self.style.xml && text.contains(['&', '<']) { self.problem = Some(Error::refused(format!("{text} would need to be escaped in XML"))); }
         self.text.push_str(text);
     }
 
@@ -187,7 +188,7 @@ impl<'u> Writer<'u> {
         self.indent();
         let _ = write!(self.text, "<{name} {}=\"", attribute[0]);
         self.push_text(attribute[1]);
-        if attribute[1].contains('"') { self.problem = Some(format!("{} would need to be escaped in XML", attribute[1])); }
+        if attribute[1].contains('"') { self.problem = Some(Error::refused(format!("{} would need to be escaped in XML", attribute[1]))); }
         let _ = if unit.is_empty() || !self.style.units { write!(self.text, "\">") } else { write!(self.text, "\" units=\"{unit}\">") };
         put(self);
         let _ = writeln!(self.text, "</{name}>");
@@ -241,7 +242,7 @@ impl<'u> Writer<'u> {
     }
 
     /// The keys of a block that must have a value.
-    pub fn required(&mut self, block: &Block, names: &[&str]) -> Outcome { names.iter().try_for_each(|n| if self.value(block, n, n) { Ok(()) } else { Err(format!("{n} is missing")) }) }
+    pub fn required(&mut self, block: &Block, names: &[&str]) -> Outcome { names.iter().try_for_each(|n| if self.value(block, n, n) { Ok(()) } else { Err(unwritten(n)) }) }
 
     /// Keys of a block that are left out where there is no value.
     pub fn others(&mut self, block: &Block, names: &[&str]) { for name in names { self.value(block, name, name); } }
@@ -278,7 +279,7 @@ impl<'u> Writer<'u> {
             Some(Value::Texts(v)) if v.is_empty() => return false,
             Some(Value::Texts(v)) if matches!(block.table.keys[i].kind, Type::Units) => {
                 let names: Vec<_> = v.iter().map(|u| if u.is_empty() || u == "n/a" { "n/a".into() } else {
-                    units::in_messages(u).unwrap_or_else(|| { self.problem = Some(format!("the unit {u} cannot be written")); String::new() })
+                    units::in_messages(u).unwrap_or_else(|| { self.problem = Some(internal()); String::new() })
                 }).collect();
                 self.entry(label, &format!("[{}]", names.join(",")));
             }
@@ -300,6 +301,11 @@ impl<'u> Writer<'u> {
         self.exit();
     }
 }
+
+/// For a key that Orekit cannot leave out when it writes.
+#[cold]
+pub(crate) fn unwritten(key: &str) -> Error { Error::new(Orekit::CcsdsMissingKeyword, [key.into(), Part::File]) }
+
 /// Orekit writes "null" for a number that is NaN.
 pub fn push_value(out: &mut String, v: f64) { if v.is_nan() { out.push_str("null") } else { push_number(out, v) } }
 

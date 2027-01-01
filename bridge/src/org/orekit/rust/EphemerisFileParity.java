@@ -175,14 +175,17 @@ public final class EphemerisFileParity {
         boolean large = java.getSegments().stream().mapToInt(s -> s.getCoordinates().size()).sum() > 2000;
         for (RustCcsds.Style style : large ? List.of(RustCcsds.Style.TEXT) : List.of(RustCcsds.Style.values())) {
             String want, got;
+            Exception failure = null;
             try {
                 if (java.getHeader().getCreationDate() == null) throw new IllegalArgumentException();
                 want = CcsdsParity.write(java, style, 0);
-            } catch (IOException | RuntimeException e) { want = "cannot be written"; }
+            } catch (IOException | RuntimeException e) { want = "cannot be written"; failure = e; }
             try { got = new String(rust.write(style), StandardCharsets.UTF_8); } catch (IOException e) {
                 // Orekit writes XML that is not well-formed
                 if (e.getMessage().contains("escaped")) continue;
                 got = "cannot be written";
+                // Orekit would write the present time
+                if (failure != null && java.getHeader().getCreationDate() != null) error(failure, ctx, "", false);
             }
             sameText(want, got);
         }
@@ -487,6 +490,7 @@ public final class EphemerisFileParity {
         if (!madeUp(20 * copies)) failed++;
         if (!rearranged(files, 40 * copies)) failed++;
         System.out.println("orbit messages: " + RustErrors.compared());
+        RustErrors.OTHER.values().forEach(System.out::println);
         System.out.printf("%,d messages written by both%n", written);
         System.out.printf("%,d orbit messages read like Orekit, but not strictly%n", noted);
         for (Input f : List.of(large(Format.OEM), large(Format.CPF), large(Format.STK))) if (!speed(f)) failed++;

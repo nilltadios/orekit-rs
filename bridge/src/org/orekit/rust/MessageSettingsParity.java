@@ -75,8 +75,10 @@ public final class MessageSettingsParity {
             RotationOrder order = RotationOrder.values()[r.nextInt(RotationOrder.values().length)];
             TimeStampedAngularCoordinates motion = new TimeStampedAngularCoordinates(AbsoluteDate.J2000_EPOCH, q, rate, Vector3D.ZERO);
             double[] want;
-            try { want = java.util.stream.DoubleStream.concat(Arrays.stream(kind.toRawElements(q, order)), Arrays.stream(rates.toRawElements(motion, order))).toArray(); } catch (org.orekit.errors.OrekitException e) { want = null; }
+            Exception failure = null;
+            try { want = java.util.stream.DoubleStream.concat(Arrays.stream(kind.toRawElements(q, order)), Arrays.stream(rates.toRawElements(motion, order))).toArray(); } catch (org.orekit.errors.OrekitException e) { want = null; failure = e; }
             double[] got = RustCcsds.elements(kind, rates, order, CcsdsParity.motion(motion));
+            if (want == null && got == null) { String difference = RustErrors.difference(failure, CcsdsParity.ctx, "", false); if (difference != null && differ++ < 5) System.out.println("  " + difference); }
             if (!Arrays.equals(want, got) && differ++ < 5) System.out.printf("  %s %s %s: Orekit %s, Rust %s%n", kind, rates, order, Arrays.toString(want), Arrays.toString(got));
         }
         return differ;
@@ -132,6 +134,8 @@ public final class MessageSettingsParity {
         long differ = elements(random, 2000 * copies);
         if (differ > 0) failed++;
         System.out.printf("%s numbers of an ACM for motions: %,d differ%n", differ == 0 ? "PASS" : "FAIL", differ);
+        System.out.println(RustErrors.compared());
+        RustErrors.OTHER.values().forEach(System.out::println);
         System.out.println(failed == 0 ? "ALL BIT-IDENTICAL" : failed + " TESTS FAILED");
         System.exit(failed == 0 ? 0 : 1);
     }

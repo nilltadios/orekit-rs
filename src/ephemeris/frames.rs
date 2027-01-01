@@ -1,7 +1,7 @@
 //! States of files in the frames of a tree.
 use super::{enough, EphemerisFile, State, Track};
 use crate::bodies::{self, BodyAxes, BodyFrame, Ephemeris};
-use crate::ccsds::{inertial_above, Center, FrameKind, FrameName, NameError, Names};
+use crate::ccsds::{inertial_above, Center, FrameKind, FrameName, Names};
 use crate::errors::{Error, Orekit};
 use crate::frames::{Conventions, Earth, EarthFrame, Frame, ItrfVersion, StaticTransform, Transform, Tree};
 use crate::sp3::{Sp3, MAX_SAMPLES};
@@ -64,7 +64,8 @@ impl super::Frame {
             Self::Mod => tree.uncorrected(Conventions::Iers2010, EarthFrame::Mod),
             Self::Tod => from.earth(tree, EarthFrame::Tod, Conventions::Iers1996)?,
             Self::Gtod => from.earth(tree, EarthFrame::Gtod, Conventions::Iers2010)?,
-            Self::Sun => tree.body(from.ephemeris.ok_or_else(|| Error::refused(NameError::NoEphemeris.to_string()))?, BodyFrame::new(bodies::Center::Sun, BodyAxes::Equator)),
+            Self::Sun => tree.body(from.ephemeris.ok_or_else(|| Error::refused("no ephemeris of the celestial bodies"))?, BodyFrame::new(bodies::Center::Sun, BodyAxes::Equator)),
+            Self::Unmapped(number, name) => return Err(Error::new(Orekit::IirvUnmappedCoordinateSystem, [number.to_string().into(), (*name).into()])),
             Self::Other(name) => return Err(Error::refused(format!("no frame for {name}"))),
         })
     }
@@ -104,13 +105,13 @@ impl Sp3 {
 
 impl super::Oem {
     /// The frame of a segment, and the inertial one of its orbits.
-    pub fn frames<'a>(&self, names: &mut Names<'a>, tree: &mut Tree<'a>, segment: usize) -> Result<[Frame; 2], NameError> {
+    pub fn frames<'a>(&self, names: &mut Names<'a>, tree: &mut Tree<'a>, segment: usize) -> Result<[Frame; 2], Error> {
         let frame = self.frame(names, tree, segment)?;
         Ok([frame, names.inertial(tree, frame)])
     }
 
     /// The frame of a segment.
-    pub fn frame<'a>(&self, names: &mut Names<'a>, tree: &mut Tree<'a>, segment: usize) -> Result<Frame, NameError> {
+    pub fn frame<'a>(&self, names: &mut Names<'a>, tree: &mut Tree<'a>, segment: usize) -> Result<Frame, Error> {
         let m = &self.metadata[segment];
         names.centered(tree, Some(&Center::new(&m.center)), Some(&FrameName::read(m.frame.clone(), &[FrameKind::Celestial])))
     }

@@ -5,6 +5,7 @@ import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.ConcurrentSkipListMap;
+import org.hipparchus.exception.Localizable;
 import org.hipparchus.exception.LocalizedException;
 import org.orekit.time.AbsoluteDate;
 
@@ -69,11 +70,16 @@ public final class RustErrors {
         boolean same = want != null && want.equals(got);
         if (!same && !own && !(strict && got.name.equals("DAMAGED"))) {
             if (got.name.equals("TOLD")) { COMPARED.merge("not compared yet", 1, Integer::sum); return null; }
-            return "other error" + "\n    Orekit " + (want == null ? java : want) + "\n    Rust   " + got;
+            String other = "other error" + "\n    Orekit " + (want == null ? java : want) + "\n    Rust   " + got;
+            OTHER.merge((want == null ? java.getClass().getSimpleName() : want.name) + " / " + got.name, other, (first, next) -> first);
+            return other;
         }
         COMPARED.merge(same ? want.name : "(" + got.name + ")", 1, Integer::sum);
         return null;
     }
+
+    /** The first of the differences of each kind, by the names of the errors. */
+    static final Map<String, String> OTHER = new ConcurrentSkipListMap<>();
 
     /** An exception at the end of a line with an answer, as {@code ffi::errors::line} in Rust makes it. */
     static String line(Throwable java) {

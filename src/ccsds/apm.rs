@@ -1,15 +1,16 @@
 //! Attitude parameter messages: the attitude of a satellite at one date, in one or more forms, with its manoeuvres.
-use super::aem::{check_frames, outer, rotation_element, second_frame, to_body, METADATA_KEYS};
+use super::aem::{check_frames, check_outer, outer, rotation_element, second_frame, to_body, METADATA_KEYS};
 use super::block::{date, number, same, Block, Context, Key, Table, Type, Value};
 use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::FrameName;
 use super::times::Times;
 use super::token::*;
+use crate::errors::{Error, Orekit};
 use crate::reading::Reading;
 use std::cell::Cell;
 use super::turn::{Kind as Sort, Layout, Motion, Order};
-use super::write::Writer;
+use super::write::{unwritten, Writer};
 use super::Header;
 use crate::time::{Epoch, TimeOffset};
 use std::borrow::Cow;
@@ -105,10 +106,10 @@ struct Reader<'u> {
 impl Apm {
     /// As in Orekit, angles that do not fit to the sequence of rotations are left out, and a segment has the manoeuvres of
     /// those before it, and their date if it has none. A message without a date is an error, unless it is read like Orekit.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> { Self::read(bytes, times, &mut Reading::strict()) }
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Outcome<Self> { Self::read(bytes, times, &mut Reading::strict()) }
 
     /// The same, strictly or like Orekit, see [`crate::reading`].
-    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, how: &mut Reading) -> Result<Self, String> {
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, how: &mut Reading) -> Outcome<Self> {
         let noted = Cell::default();
         let mut r = Reader {
             core: Core::new(bytes, &FORMAT, times.into(), how, &noted), metadata: None, open: false, comments: Comments::default(), epoch: None, blocks: Default::default(),
@@ -149,7 +150,7 @@ impl Message for Apm {
 impl Pose {
     fn write(&self, out: &mut Writer, old: bool) -> Outcome {
         let m = &self.metadata;
-        out.mission_time(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?)?;
+        out.mission_time(m.text("TIME_SYSTEM").ok_or_else(|| Error::unchecked("metadata without TIME_SYSTEM"))?)?;
         out.enter("segment", "");
         out.enter("metadata", "");
         out.comments(m.comments());
@@ -159,7 +160,7 @@ impl Pose {
         out.exit();
         out.enter("data", "");
         out.comments(&self.comments);
-        if !old { let epoch = self.epoch.ok_or("EPOCH is missing")?; out.leaf("EPOCH", "", |out| out.push_date(epoch)); }
+        if !old { let epoch = self.epoch.ok_or_else(|| unwritten("EPOCH"))?; out.leaf("EPOCH", "", |out| out.push_date(epoch)); }
         let text = |name| if old { "" } else { name };
         if let Some(q) = &self.quaternion {
             out.enter("quaternionState", text("QUAT"));
@@ -181,7 +182,7 @@ impl Pose {
             out.enter(if old { "eulerElementsThree" } else { "eulerAngleState" }, text("EULER"));
             out.comments(e.comments());
             write_frames(out, e, old.then_some(["EULER_FRAME_A", "EULER_FRAME_B"]));
-            let order = e.text("EULER_ROT_SEQ").ok_or("EULER_ROT_SEQ is missing")?;
+            let order = e.text("EULER_ROT_SEQ").ok_or_else(|| Error::unchecked("Euler angles without EULER_ROT_SEQ"))?;
             if old {
                 out.entry("EULER_ROT_SEQ", &order.replace('X', "1").replace('Y', "2").replace('Z', "3"));
                 out.entry("RATE_FRAME", if e.flag("RATE_FRAME") == Some(true) { "EULER_FRAME_A" } else { "EULER_FRAME_B" });
@@ -205,7 +206,7 @@ impl Pose {
             out.comments(s.comments());
             write_frames(out, s, old.then_some(["SPIN_FRAME_A", "SPIN_FRAME_B"]));
             out.required(s, &SPIN_KEYS)?;
-            for names in [&MOMENTUM, &NUTATION] { if s.present(names).is_ok() { out.required(s, names)?; break; } }
+            for names in [&MOMENTUM, &NUTATION] { if names.iter().all(|n| s.get(n).is_some()) { out.required(s, names)?; break; } }
             out.exit();
         }
         if let Some(i) = &self.inertia {
@@ -230,8 +231,8 @@ impl Pose {
 
     /// The attitude as Orekit computes it: from the outer frame to the axes of the spacecraft, but for messages that give
     /// the other direction it is inverted once too often. Orekit takes angular velocities as if they were given along the
-    /// axes of the spacecraft, whatever ANGVEL_FRAME is. None if there are only moments of inertia.
-    pub fn motion(&self) -> Option<Motion> { if self.motion.is_empty() { None } else { Some(Motion::from_slice(&self.motion)) } }
+    /// axes of the spacecraft, whatever ANGVEL_FRAME is. Fails if there are only moments of inertia.
+    pub fn motion(&self) -> Outcome<Motion> { if self.motion.is_empty() { Err(Orekit::CcsdsIncompleteData.into()) } else { Ok(Motion::from_slice(&self.motion)) } }
 
     /// The frame from which the attitude goes to the satellite.
     pub fn outer(&self) -> Option<&FrameName> { outer(self.quaternion.as_ref().or(self.euler.as_ref()).or(self.spin.as_ref())?) }
@@ -294,11 +295,10 @@ fn write_frames(out: &mut Writer, block: &Block, old: Option<[&str; 2]>) {
     if old.is_some() { out.entry(direction, if block.flag(direction) == Some(false) { "B2A" } else { "A2B" }); }
 }
 
-/// All of some numbers, or none.
-fn together(block: &Block, names: &[&str]) -> Outcome<bool> {
+/// All of some numbers, or none; `key` stands for them in the error.
+fn together(block: &Block, names: &[&str], key: &str) -> Outcome<bool> {
     let n = names.iter().filter(|n| block.number(n).is_some()).count();
-    if n > 0 && n < names.len() { return Err(format!("{} needs all of {}", block.table.name, names.join(", "))); }
-    Ok(n > 0)
+    if n > 0 && n < names.len() { Err(missing(key)) } else { Ok(n > 0) }
 }
 
 impl<'u> Reader<'u> {
@@ -310,15 +310,18 @@ impl<'u> Reader<'u> {
     }
 
     fn read_epoch(&mut self, t: &Token) -> Outcome<bool> {
-        if t.kind == Kind::Entry { self.epoch = Some(self.context().date(t.content)?); }
+        if t.kind == Kind::Entry { self.epoch = Some(self.context().date(t)?); }
         Ok(true)
     }
+
+    /// The same where Orekit offers a date that it cannot read to other parts of the message.
+    fn take_epoch(&mut self, t: &Token) -> Outcome<bool> { offered(self.read_epoch(t)) }
 
     fn finish_maneuver(&mut self) { self.maneuvers.extend(self.blocks[MANEUVERS].take()); }
 
     fn part(&mut self, t: &Token) -> Outcome<bool> {
         if t.name == "COMMENT" { return Ok(t.kind != Kind::Entry || self.comments.add(t)); }
-        if t.name == "EPOCH" { return self.read_epoch(t); }
+        if t.name == "EPOCH" { return self.take_epoch(t); }
         let Some(&(_, i)) = NAMES.iter().find(|n| n.0 == t.name) else { return Ok(false) };
         self.core.next = if t.kind == Kind::Start { State::Own(i as u8) } else { State::Structure };
         Ok(true)
@@ -333,11 +336,14 @@ impl<'u> Reader<'u> {
         }
         self.core.next = if !self.chain() { State::Own(PARTS) } else if i == MANEUVERS { State::Unexpected } else { State::Own(i as u8 + 1) };
         if t.kind == Kind::Raw { return Ok(false); }
-        if i == QUATERNIONS && t.name == "EPOCH" { return self.read_epoch(t); }
+        if i == QUATERNIONS && t.name == "EPOCH" { return self.take_epoch(t); }
         if matches!((i, t.name), (QUATERNIONS, "quaternion" | "quaternionRate" | "quaternionDot") | (EULERS, "rotationAngles" | "rotationRates")) { return Ok(true); }
         let context = self.context();
-        let block = self.blocks[i].as_mut().ok_or("no block is open")?;
-        if t.kind == Kind::Entry && (1..=SPINS).contains(&i) && t.name.ends_with("FRAME_B") && block.table.position(t.name).is_some() { return second_frame(block, t).map(|_| true); }
+        let block = self.blocks[i].as_mut().ok_or_else(|| Error::unchecked("no block is open"))?;
+        if t.kind == Kind::Entry && (1..=SPINS).contains(&i) && t.name.ends_with("FRAME_B") && block.table.position(t.name).is_some() {
+            let first = match (i, t.name) { (EULERS, _) => "EULER_FRAME_A", (_, "SPIN_FRAME_B") => "SPIN_FRAME_A", _ => "REF_FRAME_A" };
+            return second_frame(block, t, first).map(|_| true);
+        }
         let closed = block.notes.closed;
         let taken = block.take(t, &context)?;
         if taken && i == EULERS && t.kind == Kind::Entry && let Some(axis) = ["X", "Y", "Z"].iter().position(|a| t.name.strip_prefix(a).is_some_and(|r| r.starts_with('_'))) {
@@ -358,31 +364,45 @@ impl<'u> Reader<'u> {
     fn finish(&mut self, metadata: Block) -> Outcome<Pose> {
         let version = self.core.header.version;
         let [quaternion, euler, velocity, spin, inertia, _] = std::mem::take(&mut self.blocks);
-        if version < 2.0 && quaternion.is_none() { return Err("message without quaternion".into()); }
-        if [&quaternion, &euler, &velocity, &spin, &inertia].into_iter().all(|b| b.is_none()) { return Err("message without attitude".into()); }
+        let old = version < 2.0;
+        const FRAMES: [&str; 2] = ["REF_FRAME_A", "REF_FRAME_B"];
+        if old && quaternion.is_none() { return Err(missing("Q_FRAME_A")); }
+        if [&quaternion, &euler, &velocity, &spin, &inertia].into_iter().all(|b| b.is_none()) { return Err(Orekit::CcsdsIncompleteData.into()); }
         if let Some(q) = &quaternion {
-            check_frames(q, "Q_DIR", version)?;
-            q.require(&["QC", "Q1", "Q2", "Q3"])?;
+            let frames = if old { ["Q_FRAME_A", "Q_FRAME_B"] } else { FRAMES };
+            check_frames(q, frames, "Q_DIR", version)?;
+            check_outer(q, frames)?;
+            if ["QC", "Q1", "Q2", "Q3"].iter().any(|n| q.number(n).is_none()) { return Err(missing("Q{C|1|2|3}")); }
         }
         if let Some(e) = &euler {
-            check_frames(e, "EULER_DIR", version)?;
+            let frames = if old { ["EULER_FRAME_A", "EULER_FRAME_B"] } else { FRAMES };
+            check_frames(e, frames, "EULER_DIR", version)?;
+            check_outer(e, frames)?;
             e.require(&["EULER_ROT_SEQ"])?;
-            let (angles, rates) = (together(e, &ANGLES)?, together(e, &RATES)?);
-            if !angles && (version >= 2.0 || !rates) { return Err("Euler angles without values".into()); }
+            let names = if old { ["{X|Y|Z}_ANGLE", "{X|Y|Z}_RATE"] } else { ["ANGLE_{1|2|3}", "ANGLE_{1|2|3}_DOT"] };
+            let (angles, rates) = (together(e, &ANGLES, names[0])?, together(e, &RATES, names[1])?);
+            if !angles && !old { return Err(missing(names[0])); }
+            if !angles && !rates { return Err(missing("{X|Y|Z}_ANGLE/{X|Y|Z}_RATE")); }
         }
         if let Some(v) = &velocity {
-            if version < 2.0 { return Err("angular velocities are not allowed in this version of the format".into()); }
-            check_frames(v, "", version)?;
+            // the direction that version 1 needs has no key here, and Orekit fails where it wants to name it
+            check_frames(v, FRAMES, "", version).map_err(|e| if e.parts() == ["".into()] { Error::unchecked("angular velocities are not allowed in this version of the format") } else { e })?;
+            check_outer(v, FRAMES)?;
             v.require(&["ANGVEL_FRAME"])?;
             v.require(&VELOCITY_KEYS)?;
         }
         if let Some(s) = &spin {
-            check_frames(s, "SPIN_DIR", version)?;
+            let frames = ["SPIN_FRAME_A", "SPIN_FRAME_B"];
+            check_frames(s, frames, "SPIN_DIR", version)?;
+            check_outer(s, frames)?;
             s.require(&SPIN_KEYS)?;
-            for names in [&NUTATION, &MOMENTUM] { if names.iter().any(|n| s.get(n).is_some()) { s.present(names)?; } }
+            for (names, key) in [(&NUTATION, "NUTATION*"), (&MOMENTUM, "MOMENTUM*/NUTATION_VEL")] {
+                let n = names.iter().filter(|n| s.get(n).is_some()).count();
+                if n > 0 && n < names.len() { return Err(missing(key)); }
+            }
         }
         if let Some(i) = &inertia {
-            if version >= 2.0 { i.require(&["INERTIA_REF_FRAME"])?; }
+            if !old { i.require(&["INERTIA_REF_FRAME"])?; }
             i.require(&["IXX", "IYY", "IZZ", "IXY", "IXZ", "IYZ"])?;
         }
         for m in &self.maneuvers { m.require(&["MAN_EPOCH_START", "MAN_DURATION", "MAN_REF_FRAME", "MAN_TOR_1", "MAN_TOR_2", "MAN_TOR_3"])?; }
@@ -404,7 +424,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     }
 
     fn start_metadata(&mut self) -> Outcome {
-        if self.metadata.is_some() { return Err("more than one metadata block".into()); }
+        if self.metadata.is_some() { return Err(elsewhere()); }
         self.metadata = Some(Block::new(&METADATA));
         self.core.next = State::Metadata;
         Ok(())
@@ -415,10 +435,10 @@ impl<'u> Parser<'u> for Reader<'u> {
         self.core.next = if self.core.xml { State::Structure } else { State::Own(DATA) };
         if t.kind == Kind::Raw { return Ok(false); }
         let context = self.context();
-        self.metadata.as_mut().ok_or("no segment is open")?.take(t, &context)
+        self.metadata.as_mut().ok_or_else(|| Error::unchecked("no segment is open"))?.take(t, &context)
     }
 
-    fn end_metadata(&mut self) -> Outcome { self.metadata.as_ref().ok_or("no segment is open")?.require(&["TIME_SYSTEM", "OBJECT_NAME", "OBJECT_ID"]) }
+    fn end_metadata(&mut self) -> Outcome { self.metadata.as_ref().ok_or_else(|| Error::unchecked("no segment is open"))?.require(&["TIME_SYSTEM", "OBJECT_NAME", "OBJECT_ID"]) }
 
     fn start_data(&mut self) -> Outcome {
         (self.comments, self.open) = (Comments::default(), true);
@@ -431,7 +451,6 @@ impl<'u> Parser<'u> for Reader<'u> {
             self.blocks = Default::default();
             return Ok(());
         };
-        if !self.open { return Err("metadata without data".into()); }
         self.finish_maneuver();
         let pose = self.finish(metadata)?;
         self.segments.push(pose);

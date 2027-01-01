@@ -5,13 +5,14 @@ use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::FrameName;
 use super::times::{Clock, Times};
 use super::token::*;
+use crate::errors::{Error, Orekit};
 use crate::reading::Reading;
 use std::cell::Cell;
 use super::turn::{Kind as Sort, Layout, Motion, Order, Series, KINDS, MOST_CONDITIONS};
 use crate::units::Unit;
-use super::write::Writer;
+use super::write::{unwritten, Writer};
 use super::Header;
-use crate::ephemeris::push_number;
+use crate::ephemeris::{enough, push_number};
 use crate::time::Epoch;
 use std::borrow::Cow;
 
@@ -78,10 +79,10 @@ struct Entry { epoch: Option<Epoch>, values: [f64; 8] }
 impl Aem {
     /// As in Orekit, comments between attitudes in XML and a last segment without DATA_STOP are left out, attitudes with missing
     /// numbers are NaN, and of two data sections of a segment the last one counts. Read like Orekit, attitudes without DATA_START also go to the segment before, whose attitudes this one gets too.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> { Self::read(bytes, times, &mut Reading::strict()) }
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Outcome<Self> { Self::read(bytes, times, &mut Reading::strict()) }
 
     /// The same, strictly or like Orekit, see [`crate::reading`].
-    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, how: &mut Reading) -> Result<Self, String> {
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, how: &mut Reading) -> Outcome<Self> {
         let noted = Cell::default();
         let mut r = Reader {
             core: Core::new(bytes, &FORMAT, times.into(), how, &noted), metadata: None, layout: None, clock: None, open: false, comments: Comments::default(), epochs: Vec::new(), values: Vec::new(), width: 4,
@@ -96,10 +97,10 @@ impl Aem {
     /// outer frame of the segment to the axes of the spacecraft, but for messages that give rotations in the other direction
     /// Orekit inverts them once too often. Fails for an unknown satellite or if there are too few attitudes; None outside
     /// of their dates.
-    pub fn attitude(&self, satellite: &str, date: Epoch) -> Result<Option<Motion>, String> { self.used(satellite, date)?.at(date) }
+    pub fn attitude(&self, satellite: &str, date: Epoch) -> Outcome<Option<Motion>> { self.used(satellite, date)?.at(date) }
 
     /// The segment from which the attitude of a satellite is taken at a date.
-    pub fn used(&self, satellite: &str, date: Epoch) -> Result<&Attitudes, String> {
+    pub fn used(&self, satellite: &str, date: Epoch) -> Outcome<&Attitudes> {
         let mut found: Option<(Epoch, &Attitudes)> = None;
         for s in self.segments.iter().filter(|s| s.satellite() == satellite) {
             let start = s.check()?;
@@ -110,7 +111,7 @@ impl Aem {
             };
             if found.is_none_or(|(old, _)| better(old)) { found = Some((start, s)); }
         }
-        Ok(found.ok_or("no such satellite")?.1)
+        Ok(found.ok_or_else(|| Error::unchecked("no such satellite"))?.1)
     }
 }
 
@@ -140,7 +141,7 @@ impl Message for Aem {
 impl Attitudes {
     fn write(&self, out: &mut Writer, version: f64) -> Outcome {
         check_metadata(&self.metadata, version)?;
-        if self.undated { return Err(UNDATED.into()); }
+        if self.undated { return Err(if out.xml() { unwritten("EPOCH") } else { Error::unchecked(UNDATED) }); }
         out.enter("segment", "");
         self.write_metadata(out, version)?;
         out.enter("data", "DATA");
@@ -209,7 +210,7 @@ impl Attitudes {
             Sort::Momentum => &[("MOMENTUM_ALPHA", "deg"), ("MOMENTUM_DELTA", "deg"), ("NUTATION_VEL", "deg/s")],
             Sort::Quaternion | Sort::Euler | Sort::Spin => &[],
         };
-        let order = || self.metadata.text("EULER_ROT_SEQ").ok_or("EULER_ROT_SEQ is missing");
+        let order = || self.metadata.text("EULER_ROT_SEQ").ok_or_else(|| Error::from(Orekit::CcsdsMissingOptionalValue));
         let around = |out: &mut Writer, rate: bool, values: &[f64]| -> Outcome {
             for ((name, axis), v) in TURNS.iter().zip(order()?.chars()).zip(values) {
                 let (attribute, unit) = if rate { (["rate", &format!("{axis}_RATE")], "deg/s") } else { (["angle", &format!("{axis}_ANGLE")], "deg") };
@@ -235,7 +236,7 @@ impl Attitudes {
     pub(super) fn write_metadata(&self, out: &mut Writer, version: f64) -> Outcome {
         let (m, kind, old) = (&self.metadata, self.metadata.text("ATTITUDE_TYPE").unwrap_or_default(), version < 2.0);
         check_metadata(m, version)?;
-        out.mission_time(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?)?;
+        out.mission_time(m.text("TIME_SYSTEM").ok_or_else(|| Error::unchecked("metadata without TIME_SYSTEM"))?)?;
         out.enter("metadata", "META");
         out.comments(m.comments());
         out.required(m, &["OBJECT_NAME", "OBJECT_ID"])?;
@@ -247,14 +248,14 @@ impl Attitudes {
         out.required(m, &["STOP_TIME"])?;
         // the first of two texts for the same kind is that of version 1
         let mut texts = KINDS.iter().filter(|k| k.1 == kind).map(|k| k.0);
-        out.entry("ATTITUDE_TYPE", if old { texts.next() } else { texts.next_back() }.ok_or("ATTITUDE_TYPE is missing")?);
+        out.entry("ATTITUDE_TYPE", if old { texts.next() } else { texts.next_back() }.ok_or_else(|| Error::unchecked("metadata without ATTITUDE_TYPE"))?);
         if old && matches!(kind, "QUATERNION" | "QUATERNION_DERIVATIVE" | "QUATERNION_ANGVEL") { out.entry("QUATERNION_TYPE", if self.layout.scalar_first { "FIRST" } else { "LAST" }); }
         if kind.starts_with("EULER") || kind == "QUATERNION_EULER_RATES" {
-            let order = m.text("EULER_ROT_SEQ").ok_or("EULER_ROT_SEQ is missing")?;
+            let order = m.text("EULER_ROT_SEQ").ok_or_else(|| Error::from(Orekit::CcsdsMissingOptionalValue))?;
             if old { out.entry("EULER_ROT_SEQ", &order.replace('X', "1").replace('Y', "2").replace('Z', "3")); } else { out.entry("EULER_ROT_SEQ", order); }
         }
         if old && kind == "EULER_ANGLE_DERIVATIVE" { out.entry("RATE_FRAME", if m.flag("RATE_FRAME") == Some(true) { "REF_FRAME_A" } else { "REF_FRAME_B" }); }
-        if kind.ends_with("ANGVEL") { out.required(m, &["ANGVEL_FRAME"])?; }
+        if kind.ends_with("ANGVEL") && !out.value(m, "ANGVEL_FRAME", "ANGVEL_FRAME") { return Err(Orekit::CcsdsMissingOptionalValue.into()); }
         if m.get("INTERPOLATION_METHOD").is_some() {
             out.others(m, &["INTERPOLATION_METHOD"]);
             out.entry("INTERPOLATION_DEGREE", &(self.samples() - 1).to_string());
@@ -273,11 +274,11 @@ impl Attitudes {
     /// The start, if the segment can be interpolated.
     fn check(&self) -> Outcome<Epoch> {
         let (n, found) = (self.samples(), self.series.epochs.len());
-        if n < 1 || n > found as i64 { return Err(format!("interpolation through {n} attitudes in a segment of {found}")); }
-        if n as usize * 2 > MOST_CONDITIONS { return Err(format!("interpolation through {n} attitudes is not supported")); }
-        if self.undated { return Err(UNDATED.into()); }
-        self.metadata.require(&["ATTITUDE_TYPE"])?;
-        self.start().ok_or_else(|| "START_TIME is missing".into())
+        enough(found, n)?;
+        if n as usize * 2 > MOST_CONDITIONS { return Err(Error::refused(format!("interpolation through {n} attitudes is not supported"))); }
+        if self.undated { return Err(Error::unchecked(UNDATED)); }
+        if self.metadata.text("ATTITUDE_TYPE").is_none() { return Err(Error::unchecked("metadata without ATTITUDE_TYPE")); }
+        self.start().ok_or_else(|| Error::unchecked("metadata without START_TIME"))
     }
 
     /// The attitude at a date from this segment alone, see [`Aem::attitude`].
@@ -293,33 +294,45 @@ pub(super) fn outer(block: &Block) -> Option<&FrameName> {
     block.frame(if block.frame("REF_FRAME_A").is_some_and(|f| f.kind == Spacecraft) { "REF_FRAME_B" } else { "REF_FRAME_A" })
 }
 
-/// Reads the key REF_FRAME_B, of which the kinds of frames depend on the other frame.
-pub(super) fn second_frame(block: &mut Block, t: &Token) -> Outcome {
-    let first = block.frame("REF_FRAME_A").ok_or("REF_FRAME_A is missing")?;
+/// Reads the key REF_FRAME_B, of which the kinds of frames depend on the other frame, for which a message has the name `key`.
+pub(super) fn second_frame(block: &mut Block, t: &Token, key: &str) -> Outcome {
+    let first = block.frame("REF_FRAME_A").ok_or_else(|| missing(key))?;
     let allowed: &[_] = if first.kind == Spacecraft { &[Celestial, Orbit] } else { &[Spacecraft] };
     block.set("REF_FRAME_B", Value::Frame(FrameName::read(frame_text(t.content), allowed)));
     Ok(())
 }
 
-/// Checks both frames and their direction; one of them has to be that of the spacecraft.
-pub(super) fn check_frames(block: &Block, direction: &str, version: f64) -> Outcome {
-    block.require(&["REF_FRAME_A", "REF_FRAME_B"])?;
-    let spacecraft = |name: &str| block.frame(name).is_some_and(|f| f.kind == Spacecraft);
-    if spacecraft("REF_FRAME_A") == spacecraft("REF_FRAME_B") { return Err("one of both frames has to be that of the spacecraft".into()); }
+/// Checks the direction and that one of both frames, which have the names `keys` in the message, is that of the spacecraft; the other one may still be missing.
+pub(super) fn check_frames(block: &Block, keys: [&str; 2], direction: &str, version: f64) -> Outcome {
+    let frames = ["REF_FRAME_A", "REF_FRAME_B"].map(|name| block.frame(name).map(|f| (f.kind == Spacecraft, f)));
+    match frames {
+        [None, None | Some((false, _))] => return Err(missing(keys[0])),
+        [Some((false, _)), None] => return Err(missing(keys[1])),
+        [Some((false, _)), Some((false, b))] => return Err(Error::new(Orekit::CcsdsInvalidFrame, [b.name.as_str().into()])),
+        _ => {}
+    }
     if version < 2.0 { block.require(&[direction]) }
-        else if block.flag(direction) == Some(false) { Err(format!("{direction} has a value that is not allowed in this version of the format")) } else { Ok(()) }
+        else if block.flag(direction) == Some(false) { Err(Error::new(Orekit::CcsdsKeywordNotAllowedInVersion, [direction.into(), version.into()])) } else { Ok(()) }
+}
+
+/// Checks that both frames are there, and only one of them that of the spacecraft.
+pub(super) fn check_outer(block: &Block, keys: [&str; 2]) -> Outcome {
+    let [a, b] = ["REF_FRAME_A", "REF_FRAME_B"].map(|name| block.frame(name));
+    let (a, b) = (a.ok_or_else(|| missing(keys[0]))?, b.ok_or_else(|| missing(keys[1]))?);
+    if a.kind == Spacecraft && b.kind == Spacecraft { Err(Error::new(Orekit::CcsdsInvalidFrame, [b.name.as_str().into()])) } else { Ok(()) }
 }
 
 /// Whether the rotations go from the outer frame to the spacecraft.
 pub(super) fn to_body(block: &Block, direction: &str) -> Outcome<bool> {
-    Ok(block.flag(direction).unwrap_or(true) == (block.frame("REF_FRAME_B").ok_or("REF_FRAME_B is missing")?.kind == Spacecraft))
+    Ok(block.flag(direction).unwrap_or(true) == (block.frame("REF_FRAME_B").ok_or_else(|| Error::unchecked("attitude without REF_FRAME_B"))?.kind == Spacecraft))
 }
 
 /// What must be there at the end of the metadata, and when they are written: without a line for the end they can be read unchecked.
 fn check_metadata(m: &Block, version: f64) -> Outcome {
     m.require(&["TIME_SYSTEM", "OBJECT_NAME", "OBJECT_ID"])?;
-    check_frames(m, "ATTITUDE_DIR", version)?;
-    m.require(&["ATTITUDE_TYPE", "START_TIME", "STOP_TIME"])?;
+    const FRAMES: [&str; 2] = ["REF_FRAME_A", "REF_FRAME_B"];
+    check_frames(m, FRAMES, "ATTITUDE_DIR", version)?;
+    m.require(&["ATTITUDE_TYPE"])?;
     match m.text("ATTITUDE_TYPE") {
         Some("QUATERNION" | "QUATERNION_DERIVATIVE") if version < 2.0 => m.require(&["QUATERNION_TYPE"])?,
         Some("EULER_ANGLE_DERIVATIVE") if version < 2.0 => m.require(&["RATE_FRAME"])?,
@@ -327,7 +340,9 @@ fn check_metadata(m: &Block, version: f64) -> Outcome {
         _ => {}
     }
     if let Some("EULER_ANGLE" | "EULER_ANGLE_DERIVATIVE") = m.text("ATTITUDE_TYPE") { m.require(&["EULER_ROT_SEQ"])?; }
-    if version >= 2.0 && m.flag("QUATERNION_TYPE") == Some(true) { return Err("QUATERNION_TYPE is not allowed in this version of the format".into()); }
+    check_outer(m, FRAMES)?;
+    m.require(&["START_TIME", "STOP_TIME"])?;
+    if version >= 2.0 && m.flag("QUATERNION_TYPE") == Some(true) { return Err(Error::new(Orekit::CcsdsKeywordNotAllowedInVersion, ["QUATERNION_TYPE".into(), version.into()])); }
     Ok(())
 }
 
@@ -335,10 +350,11 @@ impl Reader<'_> {
     fn layout(&mut self) -> Outcome<Layout> {
         // the one before does not count for lines after the end of its data
         if let Some(layout) = self.layout.filter(|_| self.metadata.is_some()) { return Ok(layout); }
-        let m = self.metadata.as_ref().filter(|_| self.open || self.resumed).ok_or("data without metadata")?;
-        let body_rate = m.flag("RATE_FRAME").unwrap_or(false) != (m.frame("REF_FRAME_A").ok_or("REF_FRAME_A is missing")?.kind == Spacecraft);
+        let m = self.metadata.as_ref().ok_or_else(|| Error::unchecked("data without metadata"))?;
+        let kind = m.text("ATTITUDE_TYPE").and_then(Sort::new).ok_or_else(|| unwritten("ATTITUDE_TYPE"))?;
+        let body_rate = m.flag("RATE_FRAME").unwrap_or(false) != (m.frame("REF_FRAME_A").ok_or_else(|| Error::unchecked("attitude without REF_FRAME_A"))?.kind == Spacecraft);
         let layout = Layout {
-            kind: m.text("ATTITUDE_TYPE").and_then(Sort::new).ok_or("ATTITUDE_TYPE is missing")?, scalar_first: m.flag("QUATERNION_TYPE").unwrap_or(false),
+            kind, scalar_first: m.flag("QUATERNION_TYPE").unwrap_or(false),
             to_body: to_body(m, "ATTITUDE_DIR")?, order: m.text("EULER_ROT_SEQ").and_then(Order::new), body_rate,
         };
         // the zero acceleration of an inverted motion can have signs
@@ -376,14 +392,22 @@ impl Reader<'_> {
 
     fn push(&mut self, epoch: Epoch, values: &[f64]) -> Outcome {
         let motion = self.layout()?.motion(values)?.to_array();
+        if !self.open && !self.resumed { return Err(Error::unchecked("data without metadata")); }
         self.epochs.push(epoch);
         self.values.extend_from_slice(&motion[..self.width]);
         self.comments.closed = true;
         Ok(())
     }
 
-    fn date(&mut self, text: &str) -> Outcome<Epoch> {
-        let clock = match self.clock { Some(clock) => clock, None => Context::mission(self.core.reads, self.metadata.as_ref()).clock()? };
+    fn date(&mut self, t: &Token, text: &str) -> Outcome<Epoch> {
+        let clock = match self.clock {
+            Some(clock) => clock,
+            None => {
+                let context = Context::mission(self.core.reads, self.metadata.as_ref());
+                if context.system.is_none() && t.kind == Kind::Raw { return Err(Error::unchecked("a date without TIME_SYSTEM")); }
+                context.clock(t)?
+            }
+        };
         self.clock = Some(clock);
         clock.read(text)
     }
@@ -397,7 +421,7 @@ impl Reader<'_> {
                 self.resume()?;
                 return Ok(self.comments.add(t));
             }
-            let before = self.segments.last_mut().ok_or("a comment before the data")?;
+            let before = self.segments.last_mut().ok_or_else(|| Error::unchecked("a comment before the data"))?;
             let mut comments = Comments { lines: std::mem::take(&mut before.comments), closed: !before.series.epochs.is_empty() };
             let added = comments.add(t);
             before.comments = comments.lines;
@@ -407,11 +431,11 @@ impl Reader<'_> {
         if !self.open { self.resume()?; }
         let units = self.layout()?.kind.units();
         let mut words = words(t.content);
-        let epoch = self.date(words.next().unwrap_or_default())?;
+        let epoch = self.date(t, words.next().unwrap_or_default()).map_err(|e| in_line(e, t, t.content))?;
         let (mut values, mut n) = ([0.0; 8], 0);
         for word in words {
-            if n == units.len() { return Err("too many columns".into()); }
-            values[n] = read_number(word)? * units[n];
+            if n == units.len() { return Err(Error::unchecked("too many columns")); }
+            values[n] = plain_number(word).map_err(|_| t.wrong_line(t.content))? * units[n];
             n += 1;
         }
         self.push(epoch, &values[..n])?;
@@ -426,7 +450,7 @@ impl Reader<'_> {
                 self.core.next = State::Own(ENTRY);
             }
             ("attitudeState", _) => {
-                let entry = self.entry.take().ok_or("no attitude is open")?;
+                let entry = self.entry.take().ok_or_else(|| Error::unchecked("no attitude is open"))?;
                 let n = self.layout()?.kind.units().len();
                 self.undated |= entry.epoch.is_none();
                 let epoch = entry.epoch.map_or_else(|| self.core.reads.dateless(UNDATED), Ok)?;
@@ -445,15 +469,15 @@ impl Reader<'_> {
             "rotationRates", "angVel"];
         if GROUPS.contains(&t.name) || t.name == "EPOCH" && t.kind != Kind::Entry { return Ok(true); }
         if t.name == "EPOCH" {
-            let epoch = self.date(t.content)?;
-            self.entry.as_mut().ok_or("no attitude is open")?.epoch = Some(epoch);
+            let epoch = match self.date(t, t.content) { Err(e) if is_elsewhere(&e) => return Ok(false), date => date? };
+            self.entry.as_mut().ok_or_else(|| Error::unchecked("no attitude is open"))?.epoch = Some(epoch);
             return Ok(true);
         }
         let Some((place, unit)) = place(t.name) else { return Ok(false) };
         if t.kind != Kind::Entry { return Ok(true); }
-        let value = read_value(t, Unit::parse(unit).unwrap_or(Unit::ONE))?;
+        let value = read_value(t, Unit::parse(unit).unwrap_or(Unit::ONE), unit)?;
         let layout = self.layout()?;
-        let values = &mut self.entry.as_mut().ok_or("no attitude is open")?.values;
+        let values = &mut self.entry.as_mut().ok_or_else(|| Error::unchecked("no attitude is open"))?.values;
         let with_quaternion = matches!(layout.kind, Sort::QuaternionRate | Sort::QuaternionEulerRates);
         let i = match place {
             Place::At(i) => i,
@@ -465,7 +489,7 @@ impl Reader<'_> {
                 match (0..3).filter(|&i| order.axis(i) == axis).map(|i| first + i).find(|&i| values[i].is_nan()) {
                     Some(i) => i,
                     None if rate => return Ok(true),
-                    None => return Err(format!("no place for {}", t.name)),
+                    None => return Err(Error::unchecked("no place for an angle")),
                 }
             }
         };
@@ -516,7 +540,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     }
 
     fn start_metadata(&mut self) -> Outcome {
-        if self.metadata.is_some() { return Err("metadata before the end of a segment".into()); }
+        if self.metadata.is_some() { return Err(elsewhere()); }
         let mut metadata = Block::new(&METADATA);
         metadata.set("INTERPOLATION_DEGREE", Value::Integer(1));
         self.metadata = Some(metadata);
@@ -528,14 +552,15 @@ impl<'u> Parser<'u> for Reader<'u> {
         self.core.next = if self.core.xml { State::Structure } else { State::Own(LINES) };
         if t.kind == Kind::Raw { return Ok(false); }
         (self.layout, self.clock) = (None, None);
-        let metadata = self.metadata.as_mut().ok_or("no metadata")?;
-        if t.name == "REF_FRAME_B" && t.kind == Kind::Entry { return second_frame(metadata, t).map(|_| true); }
+        if self.metadata.is_none() && METADATA.position(t.name).is_none() { return Ok(false); }
+        let metadata = self.metadata.as_mut().ok_or_else(|| Error::unchecked("no metadata"))?;
+        if t.name == "REF_FRAME_B" && t.kind == Kind::Entry { return second_frame(metadata, t, "REF_FRAME_A").map(|_| true); }
         let context = Context::mission(self.core.reads, Some(metadata));
         metadata.take(t, &context)
     }
 
     fn end_metadata(&mut self) -> Outcome {
-        check_metadata(self.metadata.as_ref().ok_or("no metadata")?, self.core.header.version)
+        check_metadata(self.metadata.as_ref().ok_or_else(|| Error::unchecked("no metadata"))?, self.core.header.version)
     }
 
     fn start_data(&mut self) -> Outcome {
@@ -553,7 +578,7 @@ impl<'u> Parser<'u> for Reader<'u> {
             return Ok(());
         }
         if self.open { self.same = 0; } else {
-            if self.segments.is_empty() { return Err("end of data without start".into()); }
+            if self.segments.is_empty() { return Err(Error::unchecked("end of data without start")); }
             self.resume()?;
         }
         let layout = match self.layout() {
@@ -564,7 +589,7 @@ impl<'u> Parser<'u> for Reader<'u> {
             }
             layout => layout?,
         };
-        let metadata = self.metadata.take().ok_or("data without metadata")?;
+        let metadata = self.metadata.take().ok_or_else(|| Error::unchecked("data without metadata"))?;
         self.same += 1;
         if self.resumed {
             // the data follow below

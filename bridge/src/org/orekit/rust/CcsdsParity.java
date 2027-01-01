@@ -106,9 +106,12 @@ public final class CcsdsParity {
     }
     static WriterBuilder writers() { return (data == null ? new WriterBuilder() : new WriterBuilder(data)).withMissionReferenceDate(mission); }
 
+    /** The gravitational parameter given to the readers. */
+    static double mu = MU;
+
     static Object java(Input f) {
         DataSource source = new DataSource(f.name, () -> new ByteArrayInputStream(f.text));
-        ParserBuilder builder = parsers().withMu(MU).withDefaultMass(MASS);
+        ParserBuilder builder = parsers().withMu(mu).withDefaultMass(MASS);
         return switch (f.kind) {
             case OPM -> builder.buildOpmParser().parseMessage(source);
             case OMM -> builder.buildOmmParser().parseMessage(source);
@@ -129,9 +132,9 @@ public final class CcsdsParity {
     /** Read like Orekit; reading strictly must refuse the same message if and only if something was noted. */
     static RustCcsds rust(Input f) throws IOException {
         try (RustReading how = RustReading.likeOrekit()) {
-            RustCcsds read = new RustCcsds(ctx, f.kind, f.text, MU, MASS, mission, how, units, changes);
+            RustCcsds read = new RustCcsds(ctx, f.kind, f.text, mu, MASS, mission, how, units, changes);
             String strict = null;
-            try { new RustCcsds(ctx, f.kind, f.text, MU, MASS, mission, null, units, changes).close(); } catch (IOException e) { strict = e.getMessage(); }
+            try { new RustCcsds(ctx, f.kind, f.text, mu, MASS, mission, null, units, changes).close(); } catch (IOException e) { strict = e.getMessage(); }
             if ((strict == null) != how.problems().isEmpty() && differ++ == 0) first = "strictly: " + strict + ", but the problems are " + how.problems();
             how.problems().stream().map(RustReading.Problem::what).distinct().forEach(p -> problems.merge(p, 1, Integer::sum));
             return read;
@@ -329,12 +332,13 @@ public final class CcsdsParity {
         List<AbsoluteDate> dates = IntStream.range(0, 20).mapToObj(i -> m.getDate().shiftedBy(3000.0 * (i - 5))).toList();
         List<PVCoordinates> states = null;
         boolean made = false;
+        Exception failure = null;
         try {
             TLE tle = m.generateTLE();
             made = true;
             TLEPropagator p = TLEPropagator.selectExtrapolator(tle, GroundParity.teme);
             states = dates.stream().map(d -> { try { return p.getPVCoordinates(d); } catch (RuntimeException e) { return new PVCoordinates(org.hipparchus.geometry.euclidean.threed.Vector3D.NaN, org.hipparchus.geometry.euclidean.threed.Vector3D.NaN); } }).toList();
-        } catch (RuntimeException e) { }
+        } catch (RuntimeException e) { failure = e; }
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(48L * dates.size(), 8);
             boolean usable = true;
@@ -345,6 +349,7 @@ public final class CcsdsParity {
                 return;
             }
             same("SGP4 can be used", made, usable);
+            if (!made && !usable) error(failure, "");
             // Orekit refuses at once elements without a state at their epoch
             if (made && states == null) same("SGP4 state at the epoch", Double.NaN, out.getAtIndex(JAVA_DOUBLE, 6L * 5));
             for (int i = 0; usable && states != null && i < dates.size(); i++) for (int k = 0; k < 6; k++)
@@ -378,6 +383,7 @@ public final class CcsdsParity {
         for (var b : d.getTrajectoryBlocks()) {
             RustCcsds.Table table = rust.table(i);
             same("number of states", (long) b.getTrajectoryStates().size(), table.rows());
+            RuntimeException failure = null;
             double[][] states = rust.states(i++, Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING);
             for (int k = 0; k < states.length; k++) {
                 var state = b.getTrajectoryStates().get(k);
@@ -388,9 +394,10 @@ public final class CcsdsParity {
                 try {
                     PVCoordinates pv = state.toCartesian(body, (double) field(b, "mu"));
                     want = Stream.of(pv.getPosition(), pv.getVelocity(), pv.getAcceleration()).flatMapToDouble(v -> Arrays.stream(v.toArray())).toArray();
-                } catch (RuntimeException e) { Arrays.fill(want, Double.NaN); }
+                } catch (RuntimeException e) { Arrays.fill(want, Double.NaN); if (failure == null) failure = e; }
                 for (int j = 0; j < 9; j++) same("coordinate " + j + " of state of type " + state.getType().name(), want[j], states[k][j]);
             }
+            if (failure != null) error(failure, "");
         }
         for (var b : d.getCovarianceBlocks()) {
             RustCcsds.Table table = rust.table(i++);
@@ -527,6 +534,7 @@ public final class CcsdsParity {
     static <S extends AttitudeEphemerisFile.AttitudeEphemerisSegment<TimeStampedAngularCoordinates>> void interpolated(String satellite, List<S> segments,
         Function<S, AttitudeEndpoints> ends, List<AbsoluteDate> dates, RustCcsds rust) {
         List<double[]> want = null;
+        Exception failure = null;
         try {
             List<BoundedAttitudeProvider> providers = new ArrayList<>();
             // as the segments do, but without the change from the outer frame to one that Orekit knows
@@ -534,12 +542,13 @@ public final class CcsdsParity {
                 s.getAvailableDerivatives(), s.getStart(), s.getStop(), new Raw(ends.apply(s))));
             BoundedAttitudeProvider provider = new AggregateBoundedAttitudeProvider(providers);
             want = dates.stream().map(d -> { try { return motion(provider.getAttitude(null, d, Frame.getRoot()).getOrientation()); } catch (RuntimeException e) { double[] nan = new double[10]; Arrays.fill(nan, Double.NaN); return nan; } }).toList();
-        } catch (RuntimeException e) { }
+        } catch (RuntimeException e) { failure = e; }
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(80L * dates.size(), 8);
             boolean usable = true;
             try { rust.attitudes(satellite, dates.size(), RustTles.epochs(arena, dates), out); } catch (IllegalArgumentException e) { usable = false; }
             same("attitudes can be interpolated", want != null, usable);
+            if (want == null && !usable) error(failure, "");
             for (int i = 0; usable && want != null && i < dates.size(); i++) for (int j = 0; j < 10; j++)
                 same("interpolated attitude, value " + j, want.get(i)[j], out.getAtIndex(JAVA_DOUBLE, 10L * i + j));
         }
@@ -624,9 +633,10 @@ public final class CcsdsParity {
 
     static String written(Object java, RustCcsds rust, Style style, double offset) {
         String want = null, got = null, why = null;
-        try { want = write(java, style, offset); } catch (IOException | RuntimeException e) { why = e.toString(); }
+        Exception failure = null;
+        try { want = write(java, style, offset); } catch (IOException | RuntimeException e) { failure = e; why = e.toString(); }
         try { got = rust.write(style, offset); } catch (IOException e) { why = why == null ? e.getMessage() : why + " / " + e.getMessage(); }
-        if (want == null && got == null) return ", refused by both writers";
+        if (want == null && got == null) { error(failure, ""); return ", refused by both writers"; }
         if (got == null && why.contains("escaped")) return ", not well-formed if written by Orekit";
         if (want == null || got == null) {
             if (differ++ == 0) first = "written by one only: " + why;
@@ -665,11 +675,23 @@ public final class CcsdsParity {
         differ += EphemerisFileParity.differ;
     }
 
+    private static Input input;
+
+    /** Both failed: compares the errors. */
+    static void error(Exception java, String file) {
+        int kinds = RustErrors.OTHER.size();
+        String difference = RustErrors.difference(java, ctx, file, false);
+        if (System.getProperty("trace") != null && RustErrors.OTHER.size() > kinds) System.out.println("--- " + difference + "\n" + (input == null ? "" : new String(input.text, StandardCharsets.UTF_8)) + "\n---");
+        if (difference != null && differ++ == 0) first = difference;
+    }
+
     /** Compares one file; returns what happened to it. */
     static String compare(Input f) {
         Object java = null;
         String refused = null;
-        try { java = java(f); } catch (RuntimeException e) { if (System.getProperty("trace") != null && !(e instanceof org.orekit.errors.OrekitException)) e.printStackTrace(); refused = String.valueOf(e.getMessage()).lines().findFirst().orElse("") + (e instanceof org.orekit.errors.OrekitException ? "" : " (" + e.getClass().getSimpleName() + ")"); }
+        input = f;
+        RuntimeException failure = null;
+        try { java = java(f); } catch (RuntimeException e) { failure = e; if (System.getProperty("trace") != null && !(e instanceof org.orekit.errors.OrekitException)) e.printStackTrace(); refused = String.valueOf(e.getMessage()).lines().findFirst().orElse("") + (e instanceof org.orekit.errors.OrekitException ? "" : " (" + e.getClass().getSimpleName() + ")"); }
         try (RustCcsds rust = rust(f)) {
             if (java == null) {
                 if (differ++ == 0) first = "only Orekit refuses it: " + refused;
@@ -678,6 +700,8 @@ public final class CcsdsParity {
             contents(java, rust);
             return "read by both" + written(java, rust);
         } catch (IOException e) {
+            // the port does not read it, Orekit does and finds something else that is wrong later
+            if (java == null && !e.getMessage().contains("TRAJ_TYPE after the first line of data")) error(failure, f.name);
             if (java == null) return "refused by both: " + e.getMessage();
             if (STRICTER.stream().noneMatch(e.getMessage()::contains) && differ++ == 0) first = "only Rust refuses it: " + e.getMessage();
             return "only Rust refuses it: " + e.getMessage();
@@ -1291,6 +1315,21 @@ public final class CcsdsParity {
         return outcome.replaceAll("(?s): .*", "") + (outcome.startsWith("only") ? STRICTER.stream().filter(outcome::contains).findFirst().map(r -> " (" + r + ")").orElse("") : "");
     }
 
+    /** Messages about orbits around something without a known gravitational parameter, which is not given either. */
+    static int unknownCenters(List<Input> files) {
+        List<Input> changed = new ArrayList<>();
+        for (Input f : files) {
+            if (!Set.of(Kind.OPM, Kind.OMM, Kind.OCM).contains(f.kind)) continue;
+            String text = new String(f.text, StandardCharsets.UTF_8);
+            // a trajectory without a centre is around the Earth
+            if (text.split("TRAJ_START|<traj>", -1).length > text.split("CENTER_NAME *[=>]", -1).length) continue;
+            for (boolean without : new boolean[] {false, true}) changed.add(new Input(f.kind, f.name, CENTER.matcher(without ? text.replaceAll("(?m)^ *<?GM\\b.*$\\R?", "") : text).replaceAll("$1NOWHERE").getBytes(StandardCharsets.UTF_8)));
+        }
+        var next = changed.iterator();
+        mu = Double.NaN;
+        try { return madeUp("copies around an unknown body", changed.size(), true, next::next); } finally { mu = MU; }
+    }
+
     /** The examples, with NaN for one of their numbers at a time. */
     static int notNumbers(List<Input> files) {
         List<Input> changed = new ArrayList<>();
@@ -1431,6 +1470,7 @@ public final class CcsdsParity {
         collect(files);
         failed += notNumbers(files);
         failed += odd(files);
+        failed += unknownCenters(files);
         failed += singly(readable, args.length > 0 ? 1 : 3);
         failed += cut(files);
         String only = args.length > 2 ? args[2] : "";
@@ -1462,6 +1502,8 @@ public final class CcsdsParity {
             if (differ > 0) failed++;
             System.out.printf("%s %s %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", change, kind, outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
         }
+        System.out.println(RustErrors.compared());
+        RustErrors.OTHER.values().forEach(System.out::println);
         if (eitherSign > 0) System.out.println(eitherSign + " angles of attitudes that are NaN, whose sign depends on Java's compiler, were compared without it");
         System.out.println(failed == 0 && read > 0 ? "ALL BIT-IDENTICAL in " + read + " files" : failed + " TESTS FAILED");
         System.exit(failed == 0 && read > 0 ? 0 : 1);

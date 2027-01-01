@@ -117,15 +117,29 @@ public final class CcsdsFramesParity {
         return out[0];
     }
 
-    /** The text of the exception, or null. */
+    /** The last two exceptions of {@link #made}: if neither side has an answer, those of Orekit and of Rust. */
+    static Exception before, last;
+
+    static Exception failed(Exception e) { before = last; last = e; return e; }
+
+    /** Neither side has an answer: compares the errors. */
+    static void errors(String where) { errors(before, where); }
+
+    static void errors(Exception orekit, String where) {
+        String difference = RustErrors.difference(orekit, CcsdsParity.ctx, "none", false);
+        answers.add("", Objects.requireNonNullElse(difference, ""), where);
+    }
+
+    /** The answer or the text of the exception. */
     static <T> Object made(Callable<T> action) {
-        try { return action.call(); } catch (IllegalArgumentException | org.orekit.errors.OrekitException | org.hipparchus.exception.MathRuntimeException e) { return e.getMessage(); }
+        try { return action.call(); } catch (IllegalArgumentException | org.orekit.errors.OrekitException | org.hipparchus.exception.MathRuntimeException | NullPointerException e) { return String.valueOf(failed(e).getMessage()); }
         catch (Exception e) { throw new IllegalStateException(e); }
     }
 
     /** Makes a frame on both sides, or the same error; null if there is no frame. */
     static Pair frame(Trees t, Callable<Frame> orekit, IntSupplier rust, AbsoluteDate date, String where) {
         Object want = made(orekit), got = made(rust::getAsInt);
+        if (want instanceof String && got instanceof String) { errors(where); return null; }
         if (want instanceof String || got instanceof String) { answers.add(String.valueOf(want), String.valueOf(got), where); return null; }
         Pair pair = new Pair((Frame) want, (int) got);
         answers.add(pair.orekit().getName() + pair.orekit().isPseudoInertial() + pair.orekit().getDepth(), t.tree.about(pair.rust()).name() + t.tree.about(pair.rust()).inertial() + t.tree.about(pair.rust()).depth(), where);
@@ -192,7 +206,8 @@ public final class CcsdsFramesParity {
                 PVCoordinatesProvider satellite = still(pv);
                 Object want = made(() -> FrameFacade.getTransform(facade(a, exact, ALL), facade(b, exact, ALL), pivot.orekit(), date, satellite));
                 Object got = made(() -> t.names.transform(facade(a, exact, ALL).getName(), facade(b, exact, ALL).getName(), pivot.rust(), date, pv));
-                answers.add(want instanceof String s ? s : "", got instanceof String s ? s : "", a + " to " + b + " over " + pivot.orekit());
+                if (want instanceof String && got instanceof String) errors(a + " to " + b);
+                    else answers.add(want instanceof String s ? s : "", got instanceof String s ? s : "", a + " to " + b + " over " + pivot.orekit());
                 if (!(want instanceof Transform w) || got instanceof String) continue;
                 add(table, date, () -> BodyFramesParity.join(w.getRotation(), w.getRotationRate(), w.getRotationAcceleration(), w.getTranslation(), w.getVelocity(), w.getAcceleration()), (double[]) got);
             }
@@ -211,7 +226,7 @@ public final class CcsdsFramesParity {
     /** An orbit, refused on both sides or the same on both. */
     static Placed orbit(Trees t, Callable<? extends Orbit> orekit, RustCcsds rust, int i, boolean cartesian, String where) {
         Object want = made(orekit), got = made(() -> t.names.orbit(rust, i, cartesian));
-        if (want instanceof String w && w.contains("frame")) { answers.add(w, String.valueOf(got), where); return null; }
+        if (want instanceof String && got instanceof String) { errors(where); return null; }
         answers.add(want instanceof String, got instanceof String, where + ": " + want + ", " + got);
         if (!(want instanceof Orbit o) || !(got instanceof Placed p)) return null;
         answers.add(o.getFrame().getName(), t.tree.about(p.frame()).name(), where);
@@ -238,7 +253,8 @@ public final class CcsdsFramesParity {
             return (lof == null ? own.changeCovarianceFrame(orbit, target.orekit()) : own.changeCovarianceFrame(orbit, lof)).getMatrix();
         });
         Object got = made(() -> t.names.covariance(rust, i, j, date, Row.of(orbit), from, lof == null ? new Representation(OrbitParamsType.CARTESIAN, PositionAngleType.MEAN) : new Representation(lof), target.rust()));
-        answers.add(want instanceof String, got instanceof String, where + ": " + want + ", " + got);
+        if (want instanceof String && got instanceof String) errors(where);
+            else answers.add(want instanceof String, got instanceof String, where + ": " + want + ", " + got);
         if (want instanceof RealMatrix m && got instanceof double[] g) add(covariances, date, () -> flat(m), g);
     }
 
@@ -252,6 +268,7 @@ public final class CcsdsFramesParity {
     static void attitudes(Trees t, Callable<BiFunction<PVCoordinatesProvider, AbsoluteDate, Function<Frame, Attitude>>> orekit, RustCcsds rust, int part, String satellite, List<AbsoluteDate> dates, String where) {
         Pair target = t.target();
         Object provider = made(orekit);
+        Exception failure = last;
         for (AbsoluteDate d : dates) {
             if (!usable(d)) continue;
             PVCoordinates pv = motion();
@@ -259,7 +276,7 @@ public final class CcsdsFramesParity {
             Object got = made(() -> t.names.attitudes(rust, part, satellite, target.rust(), List.of(d), List.of(pv))[0]);
             // Rust gives no numbers outside of the data
             if (want instanceof String w && got instanceof double[] g) { answers.add(true, Double.isNaN(g[0]), where + ": " + w); continue; }
-            if (want instanceof String w) { boolean named = w.contains("frame"); answers.add(named ? w : "", named ? got : "", where); continue; }
+            if (want instanceof String) { errors(provider instanceof String ? failure : before, where); continue; }
             answers.add(false, got instanceof String, where + ": " + got);
             if (got instanceof double[] g) add(attitudes, d, () -> CcsdsParity.motion(((Attitude) want).getOrientation()), g);
         }
@@ -279,6 +296,7 @@ public final class CcsdsFramesParity {
         Pair target = t.target();
         for (Wanted w : Wanted.values()) {
             Object got = made(() -> rust.ask(target.rust(), w));
+            if (made instanceof String && got instanceof String) { errors(where); return; }
             answers.add(made instanceof String, got instanceof String, where + ": " + made + ", " + got);
             if (!(made instanceof BoundedPropagator p) || !(got instanceof double[][] rows)) return;
             for (int k = 0; k < rows.length; k++) {
@@ -494,6 +512,8 @@ public final class CcsdsFramesParity {
         }
         read.forEach((kind, c) -> System.out.println(kind + ": " + c[1] + " of " + c[0] + " messages read by both"));
         answers.report();
+        System.out.println(RustErrors.compared());
+        RustErrors.OTHER.values().forEach(System.out::println);
         changes.compare("frames of messages to other ones");
         STATES.forEach((name, table) -> table.compare("ephemerides in other frames, " + name));
         orbits.compare("orbits of messages");

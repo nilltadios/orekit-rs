@@ -1,8 +1,9 @@
 //! Navigation data messages, which hold several other messages in one XML file, and a common type for all messages.
 use super::dump::{Columns, Dump, Message};
 use super::times::Times;
+use crate::errors::{Error, Orekit, Part};
 use crate::reading::Reading;
-use super::token::{is_xml, normalized, Kind, Outcome, Token};
+use super::token::{is_xml, line_token, normalized, placed, Kind, Outcome, Token};
 use super::write::Writer;
 use super::xml::{Event, Reader as Xml};
 use super::{Acm, Aem, Apm, Cdm, Defaults, Ocm, Omm, Opm, Tdm};
@@ -21,10 +22,10 @@ pub const ROOTS: [&str; 10] = ["opm", "omm", "cdm", "tdm", "aem", "apm", "ocm", 
 
 impl File {
     /// Reads a message with one of the [`ROOTS`].
-    pub fn parse<'u>(root: &str, bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> { Self::read(root, bytes, times, defaults, &mut Reading::strict()) }
+    pub fn parse<'u>(root: &str, bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Outcome<Self> { Self::read(root, bytes, times, defaults, &mut Reading::strict()) }
 
     /// The same, strictly or like Orekit, see [`crate::reading`].
-    pub fn read<'u>(root: &str, bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults, how: &mut Reading) -> Result<Self, String> {
+    pub fn read<'u>(root: &str, bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults, how: &mut Reading) -> Outcome<Self> {
         let times = times.into();
         match root {
             "opm" => Opm::read(bytes, times, defaults, how).map(Self::Opm),
@@ -37,7 +38,7 @@ impl File {
             "acm" => Acm::read(bytes, times, how).map(Self::Acm),
             "ndm" => Ndm::read(bytes, times, defaults, how).map(Self::Ndm),
             "oem" => Oem::read(bytes, times, 1, how).map(Self::Oem),
-            _ => Err(format!("unknown kind of message {root}")),
+            _ => Err(Error::refused(format!("unknown kind of message {root}"))),
         }
     }
 
@@ -59,19 +60,26 @@ impl File {
 
 impl Ndm {
     /// Every message in the file is read as if it were alone.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> { Self::read(bytes, times, defaults, &mut Reading::strict()) }
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Outcome<Self> { Self::read(bytes, times, defaults, &mut Reading::strict()) }
 
     /// The same, strictly or like Orekit, see [`crate::reading`].
-    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults, how: &mut Reading) -> Result<Self, String> {
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults, how: &mut Reading) -> Outcome<Self> {
         let times = times.into();
         if bytes.iter().all(|b| *b <= b' ') { return Ok(Self::default()); }
-        if !is_xml(bytes) { return Err("a message with several others has to be XML".into()); }
-        let text = std::str::from_utf8(bytes).map_err(|_| "not UTF-8")?;
+        // a message with several others has to be XML; only what says nothing is passed over in other text
+        if !is_xml(bytes) {
+            for (i, line) in String::from_utf8_lossy(bytes).lines().enumerate().filter(|(_, line)| line.bytes().any(|c| c > b' ')) {
+                let t = line_token(line, i + 1, None)?;
+                if t.kind != Kind::Entry || !t.content.is_empty() || t.name == "COMMENT" { return Err(Error::new(Orekit::UnsupportedFileFormat, [Part::File])); }
+            }
+            return Ok(Self::default());
+        }
+        let text = std::str::from_utf8(bytes).map_err(|_| Error::unchecked("not UTF-8"))?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut xml = Xml::new(text)?;
         let mut ndm = Self::default();
         // the element that has just started, what it says, and the name of the one that has just ended
-        let (mut leaf, mut content, mut closed) = (false, String::new(), "");
+        let (mut leaf, mut content, mut content_line, mut closed) = (false, String::new(), 0, "");
         // as in Orekit, what the filter makes of a part of one of the messages goes through it once more
         let twice = times.filter.map(|filter| move |t: &Token, read: &mut dyn FnMut(&Token) -> Outcome| filter(t, &mut |t| {
             if t.kind == Kind::Entry && t.name != "COMMENT" && t.content.is_empty() { Ok(()) } else { filter(t, read) }
@@ -85,36 +93,43 @@ impl Ndm {
                         "ndm" => return Ok(()),
                         "COMMENT" if t.kind != Kind::Entry => return Ok(()),
                         "COMMENT" => {}
-                        _ => return if t.kind == Kind::Entry && t.content.is_empty() { Ok(()) } else { Err(format!("line {line}: unexpected {}", t.name)) },
+                        _ => return if t.kind == Kind::Entry && t.content.is_empty() { Ok(()) } else { Err(t.unexpected()) },
                     }
                     // one that was emptied by the filter is no error
-                    if content.is_empty() && t.content.as_ptr() == content.as_ptr() || !ndm.messages.is_empty() { return Err(format!("line {line}: empty comment or comment after a message")); }
+                    if content.is_empty() && t.content.as_ptr() == content.as_ptr() { return Err(Error::unchecked(format!("line {}: empty comment", t.line))); }
+                    if !ndm.messages.is_empty() { return Err(t.unexpected()); }
                     ndm.comments.push(normalized(t.content));
                     Ok(())
                 };
                 let t = Token { units: times.units, ..t };
                 match times.filter { Some(filter) => filter(&t, &mut add), None => add(&t) }
             };
-            match xml.next().map_err(|e| format!("line {}: {e}", xml.line()))? {
+            match xml.next().map_err(|e| placed(e, xml.line(), ""))? {
                 None => return Ok(ndm),
-                Some(Event::Text(text)) => if leaf { content += &text; },
+                Some(Event::Text(text)) => if leaf && !text.is_empty() {
+                    content += &text;
+                    content_line = xml.line();
+                },
                 Some(Event::End(name)) => {
                     // as in a single message, Orekit fails at an element that ends right after one of the same name in it
-                    if !leaf && closed == name { return Err(format!("line {line}: {name} within {name}")); }
+                    if !leaf && closed == name { return Err(Error::unchecked(format!("line {line}: {name} within {name}"))); }
+                    let line = if !leaf || content.is_empty() { xml.line() } else { content_line };
                     closed = name;
-                    if std::mem::take(&mut leaf) { offer(Token { content: &content, ..Token::mark(Kind::Entry, name) })?; }
-                    offer(Token::mark(Kind::Stop, name))?;
+                    if std::mem::take(&mut leaf) { offer(Token { content: &content, ..Token::mark(Kind::Entry, name, line) })?; }
+                    offer(Token::mark(Kind::Stop, name, line))?;
                 }
                 Some(Event::Start { name, .. }) if name != "ndm" && ROOTS.contains(&name) => {
-                    skip(&mut xml)?;
+                    // what is no XML may come after another error in the message, or before
+                    let end = skip(&mut xml);
                     (leaf, closed) = (false, name);
-                    let one = format!("<?xml version=\"1.0\"?>{}", &text[from..xml.position()]);
-                    let mut own = how.another();
-                    ndm.messages.push(File::read(name, one.as_bytes(), of_messages, defaults, &mut own).map_err(|e| format!("{name} after line {line}: {e}"))?);
+                    let one = format!("<?xml version=\"1.0\"?>{}", &text[from..if end.is_ok() { xml.position() } else { text.len() }]);
+                    let mut own = how.part_from(line);
+                    ndm.messages.push(File::read(name, one.as_bytes(), of_messages, defaults, &mut own)?);
+                    end?;
                     how.within(own, line);
                 }
                 Some(Event::Start { name, .. }) => {
-                    offer(Token::mark(Kind::Start, name))?;
+                    offer(Token::mark(Kind::Start, name, xml.line()))?;
                     (leaf, closed) = (true, "");
                     content.clear();
                 }
@@ -127,7 +142,8 @@ impl Ndm {
 fn skip(xml: &mut Xml) -> Outcome {
     let mut depth = 1;
     while depth > 0 {
-        match xml.next().map_err(|e| format!("line {}: {e}", xml.line()))?.ok_or("unfinished XML document")? { Event::Start { .. } => depth += 1, Event::Text(_) => {} Event::End(_) => depth -= 1 }
+        let event = xml.next().map_err(|e| placed(e, xml.line(), ""))?;
+        match event.ok_or_else(|| Error::unchecked("unfinished XML document"))? { Event::Start { .. } => depth += 1, Event::Text(_) => {} Event::End(_) => depth -= 1 }
     }
     Ok(())
 }
@@ -141,7 +157,7 @@ impl Message for Ndm {
 
     /// Unlike Orekit, this can also write one with a CDM in it.
     fn put(&self, out: &mut Writer) -> Outcome {
-        if !out.xml() { return Err("a message with several others has to be XML".into()); }
+        if !out.xml() { return Err(Error::refused("a message with several others has to be XML")); }
         out.enter("ndm", "");
         out.comments(&self.comments);
         self.messages.iter().try_for_each(|m| m.message().put(out))?;

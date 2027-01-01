@@ -2,6 +2,7 @@
 use super::names::{Center, FrameKind, FrameName};
 use super::token::*;
 use super::times::{read_time_system, Clock, Counter, Reads};
+use crate::errors::{Error, Orekit, Part};
 use crate::units::Unit;
 use crate::math::Rotation;
 use crate::time::Epoch;
@@ -116,10 +117,37 @@ impl<'u> Context<'u> {
         Self { reads, system: metadata.and_then(Block::time_system), origin: reads.times.mission, counter: Counter::PLAIN, known: metadata.is_some() }
     }
 
-    pub fn clock(&self) -> Outcome<Clock<'u>> { self.reads.clock(self.system.ok_or("TIME_SYSTEM must come before dates")?, self.origin, self.counter) }
+    /// The clock for the dates of a part of the message.
+    pub fn clock(&self, t: &Token) -> Outcome<Clock<'u>> {
+        if !self.known { return Err(Error::unchecked("a date without metadata")); }
+        let system = self.system.ok_or_else(|| Error::new(Orekit::CcsdsTimeSystemNotReadYet, [t.line.into(), Part::File]))?;
+        self.reads.clock(system, self.origin, self.counter)
+    }
 
-    pub fn date(&self, text: &str) -> Outcome<Epoch> { self.clock()?.read(text) }
+    pub fn date(&self, t: &Token) -> Outcome<Epoch> { self.clock(t)?.read(t.content) }
+
+    /// A date that was kept as text until all metadata were known.
+    pub fn late_date(&self, text: &str) -> Outcome<Epoch> {
+        let system = self.system.ok_or_else(|| Error::unchecked("a date without TIME_SYSTEM"))?;
+        self.reads.clock(system, self.origin, self.counter)?.read(text)
+    }
 }
+
+/// Notes that a block ends which has not begun, after `n` others: Orekit takes it for one without anything, on which it fails only when it checks them all, but has no list without the first.
+#[cold]
+pub(super) fn no_start(n: usize, lost: &mut Option<usize>) -> Outcome {
+    if n == 0 { return Err(Error::unchecked(NO_START)); }
+    lost.get_or_insert(n);
+    Ok(())
+}
+
+/// Checks the blocks before one that had no start, and fails if there is one.
+pub(super) fn check_all<T>(all: &[T], lost: Option<usize>, check: impl FnMut(&T) -> Outcome) -> Outcome {
+    all[..lost.unwrap_or(all.len())].iter().try_for_each(check)?;
+    if lost.is_some() { Err(Error::unchecked(NO_START)) } else { Ok(()) }
+}
+
+const NO_START: &str = "a block ends that has not begun";
 
 /// The values found for the keys of a table.
 #[derive(Clone)]
@@ -141,18 +169,23 @@ impl std::fmt::Debug for Block {
 impl Block {
     pub fn new(table: &'static Table) -> Self { Self { table, notes: Comments::default(), values: vec![None; table.keys.len()], next: 0 } }
 
-    /// Reads the value of a key; false if this table has no such key, or if comments are not accepted any more.
-    pub(super) fn take(&mut self, t: &Token, context: &Context) -> Outcome<bool> {
+    /// Reads the value of a key; false if this table has no such key, if comments are not accepted any more, or if Orekit looks for another place for the key.
+    pub(super) fn take(&mut self, t: &Token, context: &Context) -> Outcome<bool> { offered(self.take_here(t, context)) }
+
+    /// The same where Orekit does not look for another place.
+    pub(super) fn take_here(&mut self, t: &Token, context: &Context) -> Outcome<bool> {
         if t.name == "COMMENT" { return Ok(self.notes.add(t)); }
         let keys = self.table.keys;
         let Some(i) = (self.next..keys.len()).chain(0..self.next).find(|&i| keys[i].name == t.name) else { return Ok(false) };
+        let slot = if let Type::Same(other) = keys[i].kind { self.table.position(other).unwrap_or(i) } else { i };
+        // Orekit asks the metadata before it looks at the token for some of them
+        if !context.known && matches!(keys[slot].kind, Type::Number(_) | Type::Numbers(_) | Type::Vector(_) | Type::Center | Type::Centers) { return Err(Error::unchecked(format!("{} without metadata", t.name))); }
         if t.kind != Kind::Entry { return Ok(true); }
         self.next = i + 1;
-        let slot = if let Type::Same(other) = keys[i].kind { self.table.position(other).unwrap_or(i) } else { i };
         let plain = matches!(keys[slot].kind, Type::Text | Type::Upper | Type::Free | Type::TextList | Type::UpperList | Type::FreeList | Type::Integer | Type::Integers(_) | Type::Character
             | Type::Flag | Type::Choice(_) | Type::Choices(_) | Type::Maneuverable);
-        if !context.known && !plain { return Err(format!("{} without metadata", t.name)); }
-        let value = read(t, keys[slot].kind, || self.table.unit(slot), context).map_err(|e| if e.contains(t.name) { e } else { format!("{e} for {}", t.name) })?;
+        if !context.known && !plain { return Err(Error::unchecked(format!("{} without metadata", t.name))); }
+        let value = read(t, keys[slot].kind, || self.table.unit(slot), context)?;
         // a list of nothing but commas is the same as none
         let none = match &value { Value::Texts(v) => v.is_empty() && !matches!(keys[slot].kind, Type::Units), Value::Choices(v) => v.is_empty(), Value::Centers(v) => v.is_empty(), _ => false };
         self.values[slot] = if none { None } else { Some(value) };
@@ -188,19 +221,25 @@ impl Block {
     pub fn flag(&self, name: &str) -> Option<bool> { if let Some(Value::Flag(v)) = self.get(name) { Some(*v) } else { None } }
 
     pub(super) fn require(&self, names: &[&str]) -> Outcome {
-        let missing = |n: &&&str| match self.get(n) { None => true, Some(Value::Number(v)) => v.is_nan(), _ => false };
-        names.iter().find(missing).map_or(Ok(()), |n| Err(format!("{n} is missing")))
+        let lacks = |n: &&&str| match self.get(n) { None => true, Some(Value::Number(v)) => v.is_nan(), _ => false };
+        names.iter().find(lacks).map_or(Ok(()), |n| Err(missing(n)))
     }
 
-    /// Whether some keys are there, be it with a number that is NaN.
+    /// Whether the sum of three numbers is one; `key` is what Orekit calls them together.
+    pub(super) fn require_sum(&self, names: [&str; 3], key: &str) -> Outcome {
+        let [a, b, c] = self.numbers(names);
+        if (a + b + c).is_nan() { Err(missing(key)) } else { Ok(()) }
+    }
+
+    /// Whether some keys are there, be it with a number that is NaN, with the other error that Orekit has for some of them.
     pub(super) fn present(&self, names: &[&str]) -> Outcome {
-        names.iter().find(|n| self.get(n).is_none()).map_or(Ok(()), |n| Err(format!("{n} is missing")))
+        names.iter().find(|n| self.get(n).is_none()).map_or(Ok(()), |n| Err(Error::new(Orekit::CcsdsMissingKeyword, [(*n).into()])))
     }
 
-    /// The same as [`Self::require`] for keys by their places in the table.
+    /// The same as [`Self::require`] for keys by their places in the table, with the other error that Orekit has for some of them.
     pub(super) fn require_all(&self, places: std::ops::Range<usize>) -> Outcome {
         let missing = |i: &usize| !matches!(self.values[*i], Some(Value::Number(v)) if !v.is_nan());
-        places.into_iter().find(missing).map_or(Ok(()), |i| Err(format!("{} is missing", self.table.keys[i].name)))
+        places.into_iter().find(missing).map_or(Ok(()), |i| Err(Error::new(Orekit::CcsdsMissingKeyword, [self.table.keys[i].name.into()])))
     }
 
     /// A symmetric matrix whose lower half is given by the keys from `first` on; NaN where there is no value.
@@ -228,8 +267,9 @@ fn read(t: &Token, kind: Type, unit: impl Fn() -> Unit, context: &Context) -> Ou
     let one = |name: &str, of: &'static [&'static str]| {
         let name = name.replace(' ', "_");
         let upper = name.to_uppercase();
-        of.iter().copied().find(|o| *o == name).or_else(|| of.iter().copied().find(|o| *o == upper)).ok_or_else(|| format!("unknown value {name}"))
+        of.iter().copied().find(|o| *o == name).or_else(|| of.iter().copied().find(|o| *o == upper)).ok_or_else(|| t.wrong())
     };
+    let integer = |text: &str| text.parse::<i32>().map_err(|_| t.wrong());
     Ok(match kind {
         Type::Text => Value::Text(normalized(content)),
         Type::Upper => Value::Text(uppercase(content)),
@@ -237,23 +277,24 @@ fn read(t: &Token, kind: Type, unit: impl Fn() -> Unit, context: &Context) -> Ou
         Type::TextList => Value::Texts(list(&normalized(content)).map(str::to_string).collect()),
         Type::UpperList => Value::Texts(list(&uppercase(content)).map(str::to_string).collect()),
         Type::FreeList => Value::Texts(list(content).map(str::to_string).collect()),
-        Type::Integer => Value::Integer(read_integer(content)?),
-        Type::Integers(',') => Value::Integers(split(content, |c| c == ',').map(read_integer).collect::<Outcome<_>>()?),
-        Type::Integers(_) => Value::Integers(words(content).map(read_integer).collect::<Outcome<_>>()?),
-        Type::Character => Value::Text(uppercase(content).chars().next().ok_or("empty value")?.to_string()),
-        Type::Flag => Value::Flag(match content.to_lowercase().as_str() { "yes" | "true" => true, "no" | "false" => false, _ => return Err(format!("{content} is neither yes nor no")) }),
-        Type::Date => Value::Date(context.date(content)?),
+        Type::Integer => Value::Integer(integer(content)?),
+        Type::Integers(',') => Value::Integers(split(content, |c| c == ',').map(integer).collect::<Outcome<_>>()?),
+        Type::Integers(_) => Value::Integers(words(content).map(integer).collect::<Outcome<_>>()?),
+        Type::Character => Value::Text(uppercase(content).chars().next().ok_or_else(empty)?.to_string()),
+        Type::Flag => Value::Flag(match content.to_lowercase().as_str() { "yes" | "true" => true, "no" | "false" => false, _ => return Err(t.wrong()) }),
+        Type::Date => Value::Date(context.date(t)?),
         Type::TimeSystem => Value::Choice(read_time_system(&uppercase(content))?),
-        Type::Number(_) => Value::Number(read_value(t, unit())?),
-        Type::Numbers(_) => Value::Numbers(words(content).map(|w| read_value(&Token { content: w, ..*t }, unit())).collect::<Outcome<_>>()?),
-        Type::Vector(_) => {
-            let numbers: Vec<f64> = words(content).map(|w| read_value(&Token { content: w, ..*t }, unit())).collect::<Outcome<_>>()?;
-            if numbers.len() != 3 { return Err("not a vector".into()); }
+        Type::Number(name) => Value::Number(read_value(t, unit(), name)?),
+        Type::Numbers(name) => Value::Numbers(words(content).map(|w| read_value(&Token { content: w, ..*t }, unit(), name)).collect::<Outcome<_>>()?),
+        Type::Vector(name) => {
+            let scale = read_scale(t, unit(), name)?;
+            let numbers: Vec<f64> = words(content).map(|w| Ok(read_number(t, w)? * scale)).collect::<Outcome<_>>()?;
+            if numbers.len() != 3 { return Err(t.wrong()); }
             Value::Numbers(numbers)
         }
         Type::Quaternion => {
-            let numbers: Vec<f64> = words(content).map(read_number).collect::<Outcome<_>>()?;
-            let [q1, q2, q3, q0] = numbers[..] else { return Err("not a quaternion".into()) };
+            let numbers: Vec<f64> = words(content).map(|w| read_number(t, w)).collect::<Outcome<_>>()?;
+            let [q1, q2, q3, q0] = numbers[..] else { return Err(t.wrong()) };
             let q = Rotation::normalized(q0, q1, q2, q3);
             Value::Numbers(vec![q.q1, q.q2, q.q3, q.q0])
         }
@@ -263,17 +304,18 @@ fn read(t: &Token, kind: Type, unit: impl Fn() -> Unit, context: &Context) -> Ou
         Type::RotationOrder => {
             const ORDERS: [&str; 12] = ["XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX", "XYX", "XZX", "YXY", "YZY", "ZXZ", "ZYZ"];
             let name = uppercase(content).replace('1', "X").replace('2', "Y").replace('3', "Z");
-            Value::Choice(ORDERS.into_iter().find(|o| *o == name).ok_or("wrong order of rotations")?)
+            Value::Choice(ORDERS.into_iter().find(|o| *o == name).ok_or_else(|| Error::new(Orekit::CcsdsInvalidRotationSequence, [uppercase(content).into(), t.line.into(), Part::File]))?)
         }
         Type::Units => {
             let text = normalized(content);
-            let inside = text.strip_prefix('[').and_then(|t| t.strip_suffix(']')).ok_or("units without brackets")?.trim_matches(|c| c <= ' ').to_string();
-            for unit in list(&inside) { read_unit(unit, context.reads.odd)?; }
+            if text.is_empty() { return Err(empty()); }
+            let inside = text.strip_prefix('[').and_then(|t| t.strip_suffix(']')).ok_or_else(|| t.wrong())?.trim_matches(|c| c <= ' ').to_string();
+            for unit in list(&inside) { read_unit(unit, context.reads.odd).map_err(|e| if e.is_orekit() { t.wrong() } else { e })?; }
             Value::Texts(list(&inside).map(str::to_string).collect())
         }
         Type::Choice(names) => Value::Choice(one(content, names)?),
         Type::Choices(names) => Value::Choices(list(content).map(|w| one(w, names)).collect::<Outcome<_>>()?),
-        Type::Maneuverable => Value::Choice(["YES", "NO", "N/A"].into_iter().find(|n| n.eq_ignore_ascii_case(content)).ok_or("neither YES, NO nor N/A")?),
+        Type::Maneuverable => Value::Choice(["YES", "NO", "N/A"].into_iter().find(|n| n.eq_ignore_ascii_case(content)).ok_or_else(elsewhere)?),
         Type::Method { raw } => {
             const METHODS: [&str; 14] = ["AKELLAALFRIEND_2000", "ALFANO_2005", "ALFANO_MAX_PROBABILITY", "ALFANO_PARAL_2007", "ALFANO_TUBES_2007", "ALFANO_VOXELS_2006",
                 "ALFRIEND_1999", "CHAN_1997", "CHAN_2003", "FOSTER_1992", "MCKINLEY_2006", "PATERA_2001", "PATERA_2003", "PATERA_2005"];
@@ -281,13 +323,16 @@ fn read(t: &Token, kind: Type, unit: impl Fn() -> Unit, context: &Context) -> Ou
             let known = METHODS.into_iter().find(|m| *m == name.replace('-', "_"));
             Value::Method(name, known)
         }
-        Type::Gravity { raw } => Value::Text(gravity(&if raw { content.to_string() } else { normalized(content) }).ok_or("wrong gravity field")?),
+        Type::Gravity { raw } => Value::Text(gravity(&if raw { content.to_string() } else { normalized(content) }).ok_or_else(|| t.wrong())??),
         Type::OrbitMethod => Value::Text(orbit_method(content)),
-        Type::Named(names) => Value::Choice(names.iter().find(|n| n.0 == content).ok_or_else(|| format!("unknown value {content}"))?.1),
-        Type::Test(test) => Value::Flag(test(&uppercase(content)).ok_or("empty value")?),
-        Type::Same(_) => return Err("a key stands for another one of the same sort".into()),
+        Type::Named(names) => Value::Choice(names.iter().find(|n| n.0 == content).ok_or_else(|| Error::new(Orekit::CcsdsUnknownAttitudeType, [content.into()]))?.1),
+        Type::Test(test) => Value::Flag(test(&uppercase(content)).ok_or_else(empty)?),
+        Type::Same(_) => return Err(t.wrong()),
     })
 }
+
+#[cold]
+fn empty() -> Error { Error::unchecked("empty value") }
 
 /// A method and its tool, as Orekit writes them; any other text stays as it is.
 fn orbit_method(text: &str) -> String {
@@ -300,19 +345,17 @@ fn orbit_method(text: &str) -> String {
     match without_end(parts).collect::<Vec<_>>()[..] { [method, tool] => format!("{method}: {tool}"), _ => text.to_string() }
 }
 
-/// Name, degree and order of a gravity field, as Orekit writes them.
-fn gravity(text: &str) -> Option<String> {
+/// Name, degree and order of a gravity field, as Orekit writes them; None if the text is no such field.
+fn gravity(text: &str) -> Option<Outcome<String>> {
     const BLANK: [char; 2] = [' ', '\t'];
     let (name, rest) = text.split_once(':')?;
     let (degree, order) = rest.split_once('D')?;
-    let number = |t: &str| t.bytes().all(|c| c.is_ascii_digit()).then(|| t.parse::<i32>().ok())?;
+    let number = |t: &str| (!t.is_empty() && t.bytes().all(|c| c.is_ascii_digit())).then(|| t.parse::<i32>().map_err(|_| elsewhere()));
     let (name, degree) = (name.trim_matches(BLANK), number(degree.trim_start_matches(BLANK))?);
     let order = number(order.trim_end_matches(BLANK).strip_suffix('O')?.trim_start_matches(BLANK))?;
     let fits = !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
-    fits.then(|| format!("{name}: {degree}D {order}O"))
+    fits.then(|| Ok(format!("{name}: {}D {}O", degree?, order?)))
 }
-
-fn read_integer(text: &str) -> Outcome<i32> { text.parse().map_err(|_| format!("wrong integer {text}")) }
 
 /// Parts as in Java: empty ones at the end do not count.
 fn split(text: &str, at: impl Fn(char) -> bool) -> impl Iterator<Item = &str> {

@@ -35,6 +35,8 @@ pub struct Reading {
     error: Option<Error>,
     /// The line being read, for readers that count here.
     line: u32,
+    /// Lines of the file before the part that is read.
+    before: usize,
     /// Whether the last problem is an error either way.
     refused: bool,
     /// Whether the last error is one of Java, and not of Orekit: a search for files ends there, and does not go on with the next file.
@@ -155,6 +157,11 @@ impl Reading {
 
     /// One of the same way for another file.
     pub(crate) fn another(&self) -> Self { Self { lenient: self.lenient, ..Self::default() } }
+
+    /// One of the same way for a part of the file that starts at a line.
+    pub(crate) fn part_from(&self, line: usize) -> Self { Self { before: self.before + line - 1, ..self.another() } }
+
+    pub(crate) fn before(&self) -> usize { self.before }
 
     pub(crate) fn append(&mut self, other: Self) { self.ends |= other.ends; self.problems.extend(other.problems); }
 

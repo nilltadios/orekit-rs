@@ -1,15 +1,17 @@
 //! Orbit comprehensive messages: trajectories, covariances and manoeuvres of one object as tables, and what is known about it.
-use super::block::{choice, date, free, integer, number, text, upper, Block, Context, Key, Table, Type, Value};
+use super::block::{check_all, choice, date, free, integer, no_start, number, text, upper, Block, Context, Key, Table, Type, Value};
 use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
+use super::frames::{invalid, no_center};
 use super::names::{Center, FrameName};
 use super::ocm_states::geodetic;
 use super::odm::User;
 use super::times::{Counter, Times};
 use super::token::*;
+use crate::errors::{Error, Orekit, Part};
 use crate::reading::Reading;
 use std::cell::Cell;
-use crate::units::Unit;
+use crate::units::{incompatible, Unit};
 use super::write::{push_value, Writer};
 use crate::ellipsoid::Ellipsoid;
 use crate::ephemeris::push_number;
@@ -58,6 +60,31 @@ const TYPES: [(&str, &[&str]); 15] = [
     ("POINCARE", &["°", "km/√s", "km/√s", "km²/s", "km/√s", "km/√s"]),
 ];
 const ELEMENTS: [&str; 15] = names(TYPES);
+
+/// What Orekit calls a kind of elements in its errors.
+fn description(kind: &str) -> &'static str {
+    match kind {
+        "ADBARV" => "Spherical 6-element set (α,δ,β,A,r,v)",
+        "CARTP" => "Cartesian 3-element position (X, Y, Z)",
+        "CARTPV" => "Cartesian 6-element position and velocity (X, Y, Z, XD, YD, ZD)",
+        "CARTPVA" => "Cartesian 9-element position, velocity and acceleration (X, Y, Z, XD, YD, ZD, XDD, YDD, ZDD)",
+        "DELAUNAY" => "Delaunay elements (L, G, H, l, g, h)",
+        "DELAUNAYMOD" => "Delaunay elements (Lm, Gm, Hm, lm, gm, hm)",
+        "EIGVAL3EIGVEC3" => "12 elements eigenvalue/eigenvectors (EigMaj, EigMed, EigMin, EigVecMaj, EigVecMed, EigVecMin)",
+        "EQUINOCTIAL" => "Equinoctial elements (a, af, ag, L=M+ω+frΩ, χ, ψ, fr)",
+        "EQUINOCTIALMOD" => "Modified equinoctial elements (p=a(1−e²), af, ag, L'=υ+ω+frΩ, χ, ψ, fr)",
+        "GEODETIC" => "Geodetic elements (λ, ΦGD, β, A, h, vre)",
+        "KEPLERIAN" => "Keplerian 6-elemnt classical set (a, e, i, Ω, ω, ν)",
+        "KEPLERIANMEAN" => "Keplerian 6-elemnt classical set (a, e, i, Ω, ω, M)",
+        "LDBARV" => "Modified spherical 6-element set (λ, δ, β, A, r, v)",
+        "ONSTATION" => "Geosynchronous on-station tailored set (a, ex, ey, ix, iy, λ)",
+        "POINCARE" => "Canonical counterpart of equinoctial 6-element set (λM=M+ω+Ω, gp, hp, Lp, Gp, Hp)",
+        _ => "",
+    }
+}
+
+/// For elements from which Orekit makes no position, or that it makes from none.
+pub(super) fn no_elements(kind: &str) -> Error { Error::new(Orekit::CcsdsUnsupportedElementSetType, [kind.into(), description(kind).into()]) }
 const ORDERINGS: &[&str] = &["LTM", "UTM", "FULL", "LTMWCC", "UTMWCC"];
 
 /// Fields of a manoeuvre and their units.
@@ -177,6 +204,8 @@ struct Reader<'u> {
     histories: [Vec<History>; TABLES],
     /// Those that are being read, with what is in their lines, once that is known.
     open: [Option<(History, Vec<Field>)>; TABLES],
+    /// How many covariances or manoeuvres were there before one that ends without a start.
+    lost: [Option<usize>; TABLES],
     blocks: [Option<Block>; 3],
     user: Option<User>,
 }
@@ -197,22 +226,26 @@ pub(super) enum Field {
 impl Ocm {
     /// `mu` is a gravitational parameter for trajectories, NaN if not known. As in Orekit, a part without end is left out, and a
     /// trajectory with two ends is there twice. Keys after the first line of a table that change its columns are an error.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, mu: f64) -> Result<Self, String> { Self::read(bytes, times, mu, &mut Reading::strict()) }
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, mu: f64) -> Outcome<Self> { Self::read(bytes, times, mu, &mut Reading::strict()) }
 
     /// The same, strictly or like Orekit, see [`crate::reading`].
-    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, mu: f64, how: &mut Reading) -> Result<Self, String> {
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, mu: f64, how: &mut Reading) -> Outcome<Self> {
         let noted = Cell::default();
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, times.into(), how, &noted), metadata: None, histories: Default::default(), open: Default::default(), blocks: Default::default(), user: None,
+            core: Core::new(bytes, &FORMAT, times.into(), how, &noted), metadata: None, histories: Default::default(), open: Default::default(), lost: [None; TABLES], blocks: Default::default(), user: None,
         };
         r.read(bytes)?;
-        let metadata = r.metadata.take().ok_or("message without data")?;
+        let metadata = r.metadata.take().ok_or_else(|| Error::refused("message without data"))?;
         // one without end counts too
         let open = r.open[TRAJECTORIES].as_ref();
         open.map_or(Ok(()), |(h, _)| check_body(&h.metadata))?;
         let any_trajectory = open.is_some() || !r.histories[TRAJECTORIES].is_empty();
         let [trajectories, covariances, maneuvers] = r.histories;
-        for (part, all) in [&trajectories, &covariances, &maneuvers].into_iter().enumerate() { for h in all { plan(part, &h.metadata)?; } }
+        // Orekit would take it from a centre that it knows, and looks for it before it looks into the message, except for a trajectory without end
+        let centers = || trajectories.iter().any(|t| t.metadata.center("CENTER_NAME").is_some_and(|c| c.body().is_some()));
+        let given = if trajectories.is_empty() { r.blocks[1].as_ref().and_then(|p| p.number("GM")) } else { None };
+        if any_trajectory && mu.is_nan() && given.is_none_or(f64::is_nan) && !centers() { return Err(Orekit::CcsdsUnknownGm.into()); }
+        for (part, all) in [&trajectories, &covariances, &maneuvers].into_iter().enumerate() { check_all(all, r.lost[part], |h| plan(part, &h.metadata).map(|_| ()))?; }
         let [physical, perturbations, determination] = r.blocks;
         if let Some(d) = &determination { d.require(&["OD_ID", "OD_METHOD", "OD_EPOCH"])?; }
         let parsed = perturbations.as_ref().and_then(|p| p.number("GM")).filter(|_| any_trajectory);
@@ -225,8 +258,8 @@ impl Ocm {
     /// Position (m), velocity and acceleration of a line of a trajectory, along the axes of TRAJ_REF_FRAME. As Orekit does,
     /// this takes the gravitational parameter that was given to the reader, not the one in the message, and sets what the
     /// message does not say to zero. Only for Cartesian, Keplerian, equinoctial and geodetic elements, the last ones on the ellipsoid given.
-    pub fn state(&self, trajectory: &History, line: usize, body: Option<Ellipsoid>) -> Result<[f64; 9], String> {
-        let e = trajectory.row(line).ok_or("no such line")?;
+    pub fn state(&self, trajectory: &History, line: usize, body: Option<Ellipsoid>) -> Outcome<[f64; 9]> {
+        let e = trajectory.row(line).ok_or_else(|| Error::unchecked("no such line"))?;
         let kind = trajectory.metadata.text("TRAJ_TYPE").unwrap_or_default();
         match (kind, e) {
             ("CARTP" | "CARTPV" | "CARTPVA", _) => Ok(std::array::from_fn(|i| e.get(i).copied().unwrap_or(0.0))),
@@ -235,19 +268,19 @@ impl Ocm {
                 self.orbit(Keplerian::new([a, ecc, i, perigee, node, anomaly], sort))
             }
             ("EQUINOCTIAL" | "EQUINOCTIALMOD", &[size, ex, ey, longitude, hy, hx, sense]) => {
-                if sense < 0.0 { return Err("retrograde equinoctial elements are not supported".into()); }
+                if sense < 0.0 { return Err(Error::new(Orekit::CcsdsUnsupportedRetrogradeEquinoctial, [kind.into()])); }
                 let (a, sort) = if kind == "EQUINOCTIAL" { (size, Anomaly::Mean) } else { (size / (1.0 - (ex * ex + ey * ey)), Anomaly::True) };
                 self.orbit(Equinoctial::new([a, ex, ey, hx, hy, longitude], sort))
             }
-            ("GEODETIC", &[a, b, c, d, e, f]) => Ok(geodetic([a, b, c, d, e, f], body.ok_or("geodetic coordinates need the size of the body")?)),
-            _ => Err(format!("elements of type {kind} are not supported")),
+            ("GEODETIC", &[a, b, c, d, e, f]) => Ok(geodetic([a, b, c, d, e, f], body.ok_or_else(|| Error::refused("geodetic coordinates need the size of the body"))?)),
+            _ => Err(no_elements(kind)),
         }
     }
 
-    fn orbit(&self, orbit: impl Elements) -> Result<[f64; 9], String> {
+    fn orbit(&self, orbit: impl Elements) -> Outcome<[f64; 9]> {
         let mu = self.given_mu;
-        if mu.is_nan() { return Err("the gravitational parameter is not known".into()); }
-        if orbit.refused() { return Err("impossible elements".into()); }
+        if mu.is_nan() { return Err(Error::refused("the gravitational parameter is not known")); }
+        orbit.check()?;
         let (p, v) = orbit.position_velocity(mu);
         let r2 = p.norm_sq();
         let a = p.scale(-mu / (r2 * r2.sqrt()));
@@ -294,7 +327,8 @@ impl Message for Ocm {
         let m = &self.metadata;
         let rows: usize = self.histories().map(|h| h.epochs.len()).sum();
         out.start(&FORMAT, WIDTH, 8000 + 150 * rows, &self.header)?;
-        let zero = m.date("EPOCH_TZERO").ok_or("EPOCH_TZERO is missing")?;
+        check_metadata(m)?;
+        let zero = m.date("EPOCH_TZERO").ok_or_else(|| Error::unchecked("metadata without EPOCH_TZERO"))?;
         out.time_system(m.text("TIME_SYSTEM").unwrap_or("UTC"), Some(zero), counter(m))?;
         out.enter("segment", "");
         out.enter("metadata", "META");
@@ -469,15 +503,19 @@ pub(super) fn usual_trajectory(zero: Epoch) -> Block {
 
 /// Units of a kind of elements.
 pub(super) fn units(kind: Option<&str>) -> Outcome<Vec<Unit>> {
-    let units = TYPES.iter().find(|t| Some(t.0) == kind).ok_or("no type of elements")?.1;
-    units.iter().map(|u| Unit::parse(u).ok_or_else(|| format!("unknown unit {u}"))).collect()
+    TYPES.iter().find(|t| Some(t.0) == kind).ok_or_else(|| Error::unchecked("no type of elements"))?.1.iter().map(|u| Unit::parse(u)).collect()
 }
 
-/// Checks that units are the usual ones, which only may be written in another way.
-fn check_units(given: Option<&Value>, usual: &[Unit]) -> Outcome {
-    let Some(Value::Texts(given)) = given else { return Ok(()) };
-    if given.len() != usual.len() { return Err(format!("{} units instead of {}", given.len(), usual.len())); }
-    for (name, usual) in given.iter().zip(usual) { if !same_unit(noted_unit(name)?.unwrap_or(Unit::ONE), *usual) { return Err(format!("wrong unit {name}")); } }
+/// Checks that units are the usual ones of a kind of elements, which only may be written in another way.
+fn check_units(given: Option<&Value>, kind: Option<&str>, usual: &[Unit]) -> Outcome {
+    let (Some(Value::Texts(given)), Some(kind)) = (given, kind) else { return Ok(()) };
+    if given.len() != usual.len() { return Err(Error::new(Orekit::WrongNbComponents, [description(kind).into(), usual.len().into(), given.len().into()])); }
+    for (i, (name, usual)) in given.iter().zip(usual).enumerate() {
+        if !same_unit(noted_unit(name)?.unwrap_or(Unit::ONE), *usual) {
+            let usual = TYPES.iter().find(|t| t.0 == kind).map_or("", |t| t.1[i]);
+            return Err(incompatible(if usual == "1" { "n/a" } else { usual }, name));
+        }
+    }
     Ok(())
 }
 
@@ -491,15 +529,17 @@ fn plan(part: usize, metadata: &Block) -> Outcome<(Vec<Field>, usize)> {
     let mut fields = vec![Field::Date];
     match part {
         TRAJECTORIES => {
+            let kind = metadata.text("TRAJ_TYPE");
+            let units = units(kind)?;
+            check_units(metadata.get("TRAJ_UNITS"), kind, &units)?;
             if metadata.integer("ORB_REVNUM").is_some() { metadata.require(&["ORB_REVNUM_BASIS"])?; }
-            let units = units(metadata.text("TRAJ_TYPE"))?;
-            check_units(metadata.get("TRAJ_UNITS"), &units)?;
             fields.extend(units.iter().enumerate().map(|(at, u)| Field::Number { at, factors: [u.scale, 1.0] }));
             Ok((fields, units.len()))
         }
         COVARIANCES => {
-            let units = units(metadata.text("COV_TYPE"))?;
-            check_units(metadata.get("COV_UNITS"), &units)?;
+            let kind = metadata.text("COV_TYPE");
+            let units = units(kind)?;
+            check_units(metadata.get("COV_UNITS"), kind, &units)?;
             let ordering = metadata.text("COV_ORDERING").unwrap_or_default();
             let n = units.len();
             for (row, column) in (0..n * n).map(|k| (k / n, k % n)) {
@@ -517,7 +557,7 @@ fn plan(part: usize, metadata: &Block) -> Outcome<(Vec<Field>, usize)> {
         }
         _ => {
             check_maneuver(metadata)?;
-            let Some(Value::Choices(names)) = metadata.get("MAN_COMPOSITION") else { return Err("MAN_COMPOSITION is missing".into()) };
+            let Some(Value::Choices(names)) = metadata.get("MAN_COMPOSITION") else { return Err(missing("MAN_COMPOSITION")) };
             let columns = columns(metadata.get("MAN_COMPOSITION"));
             fields.clear();
             for name in names {
@@ -537,11 +577,16 @@ fn plan(part: usize, metadata: &Block) -> Outcome<(Vec<Field>, usize)> {
 
 fn field_unit(name: &str) -> Outcome<Option<Unit>> { read_unit(FIELD_UNITS.iter().find(|f| f.0 == name).map_or("n/a", |f| f.1), None) }
 
+fn check_metadata(m: &Block) -> Outcome {
+    m.require(&["EPOCH_TZERO"])?;
+    if m.date("NEXT_LEAP_EPOCH").is_some() { m.require(&["NEXT_LEAP_TAIMUTC"]) } else { Ok(()) }
+}
+
 /// Orekit makes an ellipsoid for geodetic coordinates as soon as a trajectory ends.
 fn check_body(m: &Block) -> Outcome {
     if m.text("TRAJ_TYPE") != Some("GEODETIC") { return Ok(()); }
-    let known = matches!(m.get("CENTER_NAME"), Some(Value::Center(c)) if c.known);
-    if known && m.frame("TRAJ_REF_FRAME").is_some_and(|f| f.kind == Celestial) { Ok(()) } else { Err("geodetic coordinates need a known body and frame".into()) }
+    match m.center("CENTER_NAME") { Some(c) if !c.known => return Err(no_center(&c.name)), None => return Err(no_center("No Orbit center name")), _ => {} }
+    match m.frame("TRAJ_REF_FRAME") { Some(f) if f.kind != Celestial => Err(invalid(&f.name)), None => Err(invalid("No reference frame")), _ => Ok(()) }
 }
 
 fn check_maneuver(m: &Block) -> Outcome {
@@ -551,15 +596,16 @@ fn check_maneuver(m: &Block) -> Outcome {
         m.require(&["DC_WIN_OPEN", "DC_WIN_CLOSE", "DC_EXEC_START", "DC_EXEC_STOP", "DC_REF_TIME", "DC_TIME_PULSE_DURATION", "DC_TIME_PULSE_PERIOD"])?;
     }
     if cycle == Some("TIME_AND_ANGLE") { m.require(&["DC_REF_DIR", "DC_BODY_FRAME", "DC_BODY_TRIGGER", "DC_PA_START_ANGLE", "DC_PA_STOP_ANGLE"])?; }
-    let Some(Value::Choices(names)) = m.get("MAN_COMPOSITION") else { return Err("MAN_COMPOSITION is missing".into()) };
+    let Some(Value::Choices(names)) = m.get("MAN_COMPOSITION") else { return Err(missing("MAN_COMPOSITION")) };
     let is_time = |i: usize| matches!(names.get(i), Some(&("TIME_ABSOLUTE" | "TIME_RELATIVE")));
-    if !is_time(0) { return Err("manoeuvres without date".into()); }
+    let id = || m.text("MAN_ID").unwrap_or_default().into();
+    if !is_time(0) { return Err(Error::new(Orekit::CcsdsManeuverMissingTime, [id()])); }
     if let Some(Value::Texts(units)) = m.get("MAN_UNITS") {
         let names = &names[if is_time(1) { 2 } else { 1 }..];
-        if units.len() != names.len() { return Err(format!("{} units instead of {}", units.len(), names.len())); }
+        if units.len() != names.len() { return Err(Error::new(Orekit::CcsdsManeuverUnitsWrongNbComponents, [id()])); }
         for (name, given) in names.iter().zip(units) {
             let fits = match (field_unit(name)?, noted_unit(given)?) { (None, None) => true, (Some(a), Some(b)) => same_unit(a, b), _ => false };
-            if !fits { return Err(format!("wrong unit {given} for {name}")); }
+            if !fits { return Err(incompatible(FIELD_UNITS.iter().find(|f| f.0 == *name).map_or("n/a", |f| f.1), given)); }
         }
     }
     Ok(())
@@ -573,7 +619,7 @@ impl<'u> Reader<'u> {
 
     /// Metadata of a table with the values that hold if the message says nothing else.
     fn new_history(&self, part: usize) -> Outcome<History> {
-        let start = Value::Date(self.metadata.as_ref().and_then(|m| m.date("EPOCH_TZERO")).ok_or("data without metadata")?);
+        let start = Value::Date(self.metadata.as_ref().and_then(|m| m.date("EPOCH_TZERO")).ok_or_else(|| Error::unchecked("data without metadata"))?);
         let orbital = || Value::Frame(FrameName { name: "TNW_INERTIAL".into(), kind: Orbit });
         let mut metadata = Block::new([&TRAJECTORY, &COVARIANCE, &MANEUVER][part]);
         let defaults = match part {
@@ -593,9 +639,10 @@ impl<'u> Reader<'u> {
         } else {
             if part < TABLES {
                 let again = || self.histories[part].last().filter(|_| part == TRAJECTORIES).cloned();
-                let history = self.open[part].take().map(|o| o.0).or_else(again).ok_or("a block ends that has not begun")?;
-                check_body(&history.metadata)?;
-                self.histories[part].push(history);
+                match self.open[part].take().map(|o| o.0).or_else(again) {
+                    Some(history) => { check_body(&history.metadata)?; self.histories[part].push(history); }
+                    None => no_start(self.histories[part].len(), &mut self.lost[part])?,
+                }
             }
             self.core.next = State::Structure;
         }
@@ -619,7 +666,7 @@ impl<'u> Reader<'u> {
 
     fn history(&mut self, part: usize, t: &Token) -> Outcome<bool> {
         let context = self.context();
-        let (history, fields) = self.open[part].as_mut().ok_or("no table is open")?;
+        let (history, fields) = self.open[part].as_mut().ok_or_else(|| Error::unchecked("no table is open"))?;
         if !matches!(t.name, "" | "trajLine" | "covLine" | "manLine") || t.kind == Kind::Raw && self.core.xml {
             if history.metadata.table.position(t.name).is_none() && t.name != "COMMENT" { return Ok(false); }
             let taken = history.take(t, &context, &["TRAJ_TYPE", "COV_TYPE", "COV_ORDERING", "MAN_COMPOSITION"])?;
@@ -633,9 +680,16 @@ impl<'u> Reader<'u> {
             self.core.next = State::Own(BETWEEN);
         }
         if matches!(t.kind, Kind::Start | Kind::Stop) { return Ok(true); }
-        history.push(t.content, fields, &context)?;
+        history.push(t, t.content, fields, &context).map_err(|e| wrong_line(e, t, part, fields.len()))?;
         Ok(true)
     }
+}
+
+/// The error of a line of a table with `n` columns, whose number Orekit looks at first. It takes all dates that cannot be read for an error of the line only in a trajectory.
+#[cold]
+fn wrong_line(e: Error, t: &Token, part: usize, n: usize) -> Error {
+    let text = normalized(t.content);
+    if words(t.content).count() != n || part == TRAJECTORIES && is_elsewhere(&e) { t.wrong_line(&text) } else { in_line(e, t, &text) }
 }
 
 impl History {
@@ -646,29 +700,30 @@ impl History {
         let found = |b: &Block| -> Vec<Option<Value>> { shape.iter().map(|k| b.get(k).cloned()).collect() };
         let before = (!self.epochs.is_empty()).then(|| found(&self.metadata));
         let taken = self.metadata.take(t, context)?;
-        if before.is_some_and(|b| b != found(&self.metadata)) { return Err(format!("{} after the first line of data is not supported", t.name)); }
+        if before.is_some_and(|b| b != found(&self.metadata)) { return Err(Error::refused(format!("{} after the first line of data is not supported", t.name))); }
         Ok(taken)
     }
 
-    pub(super) fn push(&mut self, line: &str, fields: &[Field], context: &Context) -> Outcome {
+    /// Takes the numbers of a line; the errors are those of what is in the fields, without the line.
+    pub(super) fn push(&mut self, t: &Token, line: &str, fields: &[Field], context: &Context) -> Outcome {
         let (first, mut epoch) = (self.values.len(), None);
         self.values.resize(first + self.width, 0.0);
         let row = &mut self.values[first..];
         let mut words = words(line);
         let mut deployed = None;
         for field in fields {
-            let word = words.next().ok_or("too few columns")?;
+            let word = words.next().ok_or_else(|| Error::unchecked("too few columns"))?;
             match *field {
-                Field::Date => epoch = Some(context.date(word)?),
-                Field::Offset => epoch = Some(context.reads.after(context.origin.ok_or("EPOCH_TZERO is missing")?, word)?),
-                Field::Number { at, factors: [a, b] } => row[at] = read_number(word)? * a * b,
-                Field::Switch { at } => row[at] = match word { "ON" => 1.0, "OFF" => 0.0, _ => return Err(format!("{word} is neither ON nor OFF")) },
+                Field::Date => epoch = Some(context.late_date(word)?),
+                Field::Offset => epoch = Some(context.reads.after(context.origin.ok_or_else(|| Error::unchecked("a time without EPOCH_TZERO"))?, plain_number(word)?)?),
+                Field::Number { at, factors: [a, b] } => row[at] = plain_number(word)? * a * b,
+                Field::Switch { at } => row[at] = match word { "ON" => 1.0, "OFF" => 0.0, _ => return Err(Error::new(Orekit::CcsdsUnexpectedKeyword, [t.line.into(), Part::File, word.into()])) },
                 Field::Deployed => deployed = Some(word),
                 Field::Unused => {}
             }
         }
-        if words.next().is_some() { return Err("too many columns".into()); }
-        self.epochs.push(epoch.ok_or("line without date")?);
+        if words.next().is_some() { return Err(Error::unchecked("too many columns")); }
+        self.epochs.push(epoch.ok_or_else(|| Error::unchecked("line without date"))?);
         self.deployed.extend(deployed.map(str::to_string));
         Ok(())
     }
@@ -678,7 +733,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     fn core(&mut self) -> &mut Core<'u> { &mut self.core }
 
     fn start_metadata(&mut self) -> Outcome {
-        if self.metadata.is_some() { return Err("more than one metadata block".into()); }
+        if self.metadata.is_some() { return Err(elsewhere()); }
         let mut metadata = Block::new(&METADATA);
         for (name, value) in [("TIME_SYSTEM", Value::Choice("UTC")), ("SCLK_OFFSET_AT_EPOCH", Value::Number(0.0)), ("SCLK_SEC_PER_SI_SEC", Value::Number(1.0))] { metadata.set(name, value); }
         self.metadata = Some(metadata);
@@ -690,13 +745,11 @@ impl<'u> Parser<'u> for Reader<'u> {
         self.core.next = State::Structure;
         if t.kind == Kind::Raw { return Ok(false); }
         let context = self.context();
-        self.metadata.as_mut().ok_or("no segment is open")?.take(t, &context)
+        self.metadata.as_mut().ok_or_else(|| Error::unchecked("no segment is open"))?.take(t, &context)
     }
 
     fn end_metadata(&mut self) -> Outcome {
-        let m = self.metadata.as_ref().ok_or("no segment is open")?;
-        m.require(&["EPOCH_TZERO"])?;
-        if m.date("NEXT_LEAP_EPOCH").is_some() { m.require(&["NEXT_LEAP_TAIMUTC"])?; }
+        check_metadata(self.metadata.as_ref().ok_or_else(|| Error::unchecked("no segment is open"))?)?;
         self.core.next = State::Own(BETWEEN);
         Ok(())
     }
@@ -713,12 +766,12 @@ impl<'u> Parser<'u> for Reader<'u> {
         let part = n as usize;
         if part < TABLES { return self.history(part, t); }
         self.core.next = State::Own(BETWEEN);
-        if t.kind == Kind::Raw { return Ok(false); }
+        if t.kind == Kind::Raw { return if part == USER { Err(Error::unchecked("a line without a key among user defined parameters")) } else { Ok(false) }; }
         if part == USER {
             let user = self.user.get_or_insert_default();
             return if t.name == "COMMENT" { Ok(t.kind != Kind::Entry || user.notes.add(t)) } else { user.take(t) };
         }
         let context = self.context();
-        self.blocks[part - TABLES].as_mut().ok_or("no part is open")?.take(t, &context)
+        self.blocks[part - TABLES].as_mut().ok_or_else(|| Error::unchecked("no part is open"))?.take(t, &context)
     }
 }

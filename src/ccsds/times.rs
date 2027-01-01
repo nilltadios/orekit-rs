@@ -1,5 +1,7 @@
 //! The time systems of messages.
-use super::token::{read_number, Outcome, Token};
+use super::token::{elsewhere, Outcome, Token};
+use crate::ephemeris::number;
+use crate::errors::{Error, Orekit};
 use crate::frames::Earth;
 use std::cell::Cell;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
@@ -52,7 +54,7 @@ impl<'u> Reads<'u> {
 
     /// Notes what is wrong with the token but read by Orekit, or stops there.
     pub fn odd(&self, what: &'static str) -> Outcome {
-        self.odd.ok_or(what)?.set(what);
+        self.odd.ok_or_else(|| Error::damaged(what))?.set(what);
         Ok(())
     }
 
@@ -60,19 +62,19 @@ impl<'u> Reads<'u> {
     pub fn dateless(&self, what: &'static str) -> Outcome<Epoch> { self.odd(what).map(|_| Epoch(TimeOffset::NAN)) }
 
     /// The date at a number of seconds from another one.
-    pub fn after(&self, origin: Epoch, seconds: &str) -> Outcome<Epoch> { after(origin, read_number(seconds)?, self.odd) }
+    pub fn after(&self, origin: Epoch, seconds: f64) -> Outcome<Epoch> { after(origin, seconds, self.odd) }
 }
 
 /// Orekit takes a date that is not a number from seconds that are none.
 fn after(origin: Epoch, seconds: f64, odd: Odd) -> Outcome<Epoch> {
     if !seconds.is_nan() { return Ok(origin.shifted(seconds)); }
-    odd.ok_or("a time that is NaN is not supported")?.set("a time that is not a number");
+    odd.ok_or_else(|| Error::damaged("a time that is NaN is not supported"))?.set("a time that is not a number");
     Ok(Epoch(TimeOffset::NAN))
 }
 
 const NAMES: [&str; 12] = ["UTC", "TAI", "GPS", "TT", "TDB", "TCB", "TCG", "UT1", "GMST", "MET", "MRT", "SCLK"];
 
-pub fn read_time_system(name: &str) -> Outcome<&'static str> { NAMES.into_iter().find(|s| *s == name).ok_or_else(|| format!("unknown time system {name}")) }
+pub fn read_time_system(name: &str) -> Outcome<&'static str> { NAMES.into_iter().find(|s| *s == name).ok_or_else(|| Error::new(Orekit::CcsdsTimeSystemNotImplemented, [name.into()])) }
 
 /// The clock of a satellite: what it shows at a date, and how fast it runs besides one second per second.
 #[derive(Clone, Copy)]
@@ -99,10 +101,10 @@ enum TimeScale<'u> {
 impl<'u> Times<'u> {
     /// The clock of a time system by its name. `origin` is the date from which it counts, and `counter` what SCLK shows there.
     pub fn clock(&self, system: &str, origin: Option<Epoch>, counter: Counter) -> Outcome<Clock<'u>> {
-        let earth = || self.earth.ok_or_else(|| format!("dates in {system} need Earth orientation data"));
+        let earth = || self.earth.ok_or_else(|| Error::refused(format!("dates in {system} need Earth orientation data")));
         let satellite = |counter| match origin {
             Some(origin) => Ok(TimeScale::Satellite { utc: self.utc, origin, counter }),
-            None => Err(format!("dates in {system} need the date from which it counts")),
+            None => Err(Error::unchecked(format!("dates in {system} need the date from which it counts"))),
         };
         let scale = match system {
             "UT1" => TimeScale::Ut1(earth()?),
@@ -128,7 +130,7 @@ impl<'u> Clock<'u> {
     /// A date as a message has it: calendar and time of the day, or, if the time system has an origin, a number of seconds.
     pub fn read(&self, text: &str) -> Outcome<Epoch> {
         if let Some(origin) = self.origin && !text.contains('T') { return self.count(origin, text); }
-        let (date, from_utc) = DateTime::parse(text).ok().ok_or_else(|| format!("wrong date {text}"))?;
+        let (date, from_utc) = DateTime::parse(text)?;
         Ok(self.with(|scale| scale.to_epoch_from(&date, from_utc)).unwrap_or_else(|(utc, origin, counter)| {
             let naive = Scale::Tai.to_epoch_from(&date, from_utc);
             let first = Scale::Utc(utc).to_date_time(origin);
@@ -141,7 +143,7 @@ impl<'u> Clock<'u> {
     }
 
     fn count(&self, origin: Epoch, text: &str) -> Outcome<Epoch> {
-        let seconds = read_number(text)?;
+        let seconds = number(text).ok_or_else(elsewhere)?;
         after(origin, if let TimeScale::Satellite { counter, .. } = self.scale { (seconds - counter.start) / (1.0 + counter.drift) } else { seconds }, self.odd)
     }
 

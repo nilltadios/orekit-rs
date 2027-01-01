@@ -178,7 +178,7 @@ fn vector(row: &Row, start: usize, width: usize) -> Outcome<[f64; 3]> { Ok([real
 /// Orekit knows its unit, or has an error.
 fn unit(name: &str, how: &mut Reading) -> Outcome<Unit> {
     let unit = Unit::read(name, how);
-    unit.or_else(|| how.fail(Error::new(Orekit::UnknownUnit, [name.to_string().into()]))).ok_or(SAME)
+    how.part(unit).ok_or(SAME)
 }
 
 /// A number with its unit, in radians and seconds; cycles are kept.

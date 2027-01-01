@@ -2,8 +2,10 @@
 use super::oem::{Covariance, Metadata, Oem};
 pub(crate) use super::oem::FORMAT;
 use super::Point;
-use crate::ccsds::write::{push_value, Style, Writer};
+use crate::ccsds::token::Outcome;
+use crate::ccsds::write::{push_value, unwritten, Style, Writer};
 use crate::ccsds::Times;
+use crate::errors::{Error, Orekit};
 
 /// Keys are padded to this width.
 pub(crate) const WIDTH: usize = 20;
@@ -11,22 +13,23 @@ pub(crate) const WIDTH: usize = 20;
 impl Oem {
     /// Fails if something mandatory is missing, or not allowed in the version of the message. Orekit writes the present
     /// time where a message has no creation date; here that is an error.
-    pub fn write<'u>(&self, style: Style, times: impl Into<Times<'u>>) -> Result<String, String> {
+    pub fn write<'u>(&self, style: Style, times: impl Into<Times<'u>>) -> Outcome<String> {
         let mut out = Writer::new(style, times);
         self.put(&mut out)?;
         out.finish()
     }
 
-    pub(crate) fn put(&self, out: &mut Writer) -> Result<(), String> {
+    pub(crate) fn put(&self, out: &mut Writer) -> Outcome {
         let points: usize = self.file.segments.iter().map(|s| s.points.len()).sum();
         out.start(&FORMAT, WIDTH, 1000 * (1 + self.metadata.len()) + 210 * points, &self.header)?;
         for (m, segment) in self.metadata.iter().zip(&self.file.segments) {
             out.mission_time(m.time_system)?;
-            if m.undated { return Err("state vector without EPOCH".into()); }
+            if m.undated { return Err(if out.xml() { unwritten("EPOCH") } else { Error::unchecked("state vector without EPOCH") }); }
             out.enter("segment", "");
             write_metadata(out, m);
             out.enter("data", "");
             out.comments(&m.data_comments);
+            if segment.derivatives == 0 { return Err(Orekit::MissingVelocity.into()); }
             write_points(out, &segment.points, segment.derivatives)?;
             write_covariances(out, &m.covariances)?;
             out.exit();
@@ -58,7 +61,7 @@ pub(crate) fn write_metadata(out: &mut Writer, m: &Metadata) {
 }
 
 /// States with their velocity, and with their acceleration if there are two derivatives.
-pub(crate) fn write_points(out: &mut Writer, points: &[Point], derivatives: usize) -> Result<(), String> {
+pub(crate) fn write_points(out: &mut Writer, points: &[Point], derivatives: usize) -> Outcome {
     if out.xml() { return write_states(out, points, derivatives); }
     for p in points {
         out.push_date(p.date);
@@ -72,15 +75,15 @@ pub(crate) fn write_points(out: &mut Writer, points: &[Point], derivatives: usiz
 }
 
 /// A number in XML, where one that is missing cannot be written.
-fn number(out: &mut Writer, name: &str, v: f64, unit: &str) -> Result<(), String> {
-    if v.is_nan() { return Err(format!("{name} is missing")); }
+fn number(out: &mut Writer, name: &str, v: f64, unit: &str) -> Outcome {
+    if v.is_nan() { return Err(unwritten(name)); }
     out.number(name, v, unit);
     Ok(())
 }
 
 const STATE: [([&str; 3], &str); 3] = [(["X", "Y", "Z"], "km"), (["X_DOT", "Y_DOT", "Z_DOT"], "km/s"), (["X_DDOT", "Y_DDOT", "Z_DDOT"], "km/s**2")];
 
-fn write_states(out: &mut Writer, points: &[Point], derivatives: usize) -> Result<(), String> {
+fn write_states(out: &mut Writer, points: &[Point], derivatives: usize) -> Outcome {
     for p in points {
         out.enter("stateVector", "");
         out.date("EPOCH", Some(p.date));
@@ -92,12 +95,12 @@ fn write_states(out: &mut Writer, points: &[Point], derivatives: usize) -> Resul
 
 const COORDINATES: [&str; 6] = ["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"];
 
-pub(crate) fn write_covariances(out: &mut Writer, covariances: &[Covariance]) -> Result<(), String> {
+pub(crate) fn write_covariances(out: &mut Writer, covariances: &[Covariance]) -> Outcome {
     if covariances.is_empty() { return Ok(()); }
     if !out.xml() { out.enter("", "COVARIANCE"); }
     for c in covariances {
         if out.xml() { out.enter("covarianceMatrix", ""); }
-        out.date("EPOCH", Some(c.epoch.ok_or("a covariance has no EPOCH")?));
+        out.date("EPOCH", Some(c.epoch.ok_or_else(|| unwritten("EPOCH"))?));
         out.optional("COV_REF_FRAME", c.frame.as_deref());
         if out.xml() {
             for (i, j) in (0..6).flat_map(|i| (0..=i).map(move |j| (i, j))) {

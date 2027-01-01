@@ -2,6 +2,7 @@
 //!
 //! A point is a multiplication, as in Orekit: `2.5m` is 2 times 5 m. Of numbers that do not fit in 32 bits, Orekit takes the last 32; [`Unit::parse`] refuses them, and
 //! [`Unit::read`] with a [`Reading`] like Orekit does the same.
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::math::fast;
 use crate::reading::Reading;
 
@@ -70,22 +71,21 @@ impl Unit {
     /// Kilometres to a power of 1 or 2, divided by seconds to another power.
     pub const fn km(power: i8, per_second: i8) -> Self { Self::new(if power == 1 { 1.0e3 } else { 1.0e6 }, [0, power, -per_second, 0, 0]) }
 
-    /// None if the unit is unknown. `n/a` is not a unit either: it stands for the usual unit of a value.
-    pub fn parse(text: &str) -> Option<Self> { Self::read(text, &mut Reading::strict()) }
+    /// `n/a` is not a unit: it stands for the usual unit of a value, and is refused here.
+    pub fn parse(text: &str) -> Result<Self, Error> { Self::read(text, &mut Reading::strict()) }
 
     /// The same, strictly or like Orekit, see [`crate::reading`].
-    pub fn read(text: &str, how: &mut Reading) -> Option<Self> {
-        let mut lexer = Lexer { text, last: None, pushed: false, depth: 0, how };
-        let terms = lexer.chain()?;
-        if lexer.next()?.is_some() { return None; }
+    pub fn read(text: &str, how: &mut Reading) -> Result<Self, Error> {
+        if text == "n/a" { return Err(Error::refused("n/a stands for the usual unit of a value")); }
+        let terms = Lexer::terms(text, how)?;
         let mut unit = Self::ONE;
         for t in &terms {
-            let mut u = Self::named(t.base)?;
+            let mut u = Self::named(t.base).ok_or_else(|| unknown(t.base))?;
             if t.power != Fraction::ONE { u = u.power(t.power)?; }
             unit.scale *= t.scale * u.scale;
             for (p, q) in unit.powers.iter_mut().zip(u.powers) { *p = p.plus(q)?; }
         }
-        Some(unit)
+        Ok(unit)
     }
 
     pub fn same_dimension(&self, other: &Self) -> bool { self.powers == other.powers }
@@ -97,19 +97,19 @@ impl Unit {
 
     pub fn from_si(&self, value: f64) -> f64 { value / self.scale }
 
-    /// None if a power of a dimension does not fit in 32 bits, as in the next functions.
-    pub fn times(&self, other: &Self) -> Option<Self> { self.combine(other, self.scale * other.scale, Fraction::plus) }
+    /// An error if a power of a dimension does not fit in 32 bits, as in the next functions.
+    pub fn times(&self, other: &Self) -> Result<Self, Error> { self.combine(other, self.scale * other.scale, Fraction::plus) }
 
-    pub fn over(&self, other: &Self) -> Option<Self> { self.combine(other, self.scale / other.scale, Fraction::minus) }
+    pub fn over(&self, other: &Self) -> Result<Self, Error> { self.combine(other, self.scale / other.scale, Fraction::minus) }
 
-    fn combine(&self, other: &Self, scale: f64, of: fn(Fraction, Fraction) -> Option<Fraction>) -> Option<Self> {
+    fn combine(&self, other: &Self, scale: f64, of: fn(Fraction, Fraction) -> Result<Fraction, Error>) -> Result<Self, Error> {
         let mut powers = self.powers;
         for (p, q) in powers.iter_mut().zip(other.powers) { *p = of(*p, q)?; }
-        Some(Self { scale, powers })
+        Ok(Self { scale, powers })
     }
 
     /// The unit to the power of a fraction.
-    pub fn to_the(&self, numerator: i32, denominator: i32) -> Option<Self> { self.power(Fraction::new(numerator as i64, denominator as i64)?) }
+    pub fn to_the(&self, numerator: i32, denominator: i32) -> Result<Self, Error> { self.power(Fraction::new(numerator, denominator)?) }
 
     /// Numerators and denominators of the powers of mass, length, time, current and angle.
     pub fn powers(&self) -> [[i32; 2]; 5] { self.powers.map(|p| [p.0, p.1]) }
@@ -145,12 +145,12 @@ impl Unit {
         NAMES.iter().rev().find_map(|(names, scale, powers)| names.iter().rev().find_map(|n| prefixed(n)).map(|factor| Self::new(factor * scale, *powers)))
     }
 
-    fn power(self, by: Fraction) -> Option<Self> {
+    fn power(self, by: Fraction) -> Result<Self, Error> {
         let s = if by.0 == 1 { self.scale } else { fast::powi(self.scale, by.0 as i64) };
         let scale = match by.1 { 1 => s, 2 => s.sqrt(), 3 => fast::cbrt(s), n => fast::pow(s, 1.0 / n as f64) };
         let mut powers = self.powers;
         for p in &mut powers { *p = p.times(by)?; }
-        Some(Self { scale, powers })
+        Ok(Self { scale, powers })
     }
 }
 
@@ -159,47 +159,77 @@ impl Unit {
 pub struct Converter { factor: f64 }
 
 impl Converter {
-    pub fn new(from: &Unit, to: &Unit) -> Option<Self> { from.same_dimension(to).then(|| Self { factor: from.scale / to.scale }) }
+    /// Each unit comes with its name, for the error if they do not measure the same.
+    pub fn new(from: (&str, Unit), to: (&str, Unit)) -> Result<Self, Error> {
+        if !from.1.same_dimension(&to.1) { return Err(incompatible(from.0, to.0)); }
+        Ok(Self { factor: from.1.scale / to.1.scale })
+    }
 
     pub fn convert(&self, value: f64) -> f64 { self.factor * value }
 }
 
+#[cold]
+pub(crate) fn incompatible(one: &str, other: &str) -> Error { Error::new(Orekit::IncompatibleUnits, [one.into(), other.into()]) }
+
+#[cold]
+fn unknown(text: &str) -> Error { Error::new(Orekit::UnknownUnit, [text.into()]) }
+
+fn common_divisor(a: i32, b: i32) -> i32 {
+    let (mut a, mut b) = (a as i64, b as i64);
+    while b != 0 { (a, b) = (b, a % b); }
+    a.abs() as i32
+}
+
+fn product(a: i32, b: i32) -> Result<i32, Error> { a.checked_mul(b).ok_or_else(|| Hipparchus::ArithmeticException.into()) }
+
+/// What fits and what does not is as in Hipparchus, which looks at each step.
 impl Fraction {
     const ONE: Self = Self(1, 1);
 
-    fn new(num: i64, den: i64) -> Option<Self> {
-        let (mut a, mut b) = (num.abs(), den.abs());
-        while b != 0 { (a, b) = (b, a % b); }
+    fn new(num: i32, den: i32) -> Result<Self, Error> {
+        if den == 0 { return Err(Error::new(Hipparchus::ZeroDenominatorInFraction, [num.into(), den.into()])); }
         // the smallest number has no opposite
-        if den == 0 || den < 0 && [num, den].contains(&(i32::MIN as i64)) { return None; }
-        let a = a * den.signum();
-        Some(Self((num / a).try_into().ok()?, (den / a).try_into().ok()?))
+        if den < 0 && [num, den].contains(&i32::MIN) { return Err(Error::new(Hipparchus::OverflowInFraction, [num.into(), den.into()])); }
+        let (num, den) = if den < 0 { (-num, -den) } else { (num, den) };
+        let common = common_divisor(num, den);
+        Ok(Self(num / common, den / common))
     }
 
-    fn plus(self, o: Self) -> Option<Self> { if self.0 == 0 { Some(o) } else { self.sum(o, 1) } }
+    fn plus(self, o: Self) -> Result<Self, Error> { if self.0 == 0 { Ok(o) } else { self.sum(o, 1) } }
 
-    fn minus(self, o: Self) -> Option<Self> { if self.0 == 0 { o.negated() } else { self.sum(o, -1) } }
+    fn minus(self, o: Self) -> Result<Self, Error> { if self.0 == 0 { o.negated() } else { self.sum(o, -1) } }
 
-    fn sum(self, o: Self, sign: i64) -> Option<Self> {
-        if self.1 == 1 && o.1 == 1 { return Some(Self((self.0 as i64 + sign * o.0 as i64).try_into().ok()?, 1)); }
-        if o.0 == 0 { return Some(self); }
-        let (a, b, den) = (self.0 as i64 * o.1 as i64, o.0 as i64 * self.1 as i64, self.1 as i64 * o.1 as i64);
-        // without a common divisor each product must fit, not only the result
-        let common = Self::new(self.1 as i64, o.1 as i64)?.1 != o.1;
-        if !common && [a, b].iter().any(|x| i32::try_from(*x).is_err()) { return None; }
-        Self::new(a.checked_add(sign * b)?, den)
+    fn sum(self, o: Self, sign: i64) -> Result<Self, Error> {
+        if o.0 == 0 { return Ok(self); }
+        let common = common_divisor(self.1, o.1);
+        if common == 1 {
+            let (a, b) = (product(self.0, o.1)?, product(o.0, self.1)?);
+            let message = if sign > 0 { Hipparchus::OverflowInAddition } else { Hipparchus::OverflowInSubtraction };
+            let sum = i32::try_from(a as i64 + sign * b as i64).map_err(|_| Error::new(message, [a.into(), b.into()]))?;
+            return Self::new(sum, product(self.1, o.1)?);
+        }
+        let sum = self.0 as i64 * (o.1 / common) as i64 + sign * o.0 as i64 * (self.1 / common) as i64;
+        let again = common_divisor((sum % common as i64) as i32, common);
+        let num = sum / again as i64;
+        let num = i32::try_from(num).map_err(|_| Error::new(Hipparchus::NumeratorOverflowAfterMultiply, [num.into()]))?;
+        Self::new(num, product(self.1 / common, o.1 / again)?)
     }
 
-    fn negated(self) -> Option<Self> { Some(Self(self.0.checked_neg()?, self.1)) }
+    fn negated(self) -> Result<Self, Error> {
+        let num = self.0.checked_neg().ok_or_else(|| Error::new(Hipparchus::OverflowInFraction, [self.0.into(), self.1.into()]))?;
+        Ok(Self(num, self.1))
+    }
 
-    fn times(self, o: Self) -> Option<Self> { Self::new(self.0 as i64 * o.0 as i64, self.1 as i64 * o.1 as i64) }
+    fn times(self, o: Self) -> Result<Self, Error> {
+        if self.0 == 0 || o.0 == 0 { return Ok(Self(0, 1)); }
+        let (one, other) = (common_divisor(self.0, o.1), common_divisor(o.0, self.1));
+        Self::new(product(self.0 / one, o.0 / other)?, product(self.1 / other, o.1 / one)?)
+    }
 }
 
 /// The name of a unit as messages have it, such as `km**2/s`; None for `n/a` and for units with a factor that is no whole number.
 pub(crate) fn in_messages(text: &str) -> Option<String> {
-    let mut lexer = Lexer { text, last: None, pushed: false, depth: 0, how: &mut Reading::like_orekit() };
-    let terms = lexer.chain()?;
-    if lexer.next()?.is_some() { return None; }
+    let terms = Lexer::terms(text, &mut Reading::like_orekit()).ok()?;
     if terms.iter().any(|t| (t.scale - f64::from(t.scale.round_ties_even() as i32)).abs() > 1.0e-12) { return None; }
     let (over, times): (Vec<_>, Vec<_>) = terms.iter().partition(|t| t.power.0 < 0);
     let name = |t: &&Term| {
@@ -221,39 +251,50 @@ pub(crate) fn in_messages(text: &str) -> Option<String> {
 /// How many parentheses can be within each other.
 const DEEPEST: usize = 1000;
 
-struct Lexer<'a, 'h> { text: &'a str, last: Option<Token<'a>>, pushed: bool, depth: usize, how: &'h mut Reading }
+struct Lexer<'a, 'h> { all: &'a str, text: &'a str, last: Option<Token<'a>>, pushed: bool, depth: usize, how: &'h mut Reading }
 
-/// The outer Option of these functions is None on errors, the inner one at the end of the text.
 impl<'a> Lexer<'a, '_> {
-    fn next(&mut self) -> Option<Option<Token<'a>>> {
-        if std::mem::take(&mut self.pushed) { return Some(self.last); }
+    /// The factors of a unit.
+    fn terms(text: &'a str, how: &mut Reading) -> Result<Vec<Term<'a>>, Error> {
+        let mut lexer = Lexer { all: text, text, last: None, pushed: false, depth: 0, how };
+        let terms = lexer.chain()?;
+        if lexer.next()?.is_some() { return Err(unknown(text)); }
+        Ok(terms)
+    }
+
+    /// The next token, None at the end of the text.
+    fn next(&mut self) -> Result<Option<Token<'a>>, Error> {
+        if std::mem::take(&mut self.pushed) { return Ok(self.last); }
         self.text = self.text.trim_start_matches(is_blank);
         let before = self.last;
         self.last = if self.text.is_empty() { None } else { Some(self.read(before)?) };
-        Some(self.last)
+        Ok(self.last)
     }
+
+    fn need(&mut self) -> Result<Token<'a>, Error> { self.next()?.ok_or_else(|| unknown(self.all)) }
 
     /// Moves to the next token if it is `t`.
-    fn eat(&mut self, t: Token) -> Option<bool> {
+    fn eat(&mut self, t: Token) -> Result<bool, Error> {
         let found = self.next()? == Some(t);
         self.pushed = !found;
-        Some(found)
+        Ok(found)
     }
 
-    fn read(&mut self, before: Option<Token<'a>>) -> Option<Token<'a>> {
+    fn read(&mut self, before: Option<Token<'a>>) -> Result<Token<'a>, Error> {
         let text = self.text;
-        let inside = |c: char| c.is_lowercase() || c.is_uppercase() || "°◦′'″\"%#".contains(c);
+        // Java looks at half of a character beyond U+FFFF, which is no letter
+        let inside = |c: char| c < '\u{10000}' && (c.is_lowercase() || c.is_uppercase()) || "°◦′'″\"%#".contains(c);
         let name = &text[..text.find(|c| !inside(c)).unwrap_or(text.len())];
         if !name.is_empty() {
             self.text = &text[name.len()..];
-            return Some(Token::Name(name));
+            return Ok(Token::Name(name));
         }
-        let first = text.chars().next()?;
-        if superscript(first).is_some() && before.is_some_and(|t| t != Token::Power) { return Some(Token::Power); }
+        let Some(first) = text.chars().next() else { return Err(unknown(self.all)) };
+        if superscript(first).is_some() && before.is_some_and(|t| t != Token::Power) { return Ok(Token::Power); }
         for (symbols, token) in [("**", Token::Power), ("0.5", Token::Fraction(Fraction(1, 2))), ("1.5", Token::Fraction(Fraction(3, 2)))] {
             if let Some(rest) = text.strip_prefix(symbols) {
                 self.text = rest;
-                return Some(token);
+                return Ok(token);
             }
         }
         let token = match first {
@@ -272,11 +313,11 @@ impl<'a> Lexer<'a, '_> {
             _ => return self.integer(first),
         };
         self.text = &text[first.len_utf8()..];
-        Some(token)
+        Ok(token)
     }
 
     /// An integer, all in superscripts or all in usual digits.
-    fn integer(&mut self, first: char) -> Option<Token<'a>> {
+    fn integer(&mut self, first: char) -> Result<Token<'a>, Error> {
         let raised = superscript(first).is_some();
         let plain = |c: char| if raised { superscript(c) } else { Some(c) };
         let sign = plain(first).filter(|c| matches!(c, '+' | '-'));
@@ -288,12 +329,13 @@ impl<'a> Lexer<'a, '_> {
             value = value.wrapping_mul(10).wrapping_add(digit as i32);
             n += c.len_utf8();
         }
-        if large { self.how.here(LARGE).ok()?; }
+        if large { self.how.lost(self.how.line() as usize, LARGE)?; }
         self.text = &digits[n..];
-        (n > 0).then_some(Token::Integer(if sign == Some('-') { value.wrapping_neg() } else { value }))
+        if n == 0 { return Err(unknown(self.all)); }
+        Ok(Token::Integer(if sign == Some('-') { value.wrapping_neg() } else { value }))
     }
 
-    fn chain(&mut self) -> Option<Vec<Term<'a>>> {
+    fn chain(&mut self) -> Result<Vec<Term<'a>>, Error> {
         let mut chain = self.operand()?;
         loop {
             match self.next()? {
@@ -301,66 +343,66 @@ impl<'a> Lexer<'a, '_> {
                 Some(Token::Over) => {
                     for t in self.operand()? { chain.push(Term { scale: 1.0 / t.scale, base: t.base, power: t.power.negated()? }); }
                 }
-                _ => { self.pushed = true; return Some(chain); }
+                _ => { self.pushed = true; return Ok(chain); }
             }
         }
     }
 
-    fn operand(&mut self) -> Option<Vec<Term<'a>>> {
-        let Token::Integer(scale) = self.next()?? else {
+    fn operand(&mut self) -> Result<Vec<Term<'a>>, Error> {
+        let Token::Integer(scale) = self.need()? else {
             self.pushed = true;
             return self.term();
         };
         let after = self.next()?;
         self.pushed = true;
-        if matches!(after, None | Some(Token::Times | Token::Over)) { return Some(vec![Term { scale: scale as f64, base: "1", power: Fraction::ONE }]); }
+        if matches!(after, None | Some(Token::Times | Token::Over)) { return Ok(vec![Term { scale: scale as f64, base: "1", power: Fraction::ONE }]); }
         let mut terms = self.term()?;
-        if scale != 1 { terms.first_mut()?.scale *= scale as f64; }
-        Some(terms)
+        if scale != 1 { if let Some(first) = terms.first_mut() { first.scale *= scale as f64; } }
+        Ok(terms)
     }
 
-    fn term(&mut self) -> Option<Vec<Term<'a>>> {
+    fn term(&mut self) -> Result<Vec<Term<'a>>, Error> {
         let by = if self.eat(Token::Root)? { return raised(self.base()?, Fraction(1, 2)) } else { self.base()? };
-        if self.eat(Token::Power)? { raised(by, self.exponent()?) } else { Some(by) }
+        if self.eat(Token::Power)? { raised(by, self.exponent()?) } else { Ok(by) }
     }
 
-    fn exponent(&mut self) -> Option<Fraction> {
-        match self.next()?? {
-            Token::Fraction(f) => Some(f),
-            Token::Integer(n) => Some(Fraction(n, 1)),
+    fn exponent(&mut self) -> Result<Fraction, Error> {
+        match self.need()? {
+            Token::Fraction(f) => Ok(f),
+            Token::Integer(n) => Ok(Fraction(n, 1)),
             Token::Open => {
-                let Token::Integer(num) = self.next()?? else { return None };
-                let den = if self.eat(Token::Over)? { self.next()?? } else { Token::Integer(1) };
-                let Token::Integer(den) = den else { return None };
-                if self.eat(Token::Close)? { Fraction::new(num as i64, den as i64) } else { None }
+                let Token::Integer(num) = self.need()? else { return Err(unknown(self.all)) };
+                let den = if self.eat(Token::Over)? { self.need()? } else { Token::Integer(1) };
+                let Token::Integer(den) = den else { return Err(unknown(self.all)) };
+                if self.eat(Token::Close)? { Fraction::new(num, den) } else { Err(unknown(self.all)) }
             }
-            _ => None,
+            _ => Err(unknown(self.all)),
         }
     }
 
-    fn base(&mut self) -> Option<Vec<Term<'a>>> {
-        match self.next()?? {
-            Token::Name(base) => Some(vec![Term { scale: 1.0, base, power: Fraction::ONE }]),
+    fn base(&mut self) -> Result<Vec<Term<'a>>, Error> {
+        match self.need()? {
+            Token::Name(base) => Ok(vec![Term { scale: 1.0, base, power: Fraction::ONE }]),
             Token::Open => {
                 // more would need more stack than a thread may have; Java ends in an error too, but only after some thousands
-                if self.depth == DEEPEST { return None; }
+                if self.depth == DEEPEST { return Err(Error::refused("more than 1000 parentheses within each other")); }
                 self.depth += 1;
                 let chain = self.chain()?;
                 self.depth -= 1;
-                self.eat(Token::Close)?.then_some(chain)
+                if self.eat(Token::Close)? { Ok(chain) } else { Err(unknown(self.all)) }
             }
-            _ => None,
+            _ => Err(unknown(self.all)),
         }
     }
 }
 
-fn raised<'a>(mut terms: Vec<Term<'a>>, by: Fraction) -> Option<Vec<Term<'a>>> {
-    if by == Fraction::ONE { return Some(terms); }
+fn raised<'a>(mut terms: Vec<Term<'a>>, by: Fraction) -> Result<Vec<Term<'a>>, Error> {
+    if by == Fraction::ONE { return Ok(terms); }
     for t in &mut terms {
         t.scale = match by { Fraction(n, 1) => fast::powi(t.scale, n as i64), Fraction(1, 2) => t.scale.sqrt(), Fraction(n, d) => fast::pow(t.scale, n as f64 / d as f64) };
         t.power = by.times(t.power)?;
     }
-    Some(terms)
+    Ok(terms)
 }
 
 const SUPERSCRIPTS: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
@@ -387,8 +429,9 @@ mod tests {
         assert!(Unit::parse("°/√s").unwrap().same_dimension(&Unit::parse("rad/s^(1/2)").unwrap()));
         let newton = Unit::parse("kN").unwrap();
         assert_eq!((newton.si_name().as_str(), newton.to_the(-1, 2).unwrap().si_name().as_str(), Unit::ONE.si_name().as_str()), ("kg.m.s⁻²", "kg^(-1/2).m^(-1/2).s", "1"));
-        assert_eq!(Converter::new(&newton, &Unit::parse("kg.m/s²").unwrap()).unwrap().convert(2.0), 2000.0);
-        assert!(Converter::new(&newton, &Unit::ONE).is_none() && newton.over(&newton) == Some(Unit::ONE));
-        for text in ["", "kgg", "km/", "/s", "km**", "km^", "é", "(m", "m)", "m^(1/0)", "2 3", "n/a", "m m"] { assert_eq!(Unit::parse(text), None, "{text}"); }
+        assert_eq!(Converter::new(("kN", newton), ("kg.m/s²", Unit::parse("kg.m/s²").unwrap())).unwrap().convert(2.0), 2000.0);
+        assert_eq!(Converter::new(("kN", newton), ("1", Unit::ONE)).unwrap_err().to_string(), "units kN and 1 are not compatible");
+        assert_eq!(newton.over(&newton).unwrap(), Unit::ONE);
+        for text in ["", "kgg", "km/", "/s", "km**", "km^", "é", "(m", "m)", "m^(1/0)", "2 3", "n/a", "m m"] { assert!(Unit::parse(text).is_err(), "{text}"); }
     }
 }

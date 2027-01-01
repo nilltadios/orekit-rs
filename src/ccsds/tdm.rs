@@ -4,10 +4,11 @@ use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::Celestial;
 use super::times::{Counter, Times};
 use super::token::*;
+use crate::errors::{Error, Orekit};
 use crate::reading::Reading;
 use std::cell::Cell;
 use crate::units::Unit;
-use super::write::{push_value, Writer};
+use super::write::{push_value, unwritten, Writer};
 use super::Header;
 use crate::time::Epoch;
 use std::sync::LazyLock;
@@ -92,10 +93,10 @@ struct Reader<'u> {
 
 impl Tdm {
     /// As in Orekit, a last segment without DATA_STOP is left out, and of two data sections of a segment the last one counts. Read like Orekit, the end of a data section without metadata makes a segment in which there is nothing but comments.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> { Self::read(bytes, times, &mut Reading::strict()) }
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Outcome<Self> { Self::read(bytes, times, &mut Reading::strict()) }
 
     /// The same, strictly or like Orekit, see [`crate::reading`].
-    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, how: &mut Reading) -> Result<Self, String> {
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, how: &mut Reading) -> Outcome<Self> {
         let noted = Cell::default();
         let mut r = Reader {
             core: Core::new(bytes, &FORMAT, times.into(), how, &noted), metadata: None, open: false, comments: Comments::default(), system: None, range: None, after: [0; KINDS.len()], kinds: Vec::new(), epochs: Vec::new(), values: Vec::new(),
@@ -142,7 +143,7 @@ impl Message for Tdm {
 impl Track {
     fn write(&self, out: &mut Writer) -> Outcome {
         let m = &self.metadata;
-        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?, None, Counter::PLAIN)?;
+        out.time_system(m.text("TIME_SYSTEM").ok_or_else(|| Error::unchecked("metadata without TIME_SYSTEM"))?, None, Counter::PLAIN)?;
         out.enter("segment", "");
         out.enter("metadata", "META");
         out.comments(m.comments());
@@ -156,7 +157,7 @@ impl Track {
         for k in &METADATA.keys[place("EPHEMERIS_NAME_1")..] {
             match k.name {
                 "INTERPOLATION_DEGREE" if m.get("INTERPOLATION").is_none() => {}
-                "INTERPOLATION_DEGREE" => out.required(m, &[k.name])?,
+                "INTERPOLATION_DEGREE" => if !out.value(m, k.name, k.name) { return Err(Error::unchecked("INTERPOLATION without INTERPOLATION_DEGREE")); },
                 name => out.others(m, &[name]),
             }
         }
@@ -166,9 +167,9 @@ impl Track {
         let range = range_scale(m);
         for ((&kind, &epoch), &value) in self.kinds.iter().zip(&self.epochs).zip(&self.values) {
             let kind = kind as usize;
-            let value = value / if kind == RANGE { range.ok_or("RANGE without RANGE_UNITS")? } else { SCALES[kind] };
+            let value = value / if kind == RANGE { range.ok_or_else(|| Error::from(Orekit::CcsdsMissingOptionalValue))? } else { SCALES[kind] };
             if out.xml() {
-                if value.is_nan() { return Err(format!("{} is missing", KINDS[kind])); }
+                if value.is_nan() { return Err(unwritten(KINDS[kind])); }
                 out.enter("observation", "");
                 out.date("EPOCH", Some(epoch));
                 out.number(KINDS[kind], value, "");
@@ -209,21 +210,22 @@ impl<'u> Reader<'u> {
         let next = self.after[last] as usize;
         let Some(kind) = Some(next).filter(|&k| KINDS[k] == t.name).or_else(|| KINDS.iter().position(|k| *k == t.name)) else { return Ok(false) };
         if t.kind != Kind::Entry { return Ok(true); }
-        if self.metadata.is_none() || !self.open { return Err("data without metadata".into()); }
+        if !self.open { return Err(Error::unchecked("data without metadata")); }
         self.after[last] = kind as u8;
         let (epoch, value) = match self.pending.take() {
             Some(epoch) => (epoch, t.content),
             None => {
                 let mut words = words(t.content);
-                let (Some(date), Some(value), None) = (words.next(), words.next(), words.next()) else { return Err(format!("not a date and a value for {}", t.name)) };
-                (self.context().date(date)?, value)
+                let (Some(date), Some(value), None) = (words.next(), words.next(), words.next()) else { return Err(t.wrong()) };
+                if self.metadata.is_none() { return Err(Error::unchecked("data without metadata")); }
+                (self.context().late_date(date)?, value)
             }
         };
-        let scale = if kind == RANGE { self.range.ok_or("RANGE without RANGE_UNITS")? } else { SCALES[kind] };
-        let value = read_number(value)? * scale;
+        let value = read_number(t, value)?;
+        let scale = if kind == RANGE { self.range.ok_or_else(|| Error::from(Orekit::CcsdsMissingOptionalValue))? } else { SCALES[kind] };
         self.kinds.push(kind as u8);
         self.epochs.push(epoch);
-        self.values.push(value);
+        self.values.push(value * scale);
         self.comments.closed = true;
         Ok(true)
     }
@@ -238,7 +240,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     fn core(&mut self) -> &mut Core<'u> { &mut self.core }
 
     fn start_metadata(&mut self) -> Outcome {
-        if self.metadata.is_some() { return Err("metadata before the end of a segment".into()); }
+        if self.metadata.is_some() { return Err(elsewhere()); }
         self.metadata = Some(Block::new(&METADATA));
         self.core.next = State::Metadata;
         Ok(())
@@ -246,15 +248,16 @@ impl<'u> Parser<'u> for Reader<'u> {
 
     fn metadata(&mut self, t: &Token) -> Outcome<bool> {
         self.core.next = State::Structure;
-        let metadata = self.metadata.as_mut().ok_or("no metadata")?;
+        if self.metadata.is_none() && METADATA.position(t.name).is_none() { return Ok(false); }
+        let metadata = self.metadata.as_mut().ok_or_else(|| Error::unchecked("no metadata"))?;
         let context = Context { reads: self.core.reads, system: metadata.time_system(), origin: None, counter: Counter::PLAIN, known: true };
         metadata.take(t, &context)
     }
 
     fn end_metadata(&mut self) -> Outcome {
-        let metadata = self.metadata.as_ref().ok_or("no metadata")?;
+        let metadata = self.metadata.as_ref().ok_or_else(|| Error::unchecked("no metadata"))?;
         metadata.require(&["TIME_SYSTEM"])?;
-        if ["PARTICIPANT_1", "PARTICIPANT_2", "PARTICIPANT_3", "PARTICIPANT_4", "PARTICIPANT_5"].iter().all(|p| metadata.get(p).is_none()) { return Err("PARTICIPANT_1 is missing".into()); }
+        if ["PARTICIPANT_1", "PARTICIPANT_2", "PARTICIPANT_3", "PARTICIPANT_4", "PARTICIPANT_5"].iter().all(|p| metadata.get(p).is_none()) { return Err(missing("PARTICIPANT_1")); }
         Ok(())
     }
 
@@ -290,10 +293,10 @@ impl<'u> Parser<'u> for Reader<'u> {
             "observation" => self.pending = None,
             "EPOCH" if t.kind != Kind::Entry => return Ok(true),
             "EPOCH" => self.pending = {
-                if self.metadata.is_none() { return Err("data without metadata".into()); }
-                Some(self.context().date(t.content)?)
+                if self.metadata.is_none() { return Err(Error::unchecked("data without metadata")); }
+                match self.context().date(t) { Err(e) if is_elsewhere(&e) => return Ok(false), date => Some(date?) }
             },
-            _ => return self.observe(t),
+            _ => return offered(self.observe(t)),
         }
         self.comments.closed = true;
         Ok(true)

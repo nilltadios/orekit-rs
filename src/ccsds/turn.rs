@@ -1,7 +1,9 @@
 //! Rotations with their rate and acceleration, and the ways in which attitude messages write them.
 use super::dump::Columns;
+use super::token::Outcome;
 use crate::attitude::State;
 use crate::ephemeris::window;
+use crate::errors::{Error, Orekit};
 use crate::math::hermite::Hermite;
 use crate::math::second::Second;
 use crate::math::taylor::Taylor;
@@ -213,6 +215,10 @@ fn angles(q: Rotation, order: Order) -> [f64; 3] { Turn::<0>([q.q0, q.q1, q.q2, 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Motion { pub rotation: Rotation, pub rate: Vector3, pub acceleration: Vector3 }
 
+/// For corrections of gyros, which are no rates.
+#[cold]
+pub(super) fn no_rate(kind: &str) -> Error { Error::new(Orekit::CcsdsUnsupportedElementSetType, [kind.to_string().into(), "Gyro rate corrections".into()]) }
+
 impl Motion {
     pub fn still(rotation: Rotation) -> Self { Self::uniform(rotation, Vector3::ZERO) }
     pub fn uniform(rotation: Rotation, rate: Vector3) -> Self { Self { rotation, rate, acceleration: Vector3::ZERO } }
@@ -320,23 +326,24 @@ impl Motion {
         Self::from_turn(Turn::<1>::from_angles(order, std::array::from_fn(|i| Jet([a[i], d[i], 0.0]))))
     }
 
-    /// The numbers that an ACM would give for this motion with these values of `ATT_TYPE` and `RATE_TYPE`, in SI units and radians. None if a kind is unknown or without numbers, or an order is missing.
-    pub fn elements(self, attitude: &str, rate: &str, order: Option<Order>) -> Option<Vec<f64>> {
-        let q = self.rotation;
+    /// The numbers that an ACM would give for this motion with these values of `ATT_TYPE` and `RATE_TYPE`, in SI units and radians. Fails for corrections of gyros, unknown kinds, or without an order that is needed.
+    pub fn elements(self, attitude: &str, rate: &str, order: Option<Order>) -> Outcome<Vec<f64>> {
+        let (q, order) = (self.rotation, || order.ok_or_else(|| Error::unchecked("angles without an order of their axes")));
         let mut out = match attitude {
             "QUATERNION" => vec![q.q1, q.q2, q.q3, q.q0],
-            "EULER_ANGLES" => angles(q, order?).to_vec(),
+            "EULER_ANGLES" => angles(q, order()?).to_vec(),
             "DCM" => { let m = q.matrix(); (0..9).map(|i| m[i % 3][i / 3]).collect() }
-            _ => return None,
+            _ => return Err(Error::unchecked("an unknown kind of attitude")),
         };
         match rate {
             "ANGVEL" => out.extend(jets(self.rate)),
             "Q_DOT" => { let q = self.turn::<1>().0; out.extend([1, 2, 3, 0].map(|i| q[i].0[1])); }
-            "EULER_RATE" => out.extend(self.turn::<1>().angles(order?).map(|a| a.0[1])),
+            "EULER_RATE" => out.extend(self.turn::<1>().angles(order()?).map(|a| a.0[1])),
             "NONE" => {}
-            _ => return None,
+            "GYRO_BIAS" => return Err(no_rate(rate)),
+            _ => return Err(Error::unchecked("an unknown kind of rate")),
         }
-        Some(out)
+        Ok(out)
     }
 
     /// The motion of a rotation with its derivatives.
@@ -410,13 +417,13 @@ impl Series {
     pub(super) fn columns(&self) -> Columns<'_> { Columns { epochs: &self.epochs, kinds: &[], values: &self.values, width: self.width } }
 
     /// Interpolates through the `samples` motions around a date; None outside of the dates.
-    pub fn at(&self, date: Epoch, samples: usize, with_rates: bool) -> Result<Option<Motion>, String> {
+    pub fn at(&self, date: Epoch, samples: usize, with_rates: bool) -> Result<Option<Motion>, Error> {
         let (epochs, values) = self.sorted.as_ref().map_or((&self.epochs, &self.values), |(e, v)| (e, v));
         let Some(near) = window(epochs, samples, date, |e| *e) else { return Ok(None) };
         let first = (near.as_ptr() as usize - epochs.as_ptr() as usize) / size_of::<Epoch>();
         let rows = values[first * self.width..].chunks_exact(self.width);
         let mut samples = [Sample { dt: 0.0, gap: 0.0, motion: Motion::from_slice(&[]) }; MOST_CONDITIONS / 2];
-        let samples = samples.get_mut(..near.len()).ok_or("too many attitudes")?;
+        let samples = samples.get_mut(..near.len()).ok_or_else(|| Error::refused("too many attitudes"))?;
         let mut previous = near[0];
         for ((s, &epoch), row) in samples.iter_mut().zip(near).zip(rows) {
             *s = Sample { dt: epoch.since(date), gap: epoch.since(previous), motion: Motion::from_slice(row) };
@@ -499,7 +506,8 @@ pub const KINDS: &[(&str, &str)] = &[
     ("SPIN/NUTATION_MOM", "SPIN_NUTATION_MOMENTUM"),
 ];
 
-const MISSING_ORDER: &str = "EULER_ROT_SEQ is missing";
+#[cold]
+fn no_order() -> Error { Error::unchecked("EULER_ROT_SEQ is missing") }
 
 impl Kind {
     pub fn new(name: &str) -> Option<Self> {
@@ -539,9 +547,9 @@ impl Layout {
     }
 
     /// Motion of the spacecraft with respect to the outer frame, from as many values as the kind has units.
-    pub fn motion(&self, c: &[f64]) -> Result<Motion, String> {
-        if c.len() != self.kind.units().len() { return Err(format!("{} values instead of {}", c.len(), self.kind.units().len())); }
-        let order = || self.order.ok_or(MISSING_ORDER);
+    pub fn motion(&self, c: &[f64]) -> Result<Motion, Error> {
+        if c.len() != self.kind.units().len() { return Err(Error::unchecked(format!("{} values instead of {}", c.len(), self.kind.units().len()))); }
+        let order = || self.order.ok_or_else(no_order);
         let jet = |i: usize, j: usize| Jet::<1>([c[i], c[j], 0.0]);
         let rate = |i: usize, q: Rotation| { let r = Vector3::new(c[i], c[i + 1], c[i + 2]); if self.body_rate { r } else { q.apply(r) } };
         // some are inverted before their rates are computed, others after
@@ -575,9 +583,9 @@ impl Layout {
     }
 
     /// The values a message gives for a motion, the inverse of [`Self::motion`]; returns how many there are.
-    pub fn values(&self, m: Motion) -> Result<([f64; 8], usize), String> {
+    pub fn values(&self, m: Motion) -> Result<([f64; 8], usize), Error> {
         let mut out = [0.0; 8];
-        let order = || self.order.ok_or(MISSING_ORDER);
+        let order = || self.order.ok_or_else(no_order);
         let c = if self.to_body { m } else { m.revert() };
         let scalar = if self.scalar_first { [0, 1, 2, 3] } else { [3, 0, 1, 2] };
         let turn = || { let q = m.turn::<1>(); if self.to_body { q } else { q.revert() } };
@@ -638,7 +646,7 @@ fn precession(start: Rotation, momentum: Vector3, velocity: f64, spin: f64) -> M
 struct Precession { axis: Vector3, angle: f64, velocity: f64 }
 
 impl Precession {
-    fn new(spin: [Jet<2>; 3]) -> Result<Self, String> {
+    fn new(spin: [Jet<2>; 3]) -> Result<Self, Error> {
         let vector = |v: [Jet<2>; 3], n: usize| Vector3::new(v[0].0[n], v[1].0[n], v[2].0[n]);
         let norm = (spin[0].square() + spin[1].square() + spin[2].square()).sqrt();
         if norm.value() == 0.0 { return Ok(Self { axis: Vector3::PLUS_K, angle: 0.0, velocity: 0.0 }); }
@@ -647,7 +655,7 @@ impl Precession {
         let (axis, first) = (vector(unit, 0), vector(unit, 1));
         let speed2 = first.norm_sq();
         if speed2 == 0.0 { return Ok(Self { axis, angle: 0.0, velocity: 0.0 }); }
-        if vector(spin, 2).norm_sq() == 0.0 { return Err("the precession cannot be found without accelerations".into()); }
+        if vector(spin, 2).norm_sq() == 0.0 { return Err(Orekit::CannotEstimatePrecessionWithoutProperDerivatives.into()); }
         let speed = speed2.sqrt();
         let across = axis.cross(first.scale(1.0 / speed));
         let angle = fast::atan2(speed2, vector(unit, 2).dot(across));

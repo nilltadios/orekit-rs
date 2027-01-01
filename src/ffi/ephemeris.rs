@@ -36,7 +36,7 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_new(ctx: &Context, kind: i32, 
     message: *mut u8, room: usize, message_len: &mut usize, how: Option<&mut Reading>) -> *mut Kind {
     let (bytes, utc) = (unsafe { slice::from_raw_parts(text, len) }, &ctx.earth.utc);
     let read = match kind {
-        0 => Oem::read(bytes, times(ctx, mission), setting, how.unwrap_or(&mut Reading::strict())).map(Kind::Oem),
+        0 => Oem::read(bytes, times(ctx, mission), setting, how.unwrap_or(&mut Reading::strict())).map(Kind::Oem).map_err(said),
         1 => Cpf::parse(&String::from_utf8_lossy(bytes), utc, setting as i64).map(Kind::Cpf).map_err(said),
         2 => Stk::parse(&String::from_utf8_lossy(bytes), utc).map(Kind::Stk).map_err(said),
         3 => Iirv::parse(&String::from_utf8_lossy(bytes), setting, 10, utc).map(Kind::Iirv).map_err(said),
@@ -96,7 +96,7 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_text(file: &Kind, what: i32, i
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ephemeris_file_write(ctx: &Context, file: &Kind, format: i32, mission: Option<&Epoch>, out: *mut u8, room: usize, message_len: &mut usize) -> i64 {
     let text = match file {
-        Kind::Oem(f) => f.write(style(format, 0.0), times(ctx, mission)),
+        Kind::Oem(f) => f.write(style(format, 0.0), times(ctx, mission)).map_err(said),
         Kind::Cpf(f) => f.write(format != 0, &ctx.earth.utc).map_err(said),
         Kind::Iirv(f) => Ok(if format == 2 { f.readable().join("\n") } else { f.write(format != 0) }),
         Kind::Stk(_) => Err("STK files cannot be written".into()),

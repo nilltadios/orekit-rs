@@ -2,17 +2,18 @@
 use super::block::Block;
 use super::names::FrameKind::{self, Celestial};
 use super::names::{celestial_frame, Center, FrameName};
+use super::token::Outcome;
 use super::odm::Segment;
 use super::turn::Motion;
 use crate::bodies::{self, BodyAxes, BodyFrame, Ephemeris};
 use crate::covariance::Reference;
+use crate::errors::{Error, Orekit};
 use crate::frames::{Chain, Conventions, Earth, EarthFrame, Frame, FullTransform, ItrfVersion, Tree};
 use crate::lof::Lof;
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Orbit};
 use crate::propagation::Variables;
 use crate::time::Epoch;
-use std::fmt;
 
 /// Makes frames from their names, those of the same name only once, and gives names to frames.
 #[derive(Default)]
@@ -25,42 +26,15 @@ pub struct Names<'a> {
 
 struct Moved { frame: Frame, twin: Frame, center: String, axes: String }
 
-/// What cannot be done with the frame of a message, in the words of Orekit where it has some.
-#[derive(Clone, Debug, PartialEq)]
-pub enum NameError {
-    /// Name of something that is no frame by itself.
-    Invalid(String),
-    /// Name of a center that is not known.
-    NoCenter(String),
-    /// There are no Earth orientation data, which say what conventions to use.
-    NoConventions,
-    NoEphemeris,
-    /// Names of a frame and of an inertial one, between which there is no change.
-    NoChange(String, String),
-    /// Name of an orbital frame that Orekit has no axes for.
-    NoAxes(String),
-    Tree(crate::errors::Error),
-}
+/// For the name of something that is no frame by itself.
+pub(super) fn invalid(name: &str) -> Error { Error::new(Orekit::CcsdsInvalidFrame, [name.into()]) }
 
-impl fmt::Display for NameError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Invalid(name) => write!(f, "frame {name} is not valid in this CCSDS file context"),
-            Self::NoCenter(name) => write!(f, "no data loaded for celestial body {name}"),
-            Self::NoConventions => write!(f, "no IERS conventions have been set before parsing"),
-            Self::NoEphemeris => write!(f, "no ephemeris of the celestial bodies"),
-            Self::NoChange(from, to) => write!(f, "transform from {from} to {to} is not implemented"),
-            Self::NoAxes(name) => write!(f, "unsupported local orbital frame {name}"),
-            Self::Tree(e) => e.fmt(f),
-        }
-    }
-}
+/// For the name of a center that is not known.
+pub(super) fn no_center(name: &str) -> Error { Error::new(Orekit::NoDataLoadedForCelestialBody, [name.into()]) }
 
-impl std::error::Error for NameError {}
+/// For the name of an orbital frame that Orekit has no axes for.
+fn no_axes(name: &FrameName) -> Error { Error::new(Orekit::UnsupportedLocalOrbitalFrame, [name.name.as_str().into()]) }
 
-impl From<crate::errors::Error> for NameError { fn from(e: crate::errors::Error) -> Self { Self::Tree(e) } }
-
-type Outcome<T> = Result<T, NameError>;
 
 /// The nearest inertial frame, which can be the frame itself.
 pub(crate) fn inertial_above(tree: &Tree<'_>, frame: Frame) -> Frame {
@@ -118,14 +92,14 @@ impl<'a> Names<'a> {
     fn body(&self, tree: &mut Tree<'a>, center: bodies::Center, axes: BodyAxes) -> Outcome<Frame> {
         let frame = BodyFrame::new(center, axes);
         if frame == BodyFrame::GCRF { return Ok(Tree::GCRF); }
-        Ok(tree.body(self.ephemeris.ok_or(NameError::NoEphemeris)?, frame))
+        Ok(tree.body(self.ephemeris.ok_or_else(|| Error::refused("no ephemeris of the celestial bodies"))?, frame))
     }
 
     /// The frame of a name alone, around the center that belongs to it.
     pub fn frame(&self, tree: &mut Tree<'a>, name: Option<&FrameName>) -> Outcome<Frame> {
-        let name = name.ok_or_else(|| NameError::Invalid("No reference frame".into()))?;
+        let name = name.ok_or_else(|| invalid("No reference frame"))?;
         let frame = match name.name.as_str() {
-            _ if name.kind != Celestial => return Err(NameError::Invalid(name.name.clone())),
+            _ if name.kind != Celestial => return Err(invalid(&name.name)),
             "GCRF" => return Ok(Tree::GCRF),
             "EME2000" | "J2000" => return Ok(tree.uncorrected(Conventions::Iers2010, EarthFrame::Eme2000)),
             "TEME" => return Ok(tree.teme()),
@@ -137,17 +111,17 @@ impl<'a> Names<'a> {
             "ITRF" | "FIXED_EARTH" | "WGS84" => EarthFrame::Realization(ItrfVersion::I2020),
             name => {
                 let version = name.strip_prefix("ITRF").and_then(|year| ItrfVersion::from_year(year.parse().ok()?));
-                EarthFrame::Realization(version.ok_or_else(|| NameError::Invalid(name.into()))?)
+                EarthFrame::Realization(version.ok_or_else(|| invalid(name))?)
             }
         };
-        Ok(tree.earth(self.earth.ok_or(NameError::NoConventions)?, frame))
+        Ok(tree.earth(self.earth.ok_or(Orekit::CcsdsUnknownConventions)?, frame))
     }
 
     /// The frame of a name around a center. Orekit makes a new one each time if they do not belong together.
     pub fn centered(&mut self, tree: &mut Tree<'a>, center: Option<&Center>, name: Option<&FrameName>) -> Outcome<Frame> {
         use bodies::Center::{Earth, Mars};
-        let center = center.ok_or_else(|| NameError::NoCenter("No Orbit center name".into()))?;
-        let body = center.body().ok_or_else(|| NameError::NoCenter(center.name.clone()))?;
+        let center = center.ok_or_else(|| no_center("No Orbit center name"))?;
+        let body = center.body().ok_or_else(|| no_center(&center.name))?;
         let Some(name) = name.filter(|n| n.name != "ICRF" || n.kind != Celestial) else {
             return if name.is_some() { self.body(tree, body, BodyAxes::Icrf) } else { self.frame(tree, None) };
         };
@@ -200,14 +174,14 @@ impl<'a> Names<'a> {
 
     /// The change between two frames of a message over an inertial one. `state` gives the motion of the satellite in that frame, for names relative to an orbit.
     pub fn transform(&self, tree: &mut Tree<'a>, [from, to]: [&FrameName; 2], pivot: Frame, date: Epoch, state: impl Fn() -> [Vector3; 3]) -> Outcome<FullTransform> {
-        if !tree.is_inertial(pivot) { return Err(tree.turning(pivot).into()); }
+        if !tree.is_inertial(pivot) { return Err(tree.turning(pivot)); }
         let mut outward = |name: &FrameName| -> Outcome<[FullTransform; 2]> {
             if name.kind == Celestial {
                 let frame = self.frame(tree, Some(name))?;
                 let change = tree.transform::<FullTransform>(frame, pivot, date);
                 return Ok([change, if frame == pivot { change } else { change.inverse() }]);
             }
-            let change = name.orbital().ok_or_else(|| NameError::NoChange(name.name.clone(), tree.name(pivot).into()))?.full(state());
+            let change = name.orbital().ok_or_else(|| Error::new(Orekit::UnsupportedTransform, [name.name.as_str().into(), tree.name(pivot).into()]))?.full(state());
             Ok([change.inverse(), change.inverse().inverse()])
         };
         let ([first, _], [_, second]) = (outward(from)?, outward(to)?);
@@ -218,7 +192,7 @@ impl<'a> Names<'a> {
     /// the wanted frame at the date of the attitude, for names relative to an orbit.
     pub fn attitude(&self, tree: &mut Tree<'a>, outer: &FrameName, attitude: Motion, to: Frame, date: Epoch, state: impl FnOnce() -> [Vector3; 3]) -> Outcome<Motion> {
         if outer.kind == FrameKind::Orbit {
-            let axes = outer.orbital().ok_or_else(|| NameError::NoAxes(outer.name.clone()))?;
+            let axes = outer.orbital().ok_or_else(|| no_axes(outer))?;
             let [p, v, a] = state();
             return Ok(attitude.after(axes.motion(p, v, a)));
         }
@@ -229,7 +203,7 @@ impl<'a> Names<'a> {
     /// What a covariance of position and velocity refers to, given the frame that a message names for it.
     pub fn reference(&self, tree: &mut Tree<'a>, name: &FrameName) -> Outcome<Reference> {
         if name.kind != FrameKind::Orbit { return Ok(Reference::Frame(self.frame(tree, Some(name))?, Variables::Cartesian)); }
-        name.orbital().map(Reference::Local).ok_or_else(|| NameError::NoAxes(name.name.clone()))
+        name.orbital().map(Reference::Local).ok_or_else(|| no_axes(name))
     }
 }
 
@@ -238,14 +212,14 @@ impl Segment {
     /// wanted in Cartesian coordinates. `mu` is that of the message.
     pub fn orbit<'a>(&self, names: &mut Names<'a>, tree: &mut Tree<'a>, cartesian: bool, mu: f64) -> Outcome<(Orbit, Frame)> {
         let frame = names.states(tree, &self.metadata)?;
-        if !tree.is_inertial(frame) { return Err(tree.turning(frame).into()); }
+        if !tree.is_inertial(frame) { return Err(tree.turning(frame)); }
         let orbit = match (self.keplerian(), self.state()) {
             (Some(k), _) if !cartesian => Orbit::new(Variables::Keplerian(k.kind), [k.a, k.e, k.i, k.perigee, k.node, k.anomaly], self.own_mu().unwrap_or(mu))?,
             (_, Some((_, state))) => {
                 let [p, v, a] = state.map(|[x, y, z]| Vector3::new(x, y, z));
                 Orbit::from_motion(if cartesian { Variables::Cartesian } else { Variables::Keplerian(Anomaly::True) }, p, v, a, mu)?
             }
-            _ => return Err(crate::errors::Error::from(crate::errors::Orekit::UndefinedOrbit).into()),
+            _ => return Err(Error::unchecked("segment without the elements of an orbit")),
         };
         Ok((orbit, frame))
     }

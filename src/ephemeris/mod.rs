@@ -51,6 +51,8 @@ pub enum Frame {
     Sun,
     /// A frame, by its name, that needs more to be converted, see [`crate::ccsds::Names`], or that Orekit has not.
     Other(String),
+    /// A coordinate system of an IIRV, by its number and name, that Orekit has no frame for.
+    Unmapped(i32, &'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -109,7 +111,9 @@ impl Frame {
 }
 
 impl std::fmt::Display for Frame {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { if let Self::Other(name) = self { f.write_str(name) } else { f.write_str(&format!("{self:?}").to_uppercase()) } }
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self { Self::Other(name) => f.write_str(name), Self::Unmapped(_, name) => f.write_str(name), _ => f.write_str(&format!("{self:?}").to_uppercase()) }
+    }
 }
 
 impl Segment {

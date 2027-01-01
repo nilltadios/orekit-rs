@@ -2,17 +2,19 @@
 //! place of the text, both to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`.
 use super::ccsds::{style, times, Text};
 use super::ephemeris::{copy_text, Kind};
+use super::errors::said;
 use super::Context;
 use crate::ccsds::{File, Motion, Source, Span, Stream};
 use crate::ellipsoid::Ellipsoid;
+use crate::errors::Error;
 use crate::ephemeris::Point;
 use crate::time::Epoch;
 use std::ptr::null_mut;
 use super::slice;
 
-fn boxed(text: Text) -> *mut Text { Box::into_raw(Box::new(text)) }
+fn boxed(text: Result<String, Error>) -> *mut Text { Box::into_raw(Box::new(text.map_err(said))) }
 
-fn problem(done: Result<(), String>) -> *mut Text { match done { Ok(()) => null_mut(), Err(e) => boxed(Err(e)) } }
+fn problem(done: Result<(), Error>) -> *mut Text { match done { Ok(()) => null_mut(), Err(e) => boxed(Err(e)) } }
 
 fn ellipsoid([radius, flattening]: [f64; 2]) -> Option<Ellipsoid> { (!radius.is_nan()).then_some(Ellipsoid { radius, flattening }) }
 
@@ -29,7 +31,7 @@ pub unsafe extern "C" fn orekit_rs_stream_new(ctx: &'static Context, template: &
     let made = match unsafe { dates.as_ref() } { None => Stream::new(template, style, times, body), Some(d) => Stream::of_file(template, style, times, body, *d) };
     match made {
         Ok(stream) => Box::into_raw(Box::new(stream)),
-        Err(e) => { *message_len = unsafe { copy_text(&e, message, room) }.min(room); null_mut() }
+        Err(e) => { *message_len = unsafe { copy_text(&said(e), message, room) }.min(room); null_mut() }
     }
 }
 
@@ -92,7 +94,7 @@ pub extern "C" fn orekit_rs_stream_whole(ctx: &Context, template: &File, message
         (Some(File::Aem(m)), _) => Source::Attitudes(m),
         (None, Some(Kind::Oem(m))) => Source::Oem(m),
         (None, Some(file)) => Source::Orbits(file.file()),
-        _ => return boxed(Err("the data must come from an OEM, an AEM or another ephemeris file".into())),
+        _ => return boxed(Err(Error::refused("the data must come from an OEM, an AEM or another ephemeris file"))),
     };
     boxed(Stream::whole(template, source, style(format, 0.0), times(ctx, mission), ellipsoid(*body), mu))
 }

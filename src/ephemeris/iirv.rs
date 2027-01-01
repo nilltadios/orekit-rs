@@ -111,7 +111,7 @@ impl Iirv {
             points.push(Point { date, state: [v.position.map(|x| x as f64), v.velocity, [0.0; 3]] });
         }
         let [Some(first), Some(last)] = [points.first(), points.last()].map(|p| p.map(|p| p.date)) else { return Err(Error::unchecked("a message without vectors")) };
-        let frame = settings.frame().unwrap_or_else(|_| Frame::Other(settings.system().into()));
+        let frame = settings.frame().unwrap_or_else(|_| Frame::Unmapped(settings.coordinates as i32, settings.system()));
         let satellites = vec![Satellite { id: format!("{:02}", settings.vehicle_id), segments: vec![0] }];
         let segments = vec![Segment::new(frame, [first, last], samples, 1, points)];
         Ok(Self { settings, vectors, others: Vec::new(), file: EphemerisFile { segments, satellites } })
