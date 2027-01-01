@@ -1,5 +1,5 @@
-# What the tapes have but the comparisons with Java do not look at, so that it does not count as Orekit's: comparison or * for all, function and place (see Tape.java), and for some
-# bytes only @, the width of a row and these bytes. SPOIL=<function/place> tools/record.sh <comparison> shows that nothing notices a change there.
+# What the tapes have but the comparisons with Java did not look at, so that it does not count as Orekit's: comparison or * for all, function and place (the number of the argument, or the result), and for some
+# bytes only @, the width of a row and these bytes. Shown by giving each such result a wrong last bit, which no comparison noticed (SPOIL of tools/record.sh in the former Java bridge).
 # Bytes between the fields of a row, which Rust leaves as they are.
 * orekit_rs_cycle_slips/5@24:1
 * orekit_rs_field_messages/7@408:356,357,358,359

@@ -426,7 +426,7 @@ Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate n
 The observations of that day take 82 MB as Java objects and 18 MB in Rust, the clocks 29 and 8 MB (heap after garbage collection against
 the size of the tables; printed by `GnssFilesParity`). Writing RINEX files takes 7.2 ms in Orekit and 1.9 ms in Rust for 0.6 MB of observations (on an M1, printed by `RinexWriterParity`).
 
-Whole processes, including start-up and reading data (`tools/bench-process.sh`, 8 threads):
+Whole processes, including start-up and reading data (`tools/bench-process.sh` of the former bridge, 8 threads):
 
 | Task | Program | Elapsed | CPU | Peak memory |
 |---|---|---|---|---|

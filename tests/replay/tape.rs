@@ -1,4 +1,4 @@
-//! Reads a tape and asks everything on it again. A tape is made by `Tape.java` while a comparison with Java runs, see `docs/PURE-RUST.md`.
+//! Reads a tape and asks everything on it again. The tapes were made while comparisons with Java ran, see `docs/PURE-RUST.md`.
 use crate::{own, table};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -105,7 +105,7 @@ struct Player<'a> {
     all: &'a [u8],
     /// Functions of the user.
     functions: Vec<own::Function>,
-    /// The results that the comparison with Java does not look at: a function, a slash and the place, see `Tape.java`; all of it, or some bytes of rows with a width.
+    /// The results that the comparison with Java did not look at: a function, a slash and the place; all of it, or some bytes of rows with a width.
     unchecked: HashMap<&'a str, Option<(usize, Vec<usize>)>>,
     regions: Vec<Option<Region>>,
     /// The regions by their addresses.

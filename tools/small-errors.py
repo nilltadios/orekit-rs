@@ -4,8 +4,8 @@
 tools/small-errors.jsonl has the errors, one on a line: the comparison that should notice it, the file, the text that is replaced, which occurs once in it, and the new text. Without names all
 are tried, with --each at most so many for each comparison, spread over its list. One after the other would take days of compiling, so a copy of the library gets a copy of the body of a
 function for each error in it, and the variable CHANGED of the environment says which one runs. Errors outside of functions, or that cannot be switched on like that, are counted but not tried.
-Results stay in target/small-errors/results.json, and errors that are there are not tried again; remove the file after a change. Needs 5 GB of memory and about a minute for twenty errors, with
-four cores, after some minutes of compiling for each 1200."""
+Results stay in target/small-errors/results.json, and errors that are there are not tried again; remove the file after a change. Needs 5 GB of memory. With four cores 1200 errors take
+half an hour of compiling and ten minutes of playing, and a few take almost as long to compile."""
 import collections, json, os, re, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -69,6 +69,7 @@ def make(folder, numbers):
     for part in ("src", "tests"):
         shutil.rmtree(f"{folder}/{part}", ignore_errors=True)
         shutil.copytree(part, f"{folder}/{part}", ignore=shutil.ignore_patterns("tapes"))
+    os.symlink(os.path.abspath("tests/tapes"), f"{folder}/tests/tapes")
     for f in ("Cargo.toml", "Cargo.lock"): shutil.copy(f, folder)
     for n in numbers: files.setdefault(all_[n][1], []).append((n, all_[n][2], all_[n][3]))
     for path, list_ in files.items():
@@ -88,8 +89,11 @@ pub fn on(n: u32) -> bool { NOW.load(Relaxed) == n }
     main = open(f"{folder}/tests/replay/main.rs").read()
     main = main.replace('    let only = std::env::var("TAPE")', '    if let Ok(n) = std::env::var("CHANGED") { orekit_rs::changed::set(n.parse().unwrap()); }\n    let only = std::env::var("TAPE")')
     assert "changed::set" in main
-    main = main.replace("mod casters;\n", "")
     open(f"{folder}/tests/replay/main.rs", "w").write(main)
+    casters = open(f"{folder}/tests/replay/casters.rs").read()
+    new = casters.replace("fn casters() {\n", 'fn casters() {\n    if let Ok(n) = std::env::var("CHANGED") { orekit_rs::changed::set(n.parse().unwrap()); }\n')
+    assert new != casters
+    open(f"{folder}/tests/replay/casters.rs", "w").write(new)
     return none
 
 def cargo(folder, *command):
@@ -113,8 +117,10 @@ def play(binary, name, number, limit):
     env = dict(os.environ, TAPES=os.path.abspath("tests/tapes"), TAPE=name, RUST_MIN_STACK="16777216")
     if number is not None: env["CHANGED"] = str(number)
     start = time.time()
+    # the client for casters has a test of its own instead of a tape
+    test = "casters" if name == "NtripParity" else "others"
     # an error may also make it run for ever, or take all memory
-    try: status = subprocess.run(["bash", "-c", 'ulimit -v 12000000; exec "$0" others --exact', binary], env=env, capture_output=True, timeout=limit).returncode
+    try: status = subprocess.run(["bash", "-c", 'ulimit -v 12000000; exec "$0" "$1" --exact', binary, test], env=env, capture_output=True, timeout=limit).returncode
     except subprocess.TimeoutExpired: status = "late"
     return status, time.time() - start
 
@@ -127,13 +133,14 @@ def main():
     wanted = sorted(n for list_ in by.values() for n in (list_ if not each or len(list_) <= each else [list_[k * len(list_) // each] for k in range(each)]))
     os.makedirs(FOLDER, exist_ok=True)
     path = f"{FOLDER}/results.json"
+    without = [c for c in by if c != "Ntrip" and not os.path.exists(f"tests/tapes/{c}Parity.tape.gz")]
+    if without or not by: sys.exit(f"no comparison {' '.join(without or args)}")
     results = {int(n): r for n, r in json.load(open(path)).items()} if os.path.exists(path) else {}
     def keep():
         with open(path + ".new", "w") as f: json.dump(results, f)
         os.replace(path + ".new", path)
     todo, folder = [n for n in wanted if n not in results], f"{FOLDER}/library"
     os.makedirs(folder, exist_ok=True)
-    tapes = {f.split("Parity")[0] for f in os.listdir("tests/tapes") if f.endswith(".tape.gz")}
     for at in range(0, len(todo), 1200):
         some = [n for n in todo[at:at + 1200]]
         while True:
@@ -145,7 +152,7 @@ def main():
         binary = next(json.loads(l)["executable"] for l in cargo(folder, "test", "--profile", "quick", "--no-run") if '"executable":"' in l and '"replay"' in l)
         with ThreadPoolExecutor(3) as pool:
             names = sorted({all_[n][0] for n in some})
-            usual = dict(zip(names, pool.map(lambda c: play(binary, c + "Parity", None, 900) if c in tapes else ("no tape", 0), names)))
+            usual = dict(zip(names, pool.map(lambda c: play(binary, c + "Parity", None, 900), names)))
             for c, (status, _) in usual.items():
                 if status != 0: sys.exit(f"{c} fails without an error: {status}")
             def one(n): return n, play(binary, all_[n][0] + "Parity", n, max(20, 10 * usual[all_[n][0]][1]))[0]

@@ -15,7 +15,7 @@ macro_rules! tapes { ($($test:ident $name:literal)*) => {
     /// The names of all that have a test.
     const ALL: &[&str] = &[$($name),*];
 } }
-// one for each comparison with Java, by its name in bridge/
+// one for each comparison with Java, by its name
 tapes! {
     aim "AimParity" air_density "AirDensityParity" all_parameters "AllParametersParity" almanac_frames "AlmanacFramesParity" almanac "AlmanacParity"
     analytical "AnalyticalParity" atmosphere "AtmosphereParity" attitude_flights "AttitudeFlightsParity" attitude_frames "AttitudeFramesParity"

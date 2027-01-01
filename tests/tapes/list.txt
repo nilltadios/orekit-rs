@@ -1,5 +1,6 @@
-# How the large tapes were made from which the calls in this folder were cut: the comparison, QUOTA (- is none), its arguments.
-# FINGERPRINTS=1 QUOTA=... TAPE_DATA=<folder of tools/make_test_data.py> tools/record.sh <comparison> <arguments>
+# How the tapes in this folder were made: the comparison, QUOTA (- is none), its arguments. Orekit 14.1-SNAPSHOT 456fa3608, Hipparchus 5.0, Java 25, and data made from the test resources of
+# the same Orekit, nothing of orekit-data. FINGERPRINTS=1 QUOTA=... TAPE_DATA=<folder of make_test_data.py> tools/record.sh <comparison> <arguments> made large tapes, from which the calls were cut.
+# The tapes -2, -3 and so on also have calls from runs with other arguments. The programs are in the former Java bridge, see docs/PURE-RUST.md.
 AimParity 2000000 10
 AirDensityParity 2000000 3000 JB2006 JB2008 DTM2000 exponential files
 AllParametersParity 2000000 17
