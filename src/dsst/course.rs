@@ -52,9 +52,11 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
     pub fn showing(mut self, wanted: &'c [Epoch], shown: &'c RefCell<VecDeque<State>>) -> Self { self.shown = Some((wanted, shown)); self }
 
     pub fn finish(self, done: Result<Outcome<N>, Failure>) -> Result<Outcome<N>, Failure> {
-        let done = done?;
+        // what was lost first is the reason, whatever the integrator says of the numbers after it
         if let Some(why) = self.watched.as_ref().and_then(|w| w.watching.why()) { return Err(why.clone().into()); }
-        if self.lost { return Err(self.why.map_or(Failure::Singular, Failure::from)); }
+        if let (true, Some(why)) = (self.lost, self.why) { return Err(why.into()); }
+        let done = done?;
+        if self.lost { return Err(Failure::Singular); }
         if let Some(w) = self.watched { w.watching.end(done.t); }
         Ok(done)
     }

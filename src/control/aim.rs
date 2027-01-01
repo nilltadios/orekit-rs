@@ -146,6 +146,8 @@ impl Mean {
     fn semi_major_axis<T: Varying + Term>(&self, now: State<T>, site: &Site, frames: &Frames) -> Result<T, Error> {
         let Self { theory, search, damping } = *self;
         let mu = site.orbits()?;
+        // before anything else, also for an orbit that is not closed
+        above(semi_major_axis(now, mu).value(), theory.radius())?;
         match theory {
             Theory::BrouwerLyddane(field) => {
                 let osculating = equinoctial_from_state(now, mu)?;
@@ -159,7 +161,6 @@ impl Mean {
                 Ok(mean_elements("Eckstein-Hechler", Circular::from_state(now, mu)?, osculating, field.radius, search, damping, elements, Circular::from_equinoctial)?.a)
             }
             Theory::Dsst(field) => {
-                const RADIUS: f64 = 6378136.6;
                 let osculating = equinoctial_from_state(now, mu)?;
                 let harmonics = zonal(&field);
                 let forces = dsst::Forces { mu: field.mu, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: None, seen: None, grid: Default::default(), bodies: None, sunlight: None, drag: None, central: Default::default() };
@@ -170,11 +171,9 @@ impl Mean {
                     Ok([a, ex, ey, hx, hy, argument(Origin::Longitude, Anomaly::Mean, l, ex, ey, Anomaly::True)?])
                 };
                 // Orekit gives the mean orbit back as position and velocity, like the osculating one
-                Ok(semi_major_axis(state(&mean_elements("DSST", osculating, osculating, RADIUS, search, damping, elements, |x| *x)?, mu), mu))
+                Ok(semi_major_axis(state(&mean_elements("DSST", osculating, osculating, theory.radius(), search, damping, elements, |x| *x)?, mu), mu))
             }
             Theory::Sgp4 => {
-                const RADIUS: f64 = 6378135.0;
-                above(semi_major_axis(now, mu).value(), RADIUS)?;
                 let place = FieldPlace::new(now[0], now[1]);
                 let orbit = FieldOrbit::from_place(Variables::Cartesian, place, FieldEpoch::from(site.date), T::from(mu))?;
                 let there = FieldTree::new(&frames.tree).orbit_place(&orbit, frames.own, frames.teme)?.place;
@@ -183,6 +182,13 @@ impl Mean {
                 Ok(partials::mean(osculating, f64::NEG_INFINITY, &epoch, search, damping)?.a)
             }
         }
+    }
+}
+
+impl Theory {
+    /// The smallest semi-major axis (m) for which Orekit looks for mean elements.
+    fn radius(&self) -> f64 {
+        match self { Self::BrouwerLyddane(field) | Self::EcksteinHechler(field) => field.radius, Self::Dsst(_) => 6378136.6, Self::Sgp4 => 6378135.0 }
     }
 }
 

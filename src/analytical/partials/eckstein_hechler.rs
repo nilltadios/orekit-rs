@@ -65,7 +65,7 @@ impl<T: Varying> Model<T> {
     /// Osculating elements at the date of these mean ones.
     pub fn elements_for(mean: Circular<T>, field: &Zonal) -> Result<Equinoctial<T>, Error> {
         let found = Self::from_mean(mean, field, false)?.at_start();
-        if found.ex.value() * found.ex.value() + found.ey.value() * found.ey.value() >= 1.0 { return Err(not_closed("CircularOrbit")); }
+        if found.ex.value() * found.ex.value() + found.ey.value() * found.ey.value() >= 1.0 { return Err(not_closed("FieldCircularOrbit")); }
         found.equinoctial()
     }
 

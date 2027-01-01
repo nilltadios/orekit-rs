@@ -9,7 +9,7 @@ pub(crate) mod moving;
 
 use crate::orbits::{beyond_hyperbola, not_closed, wrong_conic};
 use crate::analytical::{above, not_found};
-use crate::errors::Error;
+use crate::errors::{Error, Orekit};
 use super::{BrouwerLyddane, EcksteinHechler, Search, Zonal};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
@@ -152,7 +152,7 @@ pub(crate) fn mean_elements<T: Varying, E>(name: &str, osculating: E, target: Eq
         delta[5] = normalized(delta[5], 0.0);
         if delta.iter().zip(small).all(|(d, s)| d.value().abs() < s) { return Ok(mean); }
         for (x, d) in x.iter_mut().zip(delta) { *x = *x + d * damping; }
-        if x[1].value() * x[1].value() + x[2].value() * x[2].value() >= 1.0 { return Err(not_closed("EquinoctialOrbit")); }
+        if x[1].value() * x[1].value() + x[2].value() * x[2].value() >= 1.0 { return Err(not_closed("FieldEquinoctialOrbit")); }
         mean = convert(&x);
     }
     Err(not_found(name, search.limit))
@@ -228,7 +228,7 @@ pub(crate) fn equinoctial_from_state<T: Varying>([p, v]: State<T>, mu: f64) -> R
     let (r, v2) = (p.norm(), v.norm_sq());
     let ratio = r * v2 / mu;
     let a = r / (-ratio).plus(2.0);
-    if a.value() < 0.0 { return Err(not_closed("EquinoctialOrbit")); }
+    if a.value() < 0.0 { return Err(not_closed("FieldEquinoctialParametersConverter")); }
     let [wx, wy, wz] = p.cross(v).normalize().0;
     let ([x, y, z], d) = (p.0, one / (one + wz));
     let (c, s) = ((x - d * z * wx) / r, (y - d * z * wy) / r);
@@ -267,7 +267,7 @@ pub(crate) struct Circular<T> { pub a: T, pub ex: T, pub ey: T, pub i: T, pub no
 
 impl<T: Varying> Circular<T> {
     pub fn from_state(state: State<T>, mu: f64) -> Result<Self, Error> {
-        let elements = equinoctial_from_state(state, mu)?;
+        let elements = equinoctial_from_state(state, mu).map_err(|why| if why.is(Orekit::HyperbolicOrbitNotHandledAs) { not_closed("FieldCircularOrbit") } else { why })?;
         Ok(Self::new(&elements, |_| Triple::from(Vector3::PLUS_K).angle(state[0].cross(state[1]))))
     }
 
@@ -351,6 +351,6 @@ mod tests {
         let k = orbits::Keplerian::new([5.0e6, 0.02, 1.2, 0.5, 2.0, 3.0], Anomaly::Mean);
         let (position, velocity) = k.position_velocity(EARTH.mu);
         let start = Start { date: Epoch::J2000, position, velocity, mu: EARTH.mu };
-        assert!(eckstein_hechler(&EARTH, &start, &[], &mut []).unwrap_err().is(crate::errors::Orekit::TrajectoryInsideBrillouinSphere));
+        assert!(eckstein_hechler(&EARTH, &start, &[], &mut []).unwrap_err().is(Orekit::TrajectoryInsideBrillouinSphere));
     }
 }

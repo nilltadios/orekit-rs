@@ -68,14 +68,22 @@ public final class RustErrors {
 
     /** The name and the text of an exception that has a message of Orekit or Hipparchus; {@code null} for others. */
     static Error of(Throwable java) {
+        if (TRACES) java.printStackTrace(System.out);
         // Orekit has an interface of its own with the name of that of Hipparchus
         Object message = switch (java) {
             case LocalizedException e -> e.getSpecifier();
             case org.orekit.errors.LocalizedException e -> e.getSpecifier();
             default -> null;
         };
-        return message instanceof Enum<?> m ? new Error(m.name(), java.getMessage()) : null;
+        if (!(message instanceof Enum<?> m)) return null;
+        return new Error(List.of("INTERNAL_ERROR", "SIMPLE_MESSAGE").contains(m.name()) && java.getStackTrace()[0].getClassName().startsWith("org.orekit.rust.") ? OURS : m.name(), java.getMessage());
     }
+
+    /** With -Dtraces each error of Java shows where it comes from. */
+    private static final boolean TRACES = Boolean.getBoolean("traces");
+
+    /** The name of an error that the comparison itself throws, in functions that it gives to Orekit or where Orekit goes on without numbers. Rust has to fail too, but for a reason of its own. */
+    private static final String OURS = "OURS";
 
     /**
      * What is different between an exception of Java and the error of the last call on this thread, which failed too; {@code null} if nothing is. For one without a message Rust must say so.
@@ -86,7 +94,7 @@ public final class RustErrors {
     static String difference(Throwable java, RustContext c, String file, boolean strict) {
         Error want = of(java), got = last(c, file);
         if (got == null) { COMPARED.merge("no error is kept yet", 1, Integer::sum); return null; }
-        boolean own = want == null ? List.of("UNCHECKED", "REFUSED").contains(got.name) : false;
+        boolean own = want != null && want.name.equals(OURS) || want == null && List.of("UNCHECKED", "REFUSED").contains(got.name);
         boolean same = want != null && want.equals(got);
         if (!same && !own && !(strict && got.name.equals("DAMAGED"))) {
             if (got.name.equals("TOLD")) { COMPARED.merge("not compared yet", 1, Integer::sum); return null; }
@@ -137,7 +145,7 @@ public final class RustErrors {
         return CELL.matcher(rust.replaceAll("(?m)^error\\|[^|\n]*\\|!", "error|!")).replaceAll(m -> {
             String w = next[0] < want.size() ? want.get(next[0]++) : "", got = m.group();
             boolean same = DATE.matcher(w).replaceAll("").equals(DATE.matcher(got).replaceAll("")) && !w.equals("!UNCHECKED");
-            boolean own = w.equals("!UNCHECKED") && List.of("!UNCHECKED", "!REFUSED").contains(got) || !w.isEmpty() && List.of("!DAMAGED", "!TOLD").contains(got);
+            boolean own = w.startsWith("!" + OURS + "!") || w.equals("!UNCHECKED") && List.of("!UNCHECKED", "!REFUSED").contains(got) || !w.isEmpty() && List.of("!DAMAGED", "!TOLD").contains(got);
             if (same || own) COMPARED.merge(same ? w.split("!")[1] : "(" + got.substring(1) + ")", 1, Integer::sum);
             return Matcher.quoteReplacement(same || own ? w : got);
         });
@@ -163,7 +171,7 @@ public final class RustErrors {
     /** What is different between two lines with errors at the same place, both as {@link #line} makes them; {@code null} if nothing is. */
     static String difference(String java, String rust) {
         String none = rust == null ? "no error is kept yet" : name(rust).equals("TOLD") ? "not compared yet" : null;
-        boolean same = rust != null && nameless(java).equals(rust), own = rust != null && name(java).equals("UNCHECKED") && List.of("UNCHECKED", "REFUSED").contains(name(rust));
+        boolean same = rust != null && nameless(java).equals(rust), own = rust != null && name(java).equals(OURS) || rust != null && name(java).equals("UNCHECKED") && List.of("UNCHECKED", "REFUSED").contains(name(rust));
         if (none == null && !same && !own) return "other error" + "\n    Orekit " + java + "\n    Rust   " + rust;
         COMPARED.merge(none != null ? none : same ? name(java) : "(" + name(rust) + ")", 1, Integer::sum);
         return null;

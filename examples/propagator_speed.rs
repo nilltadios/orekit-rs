@@ -7,7 +7,8 @@ use orekit_rs::frames::{Conventions, Earth, EarthFrame, Eop, Tree};
 use orekit_rs::math::Rotation;
 use orekit_rs::orbits::{Anomaly, Orbit};
 use orekit_rs::propagation::{self, Forces, Gravity, Steps, Variables};
-use orekit_rs::propagator::{Along, Analytical, Averaging, Error, Integrated, Path, Propagator, State, Step, StepHandler, World};
+use orekit_rs::errors::Error;
+use orekit_rs::propagator::{Along, Analytical, Averaging, Integrated, Path, Propagator, State, Step, StepHandler, World};
 use orekit_rs::time::{Epoch, Utc};
 use orekit_rs::tle::{propagate_grid, Sgp4, Tle};
 use std::hint::black_box;
@@ -59,7 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let world = World { tree: &tree, ground, earth: &earth, ephemeris: None };
     let tle = Tle::parse("1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9990", "2 25544  51.6400 208.9163 0006703 130.5360 325.0288 15.50000000000011", &utc)?;
     let date = tle.epoch;
-    let orbit = Orbit::new(Variables::Keplerian(Anomaly::Mean), [6.8e6, 1.0e-3, 0.9, 2.2, 3.6, 5.6], MU).ok_or("no orbit")?;
+    let orbit = Orbit::new(Variables::Keplerian(Anomaly::Mean), [6.8e6, 1.0e-3, 0.9, 2.2, 3.6, 5.6], MU)?;
     let law = Law::Fixed(Rotation::IDENTITY);
     let first = State::new(date, Tree::GCRF, Path::Orbit(orbit), Motion::still(Rotation::IDENTITY), 1000.0);
     let zonal = Zonal { radius: RADIUS, mu: MU, c: C };
@@ -83,7 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let harmonics = dsst::Harmonics { mu: MU, radius: RADIUS, degree: 6, order: 0, c: rows(1.0), s: rows(0.0), varying: None };
     let steps = Steps { min: 1e-3, max: 300.0, absolute: [1e-2, 1e-5, 1e-5, 1e-5, 1e-5, 1e-5, 1e-4], relative: [1e-9; 7] };
     let elements = Variables::Equinoctial(Anomaly::Mean);
-    let [a, ex, ey, hx, hy, l] = orbit.convert(elements).ok_or("no orbit")?.values;
+    let [a, ex, ey, hx, hy, l] = orbit.convert(elements)?.values;
     let start = [a, ex, ey, hx, hy, l, 1000.0];
     let forces = || Forces { mu: MU, gravity: Some((&gravity, &earth)), ..Forces::default() };
     integrated("Numerical propagation of a day, 6 zonal terms", &first, 86400.0, Box::new(Integrated::numerical(world, forces(), elements, steps, law.clone())),

@@ -57,14 +57,14 @@ fn magnetic_models() {
     }
     // a file that ends after its first model is a good file
     let first = igrf.lines().count() / 2;
-    let whole = |t: &str| MagneticModels::parse(t).is_some_and(|m| m.at(2007.5).is_some());
+    let whole = |t: &str| MagneticModels::parse(t).is_ok_and(|m| m.at(2007.5).is_ok());
     check("IGRF", &igrf, |l| Some(if l.contains("600.0") { 1..4 } else { 0..6 }), whole);
-    assert!(MagneticModels::parse(&igrf.lines().take(first).collect::<Vec<_>>().join("\n")).is_some());
+    assert!(MagneticModels::parse(&igrf.lines().take(first).collect::<Vec<_>>().join("\n")).is_ok());
     let mut wmm = String::from("    2015.0            WMM-2015        12/15/2014\n");
     for n in 1..=12 { for m in 0..=n { wmm += &format!(" {n:2} {m:2}  -29438.5       0.0       10.7        0.0\n"); } }
-    check("WMM", &wmm, |l| Some(if l.contains("WMM") { 0..1 } else { 0..6 }), |t| MagneticModels::parse(t).is_some());
+    check("WMM", &wmm, |l| Some(if l.contains("WMM") { 0..1 } else { 0..6 }), |t| MagneticModels::parse(t).is_ok());
     let end = "9".repeat(48);
-    assert!(MagneticModels::parse(&format!("{wmm}{end}\n{end}\n")).is_some());
+    assert!(MagneticModels::parse(&format!("{wmm}{end}\n{end}\n")).is_ok());
 }
 
 #[test]
@@ -109,8 +109,8 @@ fn activity_files() {
     let storms: String = (0..9).map(|i| format!("DTC 1997{:4}{}\n", i + 1, "   31".repeat(24))).collect();
     // the last days have to be there: files that end earlier are good files too
     let end = utc_date(&utc, 9, 11);
-    check("SOLFSMY", &fluxes, |_| Some(2..11), |t| SolarIndices::parse(t, &storms, &utc).is_ok_and(|s| s.at(end).is_some()));
-    check("DTCFILE", &storms, |_| Some(1..27), |t| SolarIndices::parse(&fluxes, t, &utc).is_ok_and(|s| s.at(end).is_some()));
+    check("SOLFSMY", &fluxes, |_| Some(2..11), |t| SolarIndices::parse(t, &storms, &utc).is_ok_and(|s| s.at(end).is_ok()));
+    check("DTCFILE", &storms, |_| Some(1..27), |t| SolarIndices::parse(&fluxes, t, &utc).is_ok_and(|s| s.at(end).is_ok()));
 
     let day = |d: u32| format!("1997 01 {d:02} 2231  1 23 23 23 23 23 23 23 23 184   9   9   9   9   9   9   9   9   9 0.5 2  11  70.2 0  70.3  70.6  68.9  68.9  68.6\n");
     let weather: String = (1..=9).map(day).collect();

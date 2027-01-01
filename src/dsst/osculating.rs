@@ -222,7 +222,7 @@ impl<'a> Averaged<'a> {
         let terms = zonal.short_period(date, &x, <T as crate::math::gradient::Real>::constant(self.central[0]), Vector3::PLUS_K.into());
         let sum = Angle::True(2).total(longitudes, || T::ZERO, terms.len(), |i| terms[i]);
         for (x, d) in all.iter_mut().zip(sum) { *x = *x + d; }
-        if all[1].value() * all[1].value() + all[2].value() * all[2].value() < 1.0 { Ok(all) } else { Err(super::not_closed()) }
+        if all[1].value() * all[1].value() + all[2].value() * all[2].value() < 1.0 { Ok(all) } else { Err(crate::orbits::not_closed("FieldEquinoctialOrbit")) }
     }
 }
 
