@@ -10,6 +10,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export OREKIT_RS_PROFILE=${OREKIT_RS_PROFILE:-quick}
+[ -z "${FAR_TIME:-}" ] || export FAR_END=$((EPOCHSECONDS + FAR_TIME))
 SEEDS=${SEEDS:-101 102 103} workers=${WORKERS:-$(nproc)}
 [ -z "$(git status --porcelain src bridge Cargo.toml Cargo.lock)" ] || { echo "src/ or bridge/ has uncommitted changes" >&2; exit 2; }
 code=$(git rev-parse HEAD:src HEAD:bridge HEAD:Cargo.toml HEAD:Cargo.lock | sha1sum | cut -c1-12)
@@ -22,12 +23,11 @@ if [ "$(cat target/far/built 2>/dev/null)" != "$code $OREKIT_RS_PROFILE $(sha1su
   echo "$code $OREKIT_RS_PROFILE $(sha1sum < "target/$OREKIT_RS_PROFILE/liborekit_rs.so")" > target/far/built
 fi
 export LIBRARY; LIBRARY=$(sha1sum < "target/$OREKIT_RS_PROFILE/liborekit_rs.so")
-. tools/lock.sh; lock java all
+[ -n "${OREKIT_RS_LOCKED:-}" ] || { . tools/lock.sh; lock java all; }
 export OREKIT_RS_LOCKED=1
 
 # what each run took the last time, with any seed and in any version of the code
 awk -F'\t' 'FNR > 1 && $2 == "PASS" { sub(/ seed=[0-9]+/, "", $5); took[$5] = $3 } END { for (i in took) print i "\t" took[i] }' target/far/*/results.tsv > "$FAR/times"
-[ -z "${FAR_TIME:-}" ] || export FAR_END=$((EPOCHSECONDS + FAR_TIME))
 took() { awk -F'\t' -v run="$(sed 's/ seed=[0-9]*//' <<<"$1")" '$1 == run { t = $2 } END { print t == "" ? 2400 : t }' "$FAR/times"; }
 export -f took
 
