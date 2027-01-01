@@ -303,6 +303,8 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/build.sh` | builds the library and the bridge |
 | `tools/quick.sh TidesParity ...` | a faster build while working (5 to 15 minutes with four cores and other work, less on a larger computer) and compare the named parts with Java; same bits, slower library |
 | `tools/parity.sh` | runs every comparison with Java; exit status 0 only if all bits match |
+| `tools/compare-far.sh [usual] [seeds] [long]` | every comparison also with other seeds and with many more cases, for hours; goes on where it stopped, logs in `target/far` |
+| `tools/compare_far_table.py target/far/<code>` | a table of them with seeds, cases and values |
 | `tools/check-frame-tests.sh` | makes small errors in the frames and shows that the comparisons notice |
 | `tools/check-ccsds-tests.sh` | the same for the CCSDS messages |
 | `tools/check-event-tests.sh` | the same for event detectors |
@@ -311,6 +313,9 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
 | `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `FrameTreeBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
 | `tools/bench-process.sh` | time, CPU and memory of whole processes |
+| `tools/bench.sh [rounds]` | all timings several times, in every second round Rust before Orekit, for about three hours with nothing else running |
+| `tools/bench_table.py target/bench/<commit>` | the medians of them with the smallest and the largest |
+| `JAVA_OPTS="-Xmx2g -XX:NativeMemoryTracking=summary" tools/java.sh Growth` | whether the memory of the library grows with repeated use, long propagations and files |
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 | `tools/number-findings.sh` | gives the findings of a joined branch their numbers |
 | `tools/findings-slides.sh [--run]` | writes `docs/upstream-findings.html`, one slide per finding; stops if a number is not in the Java output |

@@ -1289,6 +1289,11 @@ Its library is slower, so never take timings with it. Before a part is finished,
 comparison and the unit tests once with the full build. The full `tools/parity.sh` is for merging, or for a change to
 code that other parts share.
 
+`tools/compare-far.sh` runs every comparison as `tools/parity.sh` does (`usual`), again with the seeds in `SEEDS` (`seeds`), and with many more cases (`long`, the lines of `tools/compare-far.txt`), one run per core. What has ended for the same code, by the
+hashes of `src`, `bridge` and the Cargo files, is not run again, so it can be stopped at any time and called again after a merge. `DataParity`, `DataPlacesParity` and `DataSetParity`, which write to one folder, wait for each other. A run is a pass only if the program
+ends with 0 and with its line "ALL ... IDENTICAL"; runs that take too much memory or time are made again alone, and are never counted as passes. With `-Dorekit.count=true`, which the script sets, each comparison also says how many values it has compared and how often it
+called the library (`Counted.java`); two values are compared by `MathParity.same`, so that they are counted in one place.
+
 ## Indirect control at the start of the frame work
 
 Names below are relative to `control.indirect`. The single shooting search differentiates its own steps. `control::field` has the equations at one date for any numbers with derivatives, in any frame of a tree, with bodies given by anything that tells where they are; the functions that switch the control are among its results,
