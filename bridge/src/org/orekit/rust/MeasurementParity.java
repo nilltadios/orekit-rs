@@ -41,17 +41,20 @@ public final class MeasurementParity {
         return failures[0];
     }
 
-    static long compare(PrintStream out, String name, int width, int each, double[][] got, IntFunction<double[]> orekit) {
+    /** The errors are those that the last call of Rust has noted. */
+    static long compare(PrintStream out, RustContext ctx, String name, int width, int each, double[][] got, IntFunction<double[]> orekit) {
         long bad = 0, none = 0;
+        var reasons = new RustErrors.Reasons();
         for (int i = 0; i < got.length; i++) {
             double[] expected;
-            try { expected = orekit.apply(i); } catch (RuntimeException e) { expected = null; none++; }
+            try { expected = orekit.apply(i); } catch (RuntimeException e) { expected = null; none++; reasons.add(i, e); }
             // where Orekit throws, no value may be a number; what does not depend on it may be
             for (int j = 0; j < width * each; j += expected == null ? each : 1) {
                 double x = expected == null ? Double.NaN : expected[j], y = got[i][j];
                 if (!MathParity.same(x, y) && bad++ < 3) out.printf("  %s %d, value %d: Orekit %s, Rust %s%n", name, i, j, x, y);
             }
         }
+        bad += reasons.compare(name, ctx);
         out.printf("%-4s %s: %,d values, %,d differ (Orekit throws for %d of %,d)%n", bad == 0 ? "PASS" : "FAIL", name, (long) width * each * got.length, bad, none, got.length);
         return bad;
     }
@@ -65,6 +68,7 @@ public final class MeasurementParity {
         double threshold = r.nextDouble() * 5, elevation = r.nextDouble() - 0.5;
         double[] own = new double[n];
         int[] wantAbove = new int[n], wantClose = new int[n];
+        var reasons = new RustErrors.Reasons();
         List<Measurement> changed = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             Measurement m = all.get(i);
@@ -87,15 +91,17 @@ public final class MeasurementParity {
             if (second == null) setAmbiguity(o, signal[1]);
             // angles are given near the observed one
             changed.add(new Measurement(m.kind(), m.twoWay(), m.date(), m.stateDate(), m.state(), m.station(), width == 1 ? m.near() : observed[i][0], m.axes(), m.second(), signal, m.details()));
-            try { new org.orekit.estimation.measurements.filtering.ResidualFilter(threshold, scaling).filter(o, cases.get(i).state); wantClose[i] = o.isEnabled() ? 1 : 0; } catch (RuntimeException e) { wantClose[i] = -1; }
+            try { new org.orekit.estimation.measurements.filtering.ResidualFilter(threshold, scaling).filter(o, cases.get(i).state); wantClose[i] = o.isEnabled() ? 1 : 0; } catch (RuntimeException e) { wantClose[i] = -1; reasons.add(i, e); }
             o.setEnabled(true);
             // every eighth is right at the limit
             own[i] = i % 8 == 0 ? earthElevation(station, cases.get(i).state) : elevation;
             new org.orekit.estimation.measurements.filtering.ElevationFilter(station, own[i]).filter(o, cases.get(i).state);
             wantAbove[i] = o.isEnabled() ? 1 : 0;
         }
-        int[] close = RustMeasurements.close(ctx, earth, MU, changed, observed, limits), above = RustMeasurements.above(ctx, earth, MU, changed, elevation);
-        long bad = 0, kept = 0, high = 0;
+        int[] close = RustMeasurements.close(ctx, earth, MU, changed, observed, limits);
+        int others = reasons.compare(name + ", filters", ctx);
+        int[] above = RustMeasurements.above(ctx, earth, MU, changed, elevation);
+        long bad = others, kept = 0, high = 0;
         for (int i = 0; i < n; i++) {
             if (own[i] != elevation) above[i] = RustMeasurements.above(ctx, earth, MU, List.of(changed.get(i)), own[i])[0];
             if (close[i] != wantClose[i]) bad++;
@@ -236,7 +242,7 @@ public final class MeasurementParity {
         }
         double[] got = RustMeasurements.windUp(ctx, earth, turns);
         double most = Arrays.stream(got).map(Math::abs).max().orElse(0) / (2 * Math.PI);
-        return compare(out, "WIND-UP " + List.of("at a station", "from a satellite on a known orbit", "between satellites").get(type % 3) + (turned ? ", turned Earth" : "") + ", up to %.1f turns".formatted(most), 1, 1,
+        return compare(out, ctx, "WIND-UP " + List.of("at a station", "from a satellite on a known orbit", "between satellites").get(type % 3) + (turned ? ", turned Earth" : "") + ", up to %.1f turns".formatted(most), 1, 1,
             Arrays.stream(got).mapToObj(x -> new double[] {x}).toArray(double[][]::new), i -> expected[i]);
     }
 
@@ -278,8 +284,8 @@ public final class MeasurementParity {
 
     static long compareLinks(PrintStream out, String name, RustContext ctx, OneAxisEllipsoid earth, List<Pair> all) {
         List<Between> rust = all.stream().map(Pair::rust).toList();
-        long failures = compare(out, name, 1, 1, RustMeasurements.links(ctx, earth, MU, rust, false), i -> all.get(i).java.estimateWithoutDerivatives(0, 0, all.get(i).states).getEstimatedValue());
-        return failures + compare(out, name + ", with derivatives", 1, 20, RustMeasurements.links(ctx, earth, MU, rust, true), i -> {
+        long failures = compare(out, ctx, name, 1, 1, RustMeasurements.links(ctx, earth, MU, rust, false), i -> all.get(i).java.estimateWithoutDerivatives(0, 0, all.get(i).states).getEstimatedValue());
+        return failures + compare(out, ctx, name + ", with derivatives", 1, 20, RustMeasurements.links(ctx, earth, MU, rust, true), i -> {
             Pair m = all.get(i);
             EstimatedMeasurement<?> e = m.java.estimate(0, 0, m.states);
             double[] row = new double[20];
@@ -419,8 +425,8 @@ public final class MeasurementParity {
         List<Measurement> rust = all.stream().map(Case::rust).toList();
         Kind kind = rust.get(0).kind();
         int width = kind == Kind.AZIMUTH_ELEVATION || kind == Kind.RA_DEC ? 2 : 1;
-        long failures = compare(out, name, width, 1, RustMeasurements.values(ctx, earth, MU, rust), i -> all.get(i).java.estimateWithoutDerivatives(0, 0, new SpacecraftState[] {all.get(i).state}).getEstimatedValue());
-        return failures + compare(out, name + ", with derivatives", width, EACH, RustMeasurements.valuesWithDerivatives(ctx, earth, MU, rust), i -> {
+        long failures = compare(out, ctx, name, width, 1, RustMeasurements.values(ctx, earth, MU, rust), i -> all.get(i).java.estimateWithoutDerivatives(0, 0, new SpacecraftState[] {all.get(i).state}).getEstimatedValue());
+        return failures + compare(out, ctx, name + ", with derivatives", width, EACH, RustMeasurements.valuesWithDerivatives(ctx, earth, MU, rust), i -> {
             Case m = all.get(i);
             EstimatedMeasurement<?> e = m.java.estimate(0, 0, new SpacecraftState[] {m.state});
             double[] row = new double[EACH * width];
@@ -450,7 +456,7 @@ public final class MeasurementParity {
             stations.add(station);
         }
         var got = RustMeasurements.shifted(ctx, dates, shifts);
-        long bad = compare(out, "TURNED EARTH", 17, 1, got.stream().map(s -> {
+        long bad = compare(out, ctx, "TURNED EARTH", 17, 1, got.stream().map(s -> {
             Rotation q = s.turn().getRotation();
             return numbers(q, s.turn().getRotationRate(), q, s.fromGcrf(), s.ut1());
         }).toArray(double[][]::new), i -> {
@@ -531,6 +537,7 @@ public final class MeasurementParity {
             failures = inOrder(jobs);
             Moving.close();
         }
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

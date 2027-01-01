@@ -1,7 +1,8 @@
 //! Unscented Kalman filter, as `UnscentedKalmanEstimator`: instead of derivatives, it follows some orbits spread around the best one.
 use super::filter::{add, Filter, Filtered, Matrices, Matrix, SINGULAR};
 use super::smoother::Predicted;
-use super::{rounded, Measurement, Unfit};
+use super::{no_derivatives, rounded, singular, Measurement};
+use crate::errors::{Error, Hipparchus};
 use crate::math::matrix::{by_transposed, dot_in_blocks, dot_in_pieces, solve_any, transposed};
 use crate::propagation::{propagate, Parameter, State, Variables};
 
@@ -26,11 +27,11 @@ impl Spread {
 
     fn others(&self) -> f64 { 1.0 / (2.0 * self.factor) }
 
-    /// Points with this mean and covariance. `None` if the covariance is negative.
-    pub(super) fn points(&self, mean: &[f64], covariance: &Matrix) -> Option<Matrix> {
-        let columns = transposed(&root(covariance, self.factor)?);
+    /// Points with this mean and covariance. The covariance may not be negative.
+    pub(super) fn points(&self, mean: &[f64], covariance: &Matrix) -> Result<Matrix, Error> {
+        let columns = transposed(&root(covariance, self.factor).ok_or(Hipparchus::NegativeDefiniteMatrix)?);
         let moved = |sign: f64| columns.iter().map(move |c| mean.iter().zip(c).map(|(m, x)| m + sign * x).collect());
-        Some([mean.to_vec()].into_iter().chain(moved(1.0)).chain(moved(-1.0)).collect())
+        Ok([mean.to_vec()].into_iter().chain(moved(1.0)).chain(moved(-1.0)).collect())
     }
 
     pub(super) fn mean(&self, points: &Matrix) -> Vec<f64> {
@@ -45,9 +46,9 @@ impl Spread {
     }
 
     /// Corrects a prediction, given `points` around it, what each should give, with the mean and the covariance of these, and how far the measurement is from that. Returns the gain.
-    pub(super) fn correct(&self, points: &Matrix, (mean, covariance): (&mut [f64], &mut Matrix), (estimates, expected, difference): (&Matrix, &[f64], &Matrix), innovation: &[f64]) -> Result<Matrix, Unfit> {
+    pub(super) fn correct(&self, points: &Matrix, (mean, covariance): (&mut [f64], &mut Matrix), (estimates, expected, difference): (&Matrix, &[f64], &Matrix), innovation: &[f64]) -> Result<Matrix, Error> {
         let mut gain = transposed(&self.covariance((points, mean), (estimates, expected)));
-        if !solve_any(&mut transposed(difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
+        if !solve_any(&mut transposed(difference), &mut gain, SINGULAR) { return Err(singular()); }
         let gain = transposed(&gain);
         for (x, row) in mean.iter_mut().zip(&gain) { *x += dot_in_blocks(row, innovation); }
         let known_better = by_transposed(&by_transposed(&gain, &transposed(difference), dot_in_pieces), &gain, dot_in_blocks);
@@ -74,11 +75,11 @@ const ZERO: f64 = 1e-15;
 
 impl Filter<'_> {
     /// Like [`Filter::update`], by a spread of orbits.
-    pub fn update_unscented(&mut self, m: &Measurement, spread: &Spread) -> Result<Vec<Filtered>, Unfit> {
+    pub fn update_unscented(&mut self, m: &Measurement, spread: &Spread) -> Result<Vec<Filtered>, Error> {
         self.places.have(&[*m])?;
         // each orbit of the spread would move the dates of burns
-        if self.places.sought.iter().flat_map(|s| s.model.parameters).any(|p| matches!(p, Parameter::Timing(..))) { return Err(Unfit::NoDerivatives); }
-        let mut points = spread.points(&self.point, &self.covariance).ok_or(Unfit::Negative)?;
+        if self.places.sought.iter().flat_map(|s| s.model.parameters).any(|p| matches!(p, Parameter::Timing(..))) { return Err(no_derivatives()); }
+        let mut points = spread.points(&self.point, &self.covariance)?;
         let prior = points.clone();
         // Orekit burns the propellant once for each orbit, as the mass after one of them is that before the next (F100 in docs/UPSTREAM-FINDINGS.md)
         let mut ends = self.states.clone();
@@ -88,7 +89,7 @@ impl Filter<'_> {
                 let (mut state, coefficients) = (self.places.state(k, &values, self.states[k]), self.places.coefficients(k, &values));
                 state[6] = ends[k][6];
                 let changed = s.model.changed(&coefficients, k, &Default::default());
-                ends[k] = propagate(&changed.forces(), Variables::Cartesian, self.dates[k], &state, m.date(), &s.model.steps(&state, self.places.attraction(k, &values[self.places.orbits..])), &[], |_, _| {}).map_err(Unfit::from)?.y;
+                ends[k] = propagate(&changed.forces(), Variables::Cartesian, self.dates[k], &state, m.date(), &s.model.steps(&state, self.places.attraction(k, &values[self.places.orbits..])), &[], |_, _| {})?.y;
                 for (c, i) in self.places.coordinates(k) { point[i] = (ends[k][c] - self.unknowns[i].value) / self.unknowns[i].scale; }
             }
         }
@@ -107,24 +108,24 @@ impl Filter<'_> {
     }
 
     /// Corrects by the measurement what was predicted by `points`, which were at `prior` before.
-    fn correct(&mut self, m: &Measurement, spread: &Spread, prior: &Matrix, points: &Matrix) -> Result<Vec<Filtered>, Unfit> {
+    fn correct(&mut self, m: &Measurement, spread: &Spread, prior: &Matrix, points: &Matrix) -> Result<Vec<Filtered>, Error> {
         let (numbers, orbits) = (m.numbers(), self.places.orbits);
         let states = |filter: &Self, values: &[f64]| -> Vec<State> { filter.states.iter().enumerate().map(|(k, s)| filter.places.state(k, values, *s)).collect() };
         let mut mean = spread.mean(points);
         let mut covariance = spread.covariance((points, &mean), (points, &mean));
         let values = self.values(&mut mean.clone());
         let predicted = states(self, &values);
-        self.add_noise(&mut covariance, |k| (m.date(), &predicted[k], &[0.0; 7], self.places.attraction(k, &values[orbits..])));
+        self.add_noise(&mut covariance, |k| (m.date(), &predicted[k], &[0.0; 7], self.places.attraction(k, &values[orbits..])))?;
         let before = match self.steps { None => None, _ => Some(Predicted::new(&mean, &covariance, transposed(&spread.covariance((prior, &spread.mean(prior)), (points, &mean))))?) };
 
-        let points = spread.points(&mean, &covariance).ok_or(Unfit::Negative)?;
+        let points = spread.points(&mean, &covariance)?;
         let mut last = Vec::new();
         let estimates = points.iter().map(|point| {
             let values = self.values(&mut point.clone());
             let parts = self.places.values(m, &values, &states(self, &values))?;
             last = m.rows().map(|(p, j)| parts[p][j]).collect();
-            Some(last.iter().zip(&numbers.sigma).map(|(x, sigma)| x / sigma).collect())
-        }).collect::<Option<Matrix>>().ok_or(Unfit::Measurement(self.count))?;
+            Ok(last.iter().zip(&numbers.sigma).map(|(x, sigma)| x / sigma).collect())
+        }).collect::<Result<Matrix, Error>>()?;
         let expected = spread.mean(&estimates);
         let mut difference = spread.covariance((&estimates, &expected), (&estimates, &expected));
         add(&mut difference, &numbers.noise);
@@ -142,7 +143,7 @@ impl Filter<'_> {
 
         let mut values = self.values(&mut mean);
         self.states = states(self, &values);
-        let corrected = self.places.values(m, &values, &self.states);
+        let corrected = self.places.values(m, &values, &self.states)?;
         (self.point, self.covariance, self.parameters) = (mean, covariance, values.split_off(orbits));
         self.dates.fill(m.date());
         self.count += 1;
@@ -150,7 +151,7 @@ impl Filter<'_> {
         self.make_again();
         let mut parts = vec![Filtered { predicted: [f64::NAN; 6], corrected: [f64::NAN; 6], left_out }; m.parts().len()];
         for ((p, j), x) in m.rows().zip(predicted) { parts[p].predicted[j] = x; }
-        if let Some(corrected) = corrected { for (part, c) in parts.iter_mut().zip(corrected) { part.corrected = c; } }
+        for (part, c) in parts.iter_mut().zip(corrected) { part.corrected = c; }
         Ok(parts)
     }
 

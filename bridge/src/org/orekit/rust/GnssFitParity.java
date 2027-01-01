@@ -61,12 +61,16 @@ public final class GnssFitParity {
     interface Attempt<T> { T get() throws Exception; }
     /** What Orekit gives, or null if it throws. */
     static <T> T tried(Attempt<T> a) {
+        WHY.remove();
         try { return a.get(); }
         catch (Exception e) {
             if (ONE >= 0) System.out.println("  Orekit: " + e + " at " + e.getStackTrace()[0]);
+            WHY.set(e);
             return null;
         }
     }
+    /** What the last call of {@link #tried} on this thread has caught. */
+    private static final ThreadLocal<Exception> WHY = new ThreadLocal<>();
 
     static String differ(String what, double[] java, double[] rust) {
         if (java == null || rust == null) return java == rust ? null : what + ": java " + (java == null ? "refuses" : "accepts") + ", rust " + (rust == null ? "refuses" : "accepts");
@@ -283,6 +287,7 @@ public final class GnssFitParity {
                 try { converter.convert(states, q.onlyPositions(), IntStream.range(6, ALL).filter(k -> (chosen >> k & 1) != 0).mapToObj(RustGnssFactory.NAMES::get).toList()); }
                 catch (MathIllegalStateException e) {
                     if (ONE >= 0) System.out.println("  Orekit: " + e);
+                    WHY.set(e);
                     return new Fitted(e.getSpecifier() instanceof OrekitMessages ? Outcome.NO_ORBIT : Outcome.NOT_CONVERGED, Double.NaN, Double.NaN);
                 }
                 return new Fitted(Outcome.FITTED, converter.getRMS(), converter.getEvaluations());
@@ -290,6 +295,7 @@ public final class GnssFitParity {
             if (want == null) want = new Fitted(Outcome.NO_ORBIT, Double.NaN, Double.NaN);
             Fitted got = rust.fit(free, states.stream().map(s -> new Place(s.getDate(), s.getPVCoordinates(), s.getOrbit().getMu())).toList(), q);
             wrong = want.equals(got) ? null : "java " + want + ", rust " + got;
+            if (wrong == null && want.outcome() != Outcome.FITTED) wrong = RustErrors.difference(RustErrors.of(WHY.get()), WHY.get(), RustErrors.last(null, ""), false);
             // also what is left after a failure
             if (wrong == null) wrong = differ("number", numbers(java), numbers(rust.content()));
             if (wrong == null) wrong = differ(RustGnss.fields(java.createFromDrivers()), rust.content().message(), true);
@@ -359,6 +365,7 @@ public final class GnssFitParity {
             if (args.length == 0 && !"false".equals(System.getProperty("speed"))) timing(ctx, GnssParity.random(0, false));
         }
         System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " CASES DIFFER");
+        System.out.println(RustErrors.compared());
         System.exit(bad == 0 ? 0 : 1);
     }
 }

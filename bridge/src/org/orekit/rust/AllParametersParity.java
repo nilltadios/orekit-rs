@@ -564,7 +564,7 @@ public final class AllParametersParity {
             if (way == 0) java[0] = new double[][] {EstimationParity.orekit(builder, measurements, method, 1e-3)};
             else {
                 Smoothed s = EstimationParity.orekitFilter(builder, measurements, way == 1 ? n : few, covariance, EstimationParity.provider(covariance, added, null, 0), way == 1 ? null : spread);
-                java[way] = s.after();
+                java[way] = EstimationParity.because(s.why(), s.after());
                 java[way + 2] = s.smoothed();
             }
         }
@@ -580,7 +580,7 @@ public final class AllParametersParity {
         rust[0] = java[0][0] == EstimationParity.LOST ? java[0] : new double[][] {EstimationParity.numbers(RustEstimation.fit(w.ctx, satellite, job, model, seen, method, 1e-3, 30, 50))};
         for (int way = 1; way < 3; way++) {
             Smoothed s = RustEstimation.smooth(w.ctx, satellite, job, model, way == 1 ? seen : seen.subList(0, few), way == 1 ? null : spread, covariance, added);
-            rust[way] = s.after();
+            rust[way] = EstimationParity.because(s.why(), s.after());
             rust[way + 2] = s.smoothed();
         }
         if (timed) {

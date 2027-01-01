@@ -64,7 +64,7 @@ public final class RustGeneration {
     /** Values of all parts one after the other. */
     public record Generated(int plan, AbsoluteDate date, double[] values) { }
 
-    /** Why there are no measurements: -1 a satellite cannot be propagated, -2 a detector cannot be used, -3 a signal cannot be followed or Orekit confuses satellites (F208 in docs/UPSTREAM-FINDINGS.md), -4 something is not known, -5 a rhythm would never end (F210). */
+    /** Why there are no measurements: -1 an error that {@link RustErrors#last} has, -4 something is not known. */
     public static final class Failed extends RuntimeException {
         public final int reason;
         Failed(int reason) { super("no measurements: " + reason); this.reason = reason; }

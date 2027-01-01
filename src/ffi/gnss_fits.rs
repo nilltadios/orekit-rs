@@ -1,9 +1,10 @@
 //! Elements of navigation satellites from parameters, states and fits.
+use super::errors::keep;
 use super::flights::StateRow;
 use super::gnss::broadcasts;
 use super::matrices::inertial;
 use super::Context;
-use crate::conversion::{Place, Request, Unfit};
+use crate::conversion::{Place, Request};
 use crate::gnss::factory::{parameters, Factory, ALL};
 use crate::gnss::{Broadcast, Calendar};
 use crate::math::matrix::Matrix6;
@@ -87,7 +88,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_factory_fit(ctx: &Context, factory: &mut
     let request = Request { threshold, iterations: iterations.max(0) as usize, only_positions: only_positions != 0 };
     match factory.fit(&std::array::from_fn(|k| free >> k & 1 != 0), places, request, &ctx.earth) {
         Ok(fit) => { *out = [fit.rms, fit.evaluations as f64]; 0 }
-        Err(e) => { *out = [f64::NAN; 2]; if e == Unfit::NoOrbit { 1 } else { 2 } }
+        Err(e) => { *out = [f64::NAN; 2]; let code = super::conversion::code(&e); keep(e); if code == 1 { 1 } else { 2 } }
     }
 }
 

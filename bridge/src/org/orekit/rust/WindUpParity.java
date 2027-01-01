@@ -136,7 +136,7 @@ public final class WindUpParity {
             with.add(new Measurement(m.kind(), m.twoWay(), m.date(), m.stateDate(), m.state(), m.station(), m.near(), m.axes(), m.second(), m.signal(), CorrectionParity.with(m.details(), List.of(Two.some(r, i).rust(i, true)))));
         }
         double[][] expected = RustMeasurements.values(ctx, earth, MU, without);
-        return compare(out, "WITHOUT PHASES, the same as uncorrected", 2, 1, RustMeasurements.values(ctx, earth, MU, with), i -> expected[i]);
+        return compare(out, ctx, "WITHOUT PHASES, the same as uncorrected", 2, 1, RustMeasurements.values(ctx, earth, MU, with), i -> expected[i]);
     }
 
     /** Orbits from phases only, with the fit, both filters and the smoother. */
@@ -182,6 +182,7 @@ public final class WindUpParity {
             CorrectionParity.close();
             Moving.close();
         }
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

@@ -1,5 +1,6 @@
 //! Fitting an orbit model to the states of another.
 use super::dsst;
+use super::errors::keep;
 use super::interpolation::{list, Row};
 use super::events::{Reader, Watcher};
 use super::flights::read_watches;
@@ -8,10 +9,10 @@ use super::parameters::Out;
 use super::tree::Growing;
 use super::{forces, Context, Job, Settings, Shared};
 use crate::analytical::Zonal;
-use crate::conversion::{fit_tle, mean_elements, sample_dates, with_derivatives, Fit, Integrator, Model, Place, Request, Theory, Unfit, Unknowns};
+use crate::conversion::{fit_tle, mean_elements, sample_dates, with_derivatives, Fit, Integrator, Model, Place, Request, Theory, Unknowns, UNREACHED};
 use crate::dsst::Kind;
 use crate::ellipsoid::Ellipsoid;
-use crate::math::levenberg_marquardt::Stopped;
+use crate::errors::{Error, Hipparchus, Message, Orekit, Part};
 use crate::time::Epoch;
 use crate::tle::Tle;
 
@@ -43,22 +44,15 @@ impl Wanted {
         let mut names = Reader::new(unsafe { list(self.free, self.free_length) }, Ellipsoid { radius: 1.0, flattening: 0.0 });
         let Some(names) = names.list(|c| c.text()).filter(|_| names.at_end()) else { return -2 };
         let free: Vec<&str> = names.iter().map(String::as_str).collect();
-        let Some(orbit) = self.orbit.orbit() else { return unsafe { room.give(&report(&Err(Unfit::NoOrbit))) } };
+        let orbit = match self.orbit.made() { Ok(orbit) => orbit, Err(e) => return unsafe { room.give(&report(&Err(e))) } };
         let unknowns = Unknowns { start: self.start, orbit, mass: self.mass, scale: self.scale, elements: std::array::from_fn(|i| self.fixed >> i & 1 == 0), free: &free };
         let fit = unknowns.fit(model, unsafe { list(places, n) }, self.request());
-        let mut out = report(&fit);
-        // Orekit's message has the names
-        if let Err(Unfit::Inconsistent(i)) = fit { out.name(free[i]); }
-        if let Err(Unfit::NoSuchName(i)) = fit {
-            let known = model.names(orbit.mu);
-            for name in free.get(i).into_iter().copied().chain(known.iter().map(String::as_str)) { out.name(name); }
-        }
-        unsafe { room.give(&out) }
+        unsafe { room.give(&report(&fit)) }
     }
 }
 
 /// 0, how many values there are, they, the root mean square of the residuals, the number of evaluations, and the parameters with how many they are; or why there is no fit (`code`).
-fn report(fit: &Result<Fit, Unfit>) -> Out {
+fn report(fit: &Result<Fit, Error>) -> Out {
     let mut out = Out::default();
     match fit {
         Ok(fit) => {
@@ -68,14 +62,18 @@ fn report(fit: &Result<Fit, Unfit>) -> Out {
             out.int(fit.parameters.len() as i64);
             for d in &fit.parameters { out.driver(d); }
         }
-        Err(e) => out.int(code(*e)),
+        Err(e) => { out.int(code(e)); keep(e.clone()); }
     }
     out
 }
 
-/// 1 if a model does not reach the places, 2 after too many iterations, 3 if the search does not end well for another reason, 4 for the name of a parameter that the model does not have, 5 if the coordinates are not Cartesian and 6 for places that are never reached, both with integrated derivatives, and 7 for parameters of a burn that do not go together.
-fn code(e: Unfit) -> i64 {
-    match e { Unfit::NoOrbit => 1, Unfit::Search(Stopped::TooManyIterations) => 2, Unfit::Search(_) => 3, Unfit::NoSuchName(_) => 4, Unfit::NotCartesian => 5, Unfit::Unreached => 6, Unfit::Inconsistent(_) => 7 }
+/// 1 if a model does not reach the places, 2 after too many iterations, 3 if the search does not end well for another reason, 4 for the name of a parameter that the model does not have, 5 if the coordinates are not Cartesian,
+/// 6 for places that the integration of derivatives does not reach, 7 for dates of a burn that do not go together. The error is kept.
+pub(super) fn code(e: &Error) -> i64 {
+    let all: [(Message, i64); 8] = [(Hipparchus::MaxCountExceeded.into(), 2), (Hipparchus::UnableToPerformQrDecompositionOnJacobian.into(), 3), (Hipparchus::TooSmallCostRelativeTolerance.into(), 3),
+        (Hipparchus::TooSmallParametersRelativeTolerance.into(), 3), (Hipparchus::TooSmallOrthogonalityTolerance.into(), 3), (Orekit::UnsupportedParameterName.into(), 4), (Orekit::OrbitTypeNotAllowed.into(), 5), (Orekit::InconsistentSelection.into(), 7)];
+    if matches!(e.parts(), [Part::Text(text)] if text == UNREACHED) { return 6; }
+    all.iter().find(|(message, _)| e.is(*message)).map_or(1, |x| x.1)
 }
 
 /// Fits two-body motion if `kind` is 0, Brouwer-Lyddane if 1, else Eckstein-Hechler. `field` may be null for the first. If `watcher` is not null, its list has impulses for one satellite as for `orekit_rs_flights_run`.
@@ -174,7 +172,7 @@ pub unsafe extern "C" fn orekit_rs_mean_by_least_squares(ctx: &Context, kind: i3
     let Some(theory) = theory(ctx, kind, numbers, &shared, job) else { return -1 };
     match mean_elements(&theory, osculating, threshold, iterations.max(0) as usize) {
         Ok(m) => { *out = [m.position.x, m.position.y, m.position.z, m.velocity.x, m.velocity.y, m.velocity.z, m.rms, m.iterations as f64]; 0 }
-        Err(e) => if e == Unfit::NoOrbit { 1 } else { 2 },
+        Err(e) => { let code = code(&e); keep(e); if code == 1 { 1 } else { 2 } }
     }
 }
 
@@ -185,7 +183,7 @@ pub unsafe extern "C" fn orekit_rs_mean_by_least_squares(ctx: &Context, kind: i3
 pub unsafe extern "C" fn orekit_rs_osculating_with_derivatives(ctx: &Context, kind: i32, numbers: &[f64; 7], set: Option<&dsst::Settings>, job: Option<&dsst::Job>, mean: &Place, out: &mut [[f64; 7]; 6]) -> i32 {
     let shared = set.map(|s| unsafe { dsst::Shared::new(ctx, s) });
     let Some(theory) = theory(ctx, kind, numbers, &shared, job) else { return -1 };
-    *out = with_derivatives(&theory, mean).unwrap_or([[f64::NAN; 7]; 6]);
+    *out = with_derivatives(&theory, mean).unwrap_or_else(|e| { keep(e); [[f64::NAN; 7]; 6] });
     0
 }
 

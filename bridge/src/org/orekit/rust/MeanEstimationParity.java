@@ -218,8 +218,8 @@ public final class MeanEstimationParity {
             var last = (c.spread == null ? extended(builder, provider, seen, ofNumbers, observer) : unscented(builder, provider, seen, ofNumbers, observer, c.spread, all6)).apply(all).getInitialState();
             return new MeanFiltered(0, last.getDate(), EstimationParity.join(MeanElementsParity.elements(last.getOrbit()),
                 c.parameters.stream().mapToDouble(x -> builder.getPropagationParametersDrivers().findByName(x).getValue()).toArray(),
-                seen.getDrivers().stream().mapToDouble(ParameterDriver::getValue).toArray()), after);
-        } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { return new MeanFiltered(1, null, null, after); }
+                seen.getDrivers().stream().mapToDouble(ParameterDriver::getValue).toArray()), after, null);
+        } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { return new MeanFiltered(1, null, null, after, RustErrors.why(e)); }
     }
 
     private static double[][] part(double[][] m, int from, int to) { return Arrays.stream(m, from, to).map(row -> Arrays.copyOfRange(row, from, to)).toArray(double[][]::new); }
@@ -274,6 +274,8 @@ public final class MeanEstimationParity {
             if (!java.date().equals(rust.date())) { bad++; text.append("  %s %d: Orekit ends at %s, Rust at %s%n".formatted(name, i, java.date(), rust.date())); }
             for (int j = 0; j < rust.last().length; j++) { values++; if (!MathParity.same(java.last()[j], rust.last()[j]) && bad++ < 3) text.append("  %s %d, element %d at the end: Orekit %s, Rust %s%n".formatted(name, i, j, java.last()[j], rust.last()[j])); }
         }
+        String reasons = RustErrors.difference(java.why(), rust.why());
+        if (reasons != null) { bad++; text.append("  %s %d: %s%n".formatted(name, i, reasons)); }
         return new Result(values, bad, missing, java.code() != 0, rust.code(), text.toString());
     }
 
@@ -323,6 +325,7 @@ public final class MeanEstimationParity {
             }
         }
         if (!compared) throw new IllegalArgumentException("no title is one of " + titles);
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

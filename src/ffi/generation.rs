@@ -1,11 +1,12 @@
 //! Simulated measurements.
+use super::errors::keep;
 use super::events::Watcher;
 use super::measurements::{some, Effects, Measurement};
 use super::{Context, Job, Settings, Shared};
 use crate::displacement::Displacement;
 use crate::ellipsoid::Ellipsoid;
 use crate::estimation::Quantity;
-use crate::measurements::generation::{self, generate, Condition, Mover, Noise, Rhythm, Selector, Series, Sight, Unmade};
+use crate::measurements::generation::{self, generate, Condition, Mover, Noise, Rhythm, Selector, Series, Sight};
 use crate::measurements::{Correction, Kind, Link, OneWay, Terms};
 use crate::propagation::Steps;
 use crate::random::{Correlated, Well};
@@ -54,7 +55,7 @@ unsafe fn sight<'a>(p: &Part, n: usize, mu: f64, earth: Ellipsoid, moves: &'a [D
 }
 
 /// The measurements of `n` satellites by all plans between the start and the end of the first job, in the order of time. The detectors in `watcher` belong to the plans. Writes the number of rows to `count` and returns them, to be freed with
-/// `orekit_rs_generated_free`; or null, and then `count` is -1 if a satellite cannot be propagated, -2 if a detector cannot be used, -3 if a signal cannot be followed or Orekit confuses satellites, -4 if something is not understood, and -5 if a plan would never end.
+/// `orekit_rs_generated_free`; or null, and then `count` is -1 after an error, which is kept, or -4 if something is not understood.
 /// # Safety
 /// The pointers must point to as many items as are counted, `jobs` and `clocks` to `n`.
 #[unsafe(no_mangle)]
@@ -69,6 +70,7 @@ pub unsafe extern "C" fn orekit_rs_generate(ctx: &Context, set: &Settings, n: us
 
 unsafe fn rows(ctx: &Context, set: &Settings, jobs: &[Job], clocks: &[Terms], watcher: &Watcher, plans: &Plans) -> Result<Vec<Row>, i64> {
     const UNKNOWN: i64 = -4;
+    const FAILED: i64 = -1;
     let Some(first) = jobs.first() else { return Ok(Vec::new()) };
     let earth = Ellipsoid { radius: set.radius, flattening: set.flattening };
     let orbits = unsafe { watcher.others.orbits() };
@@ -103,7 +105,7 @@ unsafe fn rows(ctx: &Context, set: &Settings, jobs: &[Job], clocks: &[Terms], wa
     let shared = Shared::new(ctx, set, jobs, &[]).ok_or(UNKNOWN)?;
     let movers: Vec<Mover> = jobs.iter().zip(clocks).map(|(j, &clock)| Mover { forces: shared.forces(j, None), start: j.start, state: j.state,
         steps: Steps { min: set.min_step, max: set.max_step, absolute: j.absolute, relative: j.relative }, clock: clock.into() }).collect();
-    let made = generate(&ctx.earth, &scene, &movers, series, first.start, first.end, &mut |k| sources[k].next_normal()).map_err(|e| match e { Unmade::Propagation(..) => -1, Unmade::Detector => -2, Unmade::Measurement(_) => -3, Unmade::Endless(_) => -5 })?;
+    let made = generate(&ctx.earth, &scene, &movers, series, first.start, first.end, &mut |k| sources[k].next_normal()).map_err(|e| { keep(e); FAILED })?;
     Ok(made.into_iter().flat_map(|g| (0..g.values.len()).step_by(WIDEST).map(move |k| {
         let rest = &g.values[k..];
         Row { plan: g.series as i64, date: g.date, count: rest.len() as i64, values: std::array::from_fn(|i| rest.get(i).copied().unwrap_or(f64::NAN)) }

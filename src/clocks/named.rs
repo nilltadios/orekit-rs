@@ -2,7 +2,7 @@
 use super::{Clock, Offset, Samples, When};
 use crate::errors::{Error, Orekit};
 use crate::math::gradient::Gradient;
-use crate::parameters::{Driver, Drivers};
+use crate::parameters::{unsupported, Driver, Drivers};
 use crate::time::Epoch;
 
 /// The end of the name of each term, after the name of the clock.
@@ -53,8 +53,8 @@ impl Term {
 #[derive(Clone, Debug)]
 pub struct Reading {
     pub clock: Clock<Term>,
-    /// The term for the bias, if there is exactly one with such a name.
-    pub bias: Option<Term>,
+    /// The term for the bias, or an error if there is not exactly one with such a name.
+    pub bias: Result<Term, Error>,
 }
 
 impl Clock<Term> {
@@ -134,11 +134,10 @@ impl Model {
 
     /// The parameter of a term by its name, of which there must be only one. As in Orekit, a name is enough for the first three terms if it has the usual end somewhere, but
     /// those of later terms never fit, as they begin with the name of the clock.
-    pub fn term(&self, all: &Drivers, term: usize) -> Option<usize> {
+    pub fn term(&self, all: &Drivers, term: usize) -> Result<usize, Error> {
         let (ids, suffix) = (self.parameters(), term_suffix(term));
-        if term > 2 { return ids.into_iter().find(|&id| all[id].name == suffix); }
-        let mut fit = ids.into_iter().filter(|&id| all[id].name.contains(&suffix));
-        fit.next().filter(|_| fit.next().is_none())
+        let mut fit = ids.iter().copied().filter(|&id| if term > 2 { all[id].name == suffix } else { all[id].name.contains(&suffix) });
+        fit.next().filter(|_| term > 2 || fit.next().is_none()).ok_or_else(|| unsupported(&suffix, ids.iter().map(|&id| all[id].name.as_str())))
     }
 
     /// The model with the values that the parameters have now. `number` tells which of the numbers that are to be found a parameter is, if it is one.
@@ -191,7 +190,7 @@ mod tests {
         assert_eq!(Model::from_parameters(&all, vec![terms[0], terms[2]]).unwrap_err().to_string(), "unsupported parameter name GRSM-clock-acceleration, supported names: GRSM-clock-drift");
         assert_eq!(Model::polynomial(&mut all, None, "x", &[1.0, 2.0]).unwrap_err(), Error::new(Orekit::NoReferenceDateForParameter, ["x-clock-bias".into()]));
         let model = Model::Polynomial(terms.clone());
-        assert_eq!((model.term(&all, 1), model.term(&all, 3)), (Some(terms[1]), None));
+        assert_eq!((model.term(&all, 1), model.term(&all, 3).is_err()), (Ok(terms[1]), true));
     }
 
     #[test]

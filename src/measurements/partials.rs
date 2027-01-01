@@ -4,6 +4,7 @@ use super::ellipse::Ellipse;
 use super::passage::Passage;
 use super::{ahead, faster, handed_on, has_other_forces, oneway, ulp, ByNumber, Clock, Found, Kind, Observer, Satellite, C, PER_C};
 use crate::clocks::{Offset, Reading, Term, When};
+use crate::errors::Error;
 use crate::frames::dual::Timed;
 use crate::frames::{Earth, EarthShift, Spin};
 use crate::geodetic;
@@ -12,6 +13,7 @@ use crate::math::fast::normalize_angle;
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::quaternion::{apply, compose, revert, turned};
 use crate::math::{Rotation, Vector3};
+use crate::orbits::smooth::no_change;
 use crate::time::Epoch;
 use std::array::from_fn;
 use std::cell::RefCell;
@@ -85,17 +87,17 @@ impl Columns {
 
     /// Finds something with variables for `numbers`, of which there may be more than `count` as long as no more are needed.
     /// Orekit has them in some order, which decides about the last bit of the sum of the derivatives that ends the iterations; those that do not matter change nothing there.
-    pub fn with<T>(numbers: &[usize], found: Found, count: usize, f: impl Fn(&Self) -> Option<T>) -> Option<(T, Self)> {
+    pub fn with<T>(numbers: &[usize], found: Found, count: usize, f: impl Fn(&Self) -> Result<T, Error>) -> Result<(T, Self), Error> {
         let all = numbers.len() <= count;
         let start = if all { numbers.to_vec() } else { numbers.iter().copied().filter(|&n| found.contains(&Some(n))).collect() };
         let mut columns = Self { numbers: start, found, spare: count - 1, missed: RefCell::default() };
         loop {
-            if !all && columns.numbers.len() >= count { return None; }
+            if !all && columns.numbers.len() >= count { return Err(Error::refused("a measurement that depends on more numbers than the ordinary ones")); }
             let result = f(&columns);
             let missed = columns.missed.take();
-            if missed.is_empty() { return Some((result?, columns)); }
+            if missed.is_empty() { return Ok((result?, columns)); }
             // one that is not among them would be missed again and again
-            if !missed.iter().all(|n| numbers.contains(n)) { return None; }
+            if !missed.iter().all(|n| numbers.contains(n)) { return Err(Error::told("a measurement depends on a number that it does not name")); }
             columns.numbers = numbers.iter().copied().filter(|n| columns.numbers.contains(n) || missed.contains(n)).collect();
         }
     }
@@ -130,22 +132,22 @@ pub(super) fn terms(clock: &Clock, first: usize, found: &Found) -> Vec<usize> {
 pub(super) enum Running<'a, const N: usize> { Terms { reference: Epoch, terms: [Gradient<N>; 3] }, Model { model: &'a Reading, others: &'a [f64], unknowns: Unknowns<'a> } }
 
 impl<const N: usize> Running<'_, N> {
-    /// None where a model has no offset, or no derivatives of it.
-    pub fn offset(&self, date: Moment<N>) -> Option<Gradient<N>> {
-        match self { Self::Terms { reference, terms } => Some(ahead(*terms, date.since(Moment::still(*reference)))), Self::Model { .. } => self.modelled(date).map(|o| o.bias) }
+    /// An error where a model has no offset, or no derivatives of it.
+    pub fn offset(&self, date: Moment<N>) -> Result<Gradient<N>, Error> {
+        match self { Self::Terms { reference, terms } => Ok(ahead(*terms, date.since(Moment::still(*reference)))), Self::Model { .. } => self.modelled(date).map(|o| o.bias) }
     }
 
-    pub fn rate(&self, date: Moment<N>) -> Option<Gradient<N>> {
-        match self { Self::Terms { reference, terms } => Some(faster(*terms, date.since(Moment::still(*reference)))), Self::Model { .. } => self.modelled(date).map(|o| o.rate) }
+    pub fn rate(&self, date: Moment<N>) -> Result<Gradient<N>, Error> {
+        match self { Self::Terms { reference, terms } => Ok(faster(*terms, date.since(Moment::still(*reference)))), Self::Model { .. } => self.modelled(date).map(|o| o.rate) }
     }
 
-    fn modelled(&self, date: Moment<N>) -> Option<Offset<Gradient<N>>> {
-        let Self::Model { model, others, unknowns } = self else { return None };
+    fn modelled(&self, date: Moment<N>) -> Result<Offset<Gradient<N>>, Error> {
+        let Self::Model { model, others, unknowns } = self else { return Err(super::no_model()) };
         let variable = |t: &Term| {
             let value = t.now(others);
             match (t.variable(), unknowns.columns) { (Some(n), Some(c)) => Gradient::variable(unknowns.first + c.of(n).unwrap_or(c.spare), value), _ => number(value) }
         };
-        model.clock.offset_with_derivatives(&When { date: date.date, shift: date.shift }, &variable).ok()
+        model.clock.offset_with_derivatives(&When { date: date.date, shift: date.shift }, &variable)
     }
 }
 
@@ -181,42 +183,42 @@ impl<const N: usize> Orbit<N> {
         if !has_other_forces(s.position, s.acceleration, s.mu) { return Self { elements: Some(Ellipse::new(p, v, s.mu)), ..orbit }; }
         // not a number if Kepler's equation cannot be solved, which stops all that uses it
         let forced = Ellipse::converted(p, v, orbit.a, s.mu);
-        let extra = forced.and_then(|e| e.extra()).flatten();
+        let extra = forced.as_ref().ok().and_then(|e| e.extra().ok()).flatten();
         Self { elements: Some(forced.unwrap_or(Ellipse::new(p.scale(number(f64::NAN)), v, s.mu))), extra, ..orbit }
     }
     /// With the central attraction in the acceleration, also if none is given.
     pub fn whole(s: &Satellite, first: usize) -> Self { Self::of(&Satellite { acceleration: s.whole_acceleration(), ..*s }, first) }
     pub fn fixed(s: &Satellite) -> Self { Self { p: s.position.into(), v: s.velocity.into(), ..Self::whole(s, 0) } }
-    pub fn shifted(self, dt: Gradient<N>) -> Option<Self> {
+    pub fn shifted(self, dt: Gradient<N>) -> Result<Self, Error> {
         let date = self.date.later(dt);
         if let Some(e) = self.elements { return self.on(if dt == Gradient::ZERO { e.anew() } else { self.moved(e, dt)? }, date); }
-        if dt == Gradient::ZERO { return Some(Self { date, ..self }); }
+        if dt == Gradient::ZERO { return Ok(Self { date, ..self }); }
         let mu = number(self.mu);
         let (p, v) = two_body(self.p, self.v, mu, dt)?;
-        if !has_other_forces(value(self.p), value(self.a), self.mu) { return Some(Self { date, p, v, a: Triple([Gradient::ZERO; 3]), ..self }); }
+        if !has_other_forces(value(self.p), value(self.a), self.mu) { return Ok(Self { date, p, v, a: Triple([Gradient::ZERO; 3]), ..self }); }
         let r = self.p.norm();
         let other = self.a + self.p.scale(mu / (r.square() * r));
         let (q, w) = (other.scale(dt.square() / 2.0) + p, other.scale(dt) + v);
         let r2 = q.norm_sq();
-        Some(Self { date, p: q, v: w, a: other + p.scale(-mu / (r2.sqrt() * r2)), ..self })
+        Ok(Self { date, p: q, v: w, a: other + p.scale(-mu / (r2.sqrt() * r2)), ..self })
     }
     /// The same, but moved by its position and velocity whatever the state is given by.
     pub fn by_position(self) -> Self { Self { elements: None, ..self } }
     /// The same, but moved by the central attraction only.
     pub fn by_attraction(self) -> Self { Self { a: Triple([Gradient::ZERO; 3]), ..self } }
-    fn moved(self, e: Ellipse<N>, dt: Gradient<N>) -> Option<Ellipse<N>> { self.pushed(e)?.map_or_else(|| e.shifted(dt), |a| e.pushed(a, dt)) }
+    fn moved(self, e: Ellipse<N>, dt: Gradient<N>) -> Result<Ellipse<N>, Error> { self.pushed(e)?.map_or_else(|| e.shifted(dt), |a| e.pushed(a, dt)) }
     /// The acceleration by other forces.
-    fn pushed(self, e: Ellipse<N>) -> Option<Option<V<N>>> { if self.extra.is_some() { Some(self.extra) } else { e.extra() } }
-    fn on(self, e: Ellipse<N>, date: Moment<N>) -> Option<Self> {
+    fn pushed(self, e: Ellipse<N>) -> Result<Option<V<N>>, Error> { if self.extra.is_some() { Ok(self.extra) } else { e.extra() } }
+    fn on(self, e: Ellipse<N>, date: Moment<N>) -> Result<Self, Error> {
         let (p, v) = e.given()?;
-        Some(Self { date, p, v, elements: Some(e), extra: None, ..self })
+        Ok(Self { date, p, v, elements: Some(e), extra: None, ..self })
     }
-    pub fn position(self, at: Moment<N>) -> Option<V<N>> {
+    pub fn position(self, at: Moment<N>) -> Result<V<N>, Error> {
         let dt = at.since(self.date);
         match self.elements {
             // as Orekit without the rates there, for which an iteration may never settle
-            Some(e) if dt != Gradient::ZERO => match self.pushed(e)? { Some(a) => e.pushed_position(a, dt), None => Some(e.shifted(dt)?.place()?.0) },
-            _ => Some(self.shifted(dt)?.p),
+            Some(e) if dt != Gradient::ZERO => match self.pushed(e)? { Some(a) => e.pushed_position(a, dt), None => Ok(e.shifted(dt)?.place()?.0) },
+            _ => Ok(self.shifted(dt)?.p),
         }
     }
     /// Later with the same acceleration all the way, instead of on an orbit.
@@ -225,7 +227,7 @@ impl<const N: usize> Orbit<N> {
         Self { date: self.date.later(dt), p: position, v: V::combine([Gradient::ONE, dt], [self.v, self.a]), ..self }
     }
     /// First to the date itself, then on by what depends on the state.
-    pub fn at(self, date: Moment<N>) -> Option<Self> {
+    pub fn at(self, date: Moment<N>) -> Result<Self, Error> {
         let whole = date.date.since_exact(self.date.date);
         let rest = date.since(self.date) - number(whole.to_f64());
         let (first, date) = (number(whole.to_f64()), Moment { date: self.date.date.shifted_exact(whole), ..self.date });
@@ -241,20 +243,21 @@ pub(crate) fn after_steps(p: Vector3, v: Vector3, a: Vector3, mu: f64, steps: &[
     let start = <crate::orbits::Equinoctial as crate::orbits::Elements>::from_cartesian_orbit(p, v, mu, crate::orbits::Anomaly::True).ok().map(|around|
         Orbit::<6>::of(&Satellite { position: p, velocity: v, acceleration: a, ..Satellite::on(around, Epoch::J2000, mu, super::Clock::PERFECT) }, 0));
     let step = |&[v, ref d @ ..]: &[f64; 7]| Gradient { v, d: *d };
-    let there = start.and_then(|start| steps.iter().try_fold(start, |o, s| o.shifted(step(s))));
-    let place = start.and_then(|start| start.position(start.date.later(step(steps.first()?))));
+    let there = start.and_then(|start| steps.iter().try_fold(start, |o, s| o.shifted(step(s))).ok());
+    let place = start.and_then(|start| start.position(start.date.later(step(steps.first()?))).ok());
     let none = Triple([number(f64::NAN); 3]);
     let rows = [there.map_or(none, |o| o.p), there.map_or(none, |o| o.v), place.unwrap_or(none)];
     from_fn(|i| { let g: Gradient<6> = rows[i / 3].0[i % 3]; from_fn(|j| if j == 0 { g.v } else if g.v.is_nan() { f64::NAN } else { g.d[j - 1] }) })
 }
 
 /// See [`crate::orbits::cartesian::shifted`].
-fn two_body<const N: usize>(p: V<N>, v: V<N>, mu: Gradient<N>, dt: Gradient<N>) -> Option<(V<N>, V<N>)> {
+fn two_body<const N: usize>(p: V<N>, v: V<N>, mu: Gradient<N>, dt: Gradient<N>) -> Result<(V<N>, V<N>), Error> {
     let r = p.norm();
     let a = r / (-(r * v.norm_sq() / mu) + 2.0);
     let sigma = p.dot(v) / mu.sqrt();
     let c0 = -(r / a) + 1.0;
-    let (size, s, c) = if a.v >= 0.0 {
+    let open = !(a.v >= 0.0);
+    let (size, s, c) = if !open {
         let (s, c) = ellipse(sigma / a.sqrt(), c0, (mu / (a * a * a)).sqrt() * dt)?.sin_cos();
         (a, s, c)
     } else {
@@ -268,60 +271,60 @@ fn two_body<const N: usize>(p: V<N>, v: V<N>, mu: Gradient<N>, dt: Gradient<N>) 
     let q = V::combine([f, g], [p, v]);
     let r1 = q.norm();
     let (df, dg) = (-((mu * size).sqrt() / (r1 * r) * s), -(a / r1 * less) + 1.0);
-    Some((q, V::combine([df, dg], [p, v])))
+    Ok((q, V::combine([df, dg], [p, v])))
 }
 
-fn solve<const N: usize>(mut x: Gradient<N>, step: impl Fn(Gradient<N>) -> Gradient<N>) -> Option<Gradient<N>> {
+fn solve<const N: usize>(open: bool, mut x: Gradient<N>, step: impl Fn(Gradient<N>) -> Gradient<N>) -> Result<Gradient<N>, Error> {
     for _ in 0..50 {
         let d = step(x);
         x = x - d;
-        if d.size() <= 1e-10 || d.is_small(x, 1e-13) { return Some(x); }
+        if d.size() <= 1e-10 || d.is_small(x, 1e-13) { return Ok(x); }
     }
-    None
+    Err(no_change(open))
 }
 
-fn ellipse<const N: usize>(s0: Gradient<N>, c0: Gradient<N>, mean: Gradient<N>) -> Option<Gradient<N>> {
-    solve(mean, |x| {
+fn ellipse<const N: usize>(s0: Gradient<N>, c0: Gradient<N>, mean: Gradient<N>) -> Result<Gradient<N>, Error> {
+    solve(false, mean, |x| {
         let (s, c) = x.sin_cos();
         (x + s0 * (-c + 1.0) - c0 * s - mean) / (s0 * s - c0 * c + 1.0)
     })
 }
 
-fn hyperbola<const N: usize>(s0: Gradient<N>, c0: Gradient<N>, mean: Gradient<N>) -> Option<Gradient<N>> {
+fn hyperbola<const N: usize>(s0: Gradient<N>, c0: Gradient<N>, mean: Gradient<N>) -> Result<Gradient<N>, Error> {
     let start = mean.sinh();
     let start = if start.v.abs() > 1.0e3 { number(1.0e3f64.copysign(mean.v)) } else { start };
-    Some(solve(start, |s| {
+    Ok(solve(true, start, |s| {
         let c = (s * s + 1.0).sqrt();
         (s.asinh() + s0 * (-c + 1.0) - c0 * s + mean) / (c.inverse() - s0 * s / c - c0)
     })?.asinh())
 }
 
 /// See [`super::delay`].
-pub(super) fn delay<const N: usize>(receiver: V<N>, guess: Moment<N>, offset: Gradient<N>, warm: bool, emitter: impl Fn(Moment<N>) -> Option<V<N>>) -> Option<Gradient<N>> {
+pub(super) fn delay<const N: usize>(receiver: V<N>, guess: Moment<N>, offset: Gradient<N>, warm: bool, emitter: impl Fn(Moment<N>) -> Result<V<N>, Error>) -> Result<Gradient<N>, Error> {
     settle(receiver, offset, warm, |shift| emitter(guess.later(shift)))
 }
 
 /// See [`super::first`].
-fn first<const N: usize>(receiver: V<N>, date: Moment<N>, emitter: impl Fn(Moment<N>) -> Option<V<N>>) -> Option<Gradient<N>> {
+fn first<const N: usize>(receiver: V<N>, date: Moment<N>, emitter: impl Fn(Moment<N>) -> Result<V<N>, Error>) -> Result<Gradient<N>, Error> {
     let guess = date.later((receiver - emitter(date)?).norm() * -PER_C);
     delay(receiver, guess, date.since(guess), false, emitter)
 }
 
 /// See [`super::arrival`].
-fn arrival<const N: usize>(emitter: V<N>, date: Moment<N>, receiver: impl Fn(Moment<N>) -> Option<V<N>>) -> Option<Gradient<N>> {
+fn arrival<const N: usize>(emitter: V<N>, date: Moment<N>, receiver: impl Fn(Moment<N>) -> Result<V<N>, Error>) -> Result<Gradient<N>, Error> {
     let guess = date.later((receiver(date)? - emitter).norm() * PER_C);
     settle(emitter, guess.since(date), false, |shift| receiver(guess.later(-shift)))
 }
 
 /// See [`super::settle`].
-fn settle<const N: usize>(end: V<N>, offset: Gradient<N>, warm: bool, other: impl Fn(Gradient<N>) -> Option<V<N>>) -> Option<Gradient<N>> {
+fn settle<const N: usize>(end: V<N>, offset: Gradient<N>, warm: bool, other: impl Fn(Gradient<N>) -> Result<V<N>, Error>) -> Result<Gradient<N>, Error> {
     let (mut delay, mut previous) = (offset, Gradient::ZERO);
     for count in usize::from(warm).. {
         if count != 0 && (count > 10 || (previous - delay).size() <= 2.0 * ulp(delay.v)) { break; }
         previous = delay;
         delay = other(offset - delay)?.distance(end) * PER_C;
     }
-    Some(delay)
+    Ok(delay)
 }
 
 /// See [`super::Signal`].
@@ -329,19 +332,19 @@ fn settle<const N: usize>(end: V<N>, offset: Gradient<N>, warm: bool, other: imp
 pub(super) struct Signal<const N: usize> { pub orbit: Orbit<N>, pub date: Moment<N>, pub receiver: V<N> }
 
 impl<const N: usize> Signal<N> {
-    fn from(&self, guess: Moment<N>, warm: bool) -> Option<Gradient<N>> { delay(self.receiver, guess, self.date.since(guess), warm, |d| self.orbit.position(d)) }
+    fn from(&self, guess: Moment<N>, warm: bool) -> Result<Gradient<N>, Error> { delay(self.receiver, guess, self.date.since(guess), warm, |d| self.orbit.position(d)) }
 
-    pub fn first(&self) -> Option<Gradient<N>> { first(self.receiver, self.date, |d| self.orbit.position(d)) }
+    pub fn first(&self) -> Result<Gradient<N>, Error> { first(self.receiver, self.date, |d| self.orbit.position(d)) }
 
-    pub fn return_trip(&self, back: Moment<N>, start: Option<Moment<N>>, station: impl Fn(Moment<N>) -> Option<V<N>>) -> Option<[Gradient<N>; 2]> {
+    pub fn return_trip(&self, back: Moment<N>, start: Option<Moment<N>>, station: impl Fn(Moment<N>) -> Result<V<N>, Error>) -> Result<[Gradient<N>; 2], Error> {
         let second = self.from(back, false)?;
         let relay = self.date.later(-second);
         let guess = start.unwrap_or(relay);
-        Some([delay(self.orbit.position(relay)?, guess, relay.since(guess), false, station)?, second])
+        Ok([delay(self.orbit.position(relay)?, guess, relay.since(guess), false, station)?, second])
     }
 
     /// See [`super::Signal::turn_around`]; `orbit` has the central attraction in its acceleration.
-    fn turn_around(&self, orbit: Orbit<N>, station: impl Fn(Moment<N>) -> Option<V<N>>, second: impl Fn(Moment<N>) -> Option<V<N>>) -> Option<[Gradient<N>; 4]> {
+    fn turn_around(&self, orbit: Orbit<N>, station: impl Fn(Moment<N>) -> Result<V<N>, Error>, second: impl Fn(Moment<N>) -> Result<V<N>, Error>) -> Result<[Gradient<N>; 4], Error> {
         let down = self.from(orbit.date, false)?;
         let dt = -down + number(self.date.date.since(orbit.date.date));
         let back = orbit.straight(dt);
@@ -349,17 +352,17 @@ impl<const N: usize> Signal<N> {
         let turn = self.date.later(-(down + up));
         let out = Signal { date: turn, receiver: second(turn)?, ..*self }.from(back.date, false)?;
         let there = orbit.straight(dt - up - out);
-        Some([down, up, out, first(there.p, there.date, station)?])
+        Ok([down, up, out, first(there.p, there.date, station)?])
     }
 
     /// See [`super::Signal::passing`].
-    fn passing(&self, second: impl Fn(Moment<N>) -> Option<V<N>>) -> Option<[Gradient<N>; 2]> {
+    fn passing(&self, second: impl Fn(Moment<N>) -> Result<V<N>, Error>) -> Result<[Gradient<N>; 2], Error> {
         let time = self.first()?;
         let sent = self.date.later(-time);
-        Some([time, arrival(self.orbit.position(sent)?, sent, second)?])
+        Ok([time, arrival(self.orbit.position(sent)?, sent, second)?])
     }
 
-    fn sight(&self, guess: Moment<N>) -> Option<V<N>> { Some(self.orbit.position(self.date.later(-self.from(guess, true)?))? - self.receiver) }
+    fn sight(&self, guess: Moment<N>) -> Result<V<N>, Error> { Ok(self.orbit.position(self.date.later(-self.from(guess, true)?))? - self.receiver) }
 }
 
 /// A rotation with its rate.
@@ -420,7 +423,7 @@ impl<'a, const N: usize> Place<'a, N> {
     /// Without variables.
     pub fn known(observer: &'a Observer<'a>, earth: &'a Earth) -> Self { Self::new(observer, earth, Unknowns::NONE, 0, None) }
 
-    fn at(&self, date: Moment<N>) -> Option<V<N>> { Some(self.moving(date).0) }
+    fn at(&self, date: Moment<N>) -> Result<V<N>, Error> { Ok(self.moving(date).0) }
 
     /// Where it is on the Earth at a date. Orekit has no derivatives of what moves it.
     fn origin(&self, date: Epoch) -> V<N> {
@@ -470,8 +473,8 @@ impl<'a, const N: usize> Place<'a, N> {
 }
 
 /// The same as [`super::measure`], each number followed by its derivatives with respect to the position and velocity of the satellite.
-pub fn measure_with_derivatives(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Option<[[f64; 7]; 2]> {
-    Some(estimate(kind, earth, observer, satellite, date, 0)?.0.map(G::row))
+pub fn measure_with_derivatives(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Result<[[f64; 7]; 2], Error> {
+    Ok(estimate(kind, earth, observer, satellite, date, 0)?.0.map(G::row))
 }
 
 /// How many numbers besides the state a measurement may depend on: three terms of the clock of the satellite; three of the clock of the station and its offset to the
@@ -484,9 +487,9 @@ pub const AMBIGUITY: usize = 15;
 pub(super) const WITHOUT_SHIFT: usize = 16;
 
 /// The same with derivatives also for those of the [`PARAMETERS`] whose bits are set in `chosen`, the lowest first; the others stay zero.
-pub fn measure_with_parameters(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, chosen: u32) -> Option<[[f64; 7 + PARAMETERS]; 2]> {
-    if chosen >> WITHOUT_SHIFT == 0 { return Some(estimate::<{ 6 + WITHOUT_SHIFT }>(kind, earth, observer, satellite, date, chosen)?.0.map(|r| r.wider::<{ 6 + PARAMETERS }>().row())); }
-    Some(estimate::<{ 6 + PARAMETERS }>(kind, earth, observer, satellite, date, chosen)?.0.map(Gradient::row))
+pub fn measure_with_parameters(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, chosen: u32) -> Result<[[f64; 7 + PARAMETERS]; 2], Error> {
+    if chosen >> WITHOUT_SHIFT == 0 { return Ok(estimate::<{ 6 + WITHOUT_SHIFT }>(kind, earth, observer, satellite, date, chosen)?.0.map(|r| r.wider::<{ 6 + PARAMETERS }>().row())); }
+    Ok(estimate::<{ 6 + PARAMETERS }>(kind, earth, observer, satellite, date, chosen)?.0.map(Gradient::row))
 }
 
 /// Which variables are which of the [`PARAMETERS`] while a measurement is computed: the first ones of both stations, those of the shift of the Earth, and the ambiguity.
@@ -494,7 +497,7 @@ pub fn measure_with_parameters(kind: Kind, earth: &Earth, observer: &Observer, s
 struct Order { stations: [usize; 2], shift: Option<[usize; EarthShift::COUNT]>, ambiguity: usize }
 
 /// The same, with where the signal was.
-pub(crate) fn estimate<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, chosen: u32) -> Option<([Gradient<N>; 2], Passage)> {
+pub(crate) fn estimate<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, chosen: u32) -> Result<([Gradient<N>; 2], Passage), Error> {
     // Orekit has the emitter before the receiver, and the order of the derivatives decides about the last bit of their sum, which ends the iterations
     let emitter_first = N > 6 && matches!(kind, Kind::BistaticRange { .. } | Kind::BistaticRangeRate { .. });
     if N == 6 + PARAMETERS { return with_shift(kind, earth, observer, satellite, date, chosen, emitter_first); }
@@ -507,11 +510,11 @@ pub(crate) fn estimate<const N: usize>(kind: Kind, earth: &Earth, observer: &Obs
         (rows, passage)
     };
     for row in &mut rows { for j in 6..N { if chosen >> (j - 6) & 1 == 0 { row.d[j] = 0.0; } } }
-    Some((rows, passage))
+    Ok((rows, passage))
 }
 
 /// The same with all parameters, of which Orekit has those of the shift right after the others of each station.
-fn with_shift<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, chosen: u32, emitter_first: bool) -> Option<([Gradient<N>; 2], Passage)> {
+fn with_shift<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, chosen: u32, emitter_first: bool) -> Result<([Gradient<N>; 2], Passage), Error> {
     let [own, other] = if emitter_first { [15, 3] } else { [3, 15] };
     let place = |i: usize| match i { 0..3 => i, 3..9 => own + i - 3, 9..15 => other + i - 9, 15 => 27, 16..22 => own + 6 + i - 16, _ => other + 6 + i - 22 };
     // a station of the other class knows no shift
@@ -523,11 +526,11 @@ fn with_shift<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sa
     let (rows, passage) = in_order(kind, earth, observer, satellite, date, Unknowns::bits(6, moved), Order { stations: [own, other], shift: Some(shift), ambiguity: 27 })?;
     let column = |i: usize| if i < WITHOUT_SHIFT { place(i) } else { shift[(i - WITHOUT_SHIFT) % EarthShift::COUNT] };
     let given = |row: Gradient<N>| Gradient { v: row.v, d: from_fn(|j| if j < 6 { row.d[j] } else if chosen >> (j - 6) & 1 == 0 { 0.0 } else { row.d[6 + column(j - 6)] }) };
-    Some((rows.map(given), passage))
+    Ok((rows.map(given), passage))
 }
 
 /// The same where clocks are models, whose terms are variables too: the derivatives by the [`PARAMETERS`] that are `found`, and by the numbers of these terms.
-pub(super) fn estimate_modelled(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, found: &Found) -> Option<([Gradient<{ 6 + PARAMETERS }>; 2], ByNumber, Passage)> {
+pub(super) fn estimate_modelled(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, found: &Found) -> Result<([Gradient<{ 6 + PARAMETERS }>; 2], ByNumber, Passage), Error> {
     // a station of the other class knows no shift, and both have the same variables for it, those of the first one that they are to be found for
     let moves = |o: &Observer| o.moves.is_some();
     let known = [moves(observer), kind.second().is_some_and(moves)];
@@ -554,10 +557,10 @@ pub(super) fn estimate_modelled(kind: Kind, earth: &Earth, observer: &Observer, 
     let ((rows, passage), columns) = Columns::with(&distinct(numbers, true), shared, PARAMETERS, |c| in_order::<{ 6 + PARAMETERS }>(kind, earth, observer, satellite, date, Unknowns::columns(6, c), order))?;
     let by_number = columns.by_number(6, rows, &distinct(modelled, true));
     let given = |row: Gradient<{ 6 + PARAMETERS }>| { let mut all = columns.slots(6, row); for i in 0..PARAMETERS { if own[i].is_none() { all.d[6 + i] = 0.0; } } all };
-    Some((rows.map(given), by_number, passage))
+    Ok((rows.map(given), by_number, passage))
 }
 
-fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, unknowns: Unknowns, order: Order) -> Option<([Gradient<N>; 2], Passage)> {
+fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, unknowns: Unknowns, order: Order) -> Result<([Gradient<N>; 2], Passage), Error> {
     let [own, other] = order.stations;
     let place = |o, i| Place::new(o, earth, unknowns, i, order.shift);
     let (station, clock) = (place(observer, own), unknowns.clock(0, &satellite.clock));
@@ -568,9 +571,9 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
     let (receiver, receiver_velocity) = station.moving(date);
     let signal = Signal { orbit, date, receiver };
     let to = |there: Moment<N>| there.date.since(satellite.date);
-    let one = |x: Gradient<N>, sent: Moment<N>| Some(([x, Gradient::ZERO], Passage::new(to(sent), [satellite.stamp(sent.date), date.date], true)));
-    let relay = |x: Gradient<N>, date: Moment<N>, transit: Moment<N>, up: Gradient<N>| Some(([x, Gradient::ZERO], Passage::new(to(transit), [transit.later(-up).date, satellite.stamp(transit.date), date.date], true)));
-    let angles = |a: Gradient<N>, near: f64, b: Gradient<N>, sent: Moment<N>| Some(([a + (normalize_angle(a.v, near) - a.v), b], Passage::new(to(sent), [sent.date, date.date], true)));
+    let one = |x: Gradient<N>, sent: Moment<N>| Ok(([x, Gradient::ZERO], Passage::new(to(sent), [satellite.stamp(sent.date), date.date], true)));
+    let relay = |x: Gradient<N>, date: Moment<N>, transit: Moment<N>, up: Gradient<N>| Ok(([x, Gradient::ZERO], Passage::new(to(transit), [transit.later(-up).date, satellite.stamp(transit.date), date.date], true)));
+    let angles = |a: Gradient<N>, near: f64, b: Gradient<N>, sent: Moment<N>| Ok(([a + (normalize_angle(a.v, near) - a.v), b], Passage::new(to(sent), [sent.date, date.date], true)));
     match kind {
         Kind::Range { two_way: false } => {
             let time = signal.first()?;
@@ -617,7 +620,7 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
                 if axes == Rotation::IDENTITY && varies { v } else { Triple(apply(if varies { moving } else { still }, v.0)) }
             };
             // Orekit takes the satellite in the other frame here but not the station; the result is an estimate only
-            let guess = delay(receiver, date, Gradient::ZERO, false, |d| Some(turn(d, orbit.position(d)?)))?;
+            let guess = delay(receiver, date, Gradient::ZERO, false, |d| Ok(turn(d, orbit.position(d)?)))?;
             let emission = date.later(-guess);
             let sight = turn(date, signal.sight(emission)?.normalize());
             let [x, y, z] = sight.0;
@@ -627,7 +630,7 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
             let second = place(&second, other);
             let [down, up, out, start] = signal.turn_around(Orbit::whole(satellite, 0), |d| station.at(d), |d| second.at(d))?;
             let passage = Passage::turn_around(satellite, date.date, to(date), [down, up, out, start].map(|t| t.v), true);
-            Some(([((down + up) + (out + start)) * (0.5 * C), Gradient::ZERO], passage))
+            Ok(([((down + up) + (out + start)) * (0.5 * C), Gradient::ZERO], passage))
         }
         Kind::BistaticRange { emitter } => {
             let emitter = place(&emitter, other);
@@ -668,12 +671,12 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
             let time = Signal { receiver: station.in_own_frame(date), ..signal }.from(orbit.date, false)?;
             let cycles = (time + station.clock.offset(measured)? - clock.offset(orbit.date)?) * (C / wavelength) + unknowns.number(order.ambiguity, ambiguity);
             let step = date.date.since(satellite.date) - time.v;
-            Some(([cycles, Gradient::ZERO], Passage::new(step, [satellite.date.shifted(step), date.date], true)))
+            Ok(([cycles, Gradient::ZERO], Passage::new(step, [satellite.date.shifted(step), date.date], true)))
         }
         Kind::OneWay(kind) => {
-            let way = oneway::way_with_derivatives(Orbit::whole(satellite, 0), measured, [clock, station.clock], |d| station.at(d), |d| Some(station.moving(d)))?;
+            let way = oneway::way_with_derivatives(Orbit::whole(satellite, 0), measured, [clock, station.clock], |d| station.at(d), |d| Ok(station.moving(d)))?;
             let dates = way.dates;
-            Some(([kind.value(way, unknowns.number(order.ambiguity, kind.ambiguity())), Gradient::ZERO], Passage::new(0.0, dates, true)))
+            Ok(([kind.value(way, unknowns.number(order.ambiguity, kind.ambiguity())), Gradient::ZERO], Passage::new(0.0, dates, true)))
         }
     }
 }
@@ -688,7 +691,7 @@ mod tests {
         let orbit = Orbit { date: Moment::still(Epoch::J2000), p: V::variables(0, p), v: V::variables(3, v), a: a.into(), mu: 3.986004415e14, elements: None, extra: None };
         let receiver = V::from(Vector3::new(4e6, 4.9e6, 0.7e6));
         let signal = Signal { orbit, date: Moment::still(date), receiver };
-        let [up, down] = signal.return_trip(Moment::still(date), None, |_| Some(receiver)).unwrap();
+        let [up, down] = signal.return_trip(Moment::still(date), None, |_| Ok(receiver)).unwrap();
         let there = orbit.at(Moment::still(date).later(-down)).unwrap();
         let sight = signal.sight(Moment::still(date).later(-down)).unwrap().normalize();
         [(up + down) * C, there.v.dot(sight), sight.0[2], signal.first().unwrap() * C]

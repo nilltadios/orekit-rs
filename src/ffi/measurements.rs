@@ -2,6 +2,7 @@
 use super::attitudes::lof;
 use super::earth_models::Given;
 use super::environment::{motions, refraction, Motion};
+use super::errors::{forget, note};
 use super::troposphere::GivenTroposphere;
 use super::Context;
 use crate::bodies::Ephemeris;
@@ -229,7 +230,7 @@ impl Measurement {
     pub(super) fn observer<'a>(&self, earth: Ellipsoid, all: &'a [Displacement<'a>]) -> Observer<'a> { self.equipped(1, observer(earth, self.station, all, self.moves[0], self.shifts[0])) }
 }
 
-/// The values of `n` measurements, two numbers each, which are not numbers where Orekit finds no orbit. Or in `partials`, each
+/// The values of `n` measurements, two numbers each, which are not numbers where Orekit ends with an exception, and the error is noted. Or in `partials`, each
 /// value followed by its derivatives with respect to the position and velocity and to the parameters of [`crate::measurements::PARAMETERS`]. With `partials`,
 /// `numbers` gets for each measurement the derivatives of the first value with respect to the first `count` numbers to be found of its effects. Returns 1 for an unknown kind or effect.
 /// # Safety
@@ -240,16 +241,17 @@ pub unsafe extern "C" fn orekit_rs_measure(ctx: &Context, radius: f64, flattenin
     out: *mut [f64; 2], partials: *mut [[f64; 7 + PARAMETERS]; 2], count: usize, numbers: *mut f64) -> i32 {
     let Some(parts) = (unsafe { effects.parts() }) else { return 1 };
     let Some(all) = (unsafe { effects.all(&parts) }) else { return 1 };
+    forget();
     for i in 0..n {
         let m = unsafe { &*items.add(i) };
         let earth = Ellipsoid { radius, flattening };
         let Some(kind) = m.kind(earth, &all.moves) else { return 1 };
         let (observer, satellite, corrections) = (m.observer(earth, &all.moves), satellite(m.state_date, &m.state, mu, m.clock(0)), Corrections { all: some(&all.corrections, m.effects), others: &[] });
         if partials.is_null() {
-            unsafe { *out.add(i) = measure_corrected(kind, &ctx.earth, &observer, &satellite, m.date, corrections).unwrap_or([f64::NAN; 2]) };
+            unsafe { *out.add(i) = measure_corrected(kind, &ctx.earth, &observer, &satellite, m.date, corrections).map_err(|e| note(i, e)).unwrap_or([f64::NAN; 2]) };
         } else {
             let rows = if m.chosen == 0 && corrections.all.is_empty() { measure_with_derivatives(kind, &ctx.earth, &observer, &satellite, m.date).map(|rows| (rows.map(extended), ByNumber::new())) }
-                else { measure_corrected_with_parameters(kind, &ctx.earth, &observer, &satellite, m.date, corrections, m.chosen as u32) };
+                else { measure_corrected_with_parameters(kind, &ctx.earth, &observer, &satellite, m.date, corrections, m.chosen as u32) }.map_err(|e| note(i, e)).ok();
             unsafe { by_number(rows.as_ref().map(|r| &r.1), numbers.add(i * count), count) };
             unsafe { *partials.add(i) = rows.map_or([[f64::NAN; 7 + PARAMETERS]; 2], |r| r.0) };
         }
@@ -266,7 +268,7 @@ unsafe fn by_number(all: Option<&ByNumber>, out: *mut f64, count: usize) {
 }
 
 /// Which of `n` measurements to keep: those whose satellite is not below the elevation `threshold` (rad) if `limits` is null, or else those whose `observed`
-/// values differ from the expected ones by no more than their two `limits`. `keep` gets 1 or 0, or -1 where Orekit finds no orbit. Returns 1 for an unknown kind.
+/// values differ from the expected ones by no more than their two `limits`. `keep` gets 1 or 0, or -1 where Orekit ends with an exception, and the error is noted. Returns 1 for an unknown kind.
 /// # Safety
 /// `items` and `keep` must point to `n` items, `effects` to as many as it says, and `observed` and `limits` to `n` unless they are null.
 #[unsafe(no_mangle)]
@@ -275,14 +277,15 @@ pub unsafe extern "C" fn orekit_rs_filter_measurements(ctx: &Context, radius: f6
     limits: *const [f64; 2], keep: *mut i32) -> i32 {
     let Some(parts) = (unsafe { effects.parts() }) else { return 1 };
     let Some(all) = (unsafe { effects.all(&parts) }) else { return 1 };
+    forget();
     for i in 0..n {
         let m = unsafe { &*items.add(i) };
         let earth = Ellipsoid { radius, flattening };
         let Some(kind) = m.kind(earth, &all.moves) else { return 1 };
         let satellite = satellite(m.state_date, &m.state, mu, m.clock(0));
-        let kept = if limits.is_null() { Some(is_above(threshold, &ctx.earth, &Station::new(&earth, m.station[0], m.station[1], m.station[2]), &[satellite])) }
+        let kept = if limits.is_null() { Ok(is_above(threshold, &ctx.earth, &Station::new(&earth, m.station[0], m.station[1], m.station[2]), &[satellite])) }
             else { is_close(unsafe { *observed.add(i) }, unsafe { *limits.add(i) }, kind, &ctx.earth, &m.observer(earth, &all.moves), &satellite, m.date) };
-        unsafe { *keep.add(i) = kept.map_or(-1, i32::from) };
+        unsafe { *keep.add(i) = kept.map_or_else(|e| { note(i, e); -1 }, i32::from) };
     }
     0
 }
@@ -296,7 +299,7 @@ fn extended<const N: usize, const M: usize>(row: [f64; N]) -> [f64; M] { std::ar
 #[repr(C)]
 pub struct Between { kind: i32, way: i32, date: Epoch, state_dates: [Epoch; 2], states: [[f64; 9]; 2], signal: [f64; 2], clocks: [Terms; 2], chosen: u64, effects: [u32; 2] }
 
-/// The values of `n` measurements between satellites, which are not numbers where Orekit finds no orbit. Or in `partials`, each value followed by its derivatives with
+/// The values of `n` measurements between satellites, which are not numbers where Orekit ends with an exception, and the error is noted. Or in `partials`, each value followed by its derivatives with
 /// respect to the position and velocity of both satellites, zero for one on a known orbit, and the seven parameters. With `partials`,
 /// `numbers` gets for each measurement the derivatives of the first value with respect to the first `count` numbers to be found of its effects. Returns 1 for an unknown kind or effect.
 /// # Safety
@@ -308,6 +311,7 @@ pub unsafe extern "C" fn orekit_rs_measure_links(ctx: &Context, radius: f64, fla
     let Some(parts) = (unsafe { effects.parts() }) else { return 1 };
     let Some(all) = (unsafe { effects.all(&parts) }) else { return 1 };
     let (ellipsoid, none) = (Ellipsoid { radius, flattening }, ByNumber::new());
+    forget();
     for i in 0..n {
         let m = unsafe { &*items.add(i) };
         let Some(kind) = one_way(m.kind, m.signal) else { return 1 };
@@ -316,10 +320,10 @@ pub unsafe extern "C" fn orekit_rs_measure_links(ctx: &Context, radius: f64, fla
         if m.way == 2 {
             let sender = |d: Epoch| remote.after(d.since(remote.date));
             if partials.is_null() {
-                unsafe { *out.add(i) = measure_from_corrected(&ctx.earth, &ellipsoid, kind, &remote.clock, sender, &local, m.date, Corrections { all: corrections, others: &[] }).unwrap_or(f64::NAN) };
+                unsafe { *out.add(i) = measure_from_corrected(&ctx.earth, &ellipsoid, kind, &remote.clock, sender, &local, m.date, Corrections { all: corrections, others: &[] }).map_err(|e| note(i, e)).unwrap_or(f64::NAN) };
             } else {
                 let mut row = [0.0; 20];
-                let all = measure_from_corrected_with_derivatives(&ctx.earth, &ellipsoid, kind, &remote.clock, sender, &local, m.date, Corrections { all: corrections, others: &[] }, m.chosen as u32);
+                let all = measure_from_corrected_with_derivatives(&ctx.earth, &ellipsoid, kind, &remote.clock, sender, &local, m.date, Corrections { all: corrections, others: &[] }, m.chosen as u32).map_err(|e| note(i, e)).ok();
                 unsafe { by_number(all.as_ref().map(|a| &a.1), numbers.add(i * count), count) };
                 let all = all.map_or([f64::NAN; 14], |a| a.0);
                 row[..7].copy_from_slice(&all[..7]);
@@ -330,9 +334,9 @@ pub unsafe extern "C" fn orekit_rs_measure_links(ctx: &Context, radius: f64, fla
         }
         let kind = if kind == OneWay::Range { Link::Range { two_way: m.way == 1 } } else { Link::OneWay(kind) };
         if partials.is_null() {
-            unsafe { *out.add(i) = measure_link_corrected(kind, [&local, &remote], m.date, corrections).unwrap_or(f64::NAN) };
+            unsafe { *out.add(i) = measure_link_corrected(kind, [&local, &remote], m.date, corrections).map_err(|e| note(i, e)).unwrap_or(f64::NAN) };
         } else {
-            let row = if m.chosen == 0 && corrections.is_empty() { measure_link_with_derivatives(kind, [&local, &remote], m.date).map(extended) } else { measure_link_corrected_with_parameters(kind, [&local, &remote], m.date, corrections, m.chosen as u32) };
+            let row = if m.chosen == 0 && corrections.is_empty() { measure_link_with_derivatives(kind, [&local, &remote], m.date).map(extended) } else { measure_link_corrected_with_parameters(kind, [&local, &remote], m.date, corrections, m.chosen as u32) }.map_err(|e| note(i, e)).ok();
             unsafe { by_number(row.map(|_| &none), numbers.add(i * count), count) };
             unsafe { *partials.add(i) = row.unwrap_or([f64::NAN; 20]) };
         }

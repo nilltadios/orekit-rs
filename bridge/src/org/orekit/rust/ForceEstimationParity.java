@@ -255,7 +255,7 @@ public final class ForceEstimationParity {
                 if (way == 0) want[0] = new double[][] {EstimationParity.orekit(builder, measurements, method, 1e-3)};
                 else {
                     Smoothed s = EstimationParity.orekitFilter(builder, measurements, way == 1 ? n : 8, covariance, EstimationParity.provider(covariance, added, null, 0), way == 1 ? null : spread);
-                    want[way] = s.after();
+                    want[way] = EstimationParity.because(s.why(), s.after());
                     // where the last state is not a number, nothing that was smoothed is one; Rust then says that the filter failed
                     boolean nothing = s.smoothed() != null && Double.isNaN(s.after()[s.after().length - 1][0]) && Arrays.stream(s.smoothed()).allMatch(x -> Double.isNaN(x[0]));
                     want[way + 2] = nothing ? null : s.smoothed();
@@ -270,7 +270,7 @@ public final class ForceEstimationParity {
             catch (IllegalArgumentException e) { refuse(e, 0, i, want, got, refused); }
             for (int way = 1; way < 3; way++) try {
                 Smoothed s = RustEstimation.smooth(ctx, settings, job, model, way == 1 ? seen : seen.subList(0, 8), way == 1 ? null : spread, covariance, added);
-                got[way] = s.after();
+                got[way] = EstimationParity.because(s.why(), s.after());
                 got[way + 2] = s.smoothed();
             } catch (IllegalArgumentException e) { refuse(e, way, i, want, got, refused); }
             synchronized (bad) {
@@ -281,6 +281,8 @@ public final class ForceEstimationParity {
                     if (Arrays.asList(want[way < 3 ? way : way - 2]).contains(EstimationParity.LOST)) lost[way]++;
                     if (way > 2 && Arrays.asList(want[way - 2]).contains(EstimationParity.LOST)) continue;
                     if (want[way] == null || want[way][0] == null || want[way][0].length > 0 && Double.isNaN(want[way][0][0])) none[way]++;
+                    String reasons = way < 3 && got[way].length > 0 ? ParametersEstimationParity.reasons(way, want[way], got[way]) : null;
+                    if (reasons != null) { bad[way]++; if (first.isEmpty()) first = reasons; }
                     for (int k = 0; k < got[way].length && (want[way] == null || want[way][k] != EstimationParity.LOST); k++) for (int j = 0; j < got[way][k].length; j++) {
                         // where Orekit throws, Rust gives no numbers, or zeros for what was smoothed
                         double a = want[way] == null ? 0 : want[way][k] == null || want[way][k].length <= j ? Double.NaN : want[way][k][j], b = got[way][k][j];
@@ -392,9 +394,9 @@ public final class ForceEstimationParity {
                         case 1 -> RustEvents.propagate(new RustEvents.Scene(ctx, EventParity.earth, planets).with(law), all, List.of(job), null, List.of(date), List.of(), parameters);
                         case 2 -> RustForces.derivatives(ctx, settings, more, List.of(start), new double[][] {values(o, 500)}, parameters);
                         case 3 -> {
-                            int iterations = RustEstimation.fit(ctx, all, job, model, seen, Method.GAUSS_NEWTON, 1e-3, 3, 3).iterations();
-                            // -4 is that these are too few
-                            some = iterations >= 0 || iterations == -4;
+                            var fit = RustEstimation.fit(ctx, all, job, model, seen, Method.GAUSS_NEWTON, 1e-3, 3, 3);
+                            // three iterations can be too few
+                            some = fit.iterations() >= 0 || fit.why() != null && fit.why().name().equals("MAX_COUNT_EXCEEDED");
                         }
                         default -> {
                             double[][] after = RustEstimation.filter(ctx, all, job, model, seen, way == 4 ? null : new Spread(1, 2, 0), covariance, new double[n][n]);

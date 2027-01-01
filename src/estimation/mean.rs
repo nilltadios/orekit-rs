@@ -1,13 +1,16 @@
 //! Kalman filters over mean elements, as `SemiAnalyticalKalmanEstimator` and `SemiAnalyticalUnscentedKalmanEstimator`. The mean orbit is that of the first guess at all times; the filters look for its error.
 use super::filter::{add, Filtered, Matrices, Matrix};
-use super::{Guess, Noise, Observation, Spread, Unfit};
+use super::several::no_measurements;
+use super::{no_derivatives, singular, Guess, Noise, Observation, Spread};
 use crate::covariance::Place;
+use crate::errors::{Error, Hipparchus};
 use crate::dsst::{changes, Elements, Forces, Kind, Mean, Named, Orbit, Partials, State, FIXED};
 use crate::frames::Earth;
 use crate::math::fast::powi;
 use crate::math::matrix::{by_transposed, dot, identity, inverse, multiply, product, Matrix6};
 use crate::measurements::Satellite;
-use crate::orbits::{Anomaly, Elements as _, Equinoctial};
+use crate::orbits::smooth::{no_argument, Origin};
+use crate::orbits::{not_closed, Anomaly, Elements as _, Equinoctial};
 use crate::propagation::{Parameter, Steps};
 use crate::time::Epoch;
 
@@ -19,7 +22,7 @@ pub struct MeanModel<'a> { pub earth: &'a Earth, pub forces: Forces<'a>, pub ste
     pub scale: f64,
     /// Find these parameters of the forces too, starting from their values. Orekit takes them in the order of their names. As there, each step of the propagation, many hours
     /// long, adds the correction once more, so that they are right only if the measurements fit in one step (F283 in docs/UPSTREAM-FINDINGS.md), and parameters that change the short-period
-    /// terms much, as those of sunlight do, can lead astray (F285). With any, the unscented filter gives [`Unfit::Stuck`] at its first measurement (F284).
+    /// terms much, as those of sunlight do, can lead astray (F285). With any, the unscented filter gives an error at its first measurement (F284).
     pub parameters: &'a [Parameter],
     /// Find these numbers of the observations too, see [`super::Model::others`]. Each step adds their correction once more as well (F216), and the unscented filter cannot find them either.
     pub others: &'a [Guess] }
@@ -59,14 +62,16 @@ enum Way<'a> { Unscented(&'a Spread),
 
 impl MeanModel<'_> {
     /// Corrects by all measurements in the order of time, and gives the mean elements at the last one, the parameters and the numbers of the observations. Without `spread`, the filter is extended instead of unscented, and needs forces with derivatives. `output` gets each correction.
-    pub fn filter(&self, observations: &[Observation], spread: Option<&Spread>, output: impl FnMut(usize, MeanFiltered)) -> Result<(Epoch, Elements, Vec<f64>), Unfit> {
+    pub fn filter(&self, observations: &[Observation], spread: Option<&Spread>, output: impl FnMut(usize, MeanFiltered)) -> Result<(Epoch, Elements, Vec<f64>), Error> {
         let mut named = Named::of_orbits(self.forces);
         named.join();
         let known: Option<Vec<Guess>> = self.parameters.iter().map(|&p| guess(&named, p)).collect();
-        let Some(known) = known.filter(|_| spread.is_some() || self.forces.have_derivatives(self.parameters)) else { return Err(Unfit::NoDerivatives) };
+        let Some(known) = known.filter(|_| spread.is_some() || self.forces.have_derivatives(self.parameters)) else { return Err(no_derivatives()) };
         // Orekit's builder sets each value from the scaled one, which can round it
         for (&p, g) in self.parameters.iter().zip(&known) { if let Some(d) = named.find(p) { named.set(&d.name, g.at(g.start)); } }
         let scales: Vec<f64> = scales(&self.state, self.forces.mu, self.scale).into_iter().chain(known.iter().chain(self.others).map(|g| g.scale)).collect();
+        // Orekit's message has the names of all unknowns
+        if self.covariance.len() != scales.len() { return Err(Error::refused("the covariance is not about these unknowns")); }
         let (way, covariance) = match spread {
             Some(s) => (Way::Unscented(s), self.covariance.to_vec()),
             None => (Way::Extended(identity6(), vec![[0.0; 6]; known.len()]), scaled(self.covariance, &scales)),
@@ -106,17 +111,17 @@ pub(super) fn scaled(m: &[Vec<f64>], scales: &[f64]) -> Matrix { m.iter().zip(sc
 
 impl MeanFilter<'_> {
     /// With `N` numbers for the mean orbit, as for `Mean`.
-    fn run<const N: usize>(mut self, known: &[Guess], observations: &[Observation], mut output: impl FnMut(usize, MeanFiltered)) -> Result<(Epoch, Elements, Vec<f64>), Unfit> {
+    fn run<const N: usize>(mut self, known: &[Guess], observations: &[Observation], mut output: impl FnMut(usize, MeanFiltered)) -> Result<(Epoch, Elements, Vec<f64>), Error> {
         let model = self.model;
         let mut order: Vec<usize> = (0..observations.len()).collect();
         order.sort_by_key(|&i| observations[i].date);
-        let (Some(&first), Some(&last)) = (order.first(), order.last()) else { return Err(Unfit::NoMeasurements) };
+        let (Some(&first), Some(&last)) = (order.first(), order.last()) else { return Err(no_measurements()) };
         let [first, last] = [first, last].map(|i| observations[i].date);
 
-        if model.forces.seen.is_some() { return Err(Unfit::Propagation(crate::errors::Error::refused("orbits are determined in GCRF only"))); }
-        let mut mean = Mean::<N>::new(model.forces, model.parameters, model.kind, model.start, &model.state).map_err(Unfit::from)?;
+        if model.forces.seen.is_some() { return Err(Error::refused("orbits are determined in GCRF only")); }
+        let mut mean = Mean::<N>::new(model.forces, model.parameters, model.kind, model.start, &model.state)?;
         self.last.1 = mean.state()[0];
-        mean.advance(first, &model.steps).map_err(Unfit::from)?;
+        mean.advance(first, &model.steps)?;
         let (mut order, mut failed, scales) = (order.into_iter().peekable(), None, self.scales.clone());
         // of the parameters, now and in the step before
         let mut values: Vec<f64> = known.iter().map(|g| g.at(g.start)).collect();
@@ -150,30 +155,30 @@ impl MeanFilter<'_> {
             }
             step.set(&values[..count]);
             true
-        }).map_err(Unfit::from)?;
+        })?;
         if let Some(e) = failed { return Err(e); }
         // Orekit scales the difference and back; parameters have scales that are powers of two and stay as they are
         let found = kept(std::array::from_fn(|i| nominal[i] + scales[i] * ((found[i] - nominal[i]) / scales[i])));
         self.ellipse(found).map(|_| (date, found, values))
     }
 
-    fn update(&mut self, o: &Observation, nominal: &Nominal, others: &[f64]) -> Result<MeanFiltered, Unfit> {
+    fn update(&mut self, o: &Observation, nominal: &Nominal, others: &[f64]) -> Result<MeanFiltered, Error> {
         let filtered = match (&mut self.way, &nominal.change) {
-            (Way::Unscented(_), _) if self.point.len() > 6 => return Err(Unfit::Stuck),
+            (Way::Unscented(_), _) if self.point.len() > 6 => return Err(Error::new(Hipparchus::DimensionsMismatch, [6_i32.into(), self.point.len().into()])),
             (&mut Way::Unscented(spread), _) => self.unscented(o, nominal, spread)?,
             (Way::Extended(back, columns), Some(change)) => {
-                let back = std::mem::replace(back, inverse(&change.transition.elements, 0.0).ok_or(Unfit::Singular)?);
+                let back = std::mem::replace(back, inverse(&change.transition.elements, 0.0).ok_or_else(singular)?);
                 let columns = std::mem::replace(columns, change.transition.parameters.clone());
                 self.extended(o, nominal, change, (&back, &columns), others)?
             }
-            _ => return Err(Unfit::NoDerivatives),
+            _ => return Err(no_derivatives()),
         };
         (self.last, self.count) = ((nominal.date, nominal.elements[0]), self.count + 1);
         Ok(filtered)
     }
 
     /// `back` leads from the measurement before to the start, and `columns` belong to that measurement.
-    fn extended(&mut self, o: &Observation, nominal: &Nominal, change: &Change, (back, columns): (&Matrix6, &[Elements]), others: &[f64]) -> Result<MeanFiltered, Unfit> {
+    fn extended(&mut self, o: &Observation, nominal: &Nominal, change: &Change, (back, columns): (&Matrix6, &[Elements]), others: &[f64]) -> Result<MeanFiltered, Error> {
         let (earth, mu, scales, width) = (self.model.earth, nominal.mu, &self.scales, o.quantity.width());
         let mut transition = identity(scales.len());
         for ((row, by_elements), i) in transition.iter_mut().zip(multiply(&change.transition.elements, back)).zip(0..) {
@@ -186,13 +191,13 @@ impl MeanFilter<'_> {
             let correction: Elements = std::array::from_fn(|i| point[i] * scales[i]);
             self.placed(std::array::from_fn(|i| nominal.elements[i] + correction[i] + nominal.terms[i] + dot(&change.terms.elements[i], &correction)))
         };
-        let measured = |orbit: Equinoctial| o.estimate(earth, others, |_, clock| Satellite::on(orbit, o.date, mu, clock)).map(|e| e.0).ok_or(Unfit::Measurement(self.count));
+        let measured = |orbit: Equinoctial| o.estimate(earth, others, |_, clock| Satellite::on(orbit, o.date, mu, clock)).map(|e| e.0);
         let orbit = osculating(&point)?;
         let estimate = measured(orbit)?;
         // Orekit takes the derivatives where the satellite was when it sent or returned the signal (F218 in docs/UPSTREAM-FINDINGS.md)
         let there = estimate.steps.iter().fold(orbit, |o, &dt| o.shifted(mu, dt));
         let (p, v) = there.position_velocity(mu);
-        let by_elements = inverse(&there.jacobian(Anomaly::Mean, mu, p, v).matrix(), 0.0).ok_or(Unfit::Singular)?;
+        let by_elements = inverse(&there.jacobian(Anomaly::Mean, mu, p, v).matrix(), 0.0).ok_or_else(singular)?;
         let rows = |m: &Matrix6| m.iter().map(|r| r.to_vec()).collect::<Matrix>();
         let whole: Matrix = (0..6).map(|i| (0..6).map(|j| if i == j { 1.0 } else { 0.0 } + change.terms.elements[i][j]).chain(change.terms.parameters.iter().map(|p| p[i])).collect()).collect();
         let mut sight = product(&product(&rows(&estimate.slopes)[..width], &rows(&by_elements)), &whole);
@@ -200,7 +205,7 @@ impl MeanFilter<'_> {
         for (row, sigma) in sight.iter_mut().zip(o.sigma) { for (x, scale) in row.iter_mut().zip(scales) { *x = *x / sigma * scale; } }
 
         let mut covariance = product(&transition, &by_transposed(&self.covariance, &transition, dot));
-        add(&mut covariance, &scaled(&self.noise(nominal), scales));
+        add(&mut covariance, &scaled(&self.noise(nominal)?, scales));
         let corrected = o.correct(&estimate.value, &sight, &mut covariance, self.count + 1)?;
         let left_out = corrected.is_none();
         let (point, matrices) = match corrected {
@@ -216,20 +221,20 @@ impl MeanFilter<'_> {
         Ok(MeanFiltered { elements: orbit.elements(), correction, covariance: unscaled, values, matrices })
     }
 
-    fn unscented(&mut self, o: &Observation, nominal: &Nominal, spread: &Spread) -> Result<MeanFiltered, Unfit> {
+    fn unscented(&mut self, o: &Observation, nominal: &Nominal, spread: &Spread) -> Result<MeanFiltered, Error> {
         let width = o.quantity.width();
-        let points = spread.points(&self.point, &self.covariance).ok_or(Unfit::Negative)?;
+        let points = spread.points(&self.point, &self.covariance)?;
         // Orekit lets only the longitude follow the semi-major axis
         let mut transition = identity(6);
         transition[5][0] = -1.5 * o.date.since(self.last.0) * (nominal.mu / powi(self.last.1, 5)).sqrt();
         let points = points.iter().map(|p| transition.iter().map(|row| dot(row, p)).collect()).collect();
         let mut mean = spread.mean(&points);
         let mut covariance = spread.covariance((&points, &mean), (&points, &mean));
-        add(&mut covariance, &self.noise(nominal));
+        add(&mut covariance, &self.noise(nominal)?);
 
-        let points = spread.points(&mean, &covariance).ok_or(Unfit::Negative)?;
-        let measured = |orbit: Equinoctial| o.value(self.model.earth, &[], |clock| Satellite::on(orbit, o.date, nominal.mu, clock)).ok_or(Unfit::Measurement(self.count));
-        let estimates = points.iter().map(|p| Ok(measured(self.orbit(nominal, p)?)?[..width].to_vec())).collect::<Result<Matrix, Unfit>>()?;
+        let points = spread.points(&mean, &covariance)?;
+        let measured = |orbit: Equinoctial| o.value(self.model.earth, &[], |clock| Satellite::on(orbit, o.date, nominal.mu, clock));
+        let estimates = points.iter().map(|p| Ok(measured(self.orbit(nominal, p)?)?[..width].to_vec())).collect::<Result<Matrix, Error>>()?;
         let expected = spread.mean(&estimates);
         let mut difference = spread.covariance((&estimates, &expected), (&estimates, &expected));
         for (j, row) in difference.iter_mut().enumerate() { match o.covariance { None => row[j] += o.sigma[j] * o.sigma[j], Some(c) => for (x, c) in row.iter_mut().zip(c[j]) { *x += c; } } }
@@ -252,22 +257,22 @@ impl MeanFilter<'_> {
     }
 
     /// The osculating orbit for a correction of the mean one.
-    fn orbit(&self, nominal: &Nominal, correction: &[f64]) -> Result<Equinoctial, Unfit> {
+    fn orbit(&self, nominal: &Nominal, correction: &[f64]) -> Result<Equinoctial, Error> {
         self.placed(std::array::from_fn(|i| nominal.elements[i] + correction[i] + nominal.terms[i]))
     }
 
     /// One whose place exists: Orekit does not find the eccentric longitude of elements that are not numbers.
-    fn placed(&self, elements: Elements) -> Result<Equinoctial, Unfit> {
-        self.ellipse(elements).and_then(|o| if o.angle(Anomaly::Eccentric).is_nan() { Err(Unfit::Measurement(self.count)) } else { Ok(o) })
+    fn placed(&self, elements: Elements) -> Result<Equinoctial, Error> {
+        self.ellipse(elements).and_then(|o| if o.angle(Anomaly::Eccentric).is_nan() { Err(no_argument(Origin::Longitude)) } else { Ok(o) })
     }
 
-    fn ellipse(&self, elements: Elements) -> Result<Equinoctial, Unfit> {
-        if elements[1] * elements[1] + elements[2] * elements[2] >= 1.0 { return Err(Unfit::Measurement(self.count)); }
+    fn ellipse(&self, elements: Elements) -> Result<Equinoctial, Error> {
+        if elements[1] * elements[1] + elements[2] * elements[2] >= 1.0 { return Err(not_closed("EquinoctialOrbit")); }
         Ok(Equinoctial::new(elements, Anomaly::Mean))
     }
 
     /// What has come to the covariance since the measurement before.
-    fn noise(&self, nominal: &Nominal) -> Matrix {
+    fn noise(&self, nominal: &Nominal) -> Result<Matrix, Error> {
         let (orbit, mu) = (Equinoctial::new(nominal.elements, Anomaly::Mean), nominal.mu);
         let (position, velocity) = orbit.position_velocity(mu);
         let place = Place { position, velocity, acceleration: orbit.acceleration(mu, &nominal.rates) };
@@ -301,6 +306,6 @@ mod tests {
         let (date, elements, values) = model.filter(&observations, None, |_, _| {}).unwrap();
         assert_eq!(date, observations[49].date);
         assert!((elements[0] - state[0]).abs() < 0.1 && (values[0] / mu - 1.0).abs() < 1e-9, "{elements:?} {values:?}");
-        assert!(matches!(model.filter(&observations, Some(&Spread::julier(7, 0.0)), |_, _| {}), Err(Unfit::Stuck)));
+        assert!(matches!(model.filter(&observations, Some(&Spread::julier(7, 0.0)), |_, _| {}), Err(e) if e.is(Hipparchus::DimensionsMismatch)));
     }
 }

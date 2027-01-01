@@ -195,14 +195,15 @@ public final class BuiltEstimationParity {
             List<double[]> out = new ArrayList<>();
             var found = estimator.estimate();
             out.add(new double[] {estimator.getIterationsCount()});
-            for (var p : found) { var s = p.getInitialState(); if (builders.getFirst() instanceof GNSSPropagatorBuilder<?> && s.getPVCoordinates().getVelocity().isNaN()) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "velocity that is not a number"); out.add(PropagationParity.values(s.getPVCoordinates())); out.add(new double[] {s.getMass()}); }
+            for (var p : found) { var s = p.getInitialState(); if (builders.getFirst() instanceof GNSSPropagatorBuilder<?> && s.getPVCoordinates().getVelocity().isNaN()) throw new NullPointerException("velocity that is not a number"); out.add(PropagationParity.values(s.getPVCoordinates())); out.add(new double[] {s.getMass()}); }
             out.add(new double[] {estimator.getOptimum().getRMS()});
             double[] point = estimator.getOptimum().getPoint().toArray();
             int k = 0;
             for (var list : List.of(estimator.getOrbitalParametersDrivers(true), estimator.getPropagationParametersDrivers(true), estimator.getMeasurementsParametersDrivers(true)))
                 for (var d : list.getDrivers()) out.add(new double[] {Math.clamp(d.getReferenceValue() + d.getScale() * point[k++], d.getMinValue(), d.getMaxValue())});
             double[][] covariance;
-            try { covariance = estimator.getPhysicalCovariances(1e-11).getData(); } catch (OrekitException e) { covariance = new double[k][k]; for (double[] row : covariance) Arrays.fill(row, Double.NaN); }
+            RustErrors.Error why = null;
+            try { covariance = estimator.getPhysicalCovariances(1e-11).getData(); } catch (OrekitException e) { why = RustErrors.why(e); covariance = new double[k][k]; for (double[] row : covariance) Arrays.fill(row, Double.NaN); }
             out.add(EstimationParity.join(covariance));
             var estimated = tried.stream().filter(x -> Arrays.equals(x.getKey(), EstimationParity.join(point, new double[] {estimator.getOptimum().getCost()}))).findFirst().orElseThrow().getValue();
             for (var m : all) {
@@ -212,7 +213,7 @@ public final class BuiltEstimationParity {
                 for (int j = 0; j < value.length; j++) { row[j] = value[j]; if (!outlier) row[6 + j] = weight[j] * (value[j] - real[j]) / sigma[j]; }
                 out.add(row);
             }
-            return EstimationParity.join(out.toArray(double[][]::new));
+            return EstimationParity.because(why, EstimationParity.join(out.toArray(double[][]::new)));
         } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) { return failed(e); }
     }
 
@@ -225,7 +226,7 @@ public final class BuiltEstimationParity {
     static double[] failed(RuntimeException e) {
         synchronized (WHY) { WHY.merge(e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage()).replaceAll("[-+0-9.,E]{3,}", "#"), 1, Integer::sum); }
         if (EventParity.ONE >= 0) e.printStackTrace(System.out);
-        return new double[] {Double.NaN};
+        return EstimationParity.because(RustErrors.why(e), new double[] {Double.NaN});
     }
 
     static double[] rust(World w, Case c, Method method, double threshold) {
@@ -235,8 +236,10 @@ public final class BuiltEstimationParity {
             MemorySegment out = arena.allocate(96L * count, 8), summary = arena.allocate(8L * (7 * c.built.size() + 1 + n + n * n), 8);
             int iterations = (int) FIT.invokeExact(w.ctx().handle, w.tree().handle, w.planets().handle, PropagatorParity.GROUND, arena.allocateFrom(JAVA_LONG, orders), (long) orders.length, c.mu, RustEstimation.observations(arena, c.rust, List.of()),
                 RustEstimation.others(arena, c.others), (long) c.others.length, new Search(method, false, threshold, 20, 30, null).write(arena, MemorySegment.NULL), out, summary);
-            if (iterations < 0) return new double[] {Double.NaN, iterations};
-            return EstimationParity.join(new double[] {iterations}, summary.toArray(JAVA_DOUBLE), out.toArray(JAVA_DOUBLE));
+            if (iterations < 0) return EstimationParity.because(RustErrors.last(w.ctx(), ""), new double[] {Double.NaN, iterations});
+            double[] found = summary.toArray(JAVA_DOUBLE);
+            RustErrors.Error why = Double.isNaN(found[found.length - 1]) ? RustErrors.last(w.ctx(), "") : null;
+            return EstimationParity.because(why, EstimationParity.join(new double[] {iterations}, found, out.toArray(JAVA_DOUBLE)));
         } catch (Throwable t) { throw RustTroposphere.wrap(t); }
     }
 
@@ -259,6 +262,8 @@ public final class BuiltEstimationParity {
         for (int j = 0; j < Math.min(6, n); j++) size[j] = j < 3 ? 10 : 0.01;
         return new Unsure(covariance, noise, all && r.nextInt(3) == 0 ? EstimationParity.growing(r, size) : null);
     }
+
+    static double[][] part(double[][] a, int n) { return Arrays.stream(a, 0, n).map(row -> Arrays.copyOf(row, n)).toArray(double[][]::new); }
 
     static double[][] orekitFilter(Case c, Unsure u, RustEstimation.Spread spread, PositionAngleType angle, int count) {
         double[][] out = new double[count][];
@@ -293,11 +298,11 @@ public final class BuiltEstimationParity {
                 step.apply(given.get(i));
                 SpacecraftState s = last[0].getCorrectedSpacecraftStates()[0];
                 // with an eccentricity of 1 the propagator of a message has no velocity (F303), and the port ends there
-                if (builder instanceof GNSSPropagatorBuilder<?> && s.getPVCoordinates().getVelocity().isNaN()) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "velocity that is not a number");
+                if (builder instanceof GNSSPropagatorBuilder<?> && s.getPVCoordinates().getVelocity().isNaN()) throw new NullPointerException("velocity that is not a number");
                 out[i] = EstimationParity.join(PropagationParity.values(s.getPVCoordinates()), new double[] {s.getMass()}, estimator.getPhysicalEstimatedState().toArray(), EstimationParity.join(estimator.getPhysicalEstimatedCovarianceMatrix().getData()),
                     EstimationParity.six(last[0].getPredictedMeasurement().getEstimatedValue()), EstimationParity.six(last[0].getCorrectedMeasurement().getEstimatedValue()), EstimationParity.matrices(last[0]));
             }
-        } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) { failed(e); }
+        } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) { failed(e); EstimationParity.because(RustErrors.why(e), out); }
         return out;
     }
 
@@ -310,7 +315,7 @@ public final class BuiltEstimationParity {
                 RustEstimation.others(arena, c.others), (long) c.others.length, RustEstimation.uncertain(arena, new Errors(u.covariance, u.noise, u.growing), spread), (long) n, out);
             if (EventParity.ONE >= 0 && code < 0) System.out.println("  Rust ends with " + code);
             if (code == -5 || code == -9) throw new IllegalStateException("code " + code);
-            return IntStream.range(0, count).mapToObj(i -> out.asSlice(8L * each * i, 8L * each).toArray(JAVA_DOUBLE)).toArray(double[][]::new);
+            return EstimationParity.because(code < 0 ? RustErrors.last(w.ctx(), "") : null, IntStream.range(0, count).mapToObj(i -> out.asSlice(8L * each * i, 8L * each).toArray(JAVA_DOUBLE)).toArray(double[][]::new));
         } catch (Throwable t) { throw RustTroposphere.wrap(t); }
     }
 
@@ -320,7 +325,8 @@ public final class BuiltEstimationParity {
     static void compare(Count n, double[] java, double[] rust, String what) {
         boolean none = java == null || Double.isNaN(java[0]);
         long bad = 0, values = 0;
-        String first = "";
+        String first = "", reasons = EstimationParity.reasons(java, rust);
+        if (reasons != null) { bad++; first = reasons; }
         if (none || Double.isNaN(rust[0])) { values++; if (!none || !Double.isNaN(rust[0])) { bad++; first = none ? "only Rust has a result" : "only Orekit has a result, Rust says " + (rust.length > 1 ? rust[1] : Double.NaN); } }
         else for (int j = 0; j < java.length; j++) { values++; if (!MathParity.same(java[j], rust[j])) { if (bad++ == 0) first = "value " + j + " of " + java.length + ": Orekit " + java[j] + ", Rust " + rust[j]; } }
         synchronized (n) {
@@ -377,6 +383,15 @@ public final class BuiltEstimationParity {
                                 compare(n[k], java[j], rust[j], what + (k == 1 ? ", extended filter" : ", unscented filter") + ", measurement " + j);
                                 if (java[j] == null) break;
                             }
+                            String reasons = EstimationParity.reasons(java, rust);
+                            if (reasons != null) synchronized (n[k]) { if (n[k].bad++ < 3) System.out.println("  " + what + ", filter: " + reasons); }
+                        }
+                        int less = u.covariance.length - 1;
+                        if (i % 3 == 0 && less > 0) {
+                            // not about all unknowns
+                            Unsure small = new Unsure(part(u.covariance, less), part(u.noise, less), null);
+                            String reasons = EstimationParity.reasons(orekitFilter(c, small, null, angle, 1), rustFilter(w, c, small, null, 1));
+                            if (reasons != null) synchronized (n[1]) { n[1].bad++; System.out.println("  " + what + ", covariance of another size: " + reasons); }
                         }
                     }
                     for (var o : open) try { o.close(); } catch (Exception e) { throw new IllegalStateException(e); }

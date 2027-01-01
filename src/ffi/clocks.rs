@@ -190,7 +190,7 @@ fn with_parameters(mut c: Reader) -> Option<Out> {
         // then the numbers of terms and dates for which to tell something
         for _ in 0..c.int()? {
             let term = usize::try_from(c.int()?).ok()?;
-            out.int(model.term(&all, term).and_then(|id| ids.iter().position(|&k| k == id)).map_or(-1, |k| k as i64));
+            out.int(model.term(&all, term).ok().and_then(|id| ids.iter().position(|&k| k == id)).map_or(-1, |k| k as i64));
         }
         out.int(ids.len() as i64);
         for &id in &ids { out.driver(&all[id]); }

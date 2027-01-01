@@ -491,7 +491,8 @@ public final class EstimationParity {
             for (var list : List.of(estimator.getPropagationParametersDrivers(true), estimator.getMeasurementsParametersDrivers(true))) for (var d : list.getDrivers()) out.add(d.getReferenceValue() + d.getScale() * point[k++]);
             int size = out.size() - 3;
             double[][] covariance;
-            try { covariance = estimator.getPhysicalCovariances(1e-11).getData(); } catch (OrekitException e) { covariance = new double[size][size]; for (double[] row : covariance) Arrays.fill(row, Double.NaN); }
+            RustErrors.Error why = null;
+            try { covariance = estimator.getPhysicalCovariances(1e-11).getData(); } catch (OrekitException e) { why = RustErrors.why(e); covariance = new double[size][size]; for (double[] row : covariance) Arrays.fill(row, Double.NaN); }
             for (double[] row : covariance) for (double x : row) out.add(x);
             // one that goes by what is known has another cost, but always ends with the orbit it tried last
             var estimated = estimator instanceof SequentialBatchLSEstimator ? tried.getLast().getValue() : tried.stream().filter(x -> Arrays.equals(x.getKey(), join(point, new double[] {estimator.getOptimum().getCost()}))).findFirst().orElseThrow().getValue();
@@ -501,12 +502,30 @@ public final class EstimationParity {
                 for (int j = 0; j < 6; j++) out.add(j < value.length ? value[j] : Double.NaN);
                 for (int j = 0; j < 6; j++) out.add(j < value.length && !outlier ? weight[j] * (value[j] - real[j]) / sigma[j] : Double.NaN);
             }
-            return out.stream().mapToDouble(x -> x).toArray();
+            return because(why, out.stream().mapToDouble(x -> x).toArray());
         } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) {
             // the last one is from the shadow of the Earth for an orbit that is no longer a number
             rethrowUnlessLimb(e);
-            return lost(e) ? LOST : new double[] {Double.NaN};
+            return lost(e) ? LOST : because(RustErrors.why(e), new double[] {Double.NaN});
         }
+    }
+
+    /** Why there is nothing, by the arrays that stand for it, until these are compared. */
+    private static final Map<Object, RustErrors.Error> REASONS = Collections.synchronizedMap(new IdentityHashMap<>());
+
+    /** The same array, whose reason, if it has one, is kept. */
+    static <T> T because(RustErrors.Error why, T nothing) {
+        if (why != null) REASONS.put(nothing, why);
+        return nothing;
+    }
+
+    /** What is different between the reasons of Orekit and Rust for the lack of a result; {@code null} if nothing is, or only one of them lacks it. */
+    static String reasons(Object java, Object rust) { return RustErrors.difference(REASONS.remove(java), REASONS.remove(rust)); }
+
+    /** Counts such a difference. */
+    private static void reasons(long[][] counts, int k, StringBuilder text, String what, String difference) {
+        if (difference == null) return;
+        if (counts[k][1]++ < 3) text.append("  ").append(what).append(": ").append(difference).append('\n');
     }
 
     /** With sunlight, Orekit fails with an error of Java once the state is not a number (F354). */
@@ -562,11 +581,11 @@ public final class EstimationParity {
                     six(last[0].getPredictedMeasurement().getEstimatedValue()), six(last[0].getCorrectedMeasurement().getEstimatedValue()));
                 matrices[i] = matrices(last[0]);
             }
-            return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> join(x.getState().toArray(), join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new), matrices);
+            return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> join(x.getState().toArray(), join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new), matrices, null);
         } catch (OrekitException | MathRuntimeException | NullPointerException e) {
             rethrowUnlessLimb(e);
             if (lost(e)) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = LOST;
-            return new Smoothed(out, null, matrices);
+            return new Smoothed(out, null, matrices, lost(e) ? null : RustErrors.why(e));
         }
     }
 
@@ -588,8 +607,8 @@ public final class EstimationParity {
 
     /** In the order of {@link #orekit}. */
     static double[] numbers(Fit f) {
-        if (f.iterations() < 0) return new double[] {Double.NaN, f.iterations()};
-        return join(new double[] {f.iterations()}, f.state(), new double[] {f.rms()}, f.parameters(), f.covariance(), join(f.estimates()));
+        if (f.iterations() < 0) return because(f.why(), new double[] {Double.NaN, f.iterations()});
+        return because(f.why(), join(new double[] {f.iterations()}, f.state(), new double[] {f.rms()}, f.parameters(), f.covariance(), join(f.estimates())));
     }
 
     static RustPropagation.Job job(RustPropagation.Settings set, Case c, double area) {
@@ -646,6 +665,7 @@ public final class EstimationParity {
                 int m = k, value = j;
                 check(counts, way, java.matrices()[k][j], rust.matrices()[k][j], text, () -> name + FILTERS[f] + " %d, measurement %d, value %d of the matrices".formatted(i, m, value));
             }
+            reasons(counts, way, text, name + FILTERS[f] + " " + i, RustErrors.difference(java.why(), rust.why()));
             if (steps[steps.length - 1] == null) counts[way][3]++;
             if (smooth == null) counts[2][3]++;
             if (steps[steps.length - 1] != LOST) for (int k = 0; k < better.length; k++) for (int j = 0; j < better[k].length; j++) {
@@ -658,6 +678,7 @@ public final class EstimationParity {
             int value = j;
             check(counts, 3, x[j], y[j], text, () -> name + "fit %d, value %d".formatted(i, value));
         }
+        reasons(counts, 3, text, name + "fit " + i, reasons(x, y));
         otherSearches(ctx, settings, c, name, i, area, forces, counts, text);
         return new Result(counts, (int) (Double.isNaN(y[0]) ? y[1] : y[0]), none ? null : x[8], text.toString());
     }
@@ -680,11 +701,13 @@ public final class EstimationParity {
         double[][] covariance = new double[n][n];
         for (int j = 0; j < n; j++) for (int k = 0; k < n; k++) covariance[j][k] = usual && j != k ? 0 : c.covariance[j][k] * size[j] * size[k];
         SequentialGaussNewtonOptimizer optimizer = null;
+        RuntimeException refused = null;
         RealVector zero = MatrixUtils.createRealVector(n);
         RealMatrix matrix = MatrixUtils.createRealMatrix(covariance);
-        try { optimizer = usual ? new SequentialGaussNewtonOptimizer().withAPrioriData(zero, matrix) : new SequentialGaussNewtonOptimizer().withAPrioriData(zero, matrix, 1e-6, 1e-8); } catch (MathRuntimeException e) { }
+        try { optimizer = usual ? new SequentialGaussNewtonOptimizer().withAPrioriData(zero, matrix) : new SequentialGaussNewtonOptimizer().withAPrioriData(zero, matrix, 1e-6, 1e-8); } catch (MathRuntimeException e) { refused = e; }
         Earlier known = Earlier.of(covariance, usual ? 1e-15 : 1e-6, usual ? 1e-10 : 1e-8);
         check(counts, 4, optimizer == null ? 0 : 1, known == null ? 0 : 1, text, () -> name + "covariance %d can be used".formatted(i));
+        if (refused != null && known == null) reasons(counts, 4, text, name + "covariance " + i, RustErrors.difference(refused, ctx, true));
         for (int k = 0; k < 2 && optimizer != null && known != null; k++) {
             var estimator = new SequentialBatchLSEstimator(optimizer, c.builder(forces.get()));
             estimator.setParametersConvergenceThreshold(c.threshold);
@@ -705,6 +728,7 @@ public final class EstimationParity {
             int value = j;
             check(counts, 4, x[j], y[j], text, () -> what + ", value " + value);
         }
+        reasons(counts, 4, text, what, reasons(x, y));
     }
 
     public static void main(String[] args) throws Throwable {
@@ -759,6 +783,7 @@ public final class EstimationParity {
                 if (failures > 0) break;
             }
         }
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

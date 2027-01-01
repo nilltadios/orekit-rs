@@ -1,6 +1,7 @@
 //! A satellite that moves by its equinoctial elements, with derivatives.
 use super::forced::Rates;
 use super::partials::{number, V};
+use crate::errors::Error;
 use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Real, Triple};
@@ -32,11 +33,11 @@ impl<const N: usize> Ellipse<N> {
         Self { a, e: [a * (f * c + g * s) / r, a * (f * s - g * c) / r], h, longitude: s.atan2(c), kind: Anomaly::True, mu, rates: None }
     }
 
-    pub fn angle(&self, kind: Anomaly) -> Option<Gradient<N>> { argument(Origin::Longitude, self.kind, self.longitude, self.e[0], self.e[1], kind).ok() }
+    pub fn angle(&self, kind: Anomaly) -> Result<Gradient<N>, Error> { argument(Origin::Longitude, self.kind, self.longitude, self.e[0], self.e[1], kind) }
 
     /// Two-body motion.
-    pub fn shifted(self, dt: Gradient<N>) -> Option<Self> {
-        Some(Self { longitude: self.angle(Anomaly::Mean)? + self.mean_motion() * dt, kind: Anomaly::Mean, rates: None, ..self })
+    pub fn shifted(self, dt: Gradient<N>) -> Result<Self, Error> {
+        Ok(Self { longitude: self.angle(Anomaly::Mean)? + self.mean_motion() * dt, kind: Anomaly::Mean, rates: None, ..self })
     }
 
     pub fn mean_motion(&self) -> Gradient<N> {
@@ -44,8 +45,8 @@ impl<const N: usize> Ellipse<N> {
         (size.inverse() * self.mu).sqrt() / size
     }
 
-    /// Position and velocity. `None` if Kepler's equation cannot be solved.
-    pub fn place(&self) -> Option<(V<N>, V<N>)> {
+    /// Position and velocity. An error if Kepler's equation cannot be solved.
+    pub fn place(&self) -> Result<(V<N>, V<N>), Error> {
         let (one, a, [ex, ey], [hx, hy]) = (Gradient::ONE, self.a, self.e, self.h);
         let (hx2, hy2) = (hx.square(), hy.square());
         let h = one / (hx2.plus(1.0) + hy2);
@@ -60,6 +61,6 @@ impl<const N: usize> Ellipse<N> {
         let factor = (number(self.mu) / a).sqrt() / (one - e_cos);
         let (dx, dy) = (factor * (-s + beta * ey * e_cos), factor * (c - beta * ex * e_cos));
         let along = |x: Gradient<N>, y: Gradient<N>| Triple(from_fn(|i| x * u[i] + y * v[i]));
-        Some((along(x, y), along(dx, dy)))
+        Ok((along(x, y), along(dx, dy)))
     }
 }

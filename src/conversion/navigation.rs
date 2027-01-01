@@ -1,5 +1,6 @@
 //! Messages of navigation satellites that fit states, as Orekit finds them with a `GNSSPropagatorBuilder`.
-use super::{Fit, Place, Places, Request, Unfit, Unknown};
+use super::{nothing_to_find, Fit, Place, Places, Request, Unknown};
+use crate::errors::Error;
 use crate::frames::{Earth, Spin};
 use crate::gnss::factory::{Factory, ALL};
 use crate::math::Vector3;
@@ -10,12 +11,12 @@ impl Factory {
     /// Looks for the parameters that are `free`, starting from their values, so that the satellite comes to these places in the inertial frame. Then they have
     /// the values found, which are given in the order in which Orekit counts them: the elements, and the others by their names. After a failure
     /// they have those that were tried last. Orekit has no fit with derivatives for these satellites: `JacobianPropagatorConverter` needs Cartesian coordinates.
-    pub fn fit(&mut self, free: &[bool; ALL], places: &[Place], request: Request, earth: &Earth) -> Result<Fit, Unfit> {
+    pub fn fit(&mut self, free: &[bool; ALL], places: &[Place], request: Request, earth: &Earth) -> Result<Fit, Error> {
         let mut free: Vec<usize> = (0..ALL).filter(|&k| free[k]).collect();
-        if free.is_empty() { return Err(Unfit::NoOrbit); }
+        if free.is_empty() { return Err(nothing_to_find()); }
         free.sort_by_key(|&k| if k < 6 { (k, "") } else { (6, self.kinds()[k].name) });
         // states are compared in the Earth-fixed frame, stopped at the reference date from which the search starts
-        let stopped = self.stopped(earth).ok_or(Unfit::NoOrbit)?.from_inertial;
+        let stopped = self.stopped(earth).ok_or_else(undated)?.from_inertial;
         let turned = |[p, v]: [Vector3; 2]| { let (p, v) = stopped.position_velocity(p, v); [p, v] };
         let places: Vec<Place> = places.iter().map(|p| { let [position, velocity] = turned([p.position, p.velocity]); Place { position, velocity, ..*p } }).collect();
         let unknowns: Vec<Unknown> = free.iter().map(|&k| {
@@ -35,15 +36,18 @@ impl Factory {
     /// In the inertial frame. The satellite must also have an orbit at the reference date. A velocity that is not a number, as for an eccentricity of 1 (finding F303), is no
     /// reason for Orekit to refuse the orbit.
     fn places(&self, places: &[Place], ways: &mut Ways) -> Places {
-        let satellite = self.message()?;
+        let satellite = self.message().ok_or_else(undated)?;
         let mut at = |date| {
             let (p, v) = satellite.motion_at(date, &ways.back(date, |earth| self.frame.from_earth(earth, date)));
-            (v.norm().is_nan() || satellite.orbit_of((p, v)).is_ok()).then_some([p, v])
+            if v.norm().is_nan() { Ok([p, v]) } else { satellite.orbit_of((p, v)).map(|_| [p, v]) }
         };
         at(satellite.message.toe.date)?;
         places.iter().map(|p| at(p.date)).collect()
     }
 }
+
+#[cold]
+fn undated() -> Error { Error::unchecked("a message without a reference date") }
 
 /// The ways from the Earth-fixed frame, which are wanted again for every orbit that is tried.
 struct Ways<'a> { earth: &'a Earth, known: BTreeMap<Epoch, Spin> }
@@ -69,7 +73,7 @@ mod tests {
         let earth = Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) };
         let mut truth = Factory::new(System::Gps, Message::Lnav, Calendar::Gps, Inertial::Gcrf, None);
         let mut free = [false; ALL];
-        assert_eq!(truth.fit(&[true; ALL], &[], REQUEST, &earth).err(), Some(Unfit::NoOrbit), "no date");
+        assert_eq!(truth.fit(&[true; ALL], &[], REQUEST, &earth).err(), Some(undated()), "no date");
         truth.set_toe(GnssDate::new(2200, 100000.0, Calendar::Gps, None).unwrap());
         for (k, x) in [2.656e7, 0.01, 0.96, 1.0, 2.0, 3.0].into_iter().enumerate() { truth.start(k, x); free[k] = true; }
         // the correction of the mean motion, the rate of the node and one of the radius
@@ -82,7 +86,7 @@ mod tests {
         }).collect();
         let mut guess = truth.clone();
         for k in 0..6 { guess.set(k, truth.values()[k] + 100.0 * truth.kinds()[k].scale); }
-        assert_eq!(guess.fit(&[false; ALL], &places, REQUEST, &earth).err(), Some(Unfit::NoOrbit), "nothing to find");
+        assert_eq!(guess.fit(&[false; ALL], &places, REQUEST, &earth).err(), Some(nothing_to_find()), "nothing to find");
         let fit = guess.fit(&free, &places, REQUEST, &earth).unwrap();
         assert!(fit.rms < 1e-2, "{}", fit.rms);
         for k in 0..ALL { assert!((guess.values()[k] - truth.values()[k]).abs() <= 1e-7 * truth.values()[k].abs(), "{k} {} {}", guess.values()[k], truth.values()[k]); }

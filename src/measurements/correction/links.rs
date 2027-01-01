@@ -7,41 +7,42 @@ use super::super::{Clock, Found, Satellite};
 use super::atmosphere::{collect, none, ionosphere, ionosphere_with_derivatives, ByNumber, Medium};
 use super::ends::{longer, Sort};
 use super::{add, Correction, Corrections};
+use crate::errors::Error;
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::Earth;
 use crate::math::gradient::Gradient;
 use crate::time::Epoch;
 
 /// The measurement of [`super::super::measure_link`], with corrections, one after the other.
-pub fn measure_link_corrected(kind: Link, satellites: [&Satellite; 2], date: Epoch, corrections: &[Correction]) -> Option<f64> {
+pub fn measure_link_corrected(kind: Link, satellites: [&Satellite; 2], date: Epoch, corrections: &[Correction]) -> Result<f64, Error> {
     let (value, traced) = links::trace(kind, satellites, date)?;
     correct(kind, satellites, traced, corrections, value)
 }
 
 /// The same with the derivatives of [`super::super::measure_link_with_parameters`], which these corrections do not change.
-pub fn measure_link_corrected_with_parameters(kind: Link, satellites: [&Satellite; 2], date: Epoch, corrections: &[Correction], chosen: u32) -> Option<[f64; 20]> {
-    Some(estimate_link_corrected::<19>(kind, satellites, date, corrections, Unknowns::bits(12, chosen))?.0.row())
+pub fn measure_link_corrected_with_parameters(kind: Link, satellites: [&Satellite; 2], date: Epoch, corrections: &[Correction], chosen: u32) -> Result<[f64; 20], Error> {
+    Ok(estimate_link_corrected::<19>(kind, satellites, date, corrections, Unknowns::bits(12, chosen))?.0.row())
 }
 
-fn estimate_link_corrected<const N: usize>(kind: Link, satellites: [&Satellite; 2], date: Epoch, corrections: &[Correction], unknowns: Unknowns) -> Option<(Gradient<N>, Epoch)> {
+fn estimate_link_corrected<const N: usize>(kind: Link, satellites: [&Satellite; 2], date: Epoch, corrections: &[Correction], unknowns: Unknowns) -> Result<(Gradient<N>, Epoch), Error> {
     let (mut value, traced) = links::estimate(kind, satellites, date, unknowns)?;
     let turn = traced.turn;
     value.v = correct(kind, satellites, traced, corrections, value.v)?;
-    Some((value, turn))
+    Ok((value, turn))
 }
 
 /// The same for what is to be `found` of all [`PARAMETERS`] and for the numbers of clock models, and when the other satellite sent or returned the signal.
-pub(crate) fn estimate_link_found(kind: Link, satellites: [&Satellite; 2], date: Epoch, corrections: &[Correction], found: &Found) -> Option<(Gradient<{ 12 + PARAMETERS }>, ByNumber, Epoch)> {
+pub(crate) fn estimate_link_found(kind: Link, satellites: [&Satellite; 2], date: Epoch, corrections: &[Correction], found: &Found) -> Result<(Gradient<{ 12 + PARAMETERS }>, ByNumber, Epoch), Error> {
     let clocks = satellites.map(|s| &s.clock);
     if clocks.iter().all(|c| c.variables().is_empty()) {
         let (row, turn) = estimate_link_corrected::<19>(kind, satellites, date, corrections, Unknowns::bits(12, bits(found)))?;
-        return Some((spread(row, 12), ByNumber::new(), turn));
+        return Ok((spread(row, 12), ByNumber::new(), turn));
     }
     // for a range, Orekit takes the first place of a number that both clocks have
     let last = !matches!(kind, Link::Range { .. });
     let ((row, turn), columns) = Columns::with(&distinct(numbers(clocks, found), last), few(found), PARAMETERS, |c| estimate_link_corrected::<{ 12 + PARAMETERS }>(kind, satellites, date, corrections, Unknowns::columns(12, c)))?;
     let by_number = columns.by_number(12, [row, Gradient::constant(0.0)], &distinct(clocks.iter().flat_map(|c| c.variables()).collect(), last));
-    Some((spread(columns.slots::<{ 12 + PARAMETERS }, 19>(12, row), 12), by_number, turn))
+    Ok((spread(columns.slots::<{ 12 + PARAMETERS }, 19>(12, row), 12), by_number, turn))
 }
 
 /// As here the ambiguity comes right after the clocks, and nothing else.
@@ -56,7 +57,7 @@ fn spread<const N: usize, const M: usize>(row: Gradient<N>, first: usize) -> Gra
 
 /// The measurement of [`super::super::measure_from`], with corrections. The Earth matters for the ionosphere only.
 #[allow(clippy::too_many_arguments)]
-pub fn measure_from_corrected<'s>(earth: &Earth, ellipsoid: &Ellipsoid, kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Option<Satellite<'s>>, satellite: &Satellite, date: Epoch, corrections: Corrections) -> Option<f64> {
+pub fn measure_from_corrected<'s>(earth: &Earth, ellipsoid: &Ellipsoid, kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Result<Satellite<'s>, Error>, satellite: &Satellite, date: Epoch, corrections: Corrections) -> Result<f64, Error> {
     let way = oneway::way(satellite, date, clock, |d| sender(d).map(|s| (s.position, s.velocity)))?;
     let ends = way.ends();
     correct_from((earth, ellipsoid), kind, sender, satellite, ends, corrections, kind.value(way, kind.ambiguity()))
@@ -64,32 +65,32 @@ pub fn measure_from_corrected<'s>(earth: &Earth, ellipsoid: &Ellipsoid, kind: On
 
 /// The same with the derivatives of [`super::super::measure_from_with_derivatives`], to which only the ionosphere adds something.
 #[allow(clippy::too_many_arguments)]
-pub fn measure_from_corrected_with_derivatives<'s>(earth: &Earth, ellipsoid: &Ellipsoid, kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Option<Satellite<'s>>, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32)
-    -> Option<([f64; 14], ByNumber)> {
+pub fn measure_from_corrected_with_derivatives<'s>(earth: &Earth, ellipsoid: &Ellipsoid, kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Result<Satellite<'s>, Error>, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32)
+    -> Result<([f64; 14], ByNumber), Error> {
     let (value, numbers) = estimate_from::<13>((earth, ellipsoid), kind, clock, sender, satellite, date, corrections, Unknowns::bits(6, chosen))?;
-    Some((Gradient::row(value), numbers))
+    Ok((Gradient::row(value), numbers))
 }
 
 /// The same for what is to be `found` of all [`PARAMETERS`] and for the numbers of clock models.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn estimate_from_found<'s>(earth: &Earth, ellipsoid: &Ellipsoid, kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Option<Satellite<'s>>, satellite: &Satellite, date: Epoch, corrections: Corrections, found: &Found)
-    -> Option<(Gradient<{ 6 + PARAMETERS }>, ByNumber)> {
+pub(crate) fn estimate_from_found<'s>(earth: &Earth, ellipsoid: &Ellipsoid, kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Result<Satellite<'s>, Error>, satellite: &Satellite, date: Epoch, corrections: Corrections, found: &Found)
+    -> Result<(Gradient<{ 6 + PARAMETERS }>, ByNumber), Error> {
     let clocks = [&satellite.clock, clock];
     if clocks.iter().all(|c| c.variables().is_empty()) {
         let (row, numbers) = estimate_from::<13>((earth, ellipsoid), kind, clock, sender, satellite, date, corrections, Unknowns::bits(6, bits(found)))?;
-        return Some((spread(row, 6), numbers));
+        return Ok((spread(row, 6), numbers));
     }
     let ((row, numbers), columns) = Columns::with(&distinct(numbers(clocks, found), true), few(found), PARAMETERS, |c| {
         estimate_from::<{ 6 + PARAMETERS }>((earth, ellipsoid), kind, clock, &sender, satellite, date, corrections, Unknowns::columns(6, c))
     })?;
     let mut all = columns.by_number(6, [row, Gradient::constant(0.0)], &distinct(clocks.iter().flat_map(|c| c.variables()).collect(), true));
     for (number, change) in numbers { collect(&mut all, Some(number), change[0]); }
-    Some((spread(columns.slots::<{ 6 + PARAMETERS }, 13>(6, row), 6), all))
+    Ok((spread(columns.slots::<{ 6 + PARAMETERS }, 13>(6, row), 6), all))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn estimate_from<'s, const N: usize>((earth, ellipsoid): (&Earth, &Ellipsoid), kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Option<Satellite<'s>>, satellite: &Satellite, date: Epoch, corrections: Corrections, unknowns: Unknowns)
-    -> Option<(Gradient<N>, ByNumber)> {
+fn estimate_from<'s, const N: usize>((earth, ellipsoid): (&Earth, &Ellipsoid), kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Result<Satellite<'s>, Error>, satellite: &Satellite, date: Epoch, corrections: Corrections, unknowns: Unknowns)
+    -> Result<(Gradient<N>, ByNumber), Error> {
     let way = oneway::way_from(clock, &sender, satellite, date, unknowns)?;
     let (ends, mut value) = (way.ends(), kind.value(way, unknowns.number(6, kind.ambiguity())));
     let mut numbers = ByNumber::new();
@@ -100,14 +101,14 @@ fn estimate_from<'s, const N: usize>((earth, ellipsoid): (&Earth, &Ellipsoid), k
             add(&mut value, 1.0, change);
             collect(&mut numbers, found, by_content);
             // of the parameters of the clock, Orekit only looks at the bias here, for which there must be just one with such a name
-            if let Clock::Model(model, _) = clock { collect(&mut numbers, model.bias?.found, none(change.v)); } else { unknowns.add(3, &mut value, none(change.v)); }
+            if let Clock::Model(model, _) = clock { collect(&mut numbers, model.bias.as_ref().map_err(Error::clone)?.found, none(change.v)); } else { unknowns.add(3, &mut value, none(change.v)); }
         }
     }
     value.v = correct_from((earth, ellipsoid), kind, sender, satellite, ends, corrections, value.v)?;
-    Some((value, numbers))
+    Ok((value, numbers))
 }
 
-fn correct(kind: Link, given: [&Satellite; 2], traced: Traced, corrections: &[Correction], mut value: f64) -> Option<f64> {
+fn correct(kind: Link, given: [&Satellite; 2], traced: Traced, corrections: &[Correction], mut value: f64) -> Result<f64, Error> {
     let sort = match kind { Link::Range { .. } => Sort::Length, Link::OneWay(kind) => kind.into() };
     let ends = &traced.ends[..traced.count];
     // Orekit goes on from where the satellites were when the signal was at the other one, if it is a range
@@ -127,10 +128,10 @@ fn correct(kind: Link, given: [&Satellite; 2], traced: Traced, corrections: &[Co
             }
         } else { c.by_ends(sort, ends, &[*given[0], *given[1]])? };
     }
-    Some(value)
+    Ok(value)
 }
 
-fn correct_from<'s>((earth, ellipsoid): (&Earth, &Ellipsoid), kind: OneWay, sender: impl Fn(Epoch) -> Option<Satellite<'s>>, satellite: &Satellite, ends: [End; 2], corrections: Corrections, mut value: f64) -> Option<f64> {
+fn correct_from<'s>((earth, ellipsoid): (&Earth, &Ellipsoid), kind: OneWay, sender: impl Fn(Epoch) -> Result<Satellite<'s>, Error>, satellite: &Satellite, ends: [End; 2], corrections: Corrections, mut value: f64) -> Result<f64, Error> {
     let sort = kind.into();
     for c in corrections.all {
         if let (OneWay::Range, Some(Medium::Ionosphere(source, frequency, _))) = (kind, c.medium(corrections.others)) {
@@ -144,5 +145,5 @@ fn correct_from<'s>((earth, ellipsoid): (&Earth, &Ellipsoid), kind: OneWay, send
             if let Sort::Cycles(wavelength) = sort { more / wavelength } else { more }
         } else { c.by_ends(sort, &ends, &[*satellite])? };
     }
-    Some(value)
+    Ok(value)
 }

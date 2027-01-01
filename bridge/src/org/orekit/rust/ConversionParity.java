@@ -102,6 +102,15 @@ public final class ConversionParity {
         return new SpacecraftState(new CartesianOrbit(new PVCoordinates(moved(r, p.getPosition(), size), moved(r, p.getVelocity(), rate)), o.getFrame(), o.getDate(), o.getMu()));
     }
 
+    /** The numbers of both, or not numbers after comparing why there are none. */
+    static double[][] both(String what, int size, java.util.function.Supplier<double[]> orekit, java.util.function.Supplier<Fit> ours) {
+        double[] want = InterpolationParity.tried(size + 2, orekit);
+        RuntimeException why = InterpolationParity.why();
+        Fit fit = ours.get();
+        InterpolationParity.judge(what, why, array(fit, size), fit::why);
+        return new double[][] {want, array(fit, size)};
+    }
+
     static double[] array(Fit f, int size) {
         double[] out = new double[size + 2];
         Arrays.fill(out, Double.NaN);
@@ -162,8 +171,8 @@ public final class ConversionParity {
             c.guess.getType().mapOrbitToArray(c.guess, c.angle, y, null);
             Row guess = new Row(c.guess.getType(), c.angle, false, false, c.guess.getMu(), y, null, null);
             List<Place> places = c.states.stream().map(s -> new Place(s.getDate(), s.getPVCoordinates(), s.getOrbit().getMu())).toList();
-            return new double[][] {InterpolationParity.tried(size + 2, () -> orekit(w.builder(c.setup, c.guess, c.angle), kind == Kind.NUMERICAL_WITH_DERIVATIVES, c.states, c.request, c.setup.free)),
-                array(w.rust(c.setup, c.start, guess, places, c.request), size)};
+            return both(c.what, size, () -> orekit(w.builder(c.setup, c.guess, c.angle), kind == Kind.NUMERICAL_WITH_DERIVATIVES, c.states, c.request, c.setup.free),
+                () -> w.rust(c.setup, c.start, guess, places, c.request));
         }).toArray(double[][][]::new);
         Count count = new Count();
         for (int i = 0; i < n; i++) count.compare(cases.get(i).what, both[i][0], both[i][1]);
@@ -181,13 +190,16 @@ public final class ConversionParity {
             Orbit exact = new CartesianOrbit(AnalyticalParity.orbit(r, model == Model.ECKSTEIN_HECHLER, start).getPVCoordinates(), GCRF, start, mu);
             // the other elements do not exist for orbits that leave the Earth, nor some of them for those opposite to its rotation
             Orbit orbit = exact.getI() > 3.1 || !exact.isElliptical() ? exact : InterpolationParity.TYPES[r.nextInt(4)].convertType(exact);
+            String what = i + " " + orbit + ", threshold " + threshold + ", iterations " + most;
             double[] want = InterpolationParity.tried(8, () -> {
                 var c = new LeastSquaresConverter(theory, new LevenbergMarquardtOptimizer(), threshold, most);
                 return array(c.convertToMean(orbit), c.getRMS(), c.getIterationsNb());
             });
+            RuntimeException why = InterpolationParity.why();
             Mean m = RustConversion.mean(w.ctx, model, field, new Place(start, orbit.getPVCoordinates(), mu), threshold, most);
+            if (m == null) InterpolationParity.judge(what, why, new double[] {Double.NaN}, () -> RustErrors.last(w.ctx, ""));
             double[] got = InterpolationParity.tried(8, () -> array(theory.postprocessing(orbit, new CartesianOrbit(m.state(), GCRF, start, mu)), m.rms(), m.iterations()));
-            count.compare(i + " " + orbit + ", threshold " + threshold + ", iterations " + most, want, got);
+            count.compare(what, want, got);
         }
         count.report("mean elements by least squares, " + model);
     }
@@ -218,8 +230,10 @@ public final class ConversionParity {
                 boolean drag = r.nextBoolean();
                 Request request = request(r);
                 List<Place> places = states.stream().map(s -> new Place(s.getDate(), s.getPVCoordinates(), s.getOrbit().getMu())).toList();
-                double[] want = InterpolationParity.tried(drag ? 9 : 8, () -> orekit(new TLEPropagatorBuilder(new FixedPointTleGenerationAlgorithm(guess)), false, states, request, drag ? List.of("BSTAR") : List.of()));
-                count.compare(i + " " + Satellites.KINDS[kind] + ", " + states.size() + " dates, error " + error + ", " + request, want, array(RustConversion.tle(ctx, guess, drag, places, request), drag ? 7 : 6));
+                String what = i + " " + Satellites.KINDS[kind] + ", " + states.size() + " dates, error " + error + ", " + request;
+                double[][] both = both(what, drag ? 7 : 6, () -> orekit(new TLEPropagatorBuilder(new FixedPointTleGenerationAlgorithm(guess)), false, states, request, drag ? List.of("BSTAR") : List.of()),
+                    () -> RustConversion.tle(ctx, guess, drag, places, request));
+                count.compare(what, both[0], both[1]);
             }
             count.report("two-line elements fitted, " + Satellites.KINDS[kind]);
         }
@@ -238,6 +252,7 @@ public final class ConversionParity {
             for (Model m : List.of(Model.BROUWER_LYDDANE, Model.ECKSTEIN_HECHLER)) means(world, 2 * n, start, m);
             tles(ctx, n / 4, TimeScalesFactory.getUTC());
         }
+        System.out.println(RustErrors.compared());
         System.out.println(InterpolationParity.failures == 0 ? "ALL BIT-IDENTICAL" : InterpolationParity.failures + " VALUES DIFFER");
         System.exit(InterpolationParity.failures == 0 ? 0 : 1);
     }

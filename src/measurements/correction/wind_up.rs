@@ -3,6 +3,7 @@ use super::super::oneway::wind_up;
 use super::super::passage::{Case, End};
 use super::super::Satellite;
 use super::ends::mount;
+use crate::errors::Error;
 use crate::lof::Lof;
 use crate::math::fast::TWO_PI;
 use crate::math::{Rotation, Vector3};
@@ -17,7 +18,7 @@ impl Dipoles {
     pub const STATION: Self = Self { pair: [Vector3::PLUS_I, Vector3::PLUS_J], local: None, turn: Rotation::IDENTITY };
 
     /// In GCRF, `steps` after a given state.
-    fn at(&self, given: &Satellite, steps: &[f64]) -> Option<[Vector3; 2]> { Some(self.turned(mount(given, self.local, self.turn, steps.iter().copied())?.rotation)) }
+    fn at(&self, given: &Satellite, steps: &[f64]) -> Result<[Vector3; 2], Error> { Ok(self.turned(mount(given, self.local, self.turn, steps.iter().copied())?.rotation)) }
 
     fn turned(&self, axes: Rotation) -> [Vector3; 2] { self.pair.map(|d| axes.apply(d)) }
 }
@@ -43,15 +44,15 @@ impl WindUp {
     }
 
     /// Of the phase of a satellite at a station.
-    pub(super) fn at_station(&self, case: &Case) -> Option<f64> {
+    pub(super) fn at_station(&self, case: &Case) -> Result<f64, Error> {
         let (ends, passage) = (case.ends()?.0, case.passage);
         // Orekit corrects this date a second time for the clock
         let station = case.observer.at_rest_in_sky(case.earth, case.observer.clock.correct(passage.dates[1])?);
-        Some(self.cycles(&ends, [self.own.at(case.satellite, &passage.steps[..1])?, self.other.turned(station.rotation)]))
+        Ok(self.cycles(&ends, [self.own.at(case.satellite, &passage.steps[..1])?, self.other.turned(station.rotation)]))
     }
 
     /// Of a signal from the `other` satellite at the `own` one, which are turned as they are in these states.
-    pub(super) fn between(&self, ends: &[End], own: &Satellite, other: &Satellite) -> Option<f64> { Some(self.cycles(ends, [self.other.at(other, &[])?, self.own.at(own, &[])?])) }
+    pub(super) fn between(&self, ends: &[End], own: &Satellite, other: &Satellite) -> Result<f64, Error> { Ok(self.cycles(ends, [self.other.at(other, &[])?, self.own.at(own, &[])?])) }
 }
 
 #[cfg(test)]

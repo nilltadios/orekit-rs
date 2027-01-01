@@ -105,21 +105,17 @@ public final class ForceFitParity {
     }
 
     /** What a fit gave: why there is none, the elements, the residuals and the evaluations, and all parameters. */
-    record Result(Failure failure, String message, double[] numbers, List<long[]> parameters) {
+    record Result(Failure failure, RustErrors.Error why, double[] numbers, List<long[]> parameters) {
         static Result of(Fit f) {
-            String message = f.failure() == Failure.INCONSISTENT ? inconsistent(f.names().getFirst()) : f.failure() != Failure.NO_SUCH_NAME ? null
-                : new OrekitException(OrekitMessages.UNSUPPORTED_PARAMETER_NAME, f.names().getFirst(), String.join(", ", f.names().subList(1, f.names().size()))).getMessage();
-            return new Result(f.failure(), message, f.values() == null ? new double[0] : DoubleStream.concat(Arrays.stream(f.values()), DoubleStream.of(f.rms(), f.evaluations())).toArray(), f.parameters());
+            return new Result(f.failure(), f.why(), f.values() == null ? new double[0] : DoubleStream.concat(Arrays.stream(f.values()), DoubleStream.of(f.rms(), f.evaluations())).toArray(), f.parameters());
         }
 
-        private static String inconsistent(String name) {
-            String burn = name.substring(0, name.lastIndexOf('_'));
-            return new OrekitException(OrekitMessages.INCONSISTENT_SELECTION, burn + "_START", burn + "_STOP", burn + "_MEDIAN", burn + "_DURATION").getMessage();
-        }
+        static Result failed(Failure failure, RuntimeException e) { return new Result(failure, e == null ? null : RustErrors.of(e), new double[0], List.of()); }
 
         /** Where two of them differ, or null. */
         String unlike(Result got) {
-            if (failure != got.failure || !Objects.equals(message, got.message)) return failure + " " + message + " but got " + got.failure + " " + got.message;
+            if (failure != got.failure) return failure + " " + why + " but got " + got.failure + " " + got.why;
+            if (failure != Failure.NONE) return RustErrors.difference(why, "an error without a message", got.why, false);
             if (numbers.length != got.numbers.length) return numbers.length + " numbers but got " + got.numbers.length;
             for (int i = 0; i < numbers.length; i++) if (!MathParity.same(numbers[i], got.numbers[i])) return "number " + i + " of " + Arrays.toString(numbers) + "\n        got " + Arrays.toString(got.numbers);
             if (parameters.size() != got.parameters.size()) return parameters.size() + " parameters but got " + got.parameters.size();
@@ -149,14 +145,14 @@ public final class ForceFitParity {
             Failure failure = why == OrekitMessages.UNSUPPORTED_PARAMETER_NAME ? Failure.NO_SUCH_NAME : why == OrekitMessages.ORBIT_TYPE_NOT_ALLOWED ? Failure.NOT_CARTESIAN : why == OrekitMessages.INCONSISTENT_SELECTION ? Failure.INCONSISTENT
                 : why == LocalizedCoreFormats.MAX_COUNT_EXCEEDED && first.equals(q.iterations()) ? Failure.TOO_MANY_ITERATIONS
                 : LEAST_SQUARES.contains(why) ? Failure.SEARCH : Failure.NO_ORBIT;
-            return new Result(failure, failure == Failure.NO_SUCH_NAME || failure == Failure.INCONSISTENT ? e.getMessage() : null, new double[0], List.of());
+            return Result.failed(failure, e);
         } catch (NullPointerException e) {
             // sunlight on a satellite that is lost, F354
             EstimationParity.rethrowUnlessLimb(e);
-            return new Result(Failure.NO_ORBIT, null, new double[0], List.of());
+            return Result.failed(Failure.NO_ORBIT, e);
         } catch (IndexOutOfBoundsException e) {
             // there are no states
-            return new Result(Failure.NO_ORBIT, null, new double[0], List.of());
+            return Result.failed(Failure.NO_ORBIT, e);
         }
     }
     private static final Set<Localizable> LEAST_SQUARES = Set.of(org.hipparchus.optim.LocalizedOptimFormats.UNABLE_TO_PERFORM_QR_DECOMPOSITION_ON_JACOBIAN, org.hipparchus.optim.LocalizedOptimFormats.TOO_SMALL_COST_RELATIVE_TOLERANCE,
@@ -231,6 +227,7 @@ public final class ForceFitParity {
         report("fits, " + way.title + String.format(", %d cases", cases), sums[0], sums[1], "");
         boolean every = cases < 200 || one >= 0 || kinds.all();
         System.out.println((every ? "PASS" : "FAIL") + " kinds of cases, " + way.title + ": " + kinds);
+        System.out.println(RustErrors.compared());
         if (!every) failures++;
     }
 
@@ -297,7 +294,7 @@ public final class ForceFitParity {
         boolean unreached = way == Way.DERIVATIVES && type == OrbitParamsType.CARTESIAN && want.failure != Failure.NO_SUCH_NAME && want.failure != Failure.INCONSISTENT
             && (end.compareTo(start) <= 0 || states.stream().anyMatch(s -> s.getDate().compareTo(end) > 0));
         own.count("places that are never reached", unreached);
-        if (unreached) want = new Result(Failure.UNREACHED, null, new double[0], List.of());
+        if (unreached) want = Result.failed(Failure.UNREACHED, null);
         String unlike = want.unlike(got);
         if (unlike != null) System.out.println(what + ": " + unlike);
         parameters(own, free, builder.getPropagationParametersDrivers().getDrivers(), request, fixed, length, both);

@@ -6,6 +6,7 @@ use super::partials::deep::{effects, pull, Place, Slow};
 use super::partials::Now;
 use super::MU;
 use crate::analytical::partials::normalized;
+use crate::errors::Error;
 use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Real, Triple};
@@ -13,8 +14,8 @@ use crate::orbits::smooth::{Settling, Smooth};
 use crate::time::DateTime;
 use std::f64::consts::{PI, TAU};
 
-/// Osculating position and velocity in TEME for mean Keplerian elements with the mean anomaly. `None` if the eccentricity is too large.
-pub(crate) fn at_epoch<const N: usize>([a, e, i, perigee, node, anomaly]: [Gradient<N>; 6], epoch: &DateTime) -> Option<[Triple<Gradient<N>>; 2]> {
+/// Osculating position and velocity in TEME for mean Keplerian elements with the mean anomaly. An error if the eccentricity is too large.
+pub(crate) fn at_epoch<const N: usize>([a, e, i, perigee, node, anomaly]: [Gradient<N>; 6], epoch: &DateTime) -> Result<[Triple<Gradient<N>>; 2], Error> {
     let [perigee, node, anomaly] = [perigee, node, anomaly].map(|x| normalized(x, PI));
     let n = (a.inverse() * MU).sqrt() / a * 60.0;
     let a1 = semi_major_axis(n);
@@ -30,10 +31,10 @@ pub(crate) fn at_epoch<const N: usize>([a, e, i, perigee, node, anomaly]: [Gradi
 
     if TAU / (n.v * 1440.0) >= 1.0 / 6.4 {
         let place = Place { e, i, turn, perigee: perigee.sin_cos(), node: node.sin_cos(), n, e2, beta2, beta };
-        return deep(Slow { xll: anomaly, omgadf: perigee, xnode: node, em: e, xinc: i, xn: n }, &place, &sky(epoch)).state().ok();
+        return Ok(deep(Slow { xll: anomaly, omgadf: perigee, xnode: node, em: e, xinc: i, xn: n }, &place, &sky(epoch)).state()?);
     }
     let e = if e.v < 1e-6 { <Gradient<N> as Real>::constant(1e-6) } else { e };
-    Now { a, e, i, omega: perigee, xl: anomaly + perigee + node, xnode: node, cosi0: turn.1, sini0: turn.0 }.state().ok()
+    Ok(Now { a, e, i, omega: perigee, xl: anomaly + perigee + node, xnode: node, cosi0: turn.1, sini0: turn.0 }.state()?)
 }
 
 fn semi_major_axis<const N: usize>(n: Gradient<N>) -> Gradient<N> { let x = n.inverse() * XKE; (x * x).cbrt() }

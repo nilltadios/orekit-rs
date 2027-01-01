@@ -332,7 +332,7 @@ public final class CorrectionParity {
     /** The derivatives with respect to the numbers of the delays. */
     static long compareNumbers(PrintStream out, String name, int n, double[][] got, IntFunction<ObservedMeasurement<?>> measurement, IntFunction<SpacecraftState[]> states) {
         if (IntStream.range(0, n).noneMatch(i -> measurement.apply(i).getParametersDrivers().stream().anyMatch(d -> d.getName().startsWith(KNOWN)))) return 0;
-        return compare(out, name + ", by the numbers of delays", NUMBERS, 1, got, i -> {
+        return compare(out, null, name + ", by the numbers of delays", NUMBERS, 1, got, i -> {
             EstimatedMeasurement<?> e;
             // compared before
             try { e = measurement.apply(i).estimate(0, 0, states.apply(i)); } catch (RuntimeException fails) { return got[i]; }

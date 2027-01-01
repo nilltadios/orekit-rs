@@ -14,6 +14,7 @@ pub use links::{measure_from_corrected, measure_from_corrected_with_derivatives,
 use super::partials::{chosen, estimate, estimate_modelled, AMBIGUITY, G, PARAMETERS, WITHOUT_SHIFT};
 use super::passage::{passage, Case, Passage};
 use super::{Clock, Found, Kind, Observer, Satellite};
+use crate::errors::Error;
 use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
 use crate::frames::Earth;
 use crate::ionosphere;
@@ -66,7 +67,7 @@ impl Correction<'_> {
     }
 
     /// Changes the values of a measurement.
-    pub(crate) fn apply(&self, case: &Case, values: &mut [f64; 2]) -> Option<()> {
+    pub(crate) fn apply(&self, case: &Case, values: &mut [f64; 2]) -> Result<(), Error> {
         match self {
             Self::Refraction(refraction) => if let Kind::AzimuthElevation { .. } = case.kind { values[1] += refraction.at(values[1]) },
             Self::ParallacticRefraction { height, index } => angles::parallactic_refraction(case, *height, *index, values)?,
@@ -80,7 +81,7 @@ impl Correction<'_> {
             },
             _ => {
                 let sort = Sort::of(case.kind);
-                if !self.matters(sort) || matches!((self, case.kind), (Self::Antennas(..) | Self::WindUp(_), Kind::OneWay(_))) { return Some(()); }
+                if !self.matters(sort) || matches!((self, case.kind), (Self::Antennas(..) | Self::WindUp(_), Kind::OneWay(_))) { return Ok(()); }
                 values[0] += match self {
                     Self::Antennas(own, other) => ends::antennas(case, sort, own, other)?,
                     Self::WindUp(turning) => turning.at_station(case)?,
@@ -91,24 +92,24 @@ impl Correction<'_> {
                 };
             }
         }
-        Some(())
+        Ok(())
     }
 
     /// The same, and their derivatives for the state of the satellite, those of the [`PARAMETERS`] that are `chosen` and the `numbers` of this correction, as far as Orekit has them.
-    pub(crate) fn apply_with_derivatives<const N: usize>(&self, case: &Case, chosen: u32, rows: &mut [Gradient<N>; 2], numbers: &mut ByNumber) -> Option<()> {
+    pub(crate) fn apply_with_derivatives<const N: usize>(&self, case: &Case, chosen: u32, rows: &mut [Gradient<N>; 2], numbers: &mut ByNumber) -> Result<(), Error> {
         let mut values = rows.map(|r| r.v);
         if let (Self::Aberration { .. } | Self::AberrationBy(_), Kind::RaDec { near, axes }) = (self, case.kind) {
             angles::aberration_with_derivatives(case, self.barycenter(case, *axes), *near, *axes, chosen, rows);
-            return Some(());
+            return Ok(());
         }
         if let Some(medium) = self.medium(case.others) {
             let whole = atmosphere::derivatives(case, medium, chosen, rows, numbers)?;
             // for two stations that receive, or a signal that comes back over both, Orekit takes the values that come with the derivatives
-            if let (Kind::ArrivalTime { .. } | Kind::TurnAroundRange { .. }, Some(value)) = (case.kind, whole) { rows[0].v = value; return Some(()); }
+            if let (Kind::ArrivalTime { .. } | Kind::TurnAroundRange { .. }, Some(value)) = (case.kind, whole) { rows[0].v = value; return Ok(()); }
         }
         self.apply(case, &mut values)?;
         for (row, v) in rows.iter_mut().zip(values) { row.v = v; }
-        Some(())
+        Ok(())
     }
 
     /// Velocity of the barycenter of the solar system for the aberration, in axes to which `axes` leads from GCRF.
@@ -131,23 +132,23 @@ impl Correction<'_> {
 }
 
 /// The same as [`super::measure`], with corrections, one after the other.
-pub fn measure_corrected(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections) -> Option<[f64; 2]> {
+pub fn measure_corrected(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections) -> Result<[f64; 2], Error> {
     let mut values = super::measure(kind, earth, observer, satellite, date)?;
-    if corrections.all.is_empty() { return Some(values); }
+    if corrections.all.is_empty() { return Ok(values); }
     let passage = passage(kind, earth, observer, satellite, date)?;
     let case = Case { kind: &kind, earth, observer, satellite, date, passage: &passage, others: corrections.others };
     for c in corrections.all { c.apply(&case, &mut values)?; }
-    Some(values)
+    Ok(values)
 }
 
 /// The same as [`super::measure_with_parameters`], with corrections, and the derivatives of the first value for the numbers in these that are to be found.
-pub fn measure_corrected_with_parameters(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<([[f64; 7 + PARAMETERS]; 2], ByNumber)> {
+pub fn measure_corrected_with_parameters(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Result<([[f64; 7 + PARAMETERS]; 2], ByNumber), Error> {
     let (rows, _, numbers) = estimate_chosen(kind, earth, observer, satellite, date, corrections, chosen)?;
-    Some((rows.map(Gradient::row), numbers))
+    Ok((rows.map(Gradient::row), numbers))
 }
 
 /// [`estimate_corrected`] with no more variables than these need.
-fn estimate_chosen(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<Estimated<{ 6 + PARAMETERS }>> {
+fn estimate_chosen(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Result<Estimated<{ 6 + PARAMETERS }>, Error> {
     fn wider<const N: usize>((rows, steps, numbers): Estimated<N>) -> Estimated<{ 6 + PARAMETERS }> { (rows.map(Gradient::wider), steps, numbers) }
     let idle = idle(&kind, &corrections);
     let all = if idle.is_empty() { chosen } else { chosen | 1 << AMBIGUITY };
@@ -158,7 +159,7 @@ fn estimate_chosen(kind: Kind, earth: &Earth, observer: &Observer, satellite: &S
 }
 
 /// The same for the [`PARAMETERS`] that are to be `found`, and also for the numbers of clock models.
-pub(crate) fn estimate_found(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, found: &Found) -> Option<Estimated<{ 6 + PARAMETERS }>> {
+pub(crate) fn estimate_found(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, found: &Found) -> Result<Estimated<{ 6 + PARAMETERS }>, Error> {
     let is_known = |clock: &Clock| clock.variables().is_empty();
     if is_known(&satellite.clock) && is_known(&observer.clock) && kind.second().is_none_or(|o| is_known(&o.clock)) { return estimate_chosen(kind, earth, observer, satellite, date, corrections, chosen(found)); }
     let idle = idle(&kind, &corrections);
@@ -166,7 +167,7 @@ pub(crate) fn estimate_found(kind: Kind, earth: &Earth, observer: &Observer, sat
     all[AMBIGUITY] = found[AMBIGUITY].or(idle.first().copied());
     let (rows, numbers, passage) = estimate_modelled(kind, earth, observer, satellite, date, &all)?;
     let estimated = correct((kind, earth, observer, satellite, date), corrections, chosen(&all), (rows, passage), numbers)?;
-    Some(with_idle(estimated, &idle, found[AMBIGUITY].is_some()))
+    Ok(with_idle(estimated, &idle, found[AMBIGUITY].is_some()))
 }
 
 /// The numbers of an ionosphere that are to be found though Orekit has no derivatives for them, as angles do not get any. What it gives is what becomes of a variable that nothing depends on:
@@ -187,15 +188,15 @@ fn with_idle((mut rows, steps, mut numbers): Estimated<{ 6 + PARAMETERS }>, idle
 /// The values with the derivatives by the state and the [`PARAMETERS`], the seconds from the date of the satellite's state to when it sent or returned the signal, in two steps, and the derivatives by other numbers.
 type Estimated<const N: usize> = ([Gradient<N>; 2], [f64; 2], ByNumber);
 
-fn estimate_corrected<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<Estimated<N>> {
+fn estimate_corrected<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Result<Estimated<N>, Error> {
     correct((kind, earth, observer, satellite, date), corrections, chosen, estimate(kind, earth, observer, satellite, date, chosen)?, ByNumber::new())
 }
 
 fn correct<const N: usize>((kind, earth, observer, satellite, date): (Kind, &Earth, &Observer, &Satellite, Epoch), corrections: Corrections, chosen: u32, (mut rows, passage): ([Gradient<N>; 2], Passage), mut numbers: ByNumber)
-    -> Option<Estimated<N>> {
+    -> Result<Estimated<N>, Error> {
     let case = Case { kind: &kind, earth, observer, satellite, date, passage: &passage, others: corrections.others };
     for c in corrections.all { c.apply_with_derivatives(&case, chosen, &mut rows, &mut numbers)?; }
-    Some((rows, passage.steps, numbers))
+    Ok((rows, passage.steps, numbers))
 }
 
 /// Adds derivatives for a state to those for more numbers.

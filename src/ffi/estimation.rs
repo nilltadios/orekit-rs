@@ -3,17 +3,18 @@ use super::maneuvers::{collect, Maneuver};
 use super::measurements::{some, Around, Effects, Measurement};
 use super::fields::{for_kind, Numbers, Results, Row};
 use super::frames::text;
-use super::errors::keep;
+use super::errors::{keep, made};
 use super::{dsst, forces, partials, Context, Job, Settings, Shared};
 use crate::dsst::Kind as Elements;
 use crate::ellipsoid::Ellipsoid;
+use crate::errors::Error;
 use crate::estimation::initial::{field_herrick_gibbs, gauss, gibbs, gooding, herrick_gibbs, lambert, laplace, RangeGuess};
-use crate::estimation::{fit, fit_mean, Errors, Filter, Fit, Guess, Known, Limits, Matrices, Measurement as Measured, MeanModel, MeanOrbits, Method, Model, Noise, Observation, Outlier, Quantity, Sought, Spread, Threshold, Unfit};
+use crate::estimation::{fit, fit_mean, Errors, Filter, Fit, Guess, Known, Limits, Matrices, Measurement as Measured, MeanModel, MeanOrbits, Method, Model, Noise, Observation, Outlier, Quantity, Sought, Spread, Threshold};
 use crate::lof::Lof;
 use crate::math::polynomial::Polynomial;
 use crate::math::Vector3;
 use crate::measurements::{Corrections, Kind, Link, OneWay, PARAMETERS};
-use crate::propagation::{Forces, Steps};
+use crate::propagation::{Failure, Forces, Steps};
 use crate::time::{Epoch, FieldEpoch};
 use super::slice;
 
@@ -140,7 +141,7 @@ unsafe fn with_models(ctx: &Context, satellites: &[Satellite], given: &Observati
         if more.iter().any(|o| o.more.guidance.is_some() || derivatives && !o.more.differentiable()) { return -8; }
         let names: Vec<usize> = if parameters.is_empty() { Vec::new() } else { unsafe { slice::from_raw_parts(s.names, parameters.len()) }.iter().map(|n| *n as usize).collect() };
         let job = unsafe { &*s.job };
-        let Some(shared) = Shared::new(ctx, s.set, slice::from_ref(job), &more) else { return -1 };
+        let Some(shared) = Shared::new(ctx, s.set, slice::from_ref(job), &more) else { keep(Error::told("the tides have no ephemeris")); return -1 };
         read.push((more, parameters, names, job, shared));
     }
     let mut plans = Vec::with_capacity(satellites.len());
@@ -157,14 +158,12 @@ unsafe fn with_models(ctx: &Context, satellites: &[Satellite], given: &Observati
     run(&sought, &measurements)
 }
 
-/// -1 if there is no propagation, -2 if a signal cannot be followed, -3 if the measurements do not determine the orbit, -4 after too
-/// many iterations, -5 for unknown measurements or biases or no measurements, -6 if the method is stuck, -7 if a covariance is negative.
-fn code(e: Unfit) -> i32 {
-    match e { Unfit::Propagation(_) | Unfit::NoDerivatives => -1, Unfit::Measurement(_) => -2, Unfit::Singular => -3, Unfit::TooManyIterations => -4, Unfit::NoMeasurements => -5, Unfit::Stuck => -6, Unfit::Negative => -7 }
+/// Keeps the error of an estimation: -8 if something is to be found by which a force has no derivatives, otherwise -1.
+pub(super) fn code(e: Error) -> i32 {
+    let code = if e == Failure::NoDerivatives.into() { -8 } else { -1 };
+    keep(e);
+    code
 }
-
-/// The same for what follows the derivatives of an orbit: -8 if Orekit loses them on the way.
-pub(super) fn code_with_derivatives(e: Unfit) -> i32 { if e == Unfit::NoDerivatives { -8 } else { code(e) } }
 
 /// Writes numbers one after the other; those missing are not a number.
 pub(super) fn write(out: &mut [f64], numbers: impl IntoIterator<Item = f64>) {
@@ -184,13 +183,13 @@ impl Search<'_> {
     }
 }
 
-/// See [`Known::from_covariance`]; null if there is nothing.
+/// See [`Known::from_covariance`]; null after an error, which is kept.
 /// # Safety
 /// `covariance` must point to n^2 numbers. The result must be given to [`orekit_rs_known_free`] once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_known_from_covariance(n: usize, covariance: *const f64, symmetry: f64, least: f64) -> *mut Known {
     let rows: Vec<Vec<f64>> = unsafe { slice::from_raw_parts(covariance, n * n) }.chunks(n).map(<[f64]>::to_vec).collect();
-    Known::from_covariance(&rows, symmetry, least).map_or(std::ptr::null_mut(), |k| Box::into_raw(Box::new(k)))
+    made(Known::from_covariance(&rows, symmetry, least))
 }
 
 /// # Safety
@@ -202,7 +201,7 @@ pub unsafe extern "C" fn orekit_rs_known_free(known: *mut Known) { if !known.is_
 /// which they first appear, and numbers of the observations, `summary` gets the root mean square of the residuals, these p numbers, and the covariance by rows, which is
 /// not a number if the measurements do not determine everything; `estimates` gets six estimated values and six residuals for each observation.
 /// The residuals of outliers are not numbers. For `way` see [`Search`].
-/// Returns the number of iterations or an error, see `code_with_derivatives`.
+/// Returns the number of iterations, or `code` for an error, which is kept, and -5 for what is unknown.
 /// # Safety
 /// The pointers must point to as many items as are counted, `estimates` to one for each observation, and `summary` to
 /// 1 + p + (k + p)^2 numbers.
@@ -213,7 +212,7 @@ pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, count: usize, satellites: 
     let satellites = unsafe { slice::from_raw_parts(satellites, count) };
     let mut states = Vec::new();
     let result = unsafe { with_models(ctx, satellites, given, true, |sought, measurements| {
-        let f = match fit(sought, measurements, method, limits) { Ok(f) => f, Err(e) => return code_with_derivatives(e) };
+        let f = match fit(sought, measurements, method, limits) { Ok(f) => f, Err(e) => return code(e) };
         states.clone_from(&f.states);
         report(f, sought.iter().flat_map(|s| s.found).filter(|f| *f).count(), estimates, summary, way.learned)
     }) };
@@ -224,6 +223,7 @@ pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, count: usize, satellites: 
 /// # Safety
 /// As for `orekit_rs_fit`; the covariance is about so many `coordinates` and the parameters.
 unsafe fn report(f: Fit, coordinates: usize, estimates: *mut [f64; 12], summary: *mut f64, learned: *mut *mut Known) -> i32 {
+    if let Err(e) = &f.covariance { keep(e.clone()); }
     unsafe {
         if !learned.is_null() { *learned = Box::into_raw(Box::new(f.known)); }
         for (i, (a, b)) in f.estimates.into_iter().zip(f.residuals).enumerate() { write(&mut *estimates.add(i), a.into_iter().chain(b)); }
@@ -311,8 +311,8 @@ pub(super) fn spread(&[alpha, beta, kappa]: &[f64; 3], n: usize) -> Spread { if 
 
 /// A Kalman filter over the measurements in the order given: an extended one if the `spread` of its errors is null, otherwise an unscented one by Merwe with these alpha, beta and kappa, or by Julier
 /// if alpha is 0. With k coordinates to be found and p parameters and numbers of the observations as for `orekit_rs_fit`, `out` gets for each measurement position, velocity and mass of each satellite, these p
-/// numbers and the covariance by rows, in which the parameters of the forces are in the order of their names, and `estimates` six values as predicted and as corrected for each observation. Returns 0, or an error, see
-/// `code_with_derivatives`; then what was not reached is not a number. If `smoothed` is not null and there is no error, it gets the k coordinates, these numbers and their covariance at the
+/// numbers and the covariance by rows, in which the parameters of the forces are in the order of their names, and `estimates` six values as predicted and as corrected for each observation. Returns 0, or an error as
+/// `orekit_rs_fit`; then what was not reached is not a number. If `smoothed` is not null and there is no error, it gets the k coordinates, these numbers and their covariance at the
 /// start and at each measurement, by all measurements. `matrices` gets for each measurement of m numbers how the k + p unknowns have changed with those before, how the measurement changes with them, the covariance of its
 /// difference from the prediction, and the gain, all by rows; what an unscented filter or an outlier lacks is not a number.
 /// # Safety
@@ -327,7 +327,7 @@ pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, count: usize, satellite
         let sizes: Vec<usize> = if errors.separate == 0 { sought.iter().map(|s| own(s) + others).collect() } else { sought.iter().map(own).chain([others]).collect() };
         let Some(read) = errors.read(&sizes) else { return -5 };
         let first: Vec<Errors> = read.iter().map(Uncertainty::errors).collect();
-        let mut filter = Filter::new(sought, &first[..count], first.get(count).copied());
+        let mut filter = match Filter::new(sought, &first[..count], first.get(count).copied()) { Ok(f) => f, Err(e) => return code(e) };
         let n = filter.covariance().len();
         let each = 7 * count + filter.parameters().len() + n * n;
         let mut out = slice::from_raw_parts_mut(out, each * measurements.len()).chunks_mut(each);
@@ -343,7 +343,7 @@ pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, count: usize, satellite
                     out.for_each(|o| o.fill(f64::NAN));
                     estimates.for_each(|o| o.fill(f64::NAN));
                     matrices.fill(f64::NAN);
-                    return if spread.is_some() { code(e) } else { code_with_derivatives(e) };
+                    return code(e);
                 }
             };
             let Some(out) = out.next() else { return 0 };
@@ -355,7 +355,8 @@ pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, count: usize, satellite
         }
         if !smoothed.is_null() {
             let all = slice::from_raw_parts_mut(smoothed, n * (n + 1) * (measurements.len() + 1));
-            write(all, filter.smoothed().into_iter().flat_map(|s| s.values.into_iter().chain(s.covariance.into_iter().flatten())));
+            let states = match filter.smoothed() { Ok(all) => all, Err(e) => return code(e) };
+            write(all, states.into_iter().flat_map(|s| s.values.into_iter().chain(s.covariance.into_iter().flatten())));
         }
         0
     }) }
@@ -365,7 +366,7 @@ pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, count: usize, satellite
 /// Finds parameters of the forces and numbers of the observations too, as `wanted` says, whose tolerance and manoeuvres are not used; with them there are n unknowns. `out` gets for each measurement the osculating elements, the correction of the n unknowns, its covariance by rows, six values as predicted and as corrected, and the matrices as
 /// `orekit_rs_filter` has them, in room for six numbers;
 /// `last` the date of the last one and the mean elements then, and `values` the parameters and the numbers of the observations.
-/// Returns 0, or an error, see `code`; then what was not reached is not a number.
+/// Returns 0, or an error as `orekit_rs_fit`; then what was not reached is not a number.
 /// # Safety
 /// The settings must be valid, `values` must point to n - 6 numbers, `first` to 2 n^2, and `out` to 18 + n + n^2 + (n + 6)^2 for each measurement.
 #[unsafe(no_mangle)]

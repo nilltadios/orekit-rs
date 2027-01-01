@@ -65,8 +65,10 @@ public final class LeastSquaresMeanParity {
             var c = new LeastSquaresConverter(theory, new LevenbergMarquardtOptimizer(), threshold, most);
             return ConversionParity.array(c.convertToMean(orbit), c.getRMS(), c.getIterationsNb());
         });
+        RuntimeException why = InterpolationParity.why();
         Orbit first = theory.preprocessing(orbit);
         Mean m = ours.find(new Place(orbit.getDate(), first.getPVCoordinates(), orbit.getMu()), threshold, most);
+        if (m == null) InterpolationParity.judge(orbit.toString(), why, new double[] {Double.NaN}, () -> RustErrors.last(null, ""));
         if (m == null) return new double[][] {want, r.doubles(8).map(x -> Double.NaN).toArray()};
         return new double[][] {want, ConversionParity.array(theory.postprocessing(orbit, new CartesianOrbit(m.state(), first.getFrame(), orbit.getDate(), first.getMu())), m.rms(), m.iterations())};
     }
@@ -91,7 +93,7 @@ public final class LeastSquaresMeanParity {
             Orbit o = means.get(i);
             double[] x = ConversionParity.array(o, 0, 0);
             var date = new FieldAbsoluteDate<>(GradientField.getField(6), o.getDate());
-            return new double[][] {InterpolationParity.tried(42, () -> {
+            return InterpolationParity.both(i + " " + o, null, 42, () -> {
                 var p = new FieldVector3D<>(Gradient.variable(6, 0, x[0]), Gradient.variable(6, 1, x[1]), Gradient.variable(6, 2, x[2]));
                 var v = new FieldVector3D<>(Gradient.variable(6, 3, x[3]), Gradient.variable(6, 4, x[4]), Gradient.variable(6, 5, x[5]));
                 var theory = theories.apply(i);
@@ -99,7 +101,7 @@ public final class LeastSquaresMeanParity {
                 theory.preprocessing(o);
                 var there = theory.meanToOsculating(new FieldKeplerianOrbit<>(new FieldPVCoordinates<>(p, v), o.getFrame(), date, Gradient.constant(6, o.getMu()))).getPVCoordinates();
                 return Stream.of(there.getPosition(), there.getVelocity()).flatMap(w -> Arrays.stream(w.toArray())).flatMapToDouble(g -> DoubleStream.concat(DoubleStream.of(g.getValue()), Arrays.stream(g.getGradient()))).toArray();
-            }), ours.apply(i)};
+            }, () -> ours.apply(i));
         }).toArray(double[][][]::new);
         for (int i = 0; i < all.length; i++) count.compare(i + " " + means.get(i), all[i][0], all[i][1]);
         count.report("derivatives of osculating orbits, " + title);
@@ -175,6 +177,7 @@ public final class LeastSquaresMeanParity {
                 if (titles.isEmpty() || Arrays.asList(titles.split(",")).contains(name)) dsst(ctx, name.equals("all 6x6") || name.contains("light") || name.contains("drag") ? Math.max(1, n / 4) : n, name, world);
         }
         if (!compared) throw new IllegalArgumentException("no title is one of " + titles);
+        System.out.println(RustErrors.compared());
         System.out.println(InterpolationParity.failures == 0 ? "ALL BIT-IDENTICAL" : InterpolationParity.failures + " VALUES DIFFER");
         System.exit(InterpolationParity.failures == 0 ? 0 : 1);
     }

@@ -381,11 +381,11 @@ impl<'a> PropagatorBuilder<'a> {
     }
 
     /// Derivatives of position and velocity by the numbers of the orbit, if these are no elements of the orbit that the propagator follows (`getStateJacobianVsBuilderParameters`).
-    pub(crate) fn by_numbers(&self) -> Option<Option<Matrix6>> {
-        Some(match &self.start {
+    pub(crate) fn by_numbers(&self) -> Result<Option<Matrix6>, Error> {
+        Ok(match &self.start {
             Start::Orbit(_) => None,
-            Start::Tle(f) => Some(f.tle(&self.world.earth.utc).by_elements(&self.world.earth.utc).ok()?),
-            Start::Message(f, ..) => Some(f.jacobians(self.world.earth)?.0),
+            Start::Tle(f) => Some(f.tle(&self.world.earth.utc).by_elements(&self.world.earth.utc)?),
+            Start::Message(f, ..) => Some(f.jacobians(self.world.earth).ok_or_else(|| Error::unchecked("the numbers of the message have no derivatives"))?.0),
         })
     }
 

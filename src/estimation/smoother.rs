@@ -1,6 +1,7 @@
 //! Better orbits at all measurements after the last one, by the method of Rauch, Tung and Striebel, as `RtsSmoother`.
 use super::filter::{Filter, Matrix, SINGULAR};
-use super::{Guess, Unfit};
+use super::{singular, Guess};
+use crate::errors::{Error, Hipparchus};
 use crate::math::matrix::{by_transposed, dot_in_blocks, dot_in_pieces, solve_any, transposed};
 use crate::time::Epoch;
 
@@ -16,8 +17,8 @@ pub struct Smoothed { pub date: Epoch, pub values: Vec<f64>, pub covariance: Mat
 
 impl Predicted {
     /// `cross` is the covariance between the prediction, by rows, and the state it was made from.
-    pub fn new(point: &[f64], covariance: &Matrix, mut cross: Matrix) -> Result<Self, Unfit> {
-        if !solve_any(&mut transposed(covariance), &mut cross, SINGULAR) { return Err(Unfit::Singular); }
+    pub fn new(point: &[f64], covariance: &Matrix, mut cross: Matrix) -> Result<Self, Error> {
+        if !solve_any(&mut transposed(covariance), &mut cross, SINGULAR) { return Err(singular()); }
         Ok(Self { point: point.to_vec(), covariance: covariance.clone(), gain: transposed(&cross) })
     }
 }
@@ -39,9 +40,10 @@ impl Filter<'_> {
         Step { date: self.dates[0], unknowns: self.unknowns.clone(), point: self.point.clone(), covariance: self.covariance.clone(), before, in_blocks: self.in_blocks }
     }
 
-    /// The states since [`Self::remember`], each by all measurements until now: first where the filter was then, and then after each measurement.
-    pub fn smoothed(&self) -> Vec<Smoothed> {
+    /// The states since [`Self::remember`], each by all measurements until now, of which there must be one: first where the filter was then, and then after each measurement.
+    pub fn smoothed(&self) -> Result<Vec<Smoothed>, Error> {
         let steps = self.steps.as_deref().unwrap_or(&[]);
+        if steps.len() < 2 { return Err(Hipparchus::ProcessAtLeastOneMeasurement.into()); }
         let mut all: Vec<Smoothed> = Vec::with_capacity(steps.len());
         let mut later: Option<(Vec<f64>, Matrix, &Predicted, bool)> = None;
         for step in steps.iter().rev() {
@@ -57,7 +59,7 @@ impl Filter<'_> {
             later = step.before.as_ref().map(|b| (point, covariance, b, step.in_blocks));
         }
         all.reverse();
-        all
+        Ok(all)
     }
 }
 

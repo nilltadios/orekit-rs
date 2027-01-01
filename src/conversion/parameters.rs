@@ -1,6 +1,7 @@
 //! The parameters of a model that is fitted, besides the elements of its orbit.
-use super::{Model, Unfit};
+use super::Model;
 use crate::dsst::{self, Averaged};
+use crate::errors::{Error, Orekit};
 use crate::forces::{Adjustable, ATTRACTION, CENTRAL_ATTRACTION};
 use crate::parameters::Driver;
 use crate::propagation::{self, consistent, Parameter};
@@ -51,14 +52,21 @@ impl<'a> Parameters<'a> {
     }
 
     /// Those of these names are to be found.
-    pub fn find(&mut self, names: &[&str]) -> Result<(), Unfit> {
+    pub fn find(&mut self, names: &[&str]) -> Result<(), Error> {
         let all = self.all();
-        for (i, name) in names.iter().enumerate() {
-            if !all.iter().any(|d| d.name == *name) { return Err(Unfit::NoSuchName(i)); }
+        for &name in names {
+            if !all.iter().any(|d| d.name == name) {
+                let known: Vec<&str> = all.iter().map(|d| d.name.as_str()).collect();
+                return Err(Error::new(Orekit::UnsupportedParameterName, [name.into(), known.join(", ").into()]));
+            }
             self.select(name, true);
             if let Self::Forces(named) = self {
                 let found: Vec<Parameter> = named.columns().iter().map(|a| a.parameter).collect();
-                if found.iter().any(|p| matches!(p, Parameter::Timing(b, _) if !consistent(*b, &found))) { return Err(Unfit::Inconsistent(i)); }
+                if found.iter().any(|p| matches!(p, Parameter::Timing(b, _) if !consistent(*b, &found))) {
+                    // the name is that of the burn and of this end, its middle or its duration
+                    let burn = name.rsplit_once('_').map_or(name, |n| n.0);
+                    return Err(Error::new(Orekit::InconsistentSelection, ["START", "STOP", "MEDIAN", "DURATION"].map(|end| format!("{burn}_{end}").into())));
+                }
             }
         }
         Ok(())

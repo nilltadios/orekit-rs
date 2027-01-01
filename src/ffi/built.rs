@@ -1,5 +1,6 @@
 //! Orbit determination with builders of propagators.
-use super::estimation::{code_with_derivatives, size_of_matrices, spread, write, write_matrices, Observations, Search, Uncertain};
+use super::estimation::{code, size_of_matrices, spread, write, write_matrices, Observations, Search, Uncertain};
+use super::errors::keep;
 use super::propagator::with_orders;
 use super::tree::Growing;
 use super::Context;
@@ -34,10 +35,11 @@ pub unsafe extern "C" fn orekit_rs_fit_built(ctx: &Context, tree: &Growing, ephe
         given.with(ellipsoid, mu, builders.len(), count, |all| {
             let all = given.together(all)?;
             Some(match fit_built(&ctx.earth, &mut builders, &all, &guesses(others, count), method, limits) {
-                Err(e) => code_with_derivatives(e),
+                Err(e) => code(e),
                 Ok(b) => {
                     for (i, (a, b)) in b.fit.estimates.iter().zip(&b.fit.residuals).enumerate() { write(&mut *estimates.add(i), a.iter().chain(b).copied()); }
                     let n = b.fit.parameters.len();
+                    if let Err(e) = &b.fit.covariance { keep(e.clone()); }
                     let states = b.propagators.iter().flat_map(|p| row(p.initial().as_ref()));
                     write(slice::from_raw_parts_mut(summary, 7 * b.propagators.len() + 1 + n + n * n), states.chain([b.fit.rms]).chain(b.fit.parameters).chain(b.fit.covariance.into_iter().flatten().flatten()));
                     b.fit.iterations as i32
@@ -66,10 +68,10 @@ pub unsafe extern "C" fn orekit_rs_filter_built(ctx: &Context, tree: &Growing, e
             let each = own + size_of_matrices(n, 6);
             let out = slice::from_raw_parts_mut(out, each * all.len());
             out.fill(f64::NAN);
-            let mut filter = match BuiltFilter::new(&ctx.earth, builder, &guesses(others, count), read[0].errors()) { Ok(f) => f, Err(e) => return Some(code_with_derivatives(e)) };
+            let mut filter = match BuiltFilter::new(&ctx.earth, builder, &guesses(others, count), read[0].errors()) { Ok(f) => f, Err(e) => return Some(code(e)) };
             for (m, out) in all.iter().zip(out.chunks_mut(each)) {
                 let parts = match errors.spread { None => filter.update(m), Some(s) => filter.update_unscented(m, &spread(s, n)) };
-                let parts = match parts { Ok(p) => p, Err(e) => return Some(code_with_derivatives(e)) };
+                let parts = match parts { Ok(p) => p, Err(e) => return Some(code(e)) };
                 let (out, told) = out.split_at_mut(own);
                 let width = m.parts()[0].quantity.width();
                 write_matrices(told, filter.matrices(), n, width);

@@ -169,6 +169,7 @@ public final class NamedMeasurementParity {
                 for (ParameterDriver d : all) if (d.getName().equals(name)) { d.setValue(other); now[q] = d.getValue(); }
             }
             List<RustNamed.Values> got = RustNamed.observe(ctx, ground, MU, rust, states, now);
+            var reasons = new RustErrors.Reasons();
             for (int k = 0; k < n; k++) {
                 How h = how.get(k);
                 ObservedMeasurement<?> m = w.seen().get(k).java();
@@ -180,7 +181,7 @@ public final class NamedMeasurementParity {
                 SpacecraftState[] s = states.get(k).stream().map(p -> new SpacecraftState(new CartesianOrbit(p, GCRF, MU))).toArray(SpacecraftState[]::new);
                 int width = m.getDimension();
                 double[] alone = null;
-                try { alone = m.estimateWithoutDerivatives(0, 0, s).getEstimatedValue(); } catch (OrekitException | MathRuntimeException | NullPointerException e) { without++; }
+                try { alone = m.estimateWithoutDerivatives(0, 0, s).getEstimatedValue(); } catch (OrekitException | MathRuntimeException | NullPointerException e) { without++; reasons.add(k, e); }
                 RustNamed.Values v = got.get(k);
                 List<double[]> want = new ArrayList<>(), have = new ArrayList<>();
                 want.add(alone); have.add(Arrays.copyOf(v.alone(), width));
@@ -191,7 +192,7 @@ public final class NamedMeasurementParity {
                 if (shares && !h.shares()) leaveLast(m);
                 EstimatedMeasurement<?> e = null;
                 RuntimeException refused = null;
-                try { e = m.estimate(0, 0, s); } catch (OrekitException | MathRuntimeException | NullPointerException x) { withoutDerivatives++; if (alone != null) refused = x; }
+                try { e = m.estimate(0, 0, s); } catch (OrekitException | MathRuntimeException | NullPointerException x) { withoutDerivatives++; reasons.add(n + k, x); if (alone != null) refused = x; }
                 want.add(e == null ? null : e.getEstimatedValue()); have.add(Arrays.copyOf(v.value(), width));
                 for (int o = 0; o < s.length; o++) for (int j = 0; j < width; j++) { want.add(e == null ? null : e.getStateDerivatives(o)[j]); have.add(v.byState()[o][j]); }
                 List<ParameterDriver> own = m.getParametersDrivers();
@@ -213,6 +214,7 @@ public final class NamedMeasurementParity {
                         (q == 0 ? "value " : q == 1 ? "value with derivatives " : q < want.size() - names.size() ? "by the state " : "by " + names.get(q - want.size() + names.size()) + " ") + j, a, b);
                 }
             }
+            bad += reasons.compare("case " + i, ctx);
         }
         return new Done(values, bad, without, withoutDerivatives, n);
     }
@@ -249,6 +251,7 @@ public final class NamedMeasurementParity {
             done.stream().mapToLong(Done::measurements).sum(), bad, done.stream().mapToLong(Done::values).sum(), done.stream().mapToLong(Done::without).sum(), done.stream().mapToLong(Done::withoutDerivatives).sum());
         boolean all = cases < 2000 || only >= 0 || kinds.all();
         System.out.println((all ? "PASS" : "FAIL") + " kinds of cases: " + kinds);
+        System.out.println("  " + RustErrors.compared());
         System.out.println(bad == 0 && all ? "ALL BIT-IDENTICAL" : bad + " VALUES DIFFER");
         System.exit(bad == 0 && all ? 0 : 1);
     }

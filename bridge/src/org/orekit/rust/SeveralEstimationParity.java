@@ -552,7 +552,8 @@ public final class SeveralEstimationParity {
             for (var list : drivers.subList(1, 3)) for (var d : list.getDrivers()) parameters.add(Math.max(Math.min(d.getReferenceValue() + d.getScale() * point[k++], d.getMaxValue()), d.getMinValue()));
             double[] covariance = new double[k * k];
             Arrays.fill(covariance, Double.NaN);
-            try { covariance = EstimationParity.join(estimator.getPhysicalCovariances(1e-11).getData()); } catch (OrekitException e) { }
+            RustErrors.Error why = null;
+            try { covariance = EstimationParity.join(estimator.getPhysicalCovariances(1e-11).getData()); } catch (OrekitException e) { why = RustErrors.why(e); }
             double[] out = EstimationParity.join(new double[] {estimator.getIterationsCount()}, states, new double[] {estimator.getOptimum().getRMS()}, parameters.stream().mapToDouble(x -> x).toArray(), covariance);
 
             var estimated = tried.stream().filter(x -> Arrays.equals(x.getKey(), point)).findFirst().orElseThrow().getValue();
@@ -565,12 +566,9 @@ public final class SeveralEstimationParity {
                 double[] a = parts(c.groups.get(g), value), b = parts(c.groups.get(g), rest);
                 for (int p = 0; p < a.length; p += 6) { rows.add(Arrays.copyOfRange(a, p, p + 6)); rows.add(Arrays.copyOfRange(b, p, p + 6)); }
             }
-            return EstimationParity.join(out, EstimationParity.join(rows.toArray(double[][]::new)));
-        } catch (OrekitException | MathRuntimeException e) { return new double[] {Double.NaN}; }
+            return EstimationParity.because(why, EstimationParity.join(out, EstimationParity.join(rows.toArray(double[][]::new))));
+        } catch (OrekitException | MathRuntimeException e) { return EstimationParity.because(RustErrors.why(e), new double[] {Double.NaN}); }
     }
-
-    /** What a filter ends with that cannot say what the measurement is after the correction. */
-    static final double[] UNSEEN = { };
 
     /** For each measurement: states, parameters, covariance, and then the values as predicted and as corrected by the parts; null where Orekit throws. */
     static Smoothed orekitFilter(Case c, boolean unscented) {
@@ -613,12 +611,11 @@ public final class SeveralEstimationParity {
                     parts(c.groups.get(i), last[0].getPredictedMeasurement().getEstimatedValue()), parts(c.groups.get(i), last[0].getCorrectedMeasurement().getEstimatedValue()));
                 matrices[i] = EstimationParity.matrices(last[0]);
             }
-            return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> EstimationParity.join(x.getState().toArray(), EstimationParity.join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new), matrices);
+            return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> EstimationParity.join(x.getState().toArray(), EstimationParity.join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new), matrices, null);
         } catch (OrekitException | MathRuntimeException e) {
-            Set<String> where = Arrays.stream(e.getStackTrace()).map(StackTraceElement::getMethodName).collect(Collectors.toSet());
-            if (where.contains("finalizeEstimation") && where.stream().anyMatch(x -> x.startsWith("estimate") && !x.equals("estimationStep"))) out[(int) Arrays.stream(out).filter(Objects::nonNull).count()] = UNSEEN;
-            if (Arrays.stream((e.getCause() == null ? e : e.getCause()).getStackTrace()).anyMatch(s -> s.getMethodName().equals("inverseCrossProducts"))) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = EstimationParity.LOST;
-            return new Smoothed(out, null, matrices);
+            boolean lost = EstimationParity.lost(e);
+            if (lost) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = EstimationParity.LOST;
+            return new Smoothed(out, null, matrices, lost ? null : RustErrors.why(e));
         }
     }
 
@@ -637,17 +634,10 @@ public final class SeveralEstimationParity {
             Smoothed java = orekitFilter(c, way == 1);
             Filtered rust = RustEstimation.filter(ctx, satellites, c.rust.subList(0, c.observations(size)), c.together(size), way == 1 ? c.spread : null, c.errors, c.separate, true);
             double[][] steps = java.after(), smooth = java.smoothed();
-            boolean unseen = false;
             for (int k = 0, first = 0; k < size && steps[k] != EstimationParity.LOST; first += c.groups.get(k++).parts.size()) {
                 double[][] parts = Arrays.copyOfRange(rust.estimates(), first, first + c.groups.get(k).parts.size());
                 double[] same = EstimationParity.join(rust.after()[k], EstimationParity.join(Arrays.stream(parts).map(p -> Arrays.copyOf(p, 6)).toArray(double[][]::new)), EstimationParity.join(Arrays.stream(parts).map(p -> Arrays.copyOfRange(p, 6, 12)).toArray(double[][]::new)));
                 int m = k;
-                // the port goes on then, but without these values
-                if (steps[k] == UNSEEN) {
-                    EstimationParity.check(counts, way, Double.NaN, Arrays.stream(parts).mapToDouble(p -> p[6]).max().getAsDouble(), text, () -> WAYS[f] + " %d, measurement %d after the correction".formatted(i, m));
-                    unseen = true;
-                    break;
-                }
                 if (steps[k] != null && steps[k].length != same.length) throw new IllegalStateException("case " + i + ": " + steps[k].length + " values, but " + same.length);
                 for (int j = 0; j < same.length; j++) {
                     int value = j;
@@ -658,9 +648,11 @@ public final class SeveralEstimationParity {
                 int m = k, value = j;
                 EstimationParity.check(counts, way, java.matrices()[k][j], rust.matrices()[k][j], text, () -> WAYS[f] + " %d, measurement %d, value %d of the matrices".formatted(i, m, value));
             }
+            String reasons = RustErrors.difference(java.why(), rust.why());
+            if (reasons != null && counts[way][1]++ < 3) text.append("  %s %d: %s%n".formatted(WAYS[f], i, reasons));
             if (steps[size - 1] == null) counts[way][3]++;
             if (smooth == null) counts[2][3]++;
-            if (steps[size - 1] != EstimationParity.LOST && !unseen) for (int k = 0; k < rust.smoothed().length; k++) for (int j = 0; j < rust.smoothed()[k].length; j++) {
+            if (steps[size - 1] != EstimationParity.LOST) for (int k = 0; k < rust.smoothed().length; k++) for (int j = 0; j < rust.smoothed()[k].length; j++) {
                 int m = k, value = j;
                 EstimationParity.check(counts, 2, smooth == null ? 0 : smooth[k][j], rust.smoothed()[k][j], text, () -> WAYS[f] + " %d, smoothed %d, value %d".formatted(i, m, value));
             }
@@ -669,12 +661,14 @@ public final class SeveralEstimationParity {
         double[] x = orekit(fitted, names);
         satellites = fitted.fitted();
         Fits fits = RustEstimation.fit(ctx, satellites, fitted.rust, fitted.together(fitted.groups.size()), fitted.method, fitted.threshold, 30, 50);
-        double[] y = fits.iterations() < 0 ? new double[] {Double.NaN} : EstimationParity.join(new double[] {fits.iterations()}, EstimationParity.join(fits.states()), new double[] {fits.rms()}, fits.parameters(), fits.covariance(), EstimationParity.join(fits.estimates()));
+        double[] y = EstimationParity.because(fits.why(), fits.iterations() < 0 ? new double[] {Double.NaN} : EstimationParity.join(new double[] {fits.iterations()}, EstimationParity.join(fits.states()), new double[] {fits.rms()}, fits.parameters(), fits.covariance(), EstimationParity.join(fits.estimates())));
         if (!Double.isNaN(x[0]) && !names.equals(RustEstimation.names(satellites))) { counts[3][1]++; text.append("  fit %d: Orekit names %s, Rust %s%n".formatted(i, names, RustEstimation.names(satellites))); }
         for (int j = 0; j < (Double.isNaN(x[0]) == Double.isNaN(y[0]) ? x.length : 1); j++) {
             int value = j;
             EstimationParity.check(counts, 3, x[j], y[j], text, () -> "fit %d, value %d".formatted(i, value));
         }
+        String reasons = EstimationParity.reasons(x, y);
+        if (reasons != null && counts[3][1]++ < 3) text.append("  fit %d: %s%n".formatted(i, reasons));
         if (Double.isNaN(x[0])) counts[3][3]++;
         return new Result(counts, fits.iterations(), text.toString());
     }
@@ -741,6 +735,7 @@ public final class SeveralEstimationParity {
             System.out.printf("%d iterations of the fits, no result in %s%n", iterations, why);
             failures = Arrays.stream(sum).mapToLong(s -> s[1]).sum();
         }
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

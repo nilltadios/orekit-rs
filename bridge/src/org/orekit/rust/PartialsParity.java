@@ -479,6 +479,7 @@ public final class PartialsParity {
                 differences(w, c, 4, 10000, c.has("balloon") ? 1e-3 : 1e-4);
             }
         }
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

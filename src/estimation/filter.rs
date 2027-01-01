@@ -2,8 +2,9 @@
 use super::smoother::{unscaled, Predicted, Step};
 use super::several::{about, At, Numbers, Picture, Places};
 use super::timings::Timings;
-use super::{rounded, Guess, Measurement, Noise, Observation, Sought, Unfit};
+use super::{rounded, singular, Guess, Measurement, Noise, Observation, Sought};
 use crate::covariance::Place;
+use crate::errors::Error;
 use crate::math::matrix::{by_transposed, dot, dot_in_blocks, dot_in_pieces, identity, product, solve_any, transposed};
 use crate::math::Vector3;
 use crate::propagation::{reach, State};
@@ -58,7 +59,7 @@ pub struct Errors<'a> { pub covariance: &'a [Vec<f64>], pub noise: Noise<'a> }
 /// What a filter makes of a measurement.
 #[derive(Clone, Copy, Debug)]
 pub struct Filtered {
-    /// What the measurement should have been, by the orbit before and after the correction. The latter is not a number if it cannot be measured any more, where Orekit ends with an exception.
+    /// What the measurement should have been, by the orbit before and after the correction.
     pub predicted: [f64; 6], pub corrected: [f64; 6],
     /// Whether it was left out as an outlier.
     pub left_out: bool,
@@ -66,16 +67,17 @@ pub struct Filtered {
 
 impl<'a> Filter<'a> {
     /// Starts from orbits in GCRF. There are errors for each satellite; `others` has those of the numbers of the observations if the first ones are not about them.
-    pub fn new(sought: &'a [Sought<'a>], errors: &'a [Errors<'a>], others: Option<Errors<'a>>) -> Self {
+    pub fn new(sought: &'a [Sought<'a>], errors: &'a [Errors<'a>], others: Option<Errors<'a>>) -> Result<Self, Error> {
         let (places, unknowns) = Places::new(sought);
-        let covariance = scaled(&places.together(|k| errors[k].covariance.to_vec(), others.map(|o| o.covariance)), &unknowns);
+        let covariance = places.together(|k| Ok(errors[k].covariance.to_vec()), others.map(|o| o.covariance))?;
+        let covariance = scaled(&covariance, &unknowns);
         let mut timings = Timings::new(sought, false);
         // satellites with a parameter in common start from the first guess of the first of them, which moves the burns of the others
         let start: Vec<f64> = unknowns.iter().map(|u| u.at(u.start)).collect();
         for (k, s) in sought.iter().enumerate() { timings.set(k, s.model.parameters, &places.coefficients(k, &start)); }
-        Self { errors, others, dates: sought.iter().map(|s| s.start).collect(), states: sought.iter().map(|s| s.state).collect(), shown: sought.iter().map(|s| s.state).collect(), parameters: start[places.orbits..].to_vec(),
+        Ok(Self { errors, others, dates: sought.iter().map(|s| s.start).collect(), states: sought.iter().map(|s| s.state).collect(), shown: sought.iter().map(|s| s.state).collect(), parameters: start[places.orbits..].to_vec(),
             point: unknowns.iter().map(|u| u.start).collect(), places, unknowns, covariance, count: 0, in_blocks: false, steps: None,
-            timings, last: None }
+            timings, last: None })
     }
 
     /// When each satellite is where it is: after a measurement, at the date of that.
@@ -94,15 +96,16 @@ impl<'a> Filter<'a> {
     }
 
     /// Adds to the covariance of a prediction what has come since the last measurement. `at` tells where each satellite is.
-    pub(super) fn add_noise<'b>(&self, covariance: &mut Matrix, at: impl Fn(usize) -> At<'b>) {
+    pub(super) fn add_noise<'b>(&self, covariance: &mut Matrix, at: impl Fn(usize) -> At<'b>) -> Result<(), Error> {
         let part = |y: &State, j: usize| Vector3::new(y[j], y[j + 1], y[j + 2]);
         let after = |noise: &Noise, k: usize| {
             let (date, state, slope, mu) = at(k);
             let place = Place { position: part(state, 0), velocity: part(state, 3), acceleration: part(slope, 3) };
             noise.after(date.since(self.dates[k]), &place, mu, None)
         };
-        let others = self.others.map(|o| after(&o.noise, self.dates.len() - 1));
-        add(covariance, &scaled(&self.places.together(|k| after(&self.errors[k].noise, k), others.as_deref()), &self.unknowns));
+        let others = self.others.map(|o| after(&o.noise, self.dates.len() - 1)).transpose()?;
+        add(covariance, &scaled(&self.places.together(|k| after(&self.errors[k].noise, k), others.as_deref())?, &self.unknowns));
+        Ok(())
     }
 
     /// Orekit makes propagators a second time after each measurement, to return them, which rounds what is looked for again: the forces have these values from then on, while the orbit
@@ -117,8 +120,8 @@ impl<'a> Filter<'a> {
         for (k, s) in places.sought.iter().enumerate() { self.timings.set(k, s.model.parameters, &places.coefficients(k, &values)); }
     }
 
-    /// Goes on to the date of a measurement and corrects the orbits and the parameters by it. Gives the result for each part. After an error, the filter is as before.
-    pub fn update(&mut self, m: &Measurement) -> Result<Vec<Filtered>, Unfit> {
+    /// Goes on to the date of a measurement and corrects the orbits and the parameters by it. Gives the result for each part. After an error, the filter is as before, unless only the corrected orbit cannot be measured.
+    pub fn update(&mut self, m: &Measurement) -> Result<Vec<Filtered>, Error> {
         self.places.have(&[*m])?;
         let (places, unknowns) = (&self.places, &self.unknowns);
         let others = &self.parameters[places.known - places.orbits..];
@@ -129,9 +132,8 @@ impl<'a> Filter<'a> {
             let coefficients: Vec<f64> = places.parameters(k).iter().map(|p| self.parameters[p.value - places.orbits]).collect();
             let changed = s.model.changed(&coefficients, k, &self.timings);
             let mut picture = None;
-            reach(&changed.forces(), s.model.parameters, self.dates[k], &self.states[k], m.date(), &s.model.steps(&self.states[k], changed.forces().mu), |date, at| picture = Some(Picture::new(date, &at, coefficients.len())))
-                .map_err(Unfit::from)?;
-            let picture = picture.ok_or(Unfit::Stuck)?;
+            reach(&changed.forces(), s.model.parameters, self.dates[k], &self.states[k], m.date(), &s.model.steps(&self.states[k], changed.forces().mu), |date, at| picture = Some(Picture::new(date, &at, coefficients.len())))?;
+            let picture = picture.ok_or_else(|| Error::unchecked("the propagation has no end"))?;
             let width = places.coordinates(k).count();
             for (r, row) in places.coordinates(k) {
                 // Orekit takes only as many coordinates into account as are looked for, counted from the first one (F89 in docs/UPSTREAM-FINDINGS.md)
@@ -144,7 +146,7 @@ impl<'a> Filter<'a> {
 
         // what the measurement tells about them
         let at = |k: usize| { let p: &Picture = &pictures[k]; (p.date, &p.state, &p.slope, places.attraction(k, &self.parameters)) };
-        let estimates = places.estimates(m, others, at).ok_or(Unfit::Measurement(self.count))?;
+        let estimates = places.estimates(m, others, at)?;
         let (numbers, satellites) = (m.numbers(), m.satellites());
         let sight: Matrix = m.rows().zip(&numbers.sigma).map(|((p, j), sigma)| {
             let (o, estimate, mut row) = (&m.parts()[p], &estimates[p], vec![0.0; places.count]);
@@ -162,7 +164,7 @@ impl<'a> Filter<'a> {
         // covariances of the prediction and of its difference from the measurement
         let cross = by_transposed(&self.covariance, &transition, if self.in_blocks { dot_in_pieces } else { dot });
         let mut covariance = product(&transition, &cross);
-        self.add_noise(&mut covariance, at);
+        self.add_noise(&mut covariance, at)?;
         let mut before = None;
         if self.steps.is_some() {
             let point: Vec<f64> = self.point.iter().enumerate().map(|(i, x)| if i < places.orbits { 0.0 } else { *x }).collect();
@@ -193,15 +195,15 @@ impl<'a> Filter<'a> {
         self.record(before, left_out);
         let places = &self.places;
         let corrected = places.estimates(m, &self.parameters[places.known - places.orbits..], |k| (self.dates[k], &self.states[k], &[0.0; 7], places.attraction(k, &self.parameters)));
-        let corrected = corrected.map(|c| c.iter().map(|e| e.0.value).collect::<Vec<_>>());
+        let corrected: Vec<[f64; 6]> = corrected?.iter().map(|e| e.0.value).collect();
         self.make_again();
-        Ok(estimates.iter().enumerate().map(|(p, e)| Filtered { predicted: e.0.value, corrected: corrected.as_ref().map_or([f64::NAN; 6], |c| c[p]), left_out }).collect())
+        Ok(estimates.iter().zip(corrected).map(|(e, corrected)| Filtered { predicted: e.0.value, corrected, left_out }).collect())
     }
 }
 
 impl Observation<'_> {
     /// See [`Numbers::correct`].
-    pub(super) fn correct(&self, predicted: &[f64; 6], sight: &Matrix, covariance: &mut Matrix, count: usize) -> Result<Option<Correction>, Unfit> { Measurement::One(self).numbers().correct(predicted, sight, covariance, count) }
+    pub(super) fn correct(&self, predicted: &[f64; 6], sight: &Matrix, covariance: &mut Matrix, count: usize) -> Result<Option<Correction>, Error> { Measurement::One(self).numbers().correct(predicted, sight, covariance, count) }
 }
 
 /// How much the scaled unknowns change, the covariance of the difference between measurement and prediction, and the gain.
@@ -210,14 +212,14 @@ pub(super) type Correction = (Vec<f64>, Matrix, Matrix);
 impl Numbers {
     /// How much the scaled unknowns change by measurement number `count`, given how it depends on them, `sight`, and the covariance of the prediction, which becomes that after the correction.
     /// `None` if it is an outlier.
-    pub(super) fn correct(&self, predicted: &[f64], sight: &Matrix, covariance: &mut Matrix, count: usize) -> Result<Option<Correction>, Unfit> {
+    pub(super) fn correct(&self, predicted: &[f64], sight: &Matrix, covariance: &mut Matrix, count: usize) -> Result<Option<Correction>, Error> {
         let mut difference = product(sight, &by_transposed(covariance, sight, dot));
         add(&mut difference, &self.noise);
         let expected: Vec<f64> = difference.iter().enumerate().map(|(j, row)| row[j].sqrt()).collect();
         if self.is_outlier(predicted, count, None) || self.is_outlier(predicted, count, Some(&expected)) { return Ok(None); }
 
         let mut gain = product(sight, covariance);
-        if !solve_any(&mut transposed(&difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
+        if !solve_any(&mut transposed(&difference), &mut gain, SINGULAR) { return Err(singular()); }
         let gain = transposed(&gain);
         let innovation: Vec<f64> = self.observed.iter().zip(predicted).zip(&self.sigma).map(|((o, p), s)| (o - p) / s).collect();
         let mut rest = by_transposed(&gain, &transposed(sight), dot_in_pieces);
@@ -261,7 +263,7 @@ mod tests {
         for spread in [None, Some(Spread::julier(6, 0.0))] {
             let (sought, first) = ([Sought::alone(&model, start, guess)], diagonal(100.0, 0.1));
             let errors = [Errors { covariance: &first, noise: Noise::Constant(&noise) }];
-            let mut filter = Filter::new(&sought, &errors, None);
+            let mut filter = Filter::new(&sought, &errors, None).unwrap();
             filter.remember();
             let steps = Steps { min: 1e-3, max: 300.0, absolute: [1e-6; 7], relative: [1e-13; 7] };
             for i in 1..20 {
@@ -276,7 +278,7 @@ mod tests {
             let covariance = filter.covariance();
             assert!((0..6).all(|i| covariance[i][i] > 0.0 && covariance[i][i] < [1.0, 1e-5][i / 3]));
             // the first guess was up to 90 m off
-            let first = &filter.smoothed()[0];
+            let first = &filter.smoothed().unwrap()[0];
             assert!(first.date == start && (0..6).all(|i| (first.values[i] - truth[i]).abs() < [0.5, 5e-4][i / 3]));
         }
     }

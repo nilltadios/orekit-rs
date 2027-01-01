@@ -2,6 +2,7 @@
 use super::ellipse::Ellipse;
 use super::has_other_forces;
 use super::partials::{number, value, V};
+use crate::errors::{Error, Hipparchus};
 use crate::frames::dual::Timed;
 use crate::lof::{Axis, Number};
 use crate::math::gradient::{Gradient, Triple};
@@ -81,12 +82,12 @@ pub(super) struct Rates<const N: usize> { of: Option<[Gradient<N>; 6]>, place: O
 
 impl<const N: usize> Ellipse<N> {
     /// The orbit through a position and velocity with an acceleration by other forces too.
-    fn through((p, v): (V<N>, V<N>), acceleration: V<N>, mu: f64) -> Option<Self> {
+    fn through((p, v): (V<N>, V<N>), acceleration: V<N>, mu: f64) -> Result<Self, Error> {
         let (orbit, w) = (Self::new(p, v, mu), p.cross(v).normalize().0);
         let d = Gradient::ONE / (Gradient::ONE + w[2]);
         let place = Some((p, v));
         let orbit = Self { h: [-d * w[1], d * w[0]], rates: Some(Rates { of: None, place }), ..orbit };
-        if !has_other_forces(value(p), value(acceleration), mu) { return Some(orbit); }
+        if !has_other_forces(value(p), value(acceleration), mu) { return Ok(orbit); }
         let r2 = p.norm_sq();
         let [ax, ay, az] = (acceleration - p.scale((r2.sqrt() * r2).inverse() * -mu)).0;
         let rows = orbit.jacobian(p, v);
@@ -95,14 +96,14 @@ impl<const N: usize> Ellipse<N> {
             if i == 5 { orbit.mean_motion() + x * ax + y * ay + z * az } else { x * ax + y * ay + z * az }
         });
         let rated = |v, d| First { v, d };
-        of[5] = argument(Origin::Longitude, Anomaly::Mean, rated(orbit.angle(Anomaly::Mean)?, of[5]), rated(orbit.e[0], of[1]), rated(orbit.e[1], of[2]), Anomaly::True).ok()?.d;
-        Some(Self { rates: Some(Rates { of: Some(of), place }), ..orbit })
+        of[5] = argument(Origin::Longitude, Anomaly::Mean, rated(orbit.angle(Anomaly::Mean)?, of[5]), rated(orbit.e[0], of[1]), rated(orbit.e[1], of[2]), Anomaly::True)?.d;
+        Ok(Self { rates: Some(Rates { of: Some(of), place }), ..orbit })
     }
 
     /// The same as Orekit converts it from a Cartesian orbit.
-    pub fn converted(p: V<N>, v: V<N>, a: V<N>, mu: f64) -> Option<Self> {
+    pub fn converted(p: V<N>, v: V<N>, a: V<N>, mu: f64) -> Result<Self, Error> {
         let whole = Self::through((p, v), a, mu)?;
-        let [_, ex, ey, _, _, longitude] = whole.rates?.of?;
+        let Some([_, ex, ey, _, _, longitude]) = whole.rates.and_then(|r| r.of) else { return Err(Error::told("no other forces act")) };
         let rated = |v: V<N>, d: V<N>| Axis::<Rated<N, true>>(from_fn(|i| Rated { v: v.0[i], d: d.0[i] }));
         let (q, w) = (rated(p, v), rated(v, a));
         let square = |u: Axis<Rated<N, true>>| { let [x, y, z] = u.0; x.square() + y.square() + z.square() };
@@ -111,31 +112,31 @@ impl<const N: usize> Ellipse<N> {
         let [wx, wy, wz] = q.cross(w).normalize().0;
         let above = wz.plus(1.0);
         let of = [axis.d, ex, ey, (-wy).by(above).d, wx.by(above).d, longitude];
-        Some(Self { rates: Some(Rates { of: Some(of), place: None }), ..Self::new(p, v, mu) })
+        Ok(Self { rates: Some(Rates { of: Some(of), place: None }), ..Self::new(p, v, mu) })
     }
 
     /// Position and velocity: those it was made of, or else from the elements.
-    pub fn given(&self) -> Option<(V<N>, V<N>)> { self.rates.and_then(|r| r.place).or_else(|| self.place()) }
+    pub fn given(&self) -> Result<(V<N>, V<N>), Error> { self.rates.and_then(|r| r.place).map_or_else(|| self.place(), Ok) }
 
     /// The same, but known by its elements only.
     pub fn anew(self) -> Self { Self { rates: self.rates.map(|r| Rates { place: None, ..r }), ..self } }
 
     /// The acceleration by other forces, found again from the rates, if there are any.
-    pub fn extra(&self) -> Option<Option<V<N>>> {
-        let Some(Rates { of: Some(of), .. }) = self.rates else { return Some(None) };
+    pub fn extra(&self) -> Result<Option<V<N>>, Error> {
+        let Some(Rates { of: Some(of), .. }) = self.rates else { return Ok(None) };
         let (p, v) = self.given()?;
         let rated = |v, d| First { v, d };
-        let longitude = argument(Origin::Longitude, self.kind, rated(self.longitude, of[5]), rated(self.e[0], of[1]), rated(self.e[1], of[2]), Anomaly::Mean).ok()?.d;
+        let longitude = argument(Origin::Longitude, self.kind, rated(self.longitude, of[5]), rated(self.e[0], of[1]), rated(self.e[1], of[2]), Anomaly::Mean)?.d;
         let [a, ex, ey, hx, hy, _] = of;
         let [.., x, y, z] = solve(self.jacobian(p, v), [a, ex, ey, hx, hy, longitude - self.mean_motion()])?;
-        Some(Some(Triple([x, y, z])))
+        Ok(Some(Triple([x, y, z])))
     }
 
     /// Position after two-body motion, and what a constant `extra` acceleration adds.
-    pub fn pushed_position(self, extra: V<N>, dt: Gradient<N>) -> Option<V<N>> { Some(extra.scale(dt.square() / 2.0) + self.shifted(dt)?.place()?.0) }
+    pub fn pushed_position(self, extra: V<N>, dt: Gradient<N>) -> Result<V<N>, Error> { Ok(extra.scale(dt.square() / 2.0) + self.shifted(dt)?.place()?.0) }
 
     /// The orbit after that.
-    pub fn pushed(self, extra: V<N>, dt: Gradient<N>) -> Option<Self> {
+    pub fn pushed(self, extra: V<N>, dt: Gradient<N>) -> Result<Self, Error> {
         let (p, v) = self.shifted(dt)?.place()?;
         let position = extra.scale(dt.square() / 2.0) + p;
         let r2 = position.norm_sq();
@@ -181,14 +182,14 @@ impl<const N: usize> Ellipse<N> {
     }
 }
 
-/// Solves six equations by Hipparchus' LU decomposition. `None` if they depend on each other.
-fn solve<const N: usize>(mut rows: [[Gradient<N>; 6]; 6], mut x: [Gradient<N>; 6]) -> Option<[Gradient<N>; 6]> {
+/// Solves six equations by Hipparchus' LU decomposition. An error if they depend on each other.
+fn solve<const N: usize>(mut rows: [[Gradient<N>; 6]; 6], mut x: [Gradient<N>; 6]) -> Result<[Gradient<N>; 6], Error> {
     for col in 0..6 {
         for row in 0..6 {
             for i in 0..row.min(col) { rows[row][col] = rows[row][col] - rows[row][i] * rows[i][col]; }
         }
         let largest = (col..6).fold((col, f64::NEG_INFINITY), |best, row| { let size = rows[row][col].v.abs(); if size > best.1 { (row, size) } else { best } }).0;
-        if rows[largest][col] == Gradient::ZERO { return None; }
+        if rows[largest][col] == Gradient::ZERO { return Err(Hipparchus::SingularMatrix.into()); }
         rows.swap(largest, col);
         x.swap(largest, col);
         for row in col + 1..6 { rows[row][col] = rows[row][col] / rows[col][col]; }
@@ -198,5 +199,5 @@ fn solve<const N: usize>(mut rows: [[Gradient<N>; 6]; 6], mut x: [Gradient<N>; 6
         x[col] = x[col] / rows[col][col];
         for i in 0..col { x[i] = x[i] - x[col] * rows[i][col]; }
     }
-    Some(x)
+    Ok(x)
 }

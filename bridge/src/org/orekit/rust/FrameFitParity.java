@@ -113,14 +113,14 @@ public final class FrameFitParity {
             } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { return false; }
             want = ForceFitParity.orekit(builder, way, request, c -> { if (free.size() % 2 == 0) c.convert(from, length, points, free); else c.convert(from, length, points, free.toArray(String[]::new)); });
         }
-        want = new Result(want.failure(), want.message() == null ? null : want.message().replace(FROM_EARTH + ", ", "").replace(", " + FROM_EARTH, ""), want.numbers(), without(want, builder));
+        want = new Result(want.failure(), want.why() == null ? null : new RustErrors.Error(want.why().name(), want.why().text().replace(FROM_EARTH + ", ", "").replace(", " + FROM_EARTH, "")), want.numbers(), without(want, builder));
         List<Place> places = ForceFitParity.places(states);
         // a source on the way of the model itself has states in its frame
         if (!states.isEmpty() && states.getFirst().getFrame() != frame) places = RustConversion.from(tree, other.rust(), at.frame().rust(), places);
         Result got = Result.of(f.rust.fit(guess, free, places, request));
         AbsoluteDate end = states.isEmpty() ? start : states.getLast().getDate().shiftedBy(10);
         if (way == Way.DERIVATIVES && !states.isEmpty() && want.failure() != Failure.NO_SUCH_NAME && want.failure() != Failure.INCONSISTENT
-            && (end.compareTo(start) <= 0 || states.stream().anyMatch(x -> x.getDate().compareTo(end) > 0))) want = new Result(Failure.UNREACHED, null, new double[0], List.of());
+            && (end.compareTo(start) <= 0 || states.stream().anyMatch(x -> x.getDate().compareTo(end) > 0))) want = Result.failed(Failure.UNREACHED, null);
         String unlike = want.unlike(got);
         if (unlike != null) System.out.println("     case " + i + " in " + at + ", states in " + other.orekit() + ", " + f.what + " " + free + ", " + f.type + " " + f.angle + ", " + states.size() + (list ? " states in " : " from a source in ") + length + " s, " + request + ": " + unlike);
         own.count(list ? "a list of states" : "a time span and a number of points");
@@ -236,6 +236,7 @@ public final class FrameFitParity {
                 boolean every = cases < 200 || one >= 0 || n.kinds.all();
                 System.out.printf("%-4s fits in other frames, %s, %d cases: %,d of %,d values differ%n", n.bad == 0 ? "PASS" : "FAIL", way.title, cases, n.bad, n.values);
                 System.out.println((every ? "PASS" : "FAIL") + " kinds of cases, " + way.title + ": " + n.kinds);
+                System.out.println(RustErrors.compared());
                 if (!every) failures++;
             }
         }

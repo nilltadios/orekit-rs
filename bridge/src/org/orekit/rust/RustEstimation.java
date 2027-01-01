@@ -170,16 +170,16 @@ public final class RustEstimation {
     }
 
     /**
-     * @param iterations or why there is no result: -1 no propagation, -2 a signal cannot be followed, -3 the measurements do not
-     * determine the orbit, -4 too many iterations, -5 no measurements, or unknown ones or effects, -6 the method is stuck
+     * @param iterations or -1 if there is no result, and -5 for unknown measurements or effects
+     * @param why there is no result or no covariance, otherwise null
      * @param parameters those of the forces and numbers of the observations, as far as they were looked for
      * @param estimates six estimated values and six weighted residuals for each measurement, which are not numbers if it is left out
      * @param covariance of position, velocity and parameters, by rows
      */
-    public record Fit(int iterations, double[] state, double[] parameters, double[][] estimates, double rms, double[] covariance) { }
+    public record Fit(int iterations, double[] state, double[] parameters, double[][] estimates, double rms, double[] covariance, RustErrors.Error why) { }
 
     /** The same for several satellites, with the unknowns in the order of {@link #names}; {@code estimates} are for each observation. */
-    public record Fits(int iterations, double[][] states, double[] parameters, double[][] estimates, double rms, double[] covariance) { }
+    public record Fits(int iterations, double[][] states, double[] parameters, double[][] estimates, double rms, double[] covariance, RustErrors.Error why) { }
 
     /**
      * The best orbit for all measurements.
@@ -193,7 +193,7 @@ public final class RustEstimation {
     /** @param learned gets what is known afterwards, unless it is null or there is no orbit */
     public static Fit fit(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Search way, Earlier[] learned) {
         Fits f = fit(c, alone(set, guess, model), all, List.of(), way, learned);
-        return new Fit(f.iterations, f.states[0], f.parameters, f.estimates, f.rms, f.covariance);
+        return new Fit(f.iterations, f.states[0], f.parameters, f.estimates, f.rms, f.covariance, f.why);
     }
 
     /** The best orbits of several satellites, some of whose measurements count as one. */
@@ -211,9 +211,12 @@ public final class RustEstimation {
             if (iterations == -8) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
             double[] numbers = summary.toArray(JAVA_DOUBLE);
             double[][] states = IntStream.range(0, satellites.size()).mapToObj(i -> jobs.asSlice((long) RustPropagation.JOB * i + 32, 56).toArray(JAVA_DOUBLE)).toArray(double[][]::new);
-            return new Fits(iterations, states, Arrays.copyOfRange(numbers, 1, 1 + p), rows(out, n, 12), numbers[0], Arrays.copyOfRange(numbers, 1 + p, numbers.length));
+            return new Fits(iterations, states, Arrays.copyOfRange(numbers, 1, 1 + p), rows(out, n, 12), numbers[0], Arrays.copyOfRange(numbers, 1 + p, numbers.length), why(c, iterations, numbers[1 + p]));
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
+
+    /** The error that the last call has kept if it gives this. */
+    private static RustErrors.Error why(RustContext c, int code, double covariance) { return code == -1 || code >= 0 && Double.isNaN(covariance) ? RustErrors.last(c, "") : null; }
 
     private static int others(List<Satellite> all) { return all.getFirst().model.others.length; }
     private static int coordinates(List<Satellite> all) { return all.stream().mapToInt(Satellite::coordinates).sum(); }
@@ -239,7 +242,7 @@ public final class RustEstimation {
             wanted.set(ADDRESS, 24, RustMeanElements.parameters(arena, parameters));
             int iterations = (int) FIT_MEAN.invokeExact(c.handle, set.write(arena), job, wanted, observations(arena, all, List.of()), new Search(method, false, threshold, maxIterations, maxEvaluations, null).write(arena, MemorySegment.NULL), out, summary);
             double[] numbers = summary.toArray(JAVA_DOUBLE);
-            return new Fit(iterations, RustMeanElements.state(job), Arrays.copyOfRange(numbers, 1, 1 + k), rows(out, n, 12), numbers[0], Arrays.copyOfRange(numbers, 1 + k, numbers.length));
+            return new Fit(iterations, RustMeanElements.state(job), Arrays.copyOfRange(numbers, 1, 1 + k), rows(out, n, 12), numbers[0], Arrays.copyOfRange(numbers, 1 + k, numbers.length), why(c, iterations, numbers[1 + k]));
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
@@ -268,14 +271,14 @@ public final class RustEstimation {
 
     /**
      * What a filter for several satellites finds.
-     * @param code 0, or why it ended, as for {@link Fit}, or -7 if the covariance is negative; what was not reached is not a number
+     * @param code 0, or -1 if it ended with an error, {@code why}; what was not reached is not a number
      * @param after for each measurement position, velocity and mass of each satellite, the parameters of the forces and numbers of the observations in the order of {@link #names}, and the covariance by rows, where the parameters of the forces are
      *     in the order of their names
      * @param estimates for each observation, six values as predicted and as corrected
      * @param smoothed by all measurements: the coordinates and numbers that are looked for, and their covariance by rows, at the start and at each measurement; zeros if the filter fails, and null if this is not wanted
      * @param matrices for each measurement those that {@code KalmanEstimation} has, one after the other and by rows: transition, measurement, innovation covariance and gain; not numbers where Orekit has none
      */
-    public record Filtered(int code, double[][] after, double[][] estimates, double[][] smoothed, double[][] matrices) { }
+    public record Filtered(int code, double[][] after, double[][] estimates, double[][] smoothed, double[][] matrices, RustErrors.Error why) { }
 
     /**
      * A Kalman filter for several satellites, over the measurements in the given order.
@@ -297,18 +300,18 @@ public final class RustEstimation {
             double[] told = matrices.toArray(JAVA_DOUBLE);
             double[][] apart = new double[n][];
             for (int i = 0, at = 0; i < n; at += sizes[i++]) apart[i] = Arrays.copyOfRange(told, at, at + sizes[i]);
-            return new Filtered(bad, rows(out, n, each), rows(estimates, all.size(), 12), smooth ? rows(better, n + 1, k * (k + 1)) : null, apart);
+            return new Filtered(bad, rows(out, n, each), rows(estimates, all.size(), 12), smooth ? rows(better, n + 1, k * (k + 1)) : null, apart, why(c, bad, 0));
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
     /**
      * What a filter over mean elements finds.
-     * @param code 0, or why it ended: -1 no propagation, -2 a signal cannot be followed, -3 a matrix is singular, -5 no measurements, or unknown ones or effects, -7 the covariance is negative
+     * @param code 0, or -1 if it ended with an error, {@code why}, and -5 for unknown measurements or effects
      * @param last mean elements at the last measurement
      * @param after for each measurement the osculating elements, the correction of the mean ones and the parameters, its covariance by rows, six values as predicted and as corrected, and the matrices as {@link Filtered} has them
      * @param last mean elements and then the parameters
      */
-    public record MeanFiltered(int code, AbsoluteDate date, double[] last, double[][] after) { }
+    public record MeanFiltered(int code, AbsoluteDate date, double[] last, double[][] after, RustErrors.Error why) { }
 
     /**
      * The counterpart of {@code SemiAnalyticalUnscentedKalmanEstimator}, or without {@code spread} of {@code SemiAnalyticalKalmanEstimator}, with a builder that propagates mean elements. Takes the measurements in the order of time.
@@ -331,7 +334,7 @@ public final class RustEstimation {
             MemorySegment grows = growing == null ? MemorySegment.NULL : growing.write(arena);
             int code = (int) FILTER_MEAN.invokeExact(c.handle, set.write(arena), RustMeanElements.writeJobs(arena, List.of(guess)), wanted,
                 observations(arena, all, List.of()), numbers, first, grows, last, values, out);
-            return new MeanFiltered(code, code == 0 ? new AbsoluteDate(new TimeOffset(last.get(JAVA_LONG, 0), last.get(JAVA_LONG, 8))) : null, EstimationParity.join(last.asSlice(16, 48).toArray(JAVA_DOUBLE), values.asSlice(0, 8L * k).toArray(JAVA_DOUBLE)), rows(out, all.size(), each));
+            return new MeanFiltered(code, code == 0 ? new AbsoluteDate(new TimeOffset(last.get(JAVA_LONG, 0), last.get(JAVA_LONG, 8))) : null, EstimationParity.join(last.asSlice(16, 48).toArray(JAVA_DOUBLE), values.asSlice(0, 8L * k).toArray(JAVA_DOUBLE)), rows(out, all.size(), each), why(c, code, 0));
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
@@ -349,8 +352,9 @@ public final class RustEstimation {
      * @param after what {@link #filter} gives
      * @param smoothed by all measurements: position, velocity, parameters and numbers of the observations, and their covariance by rows, at the start and at each measurement; zeros if the filter fails
      * @param matrices as in {@link Filtered}
+     * @param why the filter failed, otherwise null
      */
-    public record Smoothed(double[][] after, double[][] smoothed, double[][] matrices) { }
+    public record Smoothed(double[][] after, double[][] smoothed, double[][] matrices, RustErrors.Error why) { }
 
     /** How many numbers each measurement has. */
     private static IntStream widths(List<Observation> all, List<Together> together) {
@@ -366,7 +370,7 @@ public final class RustEstimation {
 
     private static Smoothed run(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, Errors errors, boolean smooth) {
         Filtered f = filter(c, alone(set, guess, model), all, List.of(), spread, List.of(errors), null, smooth);
-        return new Smoothed(IntStream.range(0, all.size()).mapToObj(i -> Stream.of(f.after[i], f.estimates[i]).flatMapToDouble(Arrays::stream).toArray()).toArray(double[][]::new), f.smoothed, f.matrices);
+        return new Smoothed(IntStream.range(0, all.size()).mapToObj(i -> Stream.of(f.after[i], f.estimates[i]).flatMapToDouble(Arrays::stream).toArray()).toArray(double[][]::new), f.smoothed, f.matrices, f.why);
     }
 
     /** @param jobs room for the job of each, where the results of a fit appear */

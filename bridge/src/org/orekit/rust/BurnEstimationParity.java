@@ -225,7 +225,7 @@ public final class BurnEstimationParity {
                 if (way == 0) want[0] = new double[][] {EstimationParity.orekit(builder, measurements, method, 1e-3)};
                 else {
                     Smoothed s = EstimationParity.orekitFilter(builder, measurements, n, covariance, EstimationParity.provider(covariance, added, null, 0), null);
-                    want[1] = s.after();
+                    want[1] = EstimationParity.because(s.why(), s.after());
                     want[2] = s.smoothed();
                 }
             }
@@ -236,7 +236,7 @@ public final class BurnEstimationParity {
             Fit fit = RustEstimation.fit(ctx, settings, job, model, seen, method, 1e-3, 30, 50);
             got[0] = new double[][] {EstimationParity.numbers(fit)};
             Smoothed s = RustEstimation.smooth(ctx, settings, job, model, seen, null, covariance, added);
-            got[1] = s.after();
+            got[1] = EstimationParity.because(s.why(), s.after());
             got[2] = s.smoothed();
             // a filter without derivatives refuses dates and durations
             if (i % 10 == 0 && ids.keySet().stream().anyMatch(x -> x.contains("_")) && Arrays.stream(RustEstimation.smooth(ctx, settings, job, model, seen, new Spread(0.5, 2, 0), covariance, added).after()).anyMatch(x -> !Double.isNaN(x[0]))) throw new IllegalStateException("an unscented filter takes dates of burns");
@@ -252,6 +252,8 @@ public final class BurnEstimationParity {
                     // as in the other comparisons, nothing is smoothed where Orekit cannot say how fast the satellite turns
                     if (way == 2 && Arrays.asList(want[1]).contains(EstimationParity.LOST)) continue;
                     if (want[way] == null || want[way][0] == null || want[way][0].length > 0 && Double.isNaN(want[way][0][0])) none[way]++;
+                    String reasons = way < 2 && got[way].length > 0 ? ParametersEstimationParity.reasons(way, want[way], got[way]) : null;
+                    if (reasons != null) { bad[way]++; if (first.isEmpty()) first = reasons; }
                     for (int k = 0; k < got[way].length && (want[way] == null || want[way][k] != EstimationParity.LOST); k++) for (int j = 0; j < got[way][k].length; j++) {
                         // as in ForceEstimationParity: where Orekit throws, Rust gives no numbers, or zeros for what was smoothed
                         double a = want[way] == null ? 0 : want[way][k] == null || want[way][k].length <= j ? Double.NaN : want[way][k][j], b = got[way][k][j];

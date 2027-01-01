@@ -441,12 +441,18 @@ public final class GenerationParity {
             EventParity.earth.getEquatorialRadius(), EventParity.earth.getFlattening(), 0.001, 1000, false, 1);
         List<Generated> got = null;
         String failed = null;
+        RustErrors.Error why = null;
         try (var arena = java.lang.foreign.Arena.ofConfined(); var models = EventParity.Models.of(t.ctx, arena, others)) {
             got = RustGeneration.generate(new RustEvents.Scene(t.ctx, EventParity.earth, t.planets).with(models.fleet()), settings, jobs, clocks, plans, seeds);
-        } catch (Failed e) { failed = e.getMessage(); }
+        } catch (Failed e) { failed = e.getMessage(); why = e.reason == -1 ? RustErrors.last(t.ctx, "x") : null; }
         if (want == null && got != null) throw new Unexpected(thrown);
         // where Orekit fails for another reason before it gets to the endless dates, the port refuses these
-        if (want == null || got == null) return new Result((want == null) == (got == null) && (!"endless".equals(error) || "no measurements: -5".equals(failed)) ? null : where + ": java " + error + ", rust " + failed, 0, error);
+        if (want == null && got == null) {
+            boolean never = why != null && why.name().equals("ENDLESS");
+            String difference = why == null ? "rust " + failed : never || "endless".equals(error) ? never ? null : "java " + error + ", rust " + why : RustErrors.difference(RustErrors.of(thrown), thrown, why, false);
+            return new Result(difference == null ? null : where + ": " + difference, 0, error);
+        }
+        if (want == null || got == null) return new Result(where + ": java " + error + ", rust " + failed + " " + why, 0, error);
         for (int k = 0; k < FastMath.min(want.size(), got.size()); k++) {
             Row a = want.get(k);
             Generated b = got.get(k);
@@ -489,6 +495,7 @@ public final class GenerationParity {
                 all.stream().filter(x -> x.wrong != null).limit(12).forEach(x -> System.out.println("  " + x.wrong));
             }
         }
+        System.out.println("  " + RustErrors.compared());
         System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " CASES WHOSE VALUES DIFFER");
         System.exit(bad == 0 ? 0 : 1);
     }

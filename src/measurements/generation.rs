@@ -2,11 +2,12 @@
 use super::links::trace;
 use super::passage::passage;
 use super::{measure_link_corrected, Clock, Correction, Corrections, Kind, Link, Satellite};
+use crate::errors::Error;
 use crate::estimation::Quantity;
 use crate::events::{Change, Detector, Scene, Watching};
 use crate::frames::Earth;
 use crate::math::Vector3;
-use crate::propagation::{propagate_in_steps, Failure, Forces, State, Steps, Variables};
+use crate::propagation::{propagate_in_steps, Forces, State, Steps, Variables};
 use crate::random::Correlated;
 use crate::time::{Epoch, Scale, TimeOffset};
 
@@ -27,8 +28,8 @@ impl Rhythm {
 }
 
 /// Orekit would choose the same dates again and again (F210 in docs/UPSTREAM-FINDINGS.md).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Endless;
+#[cold]
+fn endless() -> Error { Error::endless("there is no last date of the measurements") }
 
 /// Chooses dates in one step of a propagation after the other, which may go backwards. With `align`, they are multiples of the step or the period after midnight in that time scale.
 pub struct Selector<'a> { rhythm: Rhythm, align: Option<Scale<'a>>, first: Option<Epoch>, last: Option<Epoch>, index: i32 }
@@ -37,8 +38,8 @@ impl<'a> Selector<'a> {
     pub fn new(rhythm: Rhythm, align: Option<Scale<'a>>) -> Self { Self { rhythm, align, first: None, last: None, index: 0 } }
 
     /// The dates from `start` to `end`, given the steps before.
-    pub fn select(&mut self, start: Epoch, end: Epoch) -> Result<Vec<Epoch>, Endless> {
-        if !self.rhythm.possible() { return Err(Endless); }
+    pub fn select(&mut self, start: Epoch, end: Epoch) -> Result<Vec<Epoch>, Error> {
+        if !self.rhythm.possible() { return Err(endless()); }
         match self.rhythm { Rhythm::Steady(step) => self.steady(step, start, end), Rhythm::Bursts { size, step, period } => self.bursts(size, step, period, start, end) }
     }
 
@@ -50,7 +51,7 @@ impl<'a> Selector<'a> {
         Some(date.shifted(period * if n - down < 0.5 { down } else { down + 1.0 } - t))
     }
 
-    fn steady(&mut self, step: f64, start: Epoch, end: Epoch) -> Result<Vec<Epoch>, Endless> {
+    fn steady(&mut self, step: f64, start: Epoch, end: Epoch) -> Result<Vec<Epoch>, Error> {
         let sign = if end.since(start).is_sign_negative() { -1.0 } else { 1.0 };
         let mut chosen = Vec::new();
         let mut next = match self.last { Some(last) if sign * start.since(last) <= step => last.shifted(sign * step), _ => start };
@@ -62,13 +63,13 @@ impl<'a> Selector<'a> {
             }
             let before = self.last.replace(next);
             next = next.shifted(sign * step);
-            if before == self.last { return Err(Endless); }
+            if before == self.last { return Err(endless()); }
         }
         Ok(chosen)
     }
 
     /// As in Orekit, what comes after the last burst of a step starts with the next step (F209 in docs/UPSTREAM-FINDINGS.md), and a step without length goes backwards.
-    fn bursts(&mut self, size: i32, step: f64, period: f64, start: Epoch, end: Epoch) -> Result<Vec<Epoch>, Endless> {
+    fn bursts(&mut self, size: i32, step: f64, period: f64, start: Epoch, end: Epoch) -> Result<Vec<Epoch>, Error> {
         let way = if end.since(start) > 0.0 { 1 } else { -1 };
         let (from, sign) = (if way > 0 { 0 } else { size - 1 }, way as f64);
         let (to, step, period, length) = (size - 1 - from, step * sign, period * sign, step);
@@ -98,7 +99,7 @@ impl<'a> Selector<'a> {
                 if after(next, end) > 0.0 { break; }
                 if self.first.is_none() {
                     // a burst that does not start after the one before it is followed by the same again
-                    if burst.replace(next).is_some_and(|b| after(next, b) <= 0.0) { return Err(Endless); }
+                    if burst.replace(next).is_some_and(|b| after(next, b) <= 0.0) { return Err(endless()); }
                     self.first = Some(next.shifted(-step * self.index as f64));
                 }
                 chosen.push(next);
@@ -149,18 +150,6 @@ pub struct Series<'a> { pub selector: Selector<'a>, pub parts: Vec<Part<'a>>, pu
 #[derive(Clone, Debug)]
 pub struct Generated { pub series: usize, pub date: Epoch, pub values: Vec<f64> }
 
-#[derive(Clone, Debug)]
-pub enum Unmade {
-    /// A satellite cannot be propagated.
-    Propagation(usize, Failure),
-    /// A detector cannot be used in numerical propagation, or stops it.
-    Detector,
-    /// The selector of this series would never end.
-    Endless(usize),
-    /// A signal cannot be followed, or Orekit confuses the satellites (F208 in docs/UPSTREAM-FINDINGS.md), in this series.
-    Measurement(usize),
-}
-
 /// The satellites of a series, its dates with the numbers of the steps in which they were chosen, and from which step on each satellite is at its end whatever the date.
 struct Chosen { involved: Vec<usize>, dates: Vec<(Epoch, usize)>, over: Vec<usize> }
 
@@ -182,7 +171,7 @@ impl Feasible {
 ///
 /// `random` gives the next number from a normal distribution with mean 0 and standard deviation 1 of a source of noise, such as [`crate::random::Well::next_normal`]. As in Orekit, those of measurements with several parts are drawn twice, and the
 /// series that see the same single satellite, or all that see several, take turns in each step of the propagation. In Orekit it depends on threads who comes first of two satellites, so these should not share a source, nor a [`super::WindUp`].
-pub fn generate(earth: &Earth, scene: &Scene, movers: &[Mover], mut all: Vec<Series>, start: Epoch, end: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Result<Vec<Generated>, Unmade> {
+pub fn generate(earth: &Earth, scene: &Scene, movers: &[Mover], mut all: Vec<Series>, start: Epoch, end: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Result<Vec<Generated>, Error> {
     let forward = end >= start;
     let courses = (0..movers.len()).map(|i| course(scene, &movers[i], i, &all, end)).collect::<Result<Vec<_>, _>>()?;
     // Hipparchus gives the end of a step for each date in it if it is no longer than a rounding error, as the last one can be
@@ -205,7 +194,7 @@ pub fn generate(earth: &Earth, scene: &Scene, movers: &[Mover], mut all: Vec<Ser
         let condition = s.condition.as_ref().and_then(|c| courses[c.satellite].feasible.iter().find(|f| f.0 == k));
         let mut chosen = Vec::new();
         for (j, &(a, b)) in steps.iter().enumerate() {
-            let all = s.selector.select(a, b).map_err(|_| Unmade::Endless(k))?;
+            let all = s.selector.select(a, b)?;
             chosen.extend(all.into_iter().filter(|&d| condition.is_none_or(|c| c.1.at(d))).map(|d| (d, j)));
         }
         dates.push(Chosen { involved, dates: chosen, over });
@@ -225,7 +214,7 @@ pub fn generate(earth: &Earth, scene: &Scene, movers: &[Mover], mut all: Vec<Ser
             let (all, last) = &states[i];
             if step >= over[i] { *last } else { all[all.partition_point(|s| if forward { s.0 < date } else { s.0 > date })].1 }
         };
-        let (first, values) = values(earth, &all[series].parts, involved, at, date, random).ok_or(Unmade::Measurement(series))?;
+        let (first, values) = values(earth, &all[series].parts, involved, at, date, random)?;
         made.push((first, Generated { series, date, values }));
     }
     made.sort_by(|(first, a), (second, b)| {
@@ -243,11 +232,11 @@ fn involved(parts: &[Part]) -> Vec<usize> {
 }
 
 /// Follows a satellite with the detectors of the series that look at it.
-fn course(scene: &Scene, mover: &Mover, number: usize, all: &[Series], end: Epoch) -> Result<Course, Unmade> {
+fn course(scene: &Scene, mover: &Mover, number: usize, all: &[Series], end: Epoch) -> Result<Course, Error> {
     let (own, detectors): (Vec<_>, Vec<_>) = all.iter().enumerate().filter_map(|(k, s)| Some((k, s.condition.as_ref().filter(|c| c.satellite == number)?)))
         .map(|(k, c)| ((k, c.positive), c.detector.clone())).unzip();
     let Mover { forces, start, state, steps, .. } = mover;
-    let watch = || Watching::new(scene, None, &detectors).map_err(|_| Unmade::Detector);
+    let watch = || Watching::new(scene, None, &detectors);
     let forward = end >= *start;
     let mut first = watch()?;
     first.begin(forces.mu, *start, forward);
@@ -256,8 +245,8 @@ fn course(scene: &Scene, mover: &Mover, number: usize, all: &[Series], end: Epoc
         (k, Feasible { at_start: if positive { g >= 0.0 } else { -g >= 0.0 }, changes: Vec::new(), forward })
     }).collect();
     let (mut watching, mut ends) = (watch()?, Vec::new());
-    propagate_in_steps(forces, Variables::Cartesian, *start, state, end, steps, &[], |_, _, _| (), Some(&mut watching), Some(&mut ends)).map_err(|e| Unmade::Propagation(number, e))?;
-    if watching.found.iter().any(|f| f.2 == Change::Stopped) { return Err(Unmade::Detector); }
+    propagate_in_steps(forces, Variables::Cartesian, *start, state, end, steps, &[], |_, _, _| (), Some(&mut watching), Some(&mut ends)).map_err(Error::from)?;
+    if watching.found.iter().any(|f| f.2 == Change::Stopped) { return Err(Error::refused("a detector that stops the propagation while measurements are generated")); }
     for (&(i, date, _), &increasing) in watching.found.iter().zip(&watching.increased) {
         // what holds on the far side of the event
         feasible[i].1.changes.push((date, increasing == (own[i].1 == forward)));
@@ -292,7 +281,7 @@ fn is_short(start: Epoch, from: Epoch, to: Epoch) -> bool {
 }
 
 /// The states of a satellite at all dates at which a series needs it, in the order of the propagation, and that at its end.
-fn states<'a>(mover: &Mover<'a>, number: usize, dates: &[Chosen], end: Epoch) -> Result<(Vec<(Epoch, Satellite<'a>)>, Satellite<'a>), Unmade> {
+fn states<'a>(mover: &Mover<'a>, number: usize, dates: &[Chosen], end: Epoch) -> Result<(Vec<(Epoch, Satellite<'a>)>, Satellite<'a>), Error> {
     let Mover { forces, start, state, steps, clock } = mover;
     let mut wanted: Vec<Epoch> = dates.iter().filter(|c| c.involved.contains(&number)).flat_map(|c| c.dates.iter().filter(|d| d.1 < c.over[number]).map(|d| d.0)).collect();
     wanted.sort();
@@ -305,13 +294,17 @@ fn states<'a>(mover: &Mover<'a>, number: usize, dates: &[Chosen], end: Epoch) ->
         Satellite { date: start.shifted(t), position: v(0), velocity: v(3), acceleration: Vector3::new(s[3], s[4], s[5]), mu: forces.mu, clock: *clock, elements: None }
     };
     let last = propagate_in_steps(forces, Variables::Cartesian, *start, state, end, steps, &wanted, |i, y, slope| all.push((wanted[i], satellite(wanted[i].since(*start), y, &slope()))), None, None)
-        .map_err(|e| Unmade::Propagation(number, e))?;
+        .map_err(Error::from)?;
     Ok((all, satellite(last.t, &last.y, &last.slope)))
 }
 
+/// See F208 in docs/UPSTREAM-FINDINGS.md.
+#[cold]
+fn confused() -> Error { Error::unchecked("the satellites of the parts of a measurement are confused") }
+
 /// The satellites of a measurement as Orekit leaves them: where they were when the signal was there, or as they were.
-fn left<'a>(earth: &Earth, sight: &Sight, at: impl Fn(usize) -> Satellite<'a>, date: Epoch) -> Option<Vec<Satellite<'a>>> {
-    Some(match sight {
+fn left<'a>(earth: &Earth, sight: &Sight, at: impl Fn(usize) -> Satellite<'a>, date: Epoch) -> Result<Vec<Satellite<'a>>, Error> {
+    Ok(match sight {
         Sight::One(i, Quantity::FromStation(kind, observer)) => vec![passage(*kind, earth, observer, &at(*i), date)?.satellite(&at(*i))?],
         Sight::Two(both, link @ Link::Range { .. }) => {
             let [a, b] = both.map(at);
@@ -322,39 +315,39 @@ fn left<'a>(earth: &Earth, sight: &Sight, at: impl Fn(usize) -> Satellite<'a>, d
     })
 }
 
-fn value<'a>(earth: &Earth, Part { sight, corrections, noise }: &Part, at: impl Fn(usize) -> Option<Satellite<'a>>, date: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Option<Vec<f64>> {
+fn value<'a>(earth: &Earth, Part { sight, corrections, noise }: &Part, at: impl Fn(usize) -> Result<Satellite<'a>, Error>, date: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Result<Vec<f64>, Error> {
     let mut values = match sight {
         Sight::One(i, quantity) => quantity.value(earth, &at(*i)?, date, Corrections { all: corrections, others: &[] })?[..quantity.width()].to_vec(),
         // satellites that Orekit confuses can be at one place, and there is no direction to itself
-        Sight::Two([a, b], link) => vec![measure_link_corrected(*link, [&at(*a)?, &at(*b)?], date, corrections).filter(|v| !v.is_nan())?],
+        Sight::Two([a, b], link) => vec![measure_link_corrected(*link, [&at(*a)?, &at(*b)?], date, corrections).and_then(|v| if v.is_nan() { Err(confused()) } else { Ok(v) })?],
     };
     if let Some(Noise { errors, source }) = noise { for (v, error) in values.iter_mut().zip(errors.draw(|| random(*source))) { *v += error; } }
-    Some(values)
+    Ok(values)
 }
 
 /// The values by which Orekit orders measurements of the same date, and those that it gives.
-fn values<'a>(earth: &Earth, parts: &[Part], involved: &[usize], at: impl Fn(usize) -> Satellite<'a>, date: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Option<(Vec<f64>, Vec<f64>)> {
-    if let [part] = parts { return value(earth, part, |i| Some(at(i)), date, random).map(|v| (v.clone(), v)); }
+fn values<'a>(earth: &Earth, parts: &[Part], involved: &[usize], at: impl Fn(usize) -> Satellite<'a>, date: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Result<(Vec<f64>, Vec<f64>), Error> {
+    if let [part] = parts { return value(earth, part, |i| Ok(at(i)), date, random).map(|v| (v.clone(), v)); }
     // Orekit measures each part, and then all of them again with the states that this leaves; but it assigns these wrongly: that of satellite j of a part goes
     // to the place in the part of satellite j of the whole
     let (mut assigned, mut again, mut before) = (vec![None; involved.len()], parts.to_vec(), Vec::new());
     for (p, second) in parts.iter().zip(&mut again) {
-        let first = value(earth, p, |i| Some(at(i)), date, random)?;
+        let first = value(earth, p, |i| Ok(at(i)), date, random)?;
         if let Sight::One(_, Quantity::FromStation(Kind::AzimuthElevation { near } | Kind::RaDec { near, .. }, _)) = &mut second.sight { *near = first[0]; }
         let own = p.sight.satellites();
         for (s, all) in left(earth, &p.sight, &at, date)?.into_iter().zip(involved) { assigned[own.iter().position(|i| i == all).unwrap_or(0)] = Some(s); }
         before.extend(first);
     }
     // the clocks stay with their satellites
-    let given = |i| Some(Satellite { clock: at(i).clock, ..assigned[involved.iter().position(|&k| k == i)?]? });
-    Some((before, again.iter().map(|p| value(earth, p, given, date, random)).collect::<Option<Vec<_>>>()?.concat()))
+    let given = |i| involved.iter().position(|&k| k == i).and_then(|k| assigned[k]).map(|s| Satellite { clock: at(i).clock, ..s }).ok_or_else(confused);
+    Ok((before, again.iter().map(|p| value(earth, p, given, date, random)).collect::<Result<Vec<_>, _>>()?.concat()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn dates(rhythm: Rhythm, align: Option<Scale>, end: f64) -> Result<Vec<f64>, Endless> {
+    fn dates(rhythm: Rhythm, align: Option<Scale>, end: f64) -> Result<Vec<f64>, Error> {
         let start = Epoch::J2000;
         Ok(Selector::new(rhythm, align).select(start, start.shifted(end))?.iter().map(|d| d.since(start)).collect())
     }
@@ -366,8 +359,8 @@ mod tests {
         assert_eq!(dates(Rhythm::Bursts { size: 2, step: 10.0, period: 60.0 }, Some(Scale::Tt), 80.0), Ok(vec![0.0, 10.0, 60.0, 70.0]));
         let long = Rhythm::Bursts { size: 5, step: 10.0, period: 60.0 };
         assert_eq!(dates(long, None, 80.0).map(|d| d.len()), Ok(8));
-        assert_eq!(dates(long, Some(Scale::Tt), -600.0), Err(Endless));
-        assert_eq!(dates(Rhythm::Bursts { size: 5, step: 10.0, period: 40.0 }, None, -600.0), Err(Endless));
-        for step in [0.0, -1.0, f64::NAN, f64::INFINITY] { assert_eq!(dates(Rhythm::Steady(step), None, 100.0), Err(Endless)); }
+        assert_eq!(dates(long, Some(Scale::Tt), -600.0), Err(endless()));
+        assert_eq!(dates(Rhythm::Bursts { size: 5, step: 10.0, period: 40.0 }, None, -600.0), Err(endless()));
+        for step in [0.0, -1.0, f64::NAN, f64::INFINITY] { assert_eq!(dates(Rhythm::Steady(step), None, 100.0), Err(endless())); }
     }
 }

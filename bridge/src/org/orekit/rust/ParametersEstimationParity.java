@@ -260,7 +260,7 @@ public final class ParametersEstimationParity {
             if (way == 0) java[0] = new double[][] {EstimationParity.orekit(builder, measurements, method, 1e-3)};
             else {
                 Smoothed s = EstimationParity.orekitFilter(builder, measurements, way == 1 ? n : few, covariance, EstimationParity.provider(covariance, added, null, 0), way == 1 ? null : spread);
-                java[way] = s.after();
+                java[way] = EstimationParity.because(s.why(), s.after());
                 java[way + 2] = s.smoothed();
             }
             own.count("a force at one of its limits", limited(selected(builder.getPropagationParametersDrivers())));
@@ -273,7 +273,7 @@ public final class ParametersEstimationParity {
         rust[0] = java[0][0] == EstimationParity.LOST ? java[0] : new double[][] {EstimationParity.numbers(RustEstimation.fit(ctx, set, job, model, observations, method, 1e-3, 30, 50))};
         for (int way = 1; way < 3; way++) {
             Smoothed s = RustEstimation.smooth(ctx, set, job, model, way == 1 ? observations : observations.subList(0, few), way == 1 ? null : spread, covariance, added);
-            rust[way] = s.after();
+            rust[way] = EstimationParity.because(s.why(), s.after());
             rust[way + 2] = s.smoothed();
         }
 
@@ -304,13 +304,17 @@ public final class ParametersEstimationParity {
         return true;
     }
 
+    /** What is different between the reasons for which a fit, way 0, or a filter ends without a result. */
+    static String reasons(int way, double[][] java, double[][] rust) { return way == 0 ? rust[0].length == 0 ? null : EstimationParity.reasons(java[0], rust[0]) : EstimationParity.reasons(java, rust); }
+
     /** What differs first, if something does, by the rules of {@link ForceEstimationParity}. */
     static String compare(int way, double[][][] java, double[][][] rust, Counts counts) {
         double[][] want = java[way], got = rust[way];
         if (Arrays.asList(java[way < 3 ? way : way - 2]).contains(EstimationParity.LOST)) counts.lost[way]++;
         if (way > 2 && Arrays.asList(java[way - 2]).contains(EstimationParity.LOST)) return null;
         if (want == null || want[0] == null || want[0].length > 0 && Double.isNaN(want[0][0])) counts.none[way]++;
-        String first = null;
+        String first = way < 3 ? reasons(way, want, got) : null;
+        if (first != null) counts.bad[way]++;
         for (int k = 0; k < got.length && (want == null || want[k] != EstimationParity.LOST); k++) for (int j = 0; j < got[k].length; j++) {
             // where Orekit throws, Rust gives no numbers, or zeros for what was smoothed
             double a = want == null ? 0 : want[k] == null || want[k].length <= j ? Double.NaN : want[k][j], b = got[k][j];

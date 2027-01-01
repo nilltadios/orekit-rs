@@ -56,12 +56,12 @@ public final class RustConversion {
     public enum Failure { NONE, NO_ORBIT, TOO_MANY_ITERATIONS, SEARCH, NO_SUCH_NAME, NOT_CARTESIAN, UNREACHED, INCONSISTENT }
 
     /**
-     * @param names for {@link Failure#NO_SUCH_NAME}, this one and those that the model has; for {@link Failure#INCONSISTENT} the first one that does not go with those before
+     * @param why the error if there is no fit
      * @param values elements, then the other parameters that were looked for in the order of their names; null if there is no fit
      * @param rms root mean square of the residuals with their weights
      * @param parameters all parameters besides the elements, as {@link RustForces.Known#driver}
      */
-    public record Fit(Failure failure, List<String> names, double[] values, double rms, int evaluations, List<long[]> parameters) { }
+    public record Fit(Failure failure, RustErrors.Error why, double[] values, double rms, int evaluations, List<long[]> parameters) { }
 
     /** @param field reference radius, attraction and coefficients without normalization of degree 2 to 6; null for two-body motion */
     public static Fit analytical(RustContext c, Model model, double[] field, Guess guess, List<Place> places, Request request) { return analytical(c, model, field, null, List.of(), guess, places, request); }
@@ -193,11 +193,7 @@ public final class RustConversion {
         if (size > ROOM) throw new IllegalStateException("a result of " + size + " numbers");
         long[] all = room.asSlice(16, 8 * size).toArray(JAVA_LONG);
         Failure failure = Failure.values()[(int) all[0]];
-        if (failure != Failure.NONE) {
-            List<String> names = new ArrayList<>();
-            for (int at = 1; at < all.length; at += 1 + ((int) all[at] + 7) / 8) names.add(RustForces.name(all, at));
-            return new Fit(failure, names, null, Double.NaN, 0, List.of());
-        }
+        if (failure != Failure.NONE) return new Fit(failure, RustErrors.last(null, ""), null, Double.NaN, 0, List.of());
         int n = (int) all[1], at = 5 + n;
         double[] values = Arrays.stream(all, 2, 4 + n).mapToDouble(Double::longBitsToDouble).toArray();
         List<long[]> parameters = new ArrayList<>();
@@ -206,7 +202,7 @@ public final class RustConversion {
             parameters.add(Arrays.copyOfRange(all, at, end));
             at = end;
         }
-        return new Fit(failure, List.of(), Arrays.copyOf(values, n), values[n], (int) values[n + 1], parameters);
+        return new Fit(failure, null, Arrays.copyOf(values, n), values[n], (int) values[n + 1], parameters);
     }
 
     static MemorySegment write(Arena arena, List<Place> places) {

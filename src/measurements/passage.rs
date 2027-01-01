@@ -1,6 +1,7 @@
 //! Where a signal was on its way, for corrections that need it.
 use super::partials::{value, Moment, Orbit, Place, V};
 use super::{Kind, Observer, Satellite, Signal};
+use crate::errors::Error;
 use crate::frames::Earth;
 use crate::math::Vector3;
 use crate::time::Epoch;
@@ -38,24 +39,24 @@ impl Passage {
     }
 
     /// The satellite when it sent or returned the signal.
-    pub fn satellite<'a>(&self, given: &Satellite<'a>) -> Option<Satellite<'a>> {
+    pub fn satellite<'a>(&self, given: &Satellite<'a>) -> Result<Satellite<'a>, Error> {
         let there = given.after(self.steps[0])?;
-        if self.steps[1] == 0.0 { Some(there) } else { there.after(self.steps[1]) }
+        if self.steps[1] == 0.0 { Ok(there) } else { there.after(self.steps[1]) }
     }
 }
 
 /// The passage of the signal of a measurement at `date`, without derivatives.
-pub(crate) fn passage(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Option<Passage> {
+pub(crate) fn passage(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Result<Passage, Error> {
     let measured = date;
     let date = if let Kind::OneWay(_) = kind { measured } else { observer.clock.correct(date)? };
     let signal = Signal { satellite, date, receiver: observer.at(earth, date).0 };
-    let place = |o: &Observer, d: Epoch| Some(o.at(earth, d).0);
+    let place = |o: &Observer, d: Epoch| Ok(o.at(earth, d).0);
     let after = |d: Epoch| d.since(satellite.date);
     let relay = |emitter: &Observer, received: Epoch| {
         let [up, down] = signal.return_trip(date, None, false, |d| place(emitter, d))?;
         let date = received;
         let transit = date.shifted(-down);
-        Some(Passage::new(after(transit), [transit.shifted(-up), satellite.stamp(transit), date], false))
+        Ok(Passage::new(after(transit), [transit.shifted(-up), satellite.stamp(transit), date], false))
     };
     match kind {
         Kind::Range { two_way: true } | Kind::RangeRate { two_way: true } => relay(observer, date),
@@ -63,21 +64,21 @@ pub(crate) fn passage(kind: Kind, earth: &Earth, observer: &Observer, satellite:
         Kind::TurnAroundRange { second } => {
             let late = after(measured);
             let times = signal.turn_around(late, |d| place(observer, d), |d| place(&second, d))?;
-            Some(Passage::turn_around(satellite, date, late, times, false))
+            Ok(Passage::turn_around(satellite, date, late, times, false))
         }
         Kind::Phase { .. } => {
             let step = after(date) - signal.from(satellite.date, false)?;
-            Some(Passage::new(step, [satellite.date.shifted(step), date], false))
+            Ok(Passage::new(step, [satellite.date.shifted(step), date], false))
         }
         // Orekit leaves the state where it is
         Kind::OneWay(_) => {
             let arrival = satellite.clock.correct(measured)?;
             let time = super::delay(satellite.straight(after(arrival)).0, arrival, 0.0, false, |d| place(observer, d))?;
-            Some(Passage::new(0.0, [arrival.shifted(-time), arrival], false))
+            Ok(Passage::new(0.0, [arrival.shifted(-time), arrival], false))
         }
         _ => {
             let sent = date.shifted(-signal.first()?);
-            Some(Passage::new(after(sent), [satellite.stamp(sent), date], false))
+            Ok(Passage::new(after(sent), [satellite.stamp(sent), date], false))
         }
     }
 }
@@ -94,11 +95,11 @@ impl Case<'_> {
     fn plain(&self, o: &Observer, date: Epoch) -> End { End::new(date, o.at(self.earth, date)) }
 
     /// The ends of the ways, the first one first, of a measurement whose signal goes there and at most back: how many, and where the satellite was.
-    pub fn ends(&self) -> Option<([End; 3], usize)> {
+    pub fn ends(&self) -> Result<([End; 3], usize), Error> {
         let (observer, satellite, Passage { dates, with_derivatives, .. }) = (self.observer, self.satellite, *self.passage);
-        let there = || Some(End::of(&self.passage.satellite(satellite)?));
-        let two = |a, b| Some(([a, b, b], 2));
-        let relay = |emitter: &Observer| Some(([self.plain(emitter, dates[0]), there()?, self.plain(observer, dates[2])], 3));
+        let there = || Ok::<_, Error>(End::of(&self.passage.satellite(satellite)?));
+        let two = |a, b| Ok::<_, Error>(([a, b, b], 2));
+        let relay = |emitter: &Observer| Ok(([self.plain(emitter, dates[0]), there()?, self.plain(observer, dates[2])], 3));
         match self.kind {
             Kind::Range { two_way: true } => relay(observer),
             Kind::BistaticRange { emitter } => relay(emitter),
@@ -115,7 +116,7 @@ impl Case<'_> {
 }
 
 /// The satellite some time later as [`Orbit::at`] has it.
-pub(super) fn rounded(satellite: &Satellite, date: Epoch) -> Option<End> {
+pub(super) fn rounded(satellite: &Satellite, date: Epoch) -> Result<End, Error> {
     let there = Orbit::of(satellite, 0).at(Moment::still(date))?;
-    Some(End::values(date, (there.p, there.v)))
+    Ok(End::values(date, (there.p, there.v)))
 }

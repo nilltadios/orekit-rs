@@ -1,5 +1,6 @@
 //! What is looked for of several satellites at once, where each unknown is, and what measurements tell about them.
-use super::{scales, Estimate, Estimates, Guess, Model, Observation, Outlier, Unfit};
+use crate::errors::{Error, Orekit};
+use super::{scales, Estimate, Estimates, Guess, Model, Observation, Outlier};
 use crate::math::matrix::Matrix6;
 use crate::propagation::{Parameter, Snapshot, State};
 use crate::time::Epoch;
@@ -144,11 +145,15 @@ impl<'a> Places<'a> {
     /// Puts together what a matrix for each satellite has about its unknowns and the numbers of the observations. The later ones replace what they have in common with those before.
     /// `others` is about the numbers of the observations only, if this is given on its own. Otherwise Orekit asks nothing about a satellite of which nothing is looked for, and takes
     /// zeros instead (F311 in docs/UPSTREAM-FINDINGS.md).
-    pub fn together(&self, each: impl Fn(usize) -> Vec<Vec<f64>>, others: Option<&[Vec<f64>]>) -> Vec<Vec<f64>> {
+    pub fn together(&self, each: impl Fn(usize) -> Result<Vec<Vec<f64>>, Error>, others: Option<&[Vec<f64>]>) -> Result<Vec<Vec<f64>>, Error> {
         let mut all = vec![vec![0.0; self.count]; self.count];
         for (k, s) in self.sought.iter().enumerate() {
             let own = s.own();
-            let part = if own > 0 { each(k) } else { Vec::new() };
+            let part = if own > 0 { each(k)? } else { Vec::new() };
+            let numbers = self.count - self.known;
+            let wanted = own + if others.is_none() { numbers } else { 0 };
+            if own > 0 && part.len() != wanted { return Err(other_size(wanted, part.len())); }
+            if let Some(others) = others && others.len() != numbers { return Err(Error::new(Orekit::WrongMeasurementCovarianceDimension, [numbers.into(), others.len().into()])); }
             let at: Vec<usize> = self.coordinates(k).map(|(_, i)| i).chain(self.parameters[k].iter().map(|p| p.column)).chain(self.known..self.count).collect();
             for (i, &row) in at.iter().enumerate() { for (j, &column) in at.iter().enumerate() {
                 all[row][column] = match others {
@@ -158,16 +163,16 @@ impl<'a> Places<'a> {
                 };
             } }
         }
-        all
+        Ok(all)
     }
 
-    /// What the parts of a measurement should be, given where each satellite is. `None` if a signal cannot be followed.
-    pub fn estimates<'b>(&self, m: &Measurement, others: &[f64], at: impl Fn(usize) -> At<'b>) -> Option<Vec<Estimates>> {
+    /// What the parts of a measurement should be, given where each satellite is.
+    pub fn estimates<'b>(&self, m: &Measurement, others: &[f64], at: impl Fn(usize) -> At<'b>) -> Result<Vec<Estimates>, Error> {
         let parts = m.parts();
         let mut all = parts.iter().map(|o| o.estimate(self.sought[0].model.earth, others, |i, clock| {
             let (date, state, slope, mu) = at(o.of[i]);
             self.sought[o.of[i]].model.satellite(date, state, slope, mu, clock)
-        })).collect::<Option<Vec<_>>>()?;
+        })).collect::<Result<Vec<_>, Error>>()?;
         if let Measurement::Together(..) = m {
             // Orekit remembers only when the signal of the last part was at each satellite, and takes that for all (F316 in docs/UPSTREAM-FINDINGS.md)
             for k in m.satellites() {
@@ -177,11 +182,11 @@ impl<'a> Places<'a> {
                 }
             }
         }
-        Some(all)
+        Ok(all)
     }
 
     /// Only the values, from states at the date of the measurement, given the values of all unknowns.
-    pub fn values(&self, m: &Measurement, values: &[f64], states: &[State]) -> Option<Vec<[f64; 6]>> {
+    pub fn values(&self, m: &Measurement, values: &[f64], states: &[State]) -> Result<Vec<[f64; 6]>, Error> {
         let (of, date) = (m.satellites(), m.date());
         // Orekit picks the states out twice, which gives other satellites or none (F312 in docs/UPSTREAM-FINDINGS.md); if it finds none, this takes the right ones
         let twice = of.iter().all(|&k| k < of.len());
@@ -193,14 +198,26 @@ impl<'a> Places<'a> {
     }
 
     /// Whether all measurements are of satellites that there are, and have parts.
-    pub fn have(&self, measurements: &[Measurement]) -> Result<(), Unfit> {
+    pub fn have(&self, measurements: &[Measurement]) -> Result<(), Error> {
         let good = |m: &Measurement| !m.parts().is_empty() && m.satellites().iter().all(|&k| k < self.sought.len());
-        if measurements.is_empty() || !measurements.iter().all(good) { return Err(Unfit::NoMeasurements); }
+        if measurements.is_empty() { return Err(no_measurements()); }
+        if !measurements.iter().all(good) { return Err(no_parts()); }
         // stations and signals are followed in GCRF
-        if self.sought.iter().any(|s| s.model.forces.seen.is_some_and(|seen| seen.in_tree())) { return Err(Unfit::Propagation(crate::errors::Error::refused("orbits are determined in GCRF only"))); }
+        if self.sought.iter().any(|s| s.model.forces.seen.is_some_and(|seen| seen.in_tree())) { return Err(Error::refused("orbits are determined in GCRF only")); }
         Ok(())
     }
 }
+
+/// Orekit looks for the first of them in vain.
+/// A covariance, or what is added to it, is not about the `wanted` number of unknowns.
+#[cold]
+pub(super) fn other_size(wanted: usize, given: usize) -> Error { Error::new(Orekit::WrongProcessCovarianceDimension, [wanted.into(), given.into()]) }
+
+#[cold]
+pub(super) fn no_measurements() -> Error { Error::unchecked("there are no measurements") }
+
+#[cold]
+pub(super) fn no_parts() -> Error { Error::told("a measurement has no parts, or is of a satellite that is not looked for") }
 
 /// The part of an estimate that has the derivatives for satellite `k`.
 pub(super) fn about<'a>(o: &Observation, e: &'a Estimates, k: usize) -> Option<&'a Estimate> { if o.of[0] == k { Some(&e.0) } else { e.1.as_ref().filter(|_| o.of[1] == k) } }
@@ -259,10 +276,10 @@ mod tests {
         let diagonal = |p: f64, v: f64| (0..6).map(|i| (0..6).map(|j| if i != j { 0.0 } else if i < 3 { p * p } else { v * v }).collect()).collect::<Vec<Vec<f64>>>();
         let (first, noise) = (diagonal(100.0, 0.1), diagonal(1e-3, 1e-6));
         let errors = [Errors { covariance: &first, noise: Noise::Constant(&noise) }; 2];
-        let mut filter = Filter::new(&sought, &errors, None);
+        let mut filter = Filter::new(&sought, &errors, None).unwrap();
         for m in &together { filter.update(m).unwrap(); }
         let last = truth.map(|y| propagate(&forces, Variables::Cartesian, start, &y, start.shifted(7800.0), &steps, &[], |_, _| {}).unwrap().y);
         assert!(near(filter.states(), &last, 1.0), "{:?} {last:?}", filter.states());
-        assert!(matches!(fit(&sought[..1], &apart, Method::GaussNewton, Limits { threshold: crate::estimation::Threshold::Unknowns(1e-3), iterations: 2, evaluations: 2 }), Err(Unfit::NoMeasurements)));
+        assert!(matches!(fit(&sought[..1], &apart, Method::GaussNewton, Limits { threshold: crate::estimation::Threshold::Unknowns(1e-3), iterations: 2, evaluations: 2 }), Err(e) if e == no_parts()));
     }
 }

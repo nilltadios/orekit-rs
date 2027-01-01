@@ -1,6 +1,7 @@
 //! Least squares by the method of Levenberg and Marquardt, with the rounding of Hipparchus' `LevenbergMarquardtOptimizer` and its usual settings.
 use super::fast::{max, min};
 use super::polynomial::Polynomial;
+use crate::errors::{Error, Hipparchus};
 
 /// Residuals at a point, and the derivatives of what was subtracted with respect to each unknown; also anything that belongs to them.
 #[derive(Clone, Debug)]
@@ -8,11 +9,25 @@ pub struct Sample<T> { pub point: Vec<f64>, pub residuals: Vec<f64>, pub columns
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Stopped {
-    TooManyIterations, TooManyEvaluations,
-    /// Something is not a number.
+    /// More than this.
+    TooManyIterations(usize), TooManyEvaluations(usize),
+    /// Something is not a number, or there is nothing to fit.
     NotFinite,
-    /// The numbers do not allow the accuracy that is asked for.
-    Tolerance,
+    /// Derivatives, of so many residuals by so many unknowns, are not numbers.
+    Derivatives(usize, usize),
+    /// The numbers do not allow the accuracy that is asked for, which this message is about.
+    Tolerance(Hipparchus),
+}
+
+impl From<Stopped> for Error {
+    fn from(why: Stopped) -> Self {
+        match why {
+            Stopped::TooManyIterations(most) | Stopped::TooManyEvaluations(most) => Self::new(Hipparchus::MaxCountExceeded, [most.into()]),
+            Stopped::NotFinite => Self::unchecked("numbers that do not fit together, or none"),
+            Stopped::Derivatives(rows, columns) => Self::new(Hipparchus::UnableToPerformQrDecompositionOnJacobian, [rows.into(), columns.into()]),
+            Stopped::Tolerance(message) => Self::new(message, [TOLERANCE.into()]),
+        }
+    }
 }
 
 pub struct Optimum<T> { pub sample: Sample<T>, pub iterations: usize }
@@ -55,7 +70,7 @@ pub fn minimize<T, E: From<Stopped>>(start: &[f64], rule: Rule, mut evaluate: im
     let mut evaluations = 0;
     let mut sample = |iteration, point: &[f64]| {
         evaluations += 1;
-        if evaluations > rule.evaluations { Err(Stopped::TooManyEvaluations.into()) } else { evaluate(iteration, point) }
+        if evaluations > rule.evaluations { Err(Stopped::TooManyEvaluations(rule.evaluations).into()) } else { evaluate(iteration, point) }
     };
     let cost = |s: &Sample<T>| s.residuals.iter().fold(0.0, |sum, r| sum + r * r).sqrt();
     let mut current = sample(0, start)?;
@@ -65,7 +80,7 @@ pub fn minimize<T, E: From<Stopped>>(start: &[f64], rule: Rule, mut evaluate: im
     let mut direction = vec![0.0; width];
     let mut first = true;
     for iterations in 1.. {
-        if iterations > rule.iterations { return Err(Stopped::TooManyIterations.into()); }
+        if iterations > rule.iterations { return Err(Stopped::TooManyIterations(rule.iterations).into()); }
         let mut triangle = Triangle::decompose(&current.columns, solved)?;
         let mut projected = current.residuals.clone();
         triangle.project(&mut projected);
@@ -141,7 +156,10 @@ pub fn minimize<T, E: From<Stopped>>(start: &[f64], rule: Rule, mut evaluate: im
             if !accepted && rule.one_matrix { current.columns = next.columns; }
             if actual.abs() <= TOLERANCE && predicted <= TOLERANCE && ratio <= 2.0 || radius <= TOLERANCE * norm { return Ok(Optimum { sample: current, iterations }); }
             let least = 2.0 * (f64::EPSILON / 2.0);
-            if actual.abs() <= least && predicted <= least && ratio <= 2.0 || radius <= least * norm || cosine <= least { return Err(Stopped::Tolerance.into()); }
+            let reached = if actual.abs() <= least && predicted <= least && ratio <= 2.0 { Some(Hipparchus::TooSmallCostRelativeTolerance) }
+                else if radius <= least * norm { Some(Hipparchus::TooSmallParametersRelativeTolerance) }
+                else if cosine <= least { Some(Hipparchus::TooSmallOrthogonalityTolerance) } else { None };
+            if let Some(message) = reached { return Err(Stopped::Tolerance(message).into()); }
             // also if the ratio is not a number
             if !(ratio < 1.0e-4) { break; }
         }
@@ -164,7 +182,7 @@ impl Triangle {
             let (mut next, mut longest) = (k, f64::NEG_INFINITY);
             for i in k..width {
                 let s = square(&columns[order[i]][k.min(height)..]);
-                if !s.is_finite() { return Err(Stopped::NotFinite); }
+                if !s.is_finite() { return Err(Stopped::Derivatives(height, width)); }
                 if s > longest { (next, longest) = (i, s); }
             }
             if longest <= RANK { rank = k; break; }
@@ -330,7 +348,7 @@ mod tests {
     fn finds_a_curve() {
         let p = curve(100).unwrap().sample.point;
         assert!((p[0] - 2.0).abs() < 1e-9 && (p[1] + 0.5).abs() < 1e-9);
-        assert_eq!(curve(2).err(), Some(Stopped::TooManyIterations));
+        assert_eq!(curve(2).err(), Some(Stopped::TooManyIterations(2)));
     }
 
     /// A misfit that jumps lets every step fail until its square is too small for a number.

@@ -1,8 +1,9 @@
 //! Batch least squares, as `BatchLSEstimator`.
-use super::several::{about, Picture, Places};
+use super::several::{about, no_measurements, Picture, Places};
 use super::timings::Timings;
-use super::{rounded, Guess, Measurement, Sought, Unfit};
-use crate::math::levenberg_marquardt::{minimize, Rule, Sample};
+use super::{rounded, singular, Guess, Measurement, Sought};
+use crate::errors::{Error, Hipparchus};
+use crate::math::levenberg_marquardt::{minimize, Rule, Sample, Stopped};
 use crate::math::matrix::{dot, dot_by_four, identity, least_squares, solve, transposed};
 use crate::propagation::{follow, State};
 use crate::time::Epoch;
@@ -20,8 +21,8 @@ pub struct Fit {
     pub left_out: Vec<bool>,
     /// Root mean square of the residuals of the others. As in Orekit their number is that of the orbits that were tried last, even if the ones before were better (F288 in docs/UPSTREAM-FINDINGS.md).
     pub rms: f64,
-    /// Covariance of the coordinates or elements that were looked for and the parameters; `None` if the measurements do not determine them all.
-    pub covariance: Option<Vec<Vec<f64>>>,
+    /// Covariance of the coordinates or elements that were looked for and the parameters, unless the measurements do not determine them all.
+    pub covariance: Result<Vec<Vec<f64>>, Error>,
     /// What the measurements, and all that was known before, say about the scaled unknowns.
     pub known: Known,
 }
@@ -39,18 +40,19 @@ pub enum Method<'a> { GaussNewton,
 pub struct Known { columns: Vec<Vec<f64>>, residuals: Vec<f64> }
 
 impl Known {
-    /// From the covariance of the scaled unknowns (`withAPrioriData`). `None` if it cannot be inverted, if the numbers on both sides of the diagonal of the inverse differ by more than `symmetry` of them, or if
-    /// a pivot is not larger than `least`; Orekit takes 1e-15 and 1e-10 if nothing else is said.
-    pub fn from_covariance(covariance: &[Vec<f64>], symmetry: f64, least: f64) -> Option<Self> {
+    /// From the covariance of the scaled unknowns (`withAPrioriData`). It must have an inverse, in which the numbers on both sides of the diagonal differ by at most `symmetry` of them, and
+    /// all pivots must be larger than `least`; Orekit takes 1e-15 and 1e-10 if nothing else is said.
+    pub fn from_covariance(covariance: &[Vec<f64>], symmetry: f64, least: f64) -> Result<Self, Error> {
         let n = covariance.len();
         let mut inverse = identity(n);
-        if !solve(&mut transposed(covariance), &mut inverse, SINGULAR) { return None; }
+        if !solve(&mut transposed(covariance), &mut inverse, SINGULAR) { return Err(singular()); }
         let mut columns = transposed(&inverse);
-        if (0..n).any(|i| (i + 1..n).any(|j| { let (a, b) = (columns[j][i], columns[i][j]); (a - b).abs() > symmetry * a.abs().max(b.abs()) })) { return None; }
+        let uneven = |&(i, j): &(usize, usize)| { let (a, b) = (columns[j][i], columns[i][j]); (a - b).abs() > symmetry * a.abs().max(b.abs()) };
+        if let Some((i, j)) = (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).find(uneven) { return Err(Error::new(Hipparchus::NonSymmetricMatrix, [i.into(), j.into(), symmetry.into()])); }
         // the triangle R with R^T R = the inverse, by its columns
         for i in 0..n {
             for x in &mut columns[i][i + 1..] { *x = 0.0; }
-            if columns[i][i] <= least { return None; }
+            if columns[i][i] <= least { return Err(Hipparchus::NotPositiveDefiniteMatrix.into()); }
             columns[i][i] = columns[i][i].sqrt();
             let inverse = 1.0 / columns[i][i];
             for q in (i + 1..n).rev() {
@@ -58,7 +60,7 @@ impl Known {
                 for p in q..n { let x = columns[q][i] * columns[p][i]; columns[p][q] -= x; }
             }
         }
-        Some(Self { columns, residuals: vec![0.0; n] })
+        Ok(Self { columns, residuals: vec![0.0; n] })
     }
 
     /// These equations, and then others.
@@ -94,7 +96,7 @@ pub struct Limits { pub threshold: Threshold, pub iterations: usize, pub evaluat
 const SINGULAR: f64 = 1e-11;
 
 /// Finds the orbits in GCRF that fit the measurements best, starting from first guesses.
-pub fn fit(sought: &[Sought], measurements: &[Measurement], method: Method, limits: Limits) -> Result<Fit, Unfit> {
+pub fn fit(sought: &[Sought], measurements: &[Measurement], method: Method, limits: Limits) -> Result<Fit, Error> {
     let (places, unknowns) = Places::new(sought);
     places.have(measurements)?;
     let timings = Timings::new(sought, true);
@@ -103,8 +105,8 @@ pub fn fit(sought: &[Sought], measurements: &[Measurement], method: Method, limi
 
 /// How to propagate orbits past the measurements.
 pub(super) trait Way {
-    /// Goes from the start to the first of the `ends` and then to the other, and shows the measurements in this order, with the dates when the signals were at the satellites. Shows `None` where a signal cannot be followed.
-    fn follow(&mut self, values: &[f64], ends: [Epoch; 2], next: &[(Epoch, usize)], see: &mut dyn FnMut(usize, Option<Sight>)) -> Result<(), Unfit>;
+    /// Goes from the start to the first of the `ends` and then to the other, and shows the measurements in this order, with the dates when the signals were at the satellites. Shows why instead where a signal cannot be followed.
+    fn follow(&mut self, values: &[f64], ends: [Epoch; 2], next: &[(Epoch, usize)], see: &mut dyn FnMut(usize, Result<Sight, Error>)) -> Result<(), Error>;
     /// The orbits and the other numbers among the values of the unknowns.
     fn split(&self, values: Vec<f64>) -> (Vec<State>, Vec<f64>);
 }
@@ -122,10 +124,12 @@ pub(super) struct Sight<'s> {
 struct Several<'a> { places: Places<'a>, measurements: &'a [Measurement<'a>], timings: Timings }
 
 impl Way for Several<'_> {
-    fn follow(&mut self, values: &[f64], ends: [Epoch; 2], next: &[(Epoch, usize)], see: &mut dyn FnMut(usize, Option<Sight>)) -> Result<(), Unfit> {
+    fn follow(&mut self, values: &[f64], ends: [Epoch; 2], next: &[(Epoch, usize)], see: &mut dyn FnMut(usize, Result<Sight, Error>)) -> Result<(), Error> {
         let (places, others) = (&self.places, &values[self.places.known..]);
         let involved: Vec<Vec<usize>> = next.iter().map(|n| self.measurements[n.1].satellites()).collect();
         let mut pictures = Vec::with_capacity(places.sought.len());
+        // measurements before the end of a propagation that fails come first, and may fail themselves
+        let mut broken = None;
         for (k, s) in places.sought.iter().enumerate() {
             let dates: Vec<Epoch> = next.iter().zip(&involved).filter(|(_, of)| of.contains(&k)).map(|(n, _)| n.0).collect();
             let mut seen = Vec::with_capacity(dates.len());
@@ -134,16 +138,17 @@ impl Way for Several<'_> {
             if !dates.is_empty() {
                 let state = places.state(k, values, s.state);
                 let changed = s.model.changed(&coefficients, k, &self.timings);
-                follow(&changed.forces(), s.model.parameters, s.start, &state, ends, &s.model.steps(&state, places.attraction(k, &values[places.orbits..])), &dates, |_, date, at| seen.push(Picture::new(date, &at, coefficients.len())))
-                    .map_err(Unfit::from)?;
+                let followed = follow(&changed.forces(), s.model.parameters, s.start, &state, ends, &s.model.steps(&state, places.attraction(k, &values[places.orbits..])), &dates, |_, date, at| seen.push(Picture::new(date, &at, coefficients.len())));
+                if let Err(e) = followed { broken.get_or_insert(e.into()); }
             }
             pictures.push(seen.into_iter());
         }
         for (n, (&(_, i), of)) in next.iter().zip(&involved).enumerate() {
             let m = &self.measurements[i];
             let at: Vec<(usize, Picture)> = of.iter().filter_map(|&k| Some((k, pictures[k].next()?))).collect();
+            if at.len() < of.len() && let Some(e) = broken { return Err(e); }
             let of = |k: usize| at.iter().find(|p| p.0 == k).map(|(_, p)| (p.date, &p.state, &p.slope, places.attraction(k, &values[places.orbits..]))).expect("each satellite of a measurement is followed to its date");
-            let Some(estimates) = places.estimates(m, others, of) else { see(n, None); continue };
+            let estimates = match places.estimates(m, others, of) { Ok(all) => all, Err(e) => { see(n, Err(e)); continue } };
             let partials = |p: usize, j: usize, tell: &mut dyn FnMut(usize, f64)| {
                 let (o, estimate) = (&m.parts()[p], &estimates[p]);
                 for (k, picture) in &at {
@@ -153,9 +158,9 @@ impl Way for Several<'_> {
                 }
                 for i in places.known..places.count { tell(i, estimate.0.by_number(o, j, i - places.known)); }
             };
-            see(n, Some(Sight { when: estimates[0].0.when(at[0].1.date), values: estimates.iter().map(|e| e.0.value).collect(), partials: &partials }));
+            see(n, Ok(Sight { when: estimates[0].0.when(at[0].1.date), values: estimates.iter().map(|e| e.0.value).collect(), partials: &partials }));
         }
-        Ok(())
+        broken.map_or(Ok(()), Err)
     }
 
     fn split(&self, mut values: Vec<f64>) -> (Vec<State>, Vec<f64>) {
@@ -165,10 +170,10 @@ impl Way for Several<'_> {
 }
 
 /// See [`fit`]; `start` is the date of the first orbit.
-pub(super) fn search<W: Way>(way: W, unknowns: Vec<Guess>, start: Epoch, measurements: &[Measurement], method: Method, limits: Limits) -> Result<Fit, Unfit> {
+pub(super) fn search<W: Way>(way: W, unknowns: Vec<Guess>, start: Epoch, measurements: &[Measurement], method: Method, limits: Limits) -> Result<Fit, Error> {
     let mut order: Vec<usize> = (0..measurements.len()).collect();
     order.sort_by_key(|&i| measurements[i].date());
-    let (&earliest, &latest) = order.first().zip(order.last()).ok_or(Unfit::NoMeasurements)?;
+    let (&earliest, &latest) = order.first().zip(order.last()).ok_or_else(no_measurements)?;
     let distance = |i: usize| start.since(measurements[i].date()).abs();
     let forward = distance(earliest) <= distance(latest);
     let mut point: Vec<f64> = unknowns.iter().map(|u| u.start).collect();
@@ -180,7 +185,7 @@ pub(super) fn search<W: Way>(way: W, unknowns: Vec<Guess>, start: Epoch, measure
         return Ok(batch.finish(optimum.sample, optimum.iterations, None));
     }
     let known = if let Method::Sequential(known) = method { Some(known) } else { None };
-    if known.is_some_and(|k| k.columns.len() != point.len()) { return Err(Unfit::Stuck); }
+    if let Some(k) = known && k.columns.len() != point.len() { return Err(Error::new(Hipparchus::DimensionsMismatch, [point.len().into(), k.columns.len().into()])); }
     let mut previous: Option<Evaluation> = None;
     for iterations in 1..=limits.iterations.min(limits.evaluations) {
         let mut evaluation = batch.evaluate(iterations, &point)?;
@@ -189,11 +194,12 @@ pub(super) fn search<W: Way>(way: W, unknowns: Vec<Guess>, start: Epoch, measure
         let (columns, residuals) = (std::mem::take(&mut evaluation.columns), evaluation.residuals.clone());
         let mut equations = match known { Some(known) => known.and(&columns, &residuals), None => Known { columns, residuals } };
         let mut step = vec![0.0; point.len()];
-        if !least_squares(&mut equations.columns, &mut equations.residuals, &mut step, SINGULAR) { return Err(Unfit::Singular); }
+        if !least_squares(&mut equations.columns, &mut equations.residuals, &mut step, SINGULAR) { return Err(Hipparchus::UnableToSolveSingularProblem.into()); }
         previous = Some(evaluation);
         for (p, d) in point.iter_mut().zip(step) { *p += d; }
     }
-    Err(Unfit::TooManyIterations)
+    // an iteration is counted before its evaluation
+    Err(if limits.iterations <= limits.evaluations { Stopped::TooManyIterations(limits.iterations) } else { Stopped::TooManyEvaluations(limits.evaluations) }.into())
 }
 
 struct Batch<'a, W> {
@@ -217,7 +223,7 @@ type Evaluation = Sample<Notes>;
 impl<W: Way> Batch<'_, W> {
     fn values(&self, point: &[f64]) -> Vec<f64> { point.iter().zip(&self.unknowns).map(|(p, u)| u.at(*p)).collect() }
 
-    fn evaluate(&mut self, iteration: usize, scaled: &[f64]) -> Result<Evaluation, Unfit> {
+    fn evaluate(&mut self, iteration: usize, scaled: &[f64]) -> Result<Evaluation, Error> {
         // Orekit turns scaled values into real ones, back, and once more
         let point: Vec<f64> = scaled.iter().zip(&self.unknowns).map(|(p, u)| rounded(*p, u)).collect();
         let values = self.values(&point);
@@ -233,10 +239,10 @@ impl<W: Way> Batch<'_, W> {
         let notes = Notes { rows: Vec::new(), left_out: vec![false; count], estimates: vec![[f64::NAN; 6]; count] };
         let mut e = Evaluation { residuals: Vec::new(), columns: vec![Vec::new(); values.len()], point, more: notes };
         let mut lost = None;
-        way.follow(&values, ends, &next, &mut |n, sight| {
+        let followed = way.follow(&values, ends, &next, &mut |n, sight| {
             let i = next[n].1;
             let (m, first) = (&measurements[i], first[i]);
-            let Some(sight) = sight else { lost = lost.or(Some(first)); return };
+            let sight = match sight { Ok(s) => s, Err(e) => { lost.get_or_insert(e); return } };
             light[i] = m.date().since(sight.when);
             let numbers = m.numbers();
             let value: Vec<f64> = m.rows().map(|(p, j)| sight.values[p][j]).collect();
@@ -254,9 +260,11 @@ impl<W: Way> Batch<'_, W> {
                 e.residuals.push(0.0 - weight * (value[row] - numbers.observed[row]) / sigma);
                 (sight.partials)(p, j, &mut |i, partial| e.columns[i][last] += weight * partial / sigma * unknowns[i].scale);
             }
-        })?;
+        });
+        if let Some(e) = lost { return Err(e); }
+        followed?;
         self.used = e.more.rows.iter().filter(|r| !e.more.left_out[r.0]).count();
-        lost.map_or(Ok(e), |i| Err(Unfit::Measurement(i)))
+        Ok(e)
     }
 
     fn finish(&self, e: Evaluation, iterations: usize, before: Option<&Known>) -> Fit {
@@ -271,7 +279,7 @@ impl<W: Way> Batch<'_, W> {
         for (row, a) in covariance.iter_mut().zip(&self.unknowns) { for (c, b) in row.iter_mut().zip(&self.unknowns) { *c *= a.scale * b.scale; } }
         let (states, parameters) = self.way.split(values);
         Fit { states, parameters, iterations, estimates, residuals,
-            rms: (sum / self.used as f64).sqrt(), left_out, covariance: determined.then_some(covariance), known }
+            rms: (sum / self.used as f64).sqrt(), left_out, covariance: if determined { Ok(covariance) } else { Err(singular()) }, known }
     }
 }
 
@@ -309,7 +317,7 @@ mod tests {
         assert!(!threshold.reached(&sample(f64::INFINITY), &sample(f64::INFINITY)));
     }
 
-    fn try_fit(measurements: usize, method: Method) -> Result<Fit, Unfit> {
+    fn try_fit(measurements: usize, method: Method) -> Result<Fit, Error> {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, forces, start) = (Earth { utc, eop: Eop::EMPTY }, Forces { mu: MU, ..Forces::default() }, Epoch::J2000);
         let wgs84 = Ellipsoid { radius: 6378137.0, flattening: 1.0 / 298.257223563 };
@@ -363,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_observed() { assert!(matches!(try_fit(0, Method::GaussNewton), Err(Unfit::NoMeasurements))); }
+    fn nothing_observed() { assert!(matches!(try_fit(0, Method::GaussNewton), Err(e) if e == no_measurements())); }
 
     #[test]
     fn threshold_unknowns_rejects_nan() {

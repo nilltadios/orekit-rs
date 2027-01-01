@@ -1,16 +1,17 @@
 //! Mean elements by least squares, as Orekit's `LeastSquaresConverter`. The theories are evaluated with derivatives, at the date of the
 //! elements alone, and Orekit rounds that differently from its theories for plain numbers.
-use super::{Place, Request, Unfit};
+use super::{Place, Request};
 use crate::analytical::partials::{brouwer_lyddane, eckstein_hechler, inclination_vector, number, Circular, Keplerian, State};
 use crate::analytical::Zonal;
 use crate::dsst::{self, position_velocity, Averaged};
+use crate::errors::Error;
 use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::levenberg_marquardt::Sample;
 use crate::math::Vector3;
 use crate::orbits::smooth::Settling;
-use crate::orbits::Anomaly;
+use crate::orbits::{not_closed, Anomaly};
 use crate::time::{Epoch, Scale, Utc};
 use crate::tle::{at_epoch, MU};
 use std::f64::consts::PI;
@@ -36,65 +37,67 @@ pub struct Mean {
 }
 
 /// Looks for the mean orbit, as position and velocity, whose osculating one is given, until no residual changes by more than `threshold`.
-pub fn mean_elements(theory: &Theory, osculating: &Place, threshold: f64, iterations: usize) -> Result<Mean, Unfit> {
+pub fn mean_elements(theory: &Theory, osculating: &Place, threshold: f64, iterations: usize) -> Result<Mean, Error> {
     let (p, v) = (osculating.position, osculating.velocity);
     let osculating = &Place { mu: match theory { Theory::Sgp4(_) => MU, Theory::Dsst(f, _) => f.mu, _ => osculating.mu }, ..*osculating };
-    if let Theory::Dsst(f, _) = theory && !f.have_derivatives(&[]) { return Err(Unfit::NoOrbit); }
+    if let Theory::Dsst(f, _) = theory && !f.have_derivatives(&[]) { return Err(Error::refused("a force without the derivatives that the search needs")); }
     let mut averaged = None;
     let request = Request { threshold, iterations, only_positions: false };
     let model = |x: &[f64], _: &[Place]| {
         let mean = [0, 3].map(|i| Triple::variables(i, Vector3::new(x[i], x[i + 1], x[i + 2])));
         let [p, v] = theory.osculating(mean, osculating.mu, osculating.date, &mut averaged)?;
         let all = [p.0, v.0].concat();
-        Some((all.iter().map(|g| g.v).collect(), (0..6).map(|j| all.iter().map(|g| g.d[j]).collect()).collect()))
+        Ok((all.iter().map(|g| g.v).collect(), (0..6).map(|j| all.iter().map(|g| g.d[j]).collect()).collect()))
     };
     let (Sample { point: x, residuals, .. }, _, iterations) = request.search(&[p.x, p.y, p.z, v.x, v.y, v.z], std::slice::from_ref(osculating), model)?;
     Ok(Mean { position: Vector3::new(x[0], x[1], x[2]), velocity: Vector3::new(x[3], x[4], x[5]), rms: super::rms(&residuals), iterations })
 }
 
-/// Osculating position and velocity of a mean orbit, each number with its derivatives with respect to the mean position and velocity after it. `None` where the theory does not hold.
-pub(crate) fn with_derivatives(theory: &Theory, mean: &Place) -> Option<[[f64; 7]; 6]> {
+/// Osculating position and velocity of a mean orbit, each number with its derivatives with respect to the mean position and velocity after it. An error where the theory does not hold.
+pub(crate) fn with_derivatives(theory: &Theory, mean: &Place) -> Result<[[f64; 7]; 6], Error> {
     let [p, v] = theory.osculating([Triple::variables(0, mean.position), Triple::variables(3, mean.velocity)], mean.mu, mean.date, &mut None)?;
     let row = |g: G| std::array::from_fn(|i| if i == 0 { g.v } else { g.d[i - 1] });
-    Some([p.0[0], p.0[1], p.0[2], v.0[0], v.0[1], v.0[2]].map(row))
+    Ok([p.0[0], p.0[1], p.0[2], v.0[0], v.0[1], v.0[2]].map(row))
 }
 
 type G = Gradient<6>;
 /// Position and velocity.
 impl<'a> Theory<'a> {
     /// What DSST decides once for all evaluations is kept in `averaged`.
-    fn osculating(&self, mean: State<G>, mu: f64, date: Epoch, averaged: &mut Option<Averaged<'a>>) -> Option<State<G>> {
+    fn osculating(&self, mean: State<G>, mu: f64, date: Epoch, averaged: &mut Option<Averaged<'a>>) -> Result<State<G>, Error> {
         let mean = Keplerian::from_state(mean, mu);
-        if mean.a.v <= 0.0 { return None; }
         match self {
-            Self::BrouwerLyddane(field) => brouwer_lyddane::Model::from_mean(mean, field, false).ok()?.osculating(0.0, G::ZERO).state(field.mu).ok(),
+            Self::BrouwerLyddane(field) => brouwer_lyddane::Model::from_mean(mean, field, false)?.osculating(0.0, G::ZERO).state(field.mu),
             Self::EcksteinHechler(field) => {
-                let found = eckstein_hechler::Model::from_mean(circular(&mean)?, field, false).ok()?.at_start();
-                if found.ex.v * found.ex.v + found.ey.v * found.ey.v < 1.0 { place(&found, field.mu) } else { None }
+                if mean.a.v <= 0.0 { return Err(not_closed("FieldCircularOrbit")); }
+                let found = eckstein_hechler::Model::from_mean(circular(&mean)?, field, false)?.at_start();
+                if found.ex.v * found.ex.v + found.ey.v * found.ey.v < 1.0 { place(&found, field.mu) } else { Err(not_closed("FieldCircularOrbit")) }
             }
             Self::Sgp4(utc) => {
                 let Keplerian { a, e, i, perigee, node, .. } = mean;
+                if a.v <= 0.0 { return Err(crate::analytical::too_eccentric(e.v)); }
                 at_epoch([a, e, i, perigee, node, mean.angle(Anomaly::Mean)], &Scale::Utc(utc).to_date_time(date))
             }
             Self::Dsst(forces, mass) => {
+                if mean.a.v <= 0.0 { return Err(not_closed("FieldEquinoctialOrbit")); }
                 let Keplerian { a, e, i, perigee, node, .. } = mean;
                 let [hx, hy] = inclination(i, node)?;
                 let (s, c) = (perigee + node).sin_cos();
                 let longitudes = [Anomaly::Mean, Anomaly::Eccentric, Anomaly::True].map(|kind| perigee + node + mean.angle(kind));
                 let elements = [a, e * c, e * s, hx, hy];
                 let first = || Averaged::with(*forces, date, &std::array::from_fn(|i| if i < 5 { elements[i].v } else if i == 5 { longitudes[0].v } else { *mass }));
-                let osculating = averaged.get_or_insert_with(first).osculating(date, elements, e, longitudes, *mass).ok()?;
+                let osculating = averaged.get_or_insert_with(first).osculating(date, elements, e, longitudes, *mass)?;
                 let shape = osculating[1].v * osculating[1].v + osculating[2].v * osculating[2].v;
-                (shape < 1.0).then(|| position_velocity(osculating, number(forces.mu)).into())
+                if shape < 1.0 { Ok(position_velocity(osculating, number(forces.mu)).into()) } else { Err(not_closed("FieldEquinoctialOrbit")) }
             }
         }
     }
 }
 
-/// The components of the inclination vector; `None` for an inclination of half a turn.
-fn inclination(i: G, node: G) -> Option<[G; 2]> { ((i.v - PI).abs() >= 1.0e-10).then(|| inclination_vector(i, node)) }
+/// The components of the inclination vector, which are not numbers for an inclination of half a turn. Orekit finds that out somewhere behind.
+fn inclination(i: G, node: G) -> Result<[G; 2], Error> { if (i.v - PI).abs() >= 1.0e-10 { Ok(inclination_vector(i, node)) } else { Err(Error::refused("an inclination of half a turn")) } }
 
-fn circular(k: &Keplerian<G>) -> Option<Circular<G>> {
+fn circular(k: &Keplerian<G>) -> Result<Circular<G>, Error> {
     let [hx, hy] = inclination(k.i, k.node)?;
     let h = (hx.square() + hy.square()).sqrt();
     let node = hy.atan2(hx);
@@ -102,15 +105,15 @@ fn circular(k: &Keplerian<G>) -> Option<Circular<G>> {
     let perigee = k.perigee + k.node;
     let (s, c) = perigee.sin_cos();
     let (x, y) = (k.e * c, k.e * s);
-    Some(Circular { a: k.a, ex: x * cn + y * sn, ey: y * cn - x * sn, i: k.i, node, latitude: perigee + k.angle(Anomaly::True) - node, kind: Anomaly::True })
+    Ok(Circular { a: k.a, ex: x * cn + y * sn, ey: y * cn - x * sn, i: k.i, node, latitude: perigee + k.angle(Anomaly::True) - node, kind: Anomaly::True })
 }
 
 /// Position and velocity for circular elements.
-fn place(orbit: &Circular<G>, mu: f64) -> Option<State<G>> {
+fn place(orbit: &Circular<G>, mu: f64) -> Result<State<G>, Error> {
     let (sn, cn) = orbit.node.sin_cos();
     let (ex, ey) = (orbit.ex * cn - orbit.ey * sn, orbit.ey * cn + orbit.ex * sn);
     let [hx, hy] = inclination(orbit.i, orbit.node)?;
-    let (sl, cl) = (orbit.angle(Anomaly::Eccentric).ok()? + orbit.node).sin_cos();
+    let (sl, cl) = (orbit.angle(Anomaly::Eccentric)? + orbit.node).sin_cos();
     let (hx2, hy2) = (hx * hx, hy * hy);
     let f = (hx2.plus(1.0) + hy2).inverse();
     let u = [(hx2.plus(1.0) - hy2) * f, hx * 2.0 * hy * f, hy * -2.0 * f];
@@ -123,7 +126,7 @@ fn place(orbit: &Circular<G>, mu: f64) -> Option<State<G>> {
     let factor = (number(mu) / orbit.a).sqrt() / (-ecs).plus(1.0);
     let (dx, dy) = (factor * (beta * ey * ecs - sl), factor * (cl - beta * ex * ecs));
     let plane = |x: G, y: G| Triple(std::array::from_fn(|i| x * u[i] + y * v[i]));
-    Some([plane(x, y), plane(dx, dy)])
+    Ok([plane(x, y), plane(dx, dy)])
 }
 
 #[cfg(test)]

@@ -144,6 +144,8 @@ public final class MeanBatchParity {
         if (Double.isNaN(java[0]) != Double.isNaN(rust[0])) { bad++; text.append("  %s %d: Orekit %s, Rust %s%n".formatted(name, i, java[0], Double.isNaN(rust[0]) ? rust[1] : rust[0])); }
         else if (!Double.isNaN(java[0])) for (int j = 0; j < java.length; j++) if (!MathParity.same(java[j], rust[j]) && bad++ < 3)
             text.append("  %s %d (%s, %s to %s, %d measurements, %s and %d others), value %d: Orekit %s, Rust %s%n".formatted(name, i, c.method, c.given, c.kind, c.rust.size(), c.parameters, c.others.length, j, java[j], rust[j]));
+        String reasons = EstimationParity.reasons(java, rust);
+        if (reasons != null) { bad++; text.append("  %s %d: %s%n".formatted(name, i, reasons)); }
         return new Result(java.length, bad, java, rust, text.toString());
     }
 
@@ -187,6 +189,7 @@ public final class MeanBatchParity {
             }
         }
         if (!compared) throw new IllegalArgumentException("no title is one of " + titles);
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

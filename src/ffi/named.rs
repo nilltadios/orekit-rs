@@ -11,7 +11,7 @@ use crate::math::Vector3;
 use crate::measurements::{Clock, Found, Now, Participant, Role, Satellite, AMBIGUITY, PARAMETERS};
 use crate::parameters::{Driver, Drivers};
 use crate::time::Epoch;
-use super::errors::keep;
+use super::errors::{forget, keep, note};
 use super::slice;
 
 /// Which parameters are among the numbers that are to be found, and where.
@@ -212,7 +212,7 @@ pub struct State { date: Epoch, state: [f64; 9] }
 #[repr(C)]
 pub struct Values { alone: [f64; 6], value: [f64; 6], by_state: [[[f64; 6]; 6]; 2] }
 
-/// Measures the observations with `states` of two satellites for each, where `others` are the values of the `count` numbers that are to be found, and gives the derivatives of six values by each of these numbers. What Orekit does not have is not a number.
+/// Measures the observations with `states` of two satellites for each, where `others` are the values of the `count` numbers that are to be found, and gives the derivatives of six values by each of these numbers. What Orekit does not have is not a number, and the errors are noted, those of the values alone first.
 /// Returns 1 for unknown observations.
 /// # Safety
 /// `states` must point to two for each observation, `out` to one, and `by_number` to `6 * count` numbers for each.
@@ -221,6 +221,7 @@ pub struct Values { alone: [f64; 6], value: [f64; 6], by_state: [[[f64; 6]; 6]; 
 pub unsafe extern "C" fn orekit_rs_observe(ctx: &Context, radius: f64, flattening: f64, mu: f64, given: &Observations, states: *const [State; 2], others: *const f64, count: usize, out: *mut Values, by_number: *mut f64) -> i32 {
     let others = if count == 0 { &[] } else { unsafe { slice::from_raw_parts(others, count) } };
     let done = unsafe { given.with(Ellipsoid { radius, flattening }, mu, 2, count, |all| {
+        forget();
         for (i, o) in all.iter().enumerate() {
             let states = (*states.add(i)).each_ref().map(|s| {
                 let part = |j: usize| Vector3::new(s.state[j], s.state[j + 1], s.state[j + 2]);
@@ -228,8 +229,8 @@ pub unsafe extern "C" fn orekit_rs_observe(ctx: &Context, radius: f64, flattenin
             });
             let states = states.each_ref();
             let nothing = [f64::NAN; 6];
-            let m = o.measure(&ctx.earth, others, states);
-            *out.add(i) = Values { alone: o.measure_value(&ctx.earth, others, states).unwrap_or(nothing), value: m.as_ref().map_or(nothing, |m| m.value), by_state: m.as_ref().map_or([[nothing; 6]; 2], |m| m.by_state) };
+            let m = o.measure(&ctx.earth, others, states).map_err(|e| note(all.len() + i, e)).ok();
+            *out.add(i) = Values { alone: o.measure_value(&ctx.earth, others, states).map_err(|e| note(i, e)).unwrap_or(nothing), value: m.as_ref().map_or(nothing, |m| m.value), by_state: m.as_ref().map_or([[nothing; 6]; 2], |m| m.by_state) };
             for k in 0..count { *by_number.add(6 * (i * count + k)).cast() = m.as_ref().map_or(nothing, |m| m.by_number[k]); }
         }
     }) };

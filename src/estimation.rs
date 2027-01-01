@@ -26,10 +26,9 @@ pub use smoother::Smoothed;
 pub use unscented::Spread;
 
 use crate::ellipsoid::Ellipsoid;
-use crate::errors::Error;
+use crate::errors::{Error, Hipparchus};
 use crate::frames::Earth;
 use crate::math::gradient::Gradient;
-use crate::math::levenberg_marquardt::Stopped;
 use crate::math::Vector3;
 use crate::measurements::{changed, estimate_found, estimate_from_found, estimate_link_found, measure_corrected, measure_from_corrected, measure_link_corrected, ByNumber, Clock, Corrections, Current, Found, Kind, Link, Observer, OneWay, Satellite, PARAMETERS};
 use crate::parameters::Driver;
@@ -65,37 +64,37 @@ impl Observation<'_> {
     }
 
     /// What should be observed of the only satellite, which gets the clock that it has now.
-    fn value(&self, earth: &Earth, others: &[f64], satellite: impl for<'c> Fn(Clock<'c>) -> Satellite<'c>) -> Option<[f64; 6]> { self.value_between(earth, others, |_, clock| satellite(clock)) }
+    fn value(&self, earth: &Earth, others: &[f64], satellite: impl for<'c> Fn(Clock<'c>) -> Satellite<'c>) -> Result<[f64; 6], Error> { self.value_between(earth, others, |_, clock| satellite(clock)) }
 
     /// The same if there may be two satellites.
-    fn value_between(&self, earth: &Earth, others: &[f64], satellite: impl for<'c> Fn(usize, Clock<'c>) -> Satellite<'c>) -> Option<[f64; 6]> {
+    fn value_between(&self, earth: &Earth, others: &[f64], satellite: impl for<'c> Fn(usize, Clock<'c>) -> Satellite<'c>) -> Result<[f64; 6], Error> {
         let o = self.with(others);
         let local = satellite(0, o.clock);
         let value = if let Quantity::Between(kind, clock) = o.quantity {
             [measure_link_corrected(kind, [&local, &satellite(1, clock)], o.date, o.corrections.all)?, 0.0, 0.0, 0.0, 0.0, 0.0]
         } else { o.quantity.value(earth, &local, o.date, o.corrections)? };
-        Some(o.biased(value, others))
+        Ok(o.biased(value, others))
     }
 
     /// The same with derivatives. Those with respect to the state of the second satellite, if there is one, come with its own steps.
-    fn estimate(&self, earth: &Earth, others: &[f64], satellite: impl for<'c> Fn(usize, Clock<'c>) -> Satellite<'c>) -> Option<Estimates> {
+    fn estimate(&self, earth: &Earth, others: &[f64], satellite: impl for<'c> Fn(usize, Clock<'c>) -> Satellite<'c>) -> Result<Estimates, Error> {
         let o = self.with(others);
         let local = satellite(0, o.clock);
         let mut e = if let Quantity::Between(kind, clock) = o.quantity { Estimate::between(kind, [&local, &satellite(1, clock)], o.date, o.corrections, &o.found)? }
             else { (o.quantity.estimate(earth, &local, o.date, o.corrections, &o.found)?, None) };
         e.0.value = o.biased(e.0.value, others);
-        Some(e)
+        Ok(e)
     }
 
     /// What should be observed of one satellite, or of two for something between them, and its derivatives. Of the satellites, the clocks do not count, but those given here. `others` are the values of [`Model::others`].
-    pub fn measure(&self, earth: &Earth, others: &[f64], satellites: [&Satellite; 2]) -> Option<Measured> {
+    pub fn measure(&self, earth: &Earth, others: &[f64], satellites: [&Satellite; 2]) -> Result<Measured, Error> {
         let (one, two) = self.estimate(earth, others, |i, clock| satellites[i].with_clock(clock))?;
         let by_number = (0..others.len()).map(|k| std::array::from_fn(|j| if j < self.quantity.width() { one.by_number(self, j, k) } else { 0.0 })).collect();
-        Some(Measured { value: one.value, by_state: [one.slopes, two.map_or([[0.0; 6]; 6], |e| e.slopes)], by_number })
+        Ok(Measured { value: one.value, by_state: [one.slopes, two.map_or([[0.0; 6]; 6], |e| e.slopes)], by_number })
     }
 
     /// The value alone.
-    pub fn measure_value(&self, earth: &Earth, others: &[f64], satellites: [&Satellite; 2]) -> Option<[f64; 6]> {
+    pub fn measure_value(&self, earth: &Earth, others: &[f64], satellites: [&Satellite; 2]) -> Result<[f64; 6], Error> {
         self.value_between(earth, others, |i, clock| satellites[i].with_clock(clock))
     }
 
@@ -122,10 +121,6 @@ impl Outlier {
     }
 }
 
-impl From<Stopped> for Unfit {
-    fn from(s: Stopped) -> Self { match s { Stopped::TooManyIterations | Stopped::TooManyEvaluations => Self::TooManyIterations, _ => Self::Stuck } }
-}
-
 impl Quantity<'_> {
     pub fn width(&self) -> usize {
         match self {
@@ -136,16 +131,16 @@ impl Quantity<'_> {
         }
     }
 
-    /// What should be measured of one satellite, with derivatives for the parameters that are to be `found`. `None` for something between two.
-    fn estimate(&self, earth: &Earth, satellite: &Satellite, date: Epoch, corrections: Corrections, found: &Found) -> Option<Estimate> {
-        Some(match self {
+    /// What should be measured of one satellite, with derivatives for the parameters that are to be `found`. Not for something between two.
+    fn estimate(&self, earth: &Earth, satellite: &Satellite, date: Epoch, corrections: Corrections, found: &Found) -> Result<Estimate, Error> {
+        Ok(match self {
             Self::FromStation(kind, observer) => Estimate::of(estimate_found(*kind, earth, observer, satellite, date, corrections, found)?),
             Self::FromSatellite(kind, sender, ellipsoid) => {
                 let path = |d: Epoch| sender.after(d.since(sender.date));
                 let (row, numbers) = estimate_from_found(earth, ellipsoid, *kind, &sender.clock, path, satellite, date, corrections, found)?;
                 Estimate::of(([row, Gradient::constant(0.0)], [0.0; 2], numbers))
             }
-            Self::Between(..) => return None,
+            Self::Between(..) => return Err(between()),
             Self::Position | Self::PositionVelocity => {
                 let (p, v) = (satellite.position, satellite.velocity);
                 Estimate { value: [p.x, p.y, p.z, v.x, v.y, v.z], slopes: std::array::from_fn(|i| std::array::from_fn(|k| if i == k { 1.0 } else { 0.0 })), parameters: [[0.0; PARAMETERS]; 2], steps: [0.0; 2], numbers: ByNumber::new() }
@@ -154,16 +149,16 @@ impl Quantity<'_> {
     }
 
     /// Only the value.
-    pub(crate) fn value(&self, earth: &Earth, satellite: &Satellite, date: Epoch, corrections: Corrections) -> Option<[f64; 6]> {
+    pub(crate) fn value(&self, earth: &Earth, satellite: &Satellite, date: Epoch, corrections: Corrections) -> Result<[f64; 6], Error> {
         let mut value = [0.0; 6];
         match self {
             Self::FromStation(kind, observer) => value[..2].copy_from_slice(&measure_corrected(*kind, earth, observer, satellite, date, corrections)?),
             Self::FromSatellite(kind, sender, ellipsoid) =>
                 value[0] = measure_from_corrected(earth, ellipsoid, *kind, &sender.clock, |d| sender.after(d.since(sender.date)), satellite, date, corrections)?,
-            Self::Between(..) => return None,
+            Self::Between(..) => return Err(between()),
             Self::Position | Self::PositionVelocity => { let (p, v) = (satellite.position, satellite.velocity); value = [p.x, p.y, p.z, v.x, v.y, v.z]; }
         }
-        Some(value)
+        Ok(value)
     }
 }
 
@@ -240,26 +235,21 @@ pub struct Model<'a> {
     pub others: &'a [Guess],
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Unfit {
-    Propagation(Error),
-    /// Derivatives of the orbit are missing.
-    NoDerivatives,
-    /// The signal of the measurement with this number cannot be followed: the orbit is far off.
-    Measurement(usize),
-    /// The measurements do not determine the orbit.
-    Singular,
-    /// The largest number of iterations or evaluations was reached.
-    TooManyIterations,
-    /// The method cannot go on: something is not a number, or does not allow the accuracy.
-    Stuck,
-    /// The covariance of a filter is negative.
-    Negative,
-    NoMeasurements,
-}
+/// A quantity between two satellites where that of one is asked for.
+#[cold]
+fn between() -> Error { Error::told("something between two satellites cannot be measured of one") }
 
-impl From<Failure> for Unfit { fn from(why: Failure) -> Self { if why == Failure::NoDerivatives { Self::NoDerivatives } else { Self::Propagation(why.into()) } } }
-impl From<Error> for Unfit { fn from(why: Error) -> Self { Self::Propagation(why) } }
+/// What Hipparchus says where the measurements do not determine something.
+#[cold]
+fn singular() -> Error { Hipparchus::SingularMatrix.into() }
+
+/// Something is to be found by which a force has no derivatives.
+#[cold]
+fn no_derivatives() -> Error { Failure::NoDerivatives.into() }
+
+/// No propagator or state to start from.
+#[cold]
+fn no_start() -> Error { Error::unchecked("the propagator has no initial state") }
 
 /// Sizes of small changes of the coordinates.
 fn scales(state: &State, mu: f64, position: f64) -> [f64; 6] {
@@ -309,7 +299,7 @@ struct Estimate { value: [f64; 6], slopes: [[f64; 6]; 6], parameters: [[f64; PAR
 type Estimates = (Estimate, Option<Estimate>);
 
 impl Estimate {
-    fn between(kind: Link, satellites: [&Satellite; 2], date: Epoch, corrections: Corrections, found: &Found) -> Option<Estimates> {
+    fn between(kind: Link, satellites: [&Satellite; 2], date: Epoch, corrections: Corrections, found: &Found) -> Result<Estimates, Error> {
         let (value, numbers, turn) = estimate_link_found(kind, satellites, date, corrections.all, found)?;
         let [mut local, remote] = [0, 1].map(|i| {
             let mut e = Self { value: [f64::NAN; 6], slopes: [[0.0; 6]; 6], parameters: [[0.0; PARAMETERS]; 2], steps: [0.0; 2], numbers: ByNumber::new() };
@@ -321,7 +311,7 @@ impl Estimate {
         local.value[0] = value.v;
         local.parameters[0].copy_from_slice(&value.d[12..]);
         local.numbers = numbers;
-        Some((local, Some(remote)))
+        Ok((local, Some(remote)))
     }
 
     fn of<const N: usize>((rows, steps, numbers): ([Gradient<N>; 2], [f64; 2], ByNumber)) -> Self {

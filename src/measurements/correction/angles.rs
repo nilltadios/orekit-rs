@@ -3,6 +3,7 @@ use super::super::partials::{number, Place, Unknowns, V, WITHOUT_SHIFT};
 use super::super::passage::Case;
 use super::super::{wrap, Kind, Satellite, C};
 use super::atmosphere;
+use crate::errors::Error;
 use crate::ionosphere::Source;
 use crate::frames::dual::Timed;
 use crate::math::fast::{atan2, exp, normalize_angle, tan, TWO_PI};
@@ -11,27 +12,27 @@ use crate::math::{Convention, Rotation, Vector3};
 use std::f64::consts::FRAC_PI_2;
 
 /// What the way of the satellite during the delay by the ionosphere adds to its azimuth and elevation.
-pub(super) fn ionosphere(case: &Case, source: Source, frequency: f64, values: &mut [f64; 2]) -> Option<()> {
-    let Kind::AzimuthElevation { near } = *case.kind else { return Some(()) };
+pub(super) fn ionosphere(case: &Case, source: Source, frequency: f64, values: &mut [f64; 2]) -> Result<(), Error> {
+    let Kind::AzimuthElevation { near } = *case.kind else { return Ok(()) };
     let (state, ellipsoid) = (case.passage.satellite(case.satellite)?, &case.observer.ellipsoid);
-    let station = |s: &Satellite| Some(case.observer.known_at(case.earth, s.date)?.station);
+    let station = |s: &Satellite| Ok::<_, Error>(case.observer.known_at(case.earth, s.date)?.station);
     // how the Earth is turned at the date by the clock of the station, as in Orekit
     let turned = case.earth.gcrf_to_itrf(case.date, None).rotation;
     let angles = |s: &Satellite| {
         let p = station(s)?.after(turned).local(s.by_elements().0);
         let azimuth = atan2(p.x, p.y);
         let azimuth = if azimuth < 0.0 { azimuth + TWO_PI } else { azimuth };
-        Some([wrap(azimuth, near), p.delta()])
+        Ok::<_, Error>([wrap(azimuth, near), p.delta()])
     };
     let itrf = case.earth.gcrf_to_itrf(state.date, None).rotation;
     let delay = atmosphere::ionosphere(&source, frequency, ellipsoid, itrf, &state, station(&state)?.inverse().local(Vector3::ZERO))?;
     let (now, before) = (angles(&state)?, angles(&state.after(-(delay / C))?)?);
     for i in 0..2 { values[i] += before[i] - now[i]; }
-    Some(())
+    Ok(())
 }
 
-pub(super) fn parallactic_refraction(case: &Case, height: f64, index: f64, values: &mut [f64; 2]) -> Option<()> {
-    let Kind::RaDec { near, axes } = *case.kind else { return Some(()) };
+pub(super) fn parallactic_refraction(case: &Case, height: f64, index: f64, values: &mut [f64; 2]) -> Result<(), Error> {
+    let Kind::RaDec { near, axes } = *case.kind else { return Ok(()) };
     let (state, observer) = (case.passage.satellite(case.satellite)?, case.observer);
     let (itrf, position) = (|date| case.earth.gcrf_to_itrf(date, None).rotation, state.by_elements().0);
     let altitude = observer.ellipsoid.geodetic(itrf(case.date).apply(position)).altitude;
@@ -48,7 +49,7 @@ pub(super) fn parallactic_refraction(case: &Case, height: f64, index: f64, value
         let seen = to_local.revert().apply(Vector3::from_angles(local.alpha(), higher));
         *values = [wrap(values[0] + (seen.alpha() - sight.alpha()), near), values[1] + (seen.delta() - sight.delta())];
     }
-    Some(())
+    Ok(())
 }
 
 /// The direction in which something is seen by a moving station, whose velocity over that of light is `-v`, turned into that for a station at rest.

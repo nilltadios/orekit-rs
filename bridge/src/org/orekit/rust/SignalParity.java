@@ -37,6 +37,8 @@ public final class SignalParity {
     private final EnvironmentCheck c = new EnvironmentCheck(77);
     private final SplittableRandom r = c.random;
     private final Map<String, Integer> met = new TreeMap<>();
+    /** The first reason why Orekit has nothing, or only a part, for an item, and what Rust notes for it. */
+    private final Map<Item, String> why = Collections.synchronizedMap(new IdentityHashMap<>()), told = new IdentityHashMap<>();
 
     /** A place around the Earth and how it moves, sometimes near its centre or at rest. */
     private double[] mover() {
@@ -79,22 +81,34 @@ public final class SignalParity {
     }
 
     /** None where Orekit throws an exception or has no orbit. */
-    private <T> T orNull(Supplier<T> run) { try { return run.get(); } catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException | MathRuntimeException e) { return null; } }
+    private <T> T orNull(Item a, Supplier<T> run) { try { return run.get(); } catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException | MathRuntimeException e) { why.putIfAbsent(a, RustErrors.line(e)); return null; } }
+    /** Compares why both sides have nothing. */
+    private void reasons() {
+        int bad = 0;
+        for (Item a : told.keySet()) if (why.containsKey(a)) {
+            String difference = RustErrors.difference(why.get(a), told.get(a));
+            if (difference != null && bad++ < 3) System.out.println(difference);
+        }
+        c.expect("the same errors, not " + bad + " others", bad == 0);
+        why.clear();
+        told.clear();
+    }
+
     private void met(Item a, boolean found) { met.merge(List.of("from the emitter", "to the receiver", "by a relay", "to two").get(a.choices[0]) + (found ? "" : ", refused"), 1, Integer::sum); }
 
     private double[] plain(Item a) {
         double[] out = new double[RESULTS];
         Arrays.fill(out, Double.NaN);
         SignalTravelTimeModel usual = new SignalTravelTimeModel(), model = a.choices[2] != 0 ? usual.getWarmedUpModel() : usual;
-        var one = orNull(() -> provider(a, 0));
-        var two = orNull(() -> provider(a, 1));
+        var one = orNull(a, () -> provider(a, 0));
+        var two = a.choices[0] < 2 ? null : orNull(a, () -> provider(a, 1));
         Frame to = a.frames.get(a.choices[7]).orekit();
         AbsoluteDate at = a.date.shiftedBy(a.x[0]), g1 = at.shiftedBy(a.x[4]), g2 = at.shiftedBy(a.x[5]);
         Vector3D place = vector(a.x, 1);
         var received = new SignalReceptionCondition(at, place, to);
         var sent = new SignalEmissionCondition(at, place, to);
         boolean guessed = a.choices[1] != 0;
-        double[] delays = one == null || two == null && a.choices[0] > 1 ? null : orNull(() -> switch (a.choices[0]) {
+        double[] delays = one == null || two == null && a.choices[0] > 1 ? null : orNull(a, () -> switch (a.choices[0]) {
             case 0 -> { var t = model.getAdjustableEmitterComputer(one); yield new double[] {guessed ? t.computeDelay(received, g1) : t.computeDelay(received), Double.NaN}; }
             case 1 -> { var t = model.getAdjustableReceiverComputer(one); yield new double[] {guessed ? t.computeDelay(sent, g1) : t.computeDelay(sent), Double.NaN}; }
             case 2 -> { var t = new TwoLeggedSignalTimer(model); yield guessed ? t.computeDelays(received, one, g1, two, g2) : t.computeDelays(received, one, two); }
@@ -104,7 +118,7 @@ public final class SignalParity {
         if (delays == null) return out;
         System.arraycopy(delays, 0, out, 0, 2);
         if (!guessed || a.choices[0] > 1) return out;
-        SignalReceptionCondition end = orNull(() -> {
+        SignalReceptionCondition end = orNull(a, () -> {
             if (a.choices[0] == 1) return model.getAdjustableReceiverComputer(one).computeReceptionCondition(sent, g1);
             var e = model.getAdjustableEmitterComputer(one).computeEmissionCondition(received, g1);
             return new SignalReceptionCondition(e.emissionDate(), e.emitterPosition(), to);
@@ -119,8 +133,8 @@ public final class SignalParity {
         Results<T> out = new Results<>(kind);
         Numbers<T> in = new Numbers<>(kind, a.x);
         SignalTravelTimeModel usual = new SignalTravelTimeModel(), model = a.choices[2] != 0 ? usual.getWarmedUpModel() : usual;
-        var one = orNull(() -> provider(a, 0).toFieldPVCoordinatesProvider(kind.field));
-        var two = orNull(() -> provider(a, 1).toFieldPVCoordinatesProvider(kind.field));
+        var one = orNull(a, () -> provider(a, 0).toFieldPVCoordinatesProvider(kind.field));
+        var two = a.choices[0] < 2 ? null : orNull(a, () -> provider(a, 1).toFieldPVCoordinatesProvider(kind.field));
         Frame to = a.frames.get(a.choices[7]).orekit();
         FieldAbsoluteDate<T> at = FieldCoordinateCases.at(kind, a.date, in.next());
         FieldVector3D<T> place = in.vector();
@@ -129,7 +143,7 @@ public final class SignalParity {
         var sent = new FieldSignalEmissionCondition<>(at, place, to);
         boolean guessed = a.choices[1] != 0;
         T nothing = kind.field.getZero().newInstance(Double.NaN);
-        List<T> delays = one == null || two == null && a.choices[0] > 1 ? null : orNull(() -> switch (a.choices[0]) {
+        List<T> delays = one == null || two == null && a.choices[0] > 1 ? null : orNull(a, () -> switch (a.choices[0]) {
             case 0 -> { var t = model.getFieldAdjustableEmitterComputer(kind.field, one); yield List.of(guessed ? t.computeDelay(received, g1) : t.computeDelay(received), nothing); }
             case 1 -> { var t = model.getFieldAdjustableReceiverComputer(kind.field, one); yield List.of(guessed ? t.computeDelay(sent, g1) : t.computeDelay(sent), nothing); }
             case 2 -> { var t = new TwoLeggedSignalTimer(model); yield Arrays.asList(guessed ? t.computeDelays(received, one, g1, two, g2) : t.computeDelays(received, one, two)); }
@@ -165,10 +179,12 @@ public final class SignalParity {
             }
             MemorySegment x = c.rows(n, i -> own.get(i).x);
             try { SIGNALS.invokeExact(tree.handle, kind == null ? -1 : kind.code, (long) n, choices, dates, movers, x, out.asSlice(8L * t * n * RESULTS * size)); } catch (Throwable e) { throw RustTroposphere.wrap(e); }
+            RustErrors.noted(context).forEach((i, text) -> told.put(own.get(i), text));
             items.addAll(own);
         }
         c.about = i -> { Item a = items.get(i); return Arrays.toString(a.choices) + " " + a.date.getSeconds() + " " + Arrays.deepToString(a.movers) + " " + Arrays.toString(a.x); };
         c.compare("signals, " + (kind == null ? "without derivatives" : kind.name), items.size(), out, i -> kind == null ? plain(items.get(i)) : field(kind, items.get(i)));
+        reasons();
     }
 
     private static final MethodHandle MOTIONS = Native.bind("orekit_rs_motions", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
@@ -190,7 +206,7 @@ public final class SignalParity {
     }
 
     private <T extends CalculusFieldElement<T>> double[] motion(FieldKind<T> kind, Item a) {
-        ExtendedPositionProvider p = orNull(() -> a.choices[3] == 3 ? new FrameAdapter(a.frames.get(a.choices[4]).orekit()) : provider(a, 0));
+        ExtendedPositionProvider p = orNull(a, () -> a.choices[3] == 3 ? new FrameAdapter(a.frames.get(a.choices[4]).orekit()) : provider(a, 0));
         Frame to = a.frames.get(a.choices[7]).orekit();
         boolean both = kind == null || kind.code == 0 || kind.code == 3;
         if (kind == null) {
@@ -199,7 +215,7 @@ public final class SignalParity {
             Arrays.fill(none, Double.NaN);
             for (int k = 0; k < 2; k++) {
                 var who = p == null ? null : k == 0 ? p : onlyPositions(p);
-                double[] row = who == null ? null : orNull(() -> row(who.getPVCoordinates(at, to), who.getVelocity(at, to)));
+                double[] row = who == null ? null : orNull(a, () -> row(who.getPVCoordinates(at, to), who.getVelocity(at, to)));
                 System.arraycopy(row == null ? none : row, 0, out, 12 * k, 12);
             }
             return out;
@@ -243,9 +259,11 @@ public final class SignalParity {
             }
             MemorySegment x = c.rows(n, i -> own.get(i).x);
             try { MOTIONS.invokeExact(tree.handle, kind == null ? -1 : kind.code, (long) n, choices, dates, movers, x, out.asSlice(8L * t * n * MOTION * size)); } catch (Throwable e) { throw RustTroposphere.wrap(e); }
+            RustErrors.noted(context).forEach((i, text) -> told.put(own.get(i), text));
             items.addAll(own);
         }
         c.compare("motions, " + (kind == null ? "without derivatives" : kind.name), items.size(), out, i -> motion(kind, items.get(i)));
+        reasons();
     }
 
     public static void main(String[] args) throws Exception {
