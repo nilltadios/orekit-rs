@@ -9,9 +9,11 @@ comparison first, until one differs. Errors that have a result for these sources
   tools/small-errors.py try             tries what has no result yet; with --again crash, for example, those with that result too
   tools/small-errors.py count [files]   the results for each comparison, or for each file of the library
   tools/small-errors.py list RESULT     the errors with that result, with their numbers
+  tools/small-errors.py table           the results for each part of the library, for docs/PURE-RUST.md
   tools/small-errors.py build RESULT .. builds the tests and the library for Java with all errors that have one of these results in them, for tools/small-errors-java.py
 
-tools/small-errors-results.txt has the results: commit, comparison, result, then the errors by the first eight digits of their SHA-256. The results are
+tools/small-errors-same.jsonl has changes that were taken out of the list since they cannot alter any result, each with the reason.
+tools/small-errors-results.txt has the results: commit, comparison, result, then the errors by the first eight digits of the SHA-256 of their file and both texts. The results are
   tape     a recorded answer differs, or a result is missing: noticed
   crash    the library stops with a panic before any answer differs; does not count as noticed
   endless  it runs ten times as long as usual before any answer differs; does not count as noticed
@@ -25,12 +27,13 @@ import collections, hashlib, json, os, re, shutil, subprocess, sys, threading, t
 from concurrent.futures import ThreadPoolExecutor
 
 FOLDER, LIST, RESULTS = "target/small-errors", "tools/small-errors.jsonl", "tools/small-errors-results.txt"
+SAME = "tools/small-errors-same.jsonl"
 BATCH = 2000
 PART = f"{FOLDER}/part.txt"
 RANK = ["tape", "java", "both", "crash", "endless", "missed", "reach", "single"]
 
 def errors(): return [json.loads(l) for l in open(LIST)]
-def sign(e): return hashlib.sha256(json.dumps(e[:4]).encode()).hexdigest()[:8]
+def sign(e): return hashlib.sha256(json.dumps(e[1:4]).encode()).hexdigest()[:8]
 
 def results():
     """Result and commit of each error that has one; later lines count more than earlier ones."""
@@ -258,6 +261,17 @@ def main():
     if what == "list":
         for n, e in enumerate(all_):
             if found.get(sign(e), ("none",))[0] == args[0]: print(n, e[0], e[1], repr(e[2]), "->", repr(e[3]))
+    if what == "table":
+        part = lambda path: re.sub(r"\.rs$", "", path.split("/")[1]) if path[:4] == "src/" else "the functions of the test"
+        same = [json.loads(l) for l in open(SAME)] if os.path.exists(SAME) else []
+        by, equal = collections.defaultdict(collections.Counter), collections.Counter(part(e[0]) for e in same)
+        for e in all_: by[part(e[1])][found.get(sign(e), ("none",))[0]] += 1
+        def row(name, r, n):
+            tried = sum(r.values()) - r["none"] - r["single"]
+            return f"| {name} | {tried} | {r['tape']} | {r['java']} | {r['both']} | {tried - r['tape'] - r['java'] - r['both']} | {r['none'] + r['single']} | {n} |"
+        print("| Part | Tried | Noticed by the recorded answers | By Java only | By neither | Open | Not tried | Change nothing |\n|---|---|---|---|---|---|---|---|")
+        for c in sorted(by): print(row(c, by[c], equal[c]))
+        print(row("**All**", sum(by.values(), collections.Counter()), len(same)))
     if what == "count":
         by, all_results = collections.defaultdict(collections.Counter), collections.Counter()
         for e in all_: r = found.get(sign(e), ("none",))[0]; by[e[1 if args == ["files"] else 0]][r] += 1; all_results[r] += 1
