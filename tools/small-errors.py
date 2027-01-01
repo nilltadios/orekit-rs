@@ -25,7 +25,7 @@ import collections, hashlib, json, os, re, shutil, subprocess, sys, threading, t
 from concurrent.futures import ThreadPoolExecutor
 
 FOLDER, LIST, RESULTS = "target/small-errors", "tools/small-errors.jsonl", "tools/small-errors-results.txt"
-BATCH = 1200
+BATCH = 2000
 RANK = ["tape", "java", "both", "crash", "endless", "missed", "reach", "single"]
 
 def errors(): return [json.loads(l) for l in open(LIST)]
