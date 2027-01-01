@@ -4601,9 +4601,7 @@ try BurnEstimation $m "if forward != (end >= date) { for e in &mut plan.edges { 
 try BurnEstimation $m "_ => out.extend([0.0; 6])," "_ => out.extend_from_slice(&self.by_date(column, time, forward, slope)[..6]),"
 try BurnEstimation src/estimation/timings.rs "Guess { limits: [0.0, f64::INFINITY], ..Guess::new(stop.since(start), 1.0) }" "Guess::new(stop.since(start), 1.0)"
 try BurnEstimation src/estimation/batch.rs "self.timings.set(k, s.model.parameters, &coefficients);" ""
-try BurnEstimation src/estimation/filter.rs "self.timings.set(k, s.model.parameters, &places.coefficients(k, &values)); }
-        self.parameters" "let _ = (k, s); }
-        self.parameters"
+try BurnEstimation src/estimation/filter.rs "self.timings.set(k, s.model.parameters, &coefficients[k]);" "let _ = (k, s);"
 try BurnEstimation $m "&& !(before && f.t == t)" ""
 try BurnEstimation $m "plan.shown = super::shown(date, wanted, &times, forward);" "plan.shown = vec![false; wanted.len()];"
 try BurnEstimation src/propagation/maneuvers.rs "Self { start, stop, ..self }" "Self { start, stop, first: [start, stop], ..self }"
@@ -9531,7 +9529,11 @@ try Estimation src/estimation/several.rs "c[i][j] / (o.sigma[i] * o.sigma[j])" "
 try SeveralEstimation src/estimation/several.rs "row[first + j] = c[i][j]" "row[j] = c[i][j]"
 try SeveralEstimation src/math/matrix.rs "any(|d| d.abs() <= threshold) { return false; }" "any(|d| !(d.abs() > threshold)) { return false; }"
 try Estimation src/estimation/unscented.rs "add(&mut difference, &numbers.noise);" "for (i, row) in difference.iter_mut().enumerate() { row[i] += 1.0; }"
-try Estimation src/estimation/unscented.rs "self.last = None;" ""
+try Estimation src/estimation/unscented.rs "let mut told = None;" "let mut told = self.last.take();"
+# a corrected orbit that cannot be measured any more
+try BuiltEstimation src/estimation/built.rs "corrected.ok_or(Unfit::Measurement(self.count - 1))?" "corrected.unwrap_or_else(|| vec![[f64::NAN; 6]; predicted.len()])"
+try Estimation src/estimation/filter.rs "places.attraction(k, &parameters))).ok_or(" "places.attraction(k, &parameters))).or_else(|| places.estimates(m, others, at)).ok_or("
+try Estimation src/estimation/unscented.rs "self.places.values(m, &values, &states).ok_or(" "self.places.values(m, &values, &states).or_else(|| Some(vec![[0.0; 6]; m.parts().len()])).ok_or("
 m=src/estimation/batch.rs
 try Estimation $m "(1.0 - rms(now) / rms(before)).abs()" "(1.0 - rms(before) / rms(now)).abs()"
 try Estimation $m "< most.abs()" "< most"

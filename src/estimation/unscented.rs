@@ -133,24 +133,25 @@ impl Filter<'_> {
         // Orekit compares with the last of the orbits, not with the prediction (F96 in docs/UPSTREAM-FINDINGS.md)
         let deviations: Vec<f64> = difference.iter().enumerate().map(|(j, row)| row[j].sqrt()).collect();
         let left_out = numbers.is_outlier(&last, self.count + 1, None) || numbers.is_outlier(&predicted, self.count + 1, Some(&deviations));
-        self.last = None;
+        let mut told = None;
         if !left_out {
             let innovation: Vec<f64> = numbers.observed.iter().zip(&predicted).zip(&numbers.sigma).map(|((o, p), sigma)| (o - p) / sigma).collect();
             let gain = spread.correct(&points, (&mut mean, &mut covariance), (&estimates, &expected, &difference), &innovation)?;
-            self.last = Some((Matrices { transition: None, sight: None, difference, gain }, numbers.sigma));
+            told = Some((Matrices { transition: None, sight: None, difference, gain }, numbers.sigma));
         }
 
         let mut values = self.values(&mut mean);
-        self.states = states(self, &values);
-        let corrected = self.places.values(m, &values, &self.states);
+        let states = states(self, &values);
+        // Orekit ends with an exception where the corrected orbits cannot be measured any more
+        let corrected = self.places.values(m, &values, &states).ok_or(Unfit::Measurement(self.count))?;
+        (self.states, self.last) = (states, told);
         (self.point, self.covariance, self.parameters) = (mean, covariance, values.split_off(orbits));
         self.dates.fill(m.date());
         self.count += 1;
         self.record(before, left_out);
         self.make_again();
-        let mut parts = vec![Filtered { predicted: [f64::NAN; 6], corrected: [f64::NAN; 6], left_out }; m.parts().len()];
+        let mut parts: Vec<Filtered> = corrected.into_iter().map(|corrected| Filtered { predicted: [f64::NAN; 6], corrected, left_out }).collect();
         for ((p, j), x) in m.rows().zip(predicted) { parts[p].predicted[j] = x; }
-        if let Some(corrected) = corrected { for (part, c) in parts.iter_mut().zip(corrected) { part.corrected = c; } }
         Ok(parts)
     }
 

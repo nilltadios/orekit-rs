@@ -349,6 +349,8 @@ public final class BuiltEstimationParity {
                     if ((kind == Kind.KEPLER || kind == Kind.ECKSTEIN_HECHLER) && i % 2 == 0) {
                         // all measurements of the comparison with numerical propagation
                         var e = EstimationParity.make(r, i, start, PropagatorParity.MU, ForceParity.earth, List.of(), 0);
+                        // a value that is no number makes the orbit one that cannot be measured any more; Orekit sees it too
+                        if (i % 20 == 18) e.rust().get(i % 3).value()[0] = Double.NaN;
                         Built b = built(w, r, kind, e.guess(), 0, true);
                         c = new Case(List.of(b), List.of(changes(r, kind, b, 0)), e::measurements, e.rust(), e.others(), PropagatorParity.MU);
                     } else {

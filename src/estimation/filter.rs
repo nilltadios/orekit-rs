@@ -58,7 +58,7 @@ pub struct Errors<'a> { pub covariance: &'a [Vec<f64>], pub noise: Noise<'a> }
 /// What a filter makes of a measurement.
 #[derive(Clone, Copy, Debug)]
 pub struct Filtered {
-    /// What the measurement should have been, by the orbit before and after the correction. The latter is not a number if it cannot be measured any more, where Orekit ends with an exception.
+    /// What the measurement should have been, by the orbit before and after the correction.
     pub predicted: [f64; 6], pub corrected: [f64; 6],
     /// Whether it was left out as an outlier.
     pub left_out: bool,
@@ -171,31 +171,34 @@ impl<'a> Filter<'a> {
         let change = numbers.correct(&predicted, &sight, &mut covariance, self.count + 1)?;
         let left_out = change.is_none();
         let (change, difference, gain) = change.unwrap_or_else(|| (vec![0.0; places.count], Vec::new(), Vec::new()));
-        self.last = (!left_out).then_some((Matrices { transition: Some(transition), sight: Some(sight), difference, gain }, numbers.sigma));
 
+        let (mut unknowns, mut point) = (self.unknowns.clone(), self.point.clone());
         for (k, picture) in pictures.iter().enumerate() { for (c, i) in places.coordinates(k) {
-            self.unknowns[i].value = picture.state[c];
-            self.point[i] = 0.0;
+            unknowns[i].value = picture.state[c];
+            point[i] = 0.0;
         } }
-        let mut values = Vec::with_capacity(self.point.len());
-        for (i, ((x, u), c)) in self.point.iter_mut().zip(&self.unknowns).zip(change).enumerate() {
+        let mut values = Vec::with_capacity(point.len());
+        for (i, ((x, u), c)) in point.iter_mut().zip(&unknowns).zip(change).enumerate() {
             let moved = *x + c;
             *x = rounded(moved, u);
             // Orekit rounds once more when it makes a propagator
             values.push(u.at(if i < places.known { *x } else { moved }));
         }
-        for (k, picture) in pictures.iter().enumerate() { (self.dates[k], self.states[k]) = (picture.date, places.state(k, &values, picture.state)); }
-        for (k, s) in places.sought.iter().enumerate() { self.timings.set(k, s.model.parameters, &places.coefficients(k, &values)); }
-        self.parameters = values.split_off(places.orbits);
-        self.covariance = covariance;
+        let states: Vec<State> = pictures.iter().enumerate().map(|(k, picture)| places.state(k, &values, picture.state)).collect();
+        let coefficients: Vec<_> = (0..states.len()).map(|k| places.coefficients(k, &values)).collect();
+        let parameters = values.split_off(places.orbits);
+        // Orekit ends with an exception where the corrected orbit cannot be measured any more
+        let corrected = places.estimates(m, &parameters[places.known - places.orbits..], |k| (pictures[k].date, &states[k], &[0.0; 7], places.attraction(k, &parameters))).ok_or(Unfit::Measurement(self.count))?;
+
+        for (k, s) in places.sought.iter().enumerate() { self.timings.set(k, s.model.parameters, &coefficients[k]); }
+        for (date, picture) in self.dates.iter_mut().zip(&pictures) { *date = picture.date; }
+        self.last = (!left_out).then_some((Matrices { transition: Some(transition), sight: Some(sight), difference, gain }, numbers.sigma));
+        (self.unknowns, self.point, self.states, self.parameters, self.covariance) = (unknowns, point, states, parameters, covariance);
         self.count += 1;
         self.in_blocks = !left_out;
         self.record(before, left_out);
-        let places = &self.places;
-        let corrected = places.estimates(m, &self.parameters[places.known - places.orbits..], |k| (self.dates[k], &self.states[k], &[0.0; 7], places.attraction(k, &self.parameters)));
-        let corrected = corrected.map(|c| c.iter().map(|e| e.0.value).collect::<Vec<_>>());
         self.make_again();
-        Ok(estimates.iter().enumerate().map(|(p, e)| Filtered { predicted: e.0.value, corrected: corrected.as_ref().map_or([f64::NAN; 6], |c| c[p]), left_out }).collect())
+        Ok(estimates.iter().zip(&corrected).map(|(e, c)| Filtered { predicted: e.0.value, corrected: c.0.value, left_out }).collect())
     }
 }
 

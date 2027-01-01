@@ -391,8 +391,10 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
 
     /// The values after the correction. Orekit then makes the propagator once more for those who ask, which rounds the numbers again.
     fn finish(&mut self, predicted: Vec<[f64; 6]>, corrected: Option<Vec<[f64; 6]>>, left_out: bool) -> Result<Vec<Filtered>, Unfit> {
+        // Orekit ends with an exception where the corrected orbit cannot be measured any more
+        let corrected = corrected.ok_or(Unfit::Measurement(self.count - 1))?;
         self.builder.set_numbers(&self.builder.numbers()).map_err(|_| Unfit::Stuck)?;
-        Ok(predicted.into_iter().enumerate().map(|(p, predicted)| Filtered { predicted, corrected: corrected.as_ref().map_or([f64::NAN; 6], |c| c[p]), left_out }).collect())
+        Ok(predicted.into_iter().zip(corrected).map(|(predicted, corrected)| Filtered { predicted, corrected, left_out }).collect())
     }
 
     /// The same by a spread of orbits instead of derivatives.
