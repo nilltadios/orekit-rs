@@ -1,5 +1,7 @@
 //! Files made by `gzip`, and ZIP archives.
 
+use crate::errors::Error;
+
 type Outcome<T = ()> = Result<T, String>;
 
 /// Codes of at most this many bits are found with one look into a table.
@@ -26,9 +28,9 @@ const CHECKSUMS: [u32; 256] = {
 fn checksum(bytes: &[u8]) -> u32 { !bytes.iter().fold(!0, |c, b| CHECKSUMS[(c as u8 ^ b) as usize] ^ c >> 8) }
 
 /// The content of a file made by `gzip`, of all parts if there are several. What follows the last part and is not a part is left out.
-pub fn gunzip(file: &[u8]) -> Outcome<Vec<u8>> {
+pub fn gunzip(file: &[u8]) -> Result<Vec<u8>, Error> {
     let mut out = Vec::with_capacity(4 * file.len());
-    gunzip_into(file, &mut out).map(|()| out).map_err(|(why, _)| why)
+    gunzip_into(file, &mut out).map(|()| out).map_err(|(why, _)| Error::unchecked(why))
 }
 
 /// The same; after an error `out` has what Java hands over of a damaged file. The error says also whether all of the content is there and only the check after it fails.
@@ -71,7 +73,7 @@ pub struct Entry {
     pub name: String,
     pub content: Vec<u8>,
     /// Why there is no more of the content, and nothing after it. The content is what Java hands over then.
-    pub damage: Option<String>,
+    pub damage: Option<Error>,
     /// Whether the archive has another size of an uncompressed file than that of its content, which Java does not use; `damage` if not read like Java.
     pub two_sizes: bool,
 }
@@ -102,7 +104,7 @@ impl<'a> Archive<'a> {
             8 => inflate(rest, &mut content),
             _ => return Err(format!("{name} is compressed in an unknown way")),
         };
-        let after = match after { Ok(after) => after, Err(why) => { self.rest = &[]; return Ok(Some(Entry { name, content, damage: Some(why), two_sizes })); } };
+        let after = match after { Ok(after) => after, Err(why) => { self.rest = &[]; return Ok(Some(Entry { name, content, damage: Some(Error::unchecked(why)), two_sizes })); } };
         let used = (rest.len() - after.len()) as u32;
         let (correct, after) = if !sizes_follow { (sum == checksum(&content) && (packed == used || packed == u32::MAX) && (size == content.len() as u32 || size == u32::MAX), after) } else {
             let after = after.strip_prefix(b"PK\x07\x08").unwrap_or(after);
@@ -114,15 +116,15 @@ impl<'a> Archive<'a> {
         // the last bytes are taken with the check
         if !correct && method == 0 { content.truncate(content.len().saturating_sub(1) / TAKEN * TAKEN); }
         self.rest = if correct { after } else { &[] };
-        Ok(Some(Entry { name, content, damage: (!correct).then(|| DAMAGED.into()), two_sizes }))
+        Ok(Some(Entry { name, content, damage: (!correct).then(|| Error::unchecked(DAMAGED)), two_sizes }))
     }
 }
 
 impl Iterator for Archive<'_> {
-    type Item = Outcome<Entry>;
+    type Item = Result<Entry, Error>;
 
     /// Ends after an error.
-    fn next(&mut self) -> Option<Outcome<Entry>> { self.entry().inspect_err(|_| self.rest = &[]).transpose() }
+    fn next(&mut self) -> Option<Result<Entry, Error>> { self.entry().inspect_err(|_| self.rest = &[]).map_err(Error::unchecked).transpose() }
 }
 
 /// Appends the content of a compressed stream (RFC 1951), and gives what follows it. After an error, `out` has what Java hands over: at damage, only the content from before the

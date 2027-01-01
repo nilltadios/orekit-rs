@@ -2,7 +2,7 @@
 //! pole, the node and the prime meridian are functions of the date, written once for all types of numbers, so that they also have derivatives.
 use super::{BodyAxes, BodyFrame, Center, Ephemeris, Moment};
 use crate::coordinates::{FieldRotation, FieldTurn, Triple};
-use crate::errors::{Error, Hipparchus};
+use crate::errors::Error;
 use crate::frames::dual::Dual;
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
 use crate::math::second::Second;

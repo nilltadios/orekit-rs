@@ -377,8 +377,8 @@ impl<T, W: Fn(&str) -> bool, P: FnMut(&DataFile) -> Result<T, Stop>, K: FnMut(Da
         let mut all = All::default();
         let mut entries = if self.how.is_strict() { Archive::new(archive) } else { Archive::like_java(archive) }.peekable();
         while let Some(entry) = entries.next() {
-            let entry = entry.map_err(|e| self.stop(Stop::Place(Error::unchecked(e)), path))?;
-            let (at, damage) = (format!("{path}!/{}", entry.name), entry.damage.map(Error::unchecked));
+            let entry = entry.map_err(|e| self.stop(Stop::Place(e), path))?;
+            let (at, damage) = (format!("{path}!/{}", entry.name), entry.damage);
             if entry.two_sizes { _ = self.how.note(0, format!("{at}: two sizes")); }
             let name = entry.name.rsplit('/').next().unwrap_or_default();
             if !entry.name.ends_with('/') && !self.done {

@@ -4,6 +4,7 @@ use super::vtec::{RADIUS, SIZE};
 use super::{larger, slant, Interpolation, Ionex, Klobuchar, NeQuick, Path, ToEarth};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::errors::Error;
 use crate::frames::{Chain, FieldStaticTransform};
 use crate::gnss::rtcm::{Ionosphere, Layer};
 use crate::math::fast::TWO_PI;
@@ -56,52 +57,56 @@ impl<'a> Source<'a> {
         }
     }
 
-    /// Delay (m) of a signal of some frequency (Hz) between two points on or above the Earth. None outside the dates of maps, or if there is no lowest point on the way.
-    pub fn delay(&self, earth: &Ellipsoid, date: Epoch, ends: [Vector3; 2], frequency: f64) -> Option<f64> {
-        let base = earth.lowest_between(ends[0], ends[1]).ok()?;
+    /// Delay (m) of a signal of some frequency (Hz) between two points on or above the Earth. An error outside the dates of maps, if there is no lowest point on the way, or where NeQuick gives up.
+    pub fn delay(&self, earth: &Ellipsoid, date: Epoch, ends: [Vector3; 2], frequency: f64) -> Result<f64, Error> {
+        let base = earth.lowest_between(ends[0], ends[1])?;
         let to_earth = ToEarth::new(earth, &base);
         // there and back, as Orekit has it
         let back = to_earth.0.inverse();
         let path = Path { base, ends: ends.map(|p| back.local(p)) };
-        Some(match self {
+        Ok(match self {
             Self::Klobuchar(k) => k.path_delay(date, &path, frequency),
             &Self::Layer { height, content } => path.delay(|_, elevation| 40.3e16 / (frequency * frequency) * (content * slant(elevation, LAYER, height))),
-            Self::Maps(maps, how) => return maps.path_delay(earth, &to_earth, *how, date, &path, frequency).ok().filter(|d| !d.is_nan()),
+            Self::Maps(maps, how) => maps.path_delay(earth, &to_earth, *how, date, &path, frequency)?,
             Self::Message(m) => m.path_delay(&path, frequency),
-            Self::NeQuick(m, utc) => return Some(m.path_delay(earth, &to_earth, &m.day(utc, date), &path, frequency)).filter(|d| !d.is_nan()),
+            Self::NeQuick(m, utc) => {
+                let delay = m.path_delay(earth, &to_earth, &m.day(utc, date), &path, frequency);
+                if delay.is_nan() { return Err(m.fault(ends.iter().all(|p| p.norm().is_finite()))); }
+                delay
+            }
         })
     }
 
     /// The same with its derivatives, and that with respect to the content of a layer. The second end stays where it is.
-    pub(crate) fn delay_with_derivatives(&self, earth: &Ellipsoid, date: Epoch, moving: Triple<Gradient<6>>, fixed: Vector3, frequency: f64) -> Option<(Gradient<6>, f64)> {
+    pub(crate) fn delay_with_derivatives(&self, earth: &Ellipsoid, date: Epoch, moving: Triple<Gradient<6>>, fixed: Vector3, frequency: f64) -> Result<(Gradient<6>, f64), Error> {
         if let Self::Layer { .. } = self {
             let wider = Triple(moving.0.map(|c| Gradient { v: c.v, d: from_fn(|i| if i < 6 { c.d[i] } else { 0.0 }) }));
             let Gradient { v, d } = self.with(|content| Gradient::<7>::variable(6, content)).field_delay(earth, &date.into(), wider, fixed, frequency)?;
-            return Some((Gradient { v, d: from_fn(|i| d[i]) }, d[6]));
+            return Ok((Gradient { v, d: from_fn(|i| d[i]) }, d[6]));
         }
         self.with(Gradient::constant).field_delay(earth, &date.into(), moving, fixed, frequency).map(|delay| (delay, 0.0))
     }
 }
 
 impl<T: Scalar> Source<'_, T> {
-    /// Delay (m) of a signal of some frequency (Hz) between two points on or above the Earth, given in its frame. The second one has no derivatives, as in Orekit. `None` outside the
-    /// dates of maps, if there is no lowest point on the way, or where NeQuick gives nothing.
-    pub fn field_delay(&self, earth: &Ellipsoid, date: &FieldEpoch<T>, moving: Triple<T>, fixed: Vector3, frequency: f64) -> Option<T> {
-        let base = earth.lowest_between(moving.plain(), fixed).ok()?;
+    /// Delay (m) of a signal of some frequency (Hz) between two points on or above the Earth, given in its frame. The second one has no derivatives, as in Orekit. An error outside the
+    /// dates of maps, if there is no lowest point on the way, or where NeQuick gives up.
+    pub fn field_delay(&self, earth: &Ellipsoid, date: &FieldEpoch<T>, moving: Triple<T>, fixed: Vector3, frequency: f64) -> Result<T, Error> {
+        let base = earth.lowest_between(moving.plain(), fixed)?;
         let back = to_earth(earth, &base, date)?.inverse();
         self.field_path_delay(earth, date, &base, [back.position(moving), back.position_fixed(fixed)], frequency)
     }
 
     /// The same for the two ends as seen from the base of the signal, which has no derivatives (see [`Path`]).
-    pub fn field_path_delay(&self, earth: &Ellipsoid, date: &FieldEpoch<T>, base: &Geodetic, ends: [Triple<T>; 2], frequency: f64) -> Option<T> {
+    pub fn field_path_delay(&self, earth: &Ellipsoid, date: &FieldEpoch<T>, base: &Geodetic, ends: [Triple<T>; 2], frequency: f64) -> Result<T, Error> {
         let turn = to_earth(earth, base, date)?;
         // Orekit brings the coordinates to the usual ranges once more here
         let point = FieldGeodetic::fixed(base);
         let passes = Path { base: *base, ends: ends.map(Triple::plain) }.passes();
         let delay = |i: usize| {
-            if !passes[i] { return Some(T::ZERO); }
+            if !passes[i] { return Ok(T::ZERO); }
             let (p, elevation) = (ends[i], ends[i].delta());
-            Some(match self {
+            Ok::<T, Error>(match self {
                 Self::Klobuchar(k) => k.field_delay(date, &point, azimuth(p), elevation, frequency),
                 &Self::Layer { height, content } => content * field_slant(elevation, LAYER, height) * (40.3e16 / (frequency * frequency)),
                 Self::Maps(maps, how) => {
@@ -113,14 +118,14 @@ impl<T: Scalar> Source<'_, T> {
                 Self::NeQuick(m, utc) => m.field_content(&m.day(utc, date.date), &point, &earth.field_geodetic(turn.position(p)))? * (40.3e16 / (frequency * frequency)),
             })
         };
-        Some(delay(0)? + delay(1)?)
+        Ok(delay(0)? + delay(1)?)
     }
 }
 
 /// From positions around a base to the Earth-fixed frame. Although the base has no derivatives, Orekit computes the frame in another way, with other last bits, at dates that have some.
-fn to_earth<T: Scalar>(earth: &Ellipsoid, base: &Geodetic, date: &FieldEpoch<T>) -> Option<FieldStaticTransform<T>> {
-    if date.has_zero_field() { return Some(ToEarth::new(earth, base).frame()); }
-    Some(earth.field_station(&FieldGeodetic::fixed(base)).ok()?.inverse())
+fn to_earth<T: Scalar>(earth: &Ellipsoid, base: &Geodetic, date: &FieldEpoch<T>) -> Result<FieldStaticTransform<T>, Error> {
+    if date.has_zero_field() { return Ok(ToEarth::new(earth, base).frame()); }
+    Ok(earth.field_station(&FieldGeodetic::fixed(base))?.inverse())
 }
 
 impl Ionosphere {
@@ -158,16 +163,16 @@ impl Layer {
 impl Ionex {
     /// The delay between a point below the signal and another point, both Earth-fixed, with the elevation of the latter.
     #[allow(clippy::too_many_arguments)]
-    fn field_delay<T: Scalar>(&self, earth: &Ellipsoid, from: Vector3, to: Triple<T>, how: Interpolation, date: &FieldEpoch<T>, elevation: T, frequency: f64) -> Option<T> {
+    fn field_delay<T: Scalar>(&self, earth: &Ellipsoid, from: Vector3, to: Triple<T>, how: Interpolation, date: &FieldEpoch<T>, elevation: T, frequency: f64) -> Result<T, Error> {
         let Triple([x, y, z]) = to;
-        let sight = Triple([x - from.x, y - from.y, z - from.z]).unit().ok()?;
-        let (file, before) = self.find(date.date)?;
+        let sight = Triple([x - from.x, y - from.y, z - from.z]).unit()?;
         let from = Triple::fixed(from);
-        let line = FieldLine::through(from, Triple::sum_of([1.0, 1.0e6], [from, sight])).ok()?;
-        let Ok(crossing) = earth.field_at_altitude(&line, T::from(file.height), from, None) else { return Some(T::ZERO) };
+        let line = FieldLine::through(from, Triple::sum_of([1.0, 1.0e6], [from, sight]))?;
+        let (file, before) = self.find(date.date).ok_or_else(|| Self::no_maps(date.date))?;
+        let Ok(crossing) = earth.field_at_altitude(&line, T::from(file.height), from, None) else { return Ok(T::ZERO) };
         let content = file.field_content(before, how, date, crossing.delta(), crossing.alpha());
         let content = if file.slanted { content } else { content * field_slant(elevation, file.radius, file.height) };
-        Some(content * (40.3e16 / (frequency * frequency)))
+        Ok(content * (40.3e16 / (frequency * frequency)))
     }
 }
 

@@ -3,7 +3,7 @@
 use super::poles::{angles, direction, meridian, node_of_earth, since_j2000, still, Angle, Pole};
 use super::{BodyAxes, BodyFrame, Center, Detail, Ephemeris, Moment, Track};
 use crate::coordinates::{FieldPlace, FieldRotation, FieldTurn, Triple};
-use crate::errors::{Error, Hipparchus};
+use crate::errors::Error;
 use crate::frames::heap::{apart, boxed, boxed_ok};
 use crate::frames::{between, between_boxed, Chain, FieldDetail, FieldKinematicTransform, FieldStaticTransform, FieldTransform, StaticTransform};
 use crate::frames::{FullTransform, Transform};

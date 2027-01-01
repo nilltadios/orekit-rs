@@ -2,7 +2,9 @@
 //! `TopocentricFrame` below the exact Earth-fixed frame.
 mod field;
 
+use crate::ellipsoid::lines::not_between;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::errors::Error;
 use crate::frames::{teme_to_gcrf, teme_to_gcrf_static, Chain, Earth, FullTransform, Spin, StaticTransform, Transform};
 use crate::math::fast::{atan2, sin_cos, TWO_PI};
 use crate::math::roots::{solve_to, Accuracy};
@@ -65,12 +67,13 @@ impl Station {
         earth.geodetic(self.frame().inverse().position(sight.position()))
     }
 
-    /// The point in some direction where a satellite at `radius` from the center of the Earth is seen. `None` if there is none.
-    pub fn limit(&self, earth: &Ellipsoid, radius: f64, azimuth: f64, elevation: f64) -> Option<Geodetic> {
+    /// The point in some direction where a satellite at `radius` from the center of the Earth is seen. An error if there is none.
+    pub fn limit(&self, earth: &Ellipsoid, radius: f64, azimuth: f64, elevation: f64) -> Result<Geodetic, Error> {
         const CLOSE: f64 = 0.001;
         let at = |range| self.point(earth, Tracking { azimuth, elevation, range });
         let accuracy = Accuracy { absolute: CLOSE, relative: CLOSE / Ellipsoid::WGS84.radius, value: CLOSE };
-        solve_to(|range| earth.position(&at(range)).norm() - radius, (0.0, 2.0 * radius), accuracy, 1000).map(at)
+        let (beyond, ends) = (|range| earth.position(&at(range)).norm() - radius, [0.0, 2.0 * radius]);
+        solve_to(beyond, (ends[0], ends[1]), accuracy, 1000).map(at).ok_or_else(|| not_between(ends, beyond(ends[0]), beyond(ends[1])))
     }
 
     /// Position and velocity of the station in a frame, given the change from there to the Earth-fixed frame.
@@ -152,7 +155,7 @@ mod tests {
         assert!((seen.azimuth - 4.0).abs() < 1e-14 && (seen.elevation - 0.3).abs() < 1e-14 && (seen.range - 2e6).abs() < 1e-8);
         let far = station.limit(&earth, 7e6, 4.0, 0.3).unwrap();
         assert!((earth.position(&far).norm() - 7e6).abs() < 1e-2);
-        assert!(station.limit(&earth, 6e6, 4.0, 0.3).is_none());
+        assert!(station.limit(&earth, 6e6, 4.0, 0.3).is_err());
         let (p, v) = station.state(&Transform::IDENTITY);
         assert!((p + station.offset).norm() < 1e-8 && v.norm() == 0.0);
     }

@@ -1,7 +1,7 @@
 //! Lines and points above an ellipsoid: where a line of sight meets the ground, the point below a satellite, the lowest point of
 //! a segment. Points and lines are given in any frame, with its change `to_body` to the frame of the ellipsoid.
 use super::{Ellipse, Ellipsoid, Geodetic, Triaxial};
-use crate::errors::{Error, Hipparchus, Orekit};
+use crate::errors::{Error, Hipparchus, Orekit, Part};
 use crate::frames::{Chain, FullTransform, StaticTransform};
 use crate::math::fast::{atan2, hypot};
 use crate::math::line::Line;
@@ -12,9 +12,9 @@ use crate::math::Vector3;
 /// `None` in the frame of the ellipsoid itself, where a change would turn some minus zeros into zeros, and the center to the other pole.
 fn change(to_body: &StaticTransform) -> Option<&StaticTransform> { (*to_body != StaticTransform::IDENTITY).then_some(to_body) }
 
-/// The error of a search for a zero between 0 and 1 where the two values are not on both sides of it, or are no numbers.
+/// The error of a search for a zero between two arguments where the two values are not on both sides of it, or are no numbers.
 #[cold]
-pub(super) fn not_between(first: f64, last: f64) -> Error { Error::new(Hipparchus::NotBracketingInterval, [0.0.into(), 1.0.into(), first.into(), last.into()]) }
+pub(crate) fn not_between([low, high]: [f64; 2], first: f64, last: f64) -> Error { Error::new(Hipparchus::NotBracketingInterval, [low, high, first, last].map(Part::from)) }
 
 impl Ellipsoid {
     pub fn polar_radius(&self) -> f64 { self.radius * (1.0 - self.flattening) }
@@ -90,7 +90,7 @@ impl Ellipsoid {
         if climb(&first) >= 0.0 { return Ok(first); }
         let last = at(1.0);
         if climb(&last) <= 0.0 { return Ok(last); }
-        solve(|k| climb(&at(k)), 0.0, 1.0, 1e-14, 1000).map(at).ok_or_else(|| not_between(climb(&first), climb(&last)))
+        solve(|k| climb(&at(k)), 0.0, 1.0, 1e-14, 1000).map(at).ok_or_else(|| not_between([0.0, 1.0], climb(&first), climb(&last)))
     }
 
     /// The point of a line at an altitude, on the same side as `close`, in the frame of the line. An error if the line never gets there.

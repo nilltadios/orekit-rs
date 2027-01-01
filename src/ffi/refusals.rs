@@ -8,17 +8,20 @@ use crate::math::Vector3;
 use crate::orbits::field::{Element, FieldElements, FieldOrbit};
 use crate::orbits::{Anomaly, Orbit};
 use crate::propagation::Variables;
-use crate::time::Epoch;
+use crate::time::{Epoch, TimeOffset};
 
 /// The words of a question after its name.
-struct Words<'a>(std::str::Split<'a, char>);
+pub(super) struct Words<'a>(std::str::Split<'a, char>);
 
 impl Words<'_> {
     /// A number by its bits.
-    fn number(&mut self) -> f64 { self.0.next().and_then(|w| u64::from_str_radix(w, 16).ok()).map_or(f64::NAN, f64::from_bits) }
-    fn whole(&mut self) -> i32 { self.0.next().and_then(|w| w.parse().ok()).expect("a whole number") }
-    fn numbers<const N: usize>(&mut self) -> [f64; N] { std::array::from_fn(|_| self.number()) }
-    fn vector(&mut self) -> Vector3 { let [x, y, z] = self.numbers(); Vector3::new(x, y, z) }
+    pub(super) fn number(&mut self) -> f64 { self.0.next().and_then(|w| u64::from_str_radix(w, 16).ok()).map_or(f64::NAN, f64::from_bits) }
+    pub(super) fn whole(&mut self) -> i32 { self.0.next().and_then(|w| w.parse().ok()).expect("a whole number") }
+    pub(super) fn numbers<const N: usize>(&mut self) -> [f64; N] { std::array::from_fn(|_| self.number()) }
+    pub(super) fn vector(&mut self) -> Vector3 { let [x, y, z] = self.numbers(); Vector3::new(x, y, z) }
+    /// A date by its seconds and attoseconds.
+    pub(super) fn date(&mut self) -> Epoch { let mut part = || self.0.next().and_then(|w| w.parse().ok()).expect("a part of a date"); Epoch(TimeOffset::new(part(), part())) }
+    pub(super) fn text(&mut self) -> &str { self.0.next().unwrap_or("") }
     fn variables(&mut self) -> Variables { Variables::from_ids(self.whole(), self.whole()).expect("kind of elements") }
     fn angle(&mut self) -> Anomaly { Anomaly::from_id(self.whole()).expect("kind of angle") }
     fn element(&mut self) -> Element {
@@ -42,7 +45,7 @@ pub unsafe extern "C" fn orekit_rs_refusals(ctx: &Context, text: *const u8, len:
     Box::into_raw(Box::new(Ok(out)))
 }
 
-fn answer(_ctx: &Context, name: &str, mut q: Words) -> Result<(), Error> {
+fn answer(ctx: &Context, name: &str, mut q: Words) -> Result<(), Error> {
     match name {
         "orbit" => { let (variables, values, mu) = (q.variables(), q.numbers(), q.number()); orbit(Orbit::new(variables, values, mu)?, q) }
         "place" => { let (variables, p, v, a, mu) = (q.variables(), q.vector(), q.vector(), q.vector(), q.number()); orbit(Orbit::from_motion(variables, p, v, a, mu)?, q) }
@@ -51,6 +54,7 @@ fn answer(_ctx: &Context, name: &str, mut q: Words) -> Result<(), Error> {
             let (variables, [position, velocity, acceleration], mu) = (q.variables(), [0; 3].map(|_| Triple(q.numbers())), q.number());
             field_orbit(FieldOrbit::from_place(variables, FieldPlace { position, velocity, acceleration }, Epoch::J2000.into(), mu)?, q)
         }
+        "clock" | "ellipsoid" | "air" | "body" | "magnetic field" => super::refusals_earth::answer(ctx, name, q),
         _ => panic!("no question of the name {name}"),
     }
 }

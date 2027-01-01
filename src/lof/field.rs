@@ -45,7 +45,7 @@ impl Lof {
             Axes::Enu => (p, east(p, above_pole), [Vector3::PLUS_K, Vector3::PLUS_I]),
             Axes::Ned => (p, east(p, above_pole), [MINUS_K, Vector3::PLUS_J]),
         };
-        FieldRotation::aligning([first, second], to.map(Triple::fixed)).ok_or_else(|| Hipparchus::CannotNormalizeAZeroNormVector.into())
+        FieldRotation::aligning([first, second], to.map(Triple::fixed))
     }
 
     /// Change of frame from the inertial frame in which a satellite is at `place` to this one, centered on the satellite: `transformFromInertial`. An acceleration

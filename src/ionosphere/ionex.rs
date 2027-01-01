@@ -119,7 +119,7 @@ impl Ionex {
 
     /// The error for a date without maps. The names of the files are not kept here, [`Error::in_file`] can put them in.
     #[cold]
-    fn no_maps(date: Epoch) -> Error { Error::new(Orekit::NoTecDataInFilesForDate, [Part::File, date.into()]) }
+    pub(super) fn no_maps(date: Epoch) -> Error { Error::new(Orekit::NoTecDataInFilesForDate, [Part::File, date.into()]) }
 }
 
 /// The point at some altitude on a line of sight, if there is one.

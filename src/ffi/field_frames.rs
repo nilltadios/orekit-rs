@@ -49,7 +49,7 @@ fn changes<T: Row>(x: &mut Numbers, seconds: f64, r: &mut Results) {
     let (sa, sb) = (a.at_rest(), b.at_rest());
     for t in [sa.then(&sb), sa.inverse(), sa.static_inverse(), a.static_shifted_by(dt), FieldStaticTransform::fixed(&sa.plain()), FieldStaticTransform::IDENTITY.then(&sa), ka.at_rest()] { put_static(r, t); }
     for v in [sa.position(p.position), sa.position_fixed(plain[0]), sa.vector(p.position), sa.vector_fixed(plain[0]), a.plain().field_position(p.position), a.plain().field_vector(p.position)] { r.vector(v); }
-    let line = FieldLine::through(p.position, p.velocity).ok();
+    let line = FieldLine::through(p.position, p.velocity);
     let mut put_line = |line: Option<FieldLine<T>>| match line { Some(l) => { r.vector(l.origin); r.vector(l.direction); } None => r.nothing::<T>(6) };
     put_line(line.and_then(|l| sa.line(&l)).ok());
     put_line(if (plain[1] - plain[0]).norm_sq() == 0.0 { None } else { sa.line_fixed(&Line::through(plain[0], plain[1])).ok() });

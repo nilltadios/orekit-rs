@@ -329,7 +329,7 @@ impl Ellipsoid {
         if climb(&first) >= 0.0 { return Ok(first); }
         let last = at(1.0);
         if climb(&last) <= 0.0 { return Ok(last); }
-        solve(|k| climb(&at(k)), 0.0, 1.0, 1e-14, 1000).map(at).ok_or_else(|| super::lines::not_between(climb(&first), climb(&last)))
+        solve(|k| climb(&at(k)), 0.0, 1.0, 1e-14, 1000).map(at).ok_or_else(|| super::lines::not_between([0.0, 1.0], climb(&first), climb(&last)))
     }
 
     /// The point of a line at an altitude, on the same side as `close`, in the frame of the line. An error if the line never gets there.

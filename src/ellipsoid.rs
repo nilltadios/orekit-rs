@@ -1,7 +1,7 @@
 //! The Earth's ellipsoid: latitude, longitude and altitude, lines of sight, plane sections and lines of constant azimuth.
 mod ellipse;
 pub mod field;
-mod lines;
+pub(crate) mod lines;
 mod loxodrome;
 mod triaxial;
 pub use ellipse::{Ellipse, Plane};

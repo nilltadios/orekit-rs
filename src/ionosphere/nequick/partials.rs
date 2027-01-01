@@ -1,6 +1,7 @@
 //! The same content with derivatives, rounded as Orekit does with numbers that carry them.
 use super::{third_order_terms, Day, NeQuick, Terms, Version, BE_BOTTOM, HM_E, RE};
 use crate::ellipsoid::field::FieldGeodetic;
+use crate::errors::Error;
 use crate::math::fast::{to_radians, TWO_PI};
 use crate::math::gradient::Real;
 use crate::math::scalar::Scalar;
@@ -182,17 +183,18 @@ impl<T: Scalar> Profile<T> {
 }
 
 impl NeQuick {
-    /// Electron content (TECU) between two points, or `None` where Orekit gives up.
-    pub fn field_content<T: Scalar>(&self, day: &Day, receiver: &FieldGeodetic<T>, satellite: &FieldGeodetic<T>) -> Option<T> {
+    /// Electron content (TECU) between two points; an error where Orekit gives up.
+    pub fn field_content<T: Scalar>(&self, day: &Day, receiver: &FieldGeodetic<T>, satellite: &FieldGeodetic<T>) -> Result<T, Error> {
         let ray = Ray::new(receiver, satellite);
-        match self.0 { Version::Galileo(_) => self.field_galileo(day, &ray), Version::Itu(_) => Some(self.field_itu(day, &ray)) }.filter(|content| !content.value().is_nan())
+        let content = match self.0 { Version::Galileo(_) => self.field_galileo(day, &ray)?, Version::Itu(_) => self.field_itu(day, &ray) };
+        if content.value().is_nan() { Err(self.fault(false)) } else { Ok(content) }
     }
 
-    /// Electron density (per m3) at an ionization level, a latitude, a longitude and an altitude, which are taken as they are: for Galileo the effective level, for ITU the solar flux. `None` if one
-    /// of the angles is none.
-    pub fn field_density_at_level<T: Scalar>(&self, day: &Day, level: T, p: [T; 3]) -> Option<T> {
+    /// Electron density (per m3) at an ionization level, a latitude, a longitude and an altitude, which are taken as they are: for Galileo the effective level, for ITU the solar flux. An error if
+    /// one of the angles is no number.
+    pub fn field_density_at_level<T: Scalar>(&self, day: &Day, level: T, p: [T; 3]) -> Result<T, Error> {
         let modip = self.field_modip(p[0], p[1]);
-        (!modip.value().is_nan()).then(|| self.density_from(day, &Coefficients::new(day, level), p, modip))
+        if modip.value().is_nan() { Err(self.fault(false)) } else { Ok(self.density_from(day, &Coefficients::new(day, level), p, modip)) }
     }
 
     fn field_density<T: Scalar>(&self, day: &Day, p: [T; 3]) -> T {
@@ -289,17 +291,17 @@ impl NeQuick {
         (sum, step)
     }
 
-    fn field_galileo<T: Scalar>(&self, day: &Day, ray: &Ray<T>) -> Option<T> {
+    fn field_galileo<T: Scalar>(&self, day: &Day, ray: &Ray<T>) -> Result<T, Error> {
         let tolerance = if ray.receiver < 1.0e6 { 0.001 } else { 0.01 };
         let integral = |n| { let (sum, step) = self.field_sum(day, ray, n, ray.s1, ray.s2); step * sum * 0.5 };
         let mut n = 16;
         let (mut a, mut b) = (integral(8), integral(n));
         while (b.value() - a.value()).abs() > a.value().abs() * tolerance {
             n *= 2;
-            if n > 8 << 19 { return None; }
+            if n > 8 << 19 { return Err(self.fault(true)); }
             (a, b) = (b, integral(n));
         }
-        Some((b + (b - a) / 15.0) * 1.0e-16)
+        Ok((b + (b - a) / 15.0) * 1.0e-16)
     }
 
     fn field_itu<T: Scalar>(&self, day: &Day, ray: &Ray<T>) -> T {

@@ -50,16 +50,16 @@ pub unsafe extern "C" fn orekit_rs_field_ionosphere(ctx: &Context, kind: i32, n:
             let source = source.with(|_| content);
             let none = T::from(f64::NAN);
             let first = source.field_delay(&earth, &date, moving, position, frequencies[0]);
-            let second = if let Source::NeQuick(..) = source { Some(none) } else { source.field_delay(&earth, &date, moving, position, frequencies[1]) };
-            perhaps(first.zip(second).map(|(a, b)| [a, b]), &mut r);
-            perhaps(source.field_path_delay(&earth, &date, &base, ends, frequencies[0]).map(|d| [d]), &mut r);
+            let second = if let Source::NeQuick(..) = source { Ok(none) } else { source.field_delay(&earth, &date, moving, position, frequencies[1]) };
+            perhaps(first.and_then(|a| Ok([a, second?])).ok(), &mut r);
+            perhaps(source.field_path_delay(&earth, &date, &base, ends, frequencies[0]).ok().map(|d| [d]), &mut r);
             perhaps(match source {
                 Source::Klobuchar(k) => Some(k.field_delay(&date, &point, azimuth, elevation, frequencies[0])),
                 Source::Layer { height, .. } => Some(field_slant(elevation, 6371e3, height)),
-                Source::NeQuick(m, utc) => m.field_content(&m.day(utc, date.date), &point, &satellite),
+                Source::NeQuick(m, utc) => m.field_content(&m.day(utc, date.date), &point, &satellite).ok(),
                 _ => Some(none),
             }.map(|v| [v]), &mut r);
-            perhaps(if let Source::NeQuick(m, utc) = source { m.field_density_at_level(&m.day(utc, date.date), level, place) } else { Some(none) }.map(|v| [v]), &mut r);
+            perhaps(if let Source::NeQuick(m, utc) = source { m.field_density_at_level(&m.day(utc, date.date), level, place).ok() } else { Some(none) }.map(|v| [v]), &mut r);
             r.end();
         }
         0

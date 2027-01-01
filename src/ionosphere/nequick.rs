@@ -2,6 +2,7 @@
 use super::tables::{CCIR_F2, CCIR_M3, MODIP_GALILEO, MODIP_ITU};
 use super::{Path, ToEarth};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::errors::{Error, Orekit};
 use crate::math::fast::{atan2, cos, exp, log, max, min, pow, sin, sin_cos, to_degrees, to_radians, TWO_PI};
 use crate::math::vector::linear_combination;
 use crate::time::{Epoch, Scale, TimeOffset, Utc};
@@ -328,7 +329,13 @@ impl NeQuick {
         third_order(from_fn(|b| third_order(from_fn(|a| self.node(i + a - 1, j + b - 1)), dx)), dy)
     }
 
-    /// Electron content (TECU) between a receiver and a satellite.
+    /// Why there is no content between two places, or no density at one: with numbers the sum did not converge, which ends at some point for Galileo alone.
+    #[cold]
+    pub(super) fn fault(&self, numbers: bool) -> Error {
+        if numbers && let Version::Galileo(_) = self.0 { Orekit::StecIntegrationDidNotConverge.into() } else { Error::unchecked("a place that is no number") }
+    }
+
+    /// Electron content (TECU) between a receiver and a satellite, NaN where the sum does not converge.
     pub fn content(&self, day: &Day, receiver: &Geodetic, satellite: &Geodetic) -> f64 {
         let ray = Ray::new(receiver, satellite);
         match self.0 { Version::Galileo(_) => self.content_galileo(day, &ray), Version::Itu(_) => self.content_itu(day, &ray) }

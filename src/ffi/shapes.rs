@@ -103,7 +103,7 @@ fn operation(op: i32) -> Option<Operation> {
         // ellipsoid, station, radius, azimuth, elevation: farthest point seen
         14 => (8, 3, |r| {
             let (e, [latitude, longitude, altitude, radius, azimuth, elevation]) = (r.ellipsoid(), r.numbers());
-            if let Some(g) = Station::new(&e, latitude, longitude, altitude).limit(&e, radius, azimuth, elevation) { r.put_point(g); }
+            if let Ok(g) = Station::new(&e, latitude, longitude, altitude).limit(&e, radius, azimuth, elevation) { r.put_point(g); }
         }),
         // ellipsoid, station, change to the frame of the body, position: azimuth, elevation, distance
         15 => (27, 3, |r| {

@@ -102,7 +102,7 @@ fn shapes<T: Row>(shape: &Ellipsoid, x: &mut Numbers, own: bool, to_body: Option
     r.put(T::from(f64::from(u8::from(solid.field_is_inside(p)))));
     match solid.field_plane_section(p, q) { Ok(Some(e)) => section(&e, &place, angle, r), _ => r.nothing::<T>(SECTION) }
     vector(solid.field_limb(p, q).ok(), r);
-    match shape.field_station(&first) { Some(s) => { r.vector(s.translation); r.all(s.rotation.0); } None => r.nothing::<T>(7) }
+    match shape.field_station(&first) { Ok(s) => { r.vector(s.translation); r.all(s.rotation.0); } Err(_) => r.nothing::<T>(7) }
 }
 
 /// What there is about ellipsoids for `n` items, each with one of the shapes, seen from GCRF in a frame of the tree; frame 0 stands for that of the ellipsoid itself.

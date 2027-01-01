@@ -198,11 +198,11 @@ fn on_ground(there: &Observer, date: Epoch) -> Vector3 {
 
 /// Delay (m) between a satellite and a point in the frame of the Earth to which `itrf` leads then.
 pub(super) fn ionosphere(source: &Source, frequency: f64, earth: &Ellipsoid, itrf: Rotation, satellite: &Satellite, other: Vector3) -> Option<f64> {
-    source.delay(earth, satellite.date, [itrf.apply(satellite.position), other], frequency)
+    source.delay(earth, satellite.date, [itrf.apply(satellite.position), other], frequency).ok()
 }
 
 pub(super) fn ionosphere_with_derivatives(source: &Source, frequency: f64, earth: &Ellipsoid, itrf: Rotation, orbit: &Orbit<6>, other: Vector3) -> Option<(G, f64)> {
-    source.delay_with_derivatives(earth, orbit.date.date, Triple(apply(quaternion(itrf), orbit.p.0)), other, frequency)
+    source.delay_with_derivatives(earth, orbit.date.date, Triple(apply(quaternion(itrf), orbit.p.0)), other, frequency).ok()
 }
 
 /// Adds the derivatives of the change of a measurement, which Orekit takes for a state when the signal was at the satellite as if it were that at the date of the measurement, and gives the

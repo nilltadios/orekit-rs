@@ -2,6 +2,7 @@
 use super::tables::{ANNUAL_POLE, LOVE, PERMANENT_TIDE, SOLID, SOLID_1996};
 use super::{pole_wobble, ARC_SECOND};
 use crate::bodies::Center;
+use crate::errors::Error;
 use crate::frames::poisson::{Arguments, Series};
 use crate::frames::{Conventions, EopValues};
 use crate::math::hermite::Hermite;
