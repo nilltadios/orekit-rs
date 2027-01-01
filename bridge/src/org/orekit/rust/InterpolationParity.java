@@ -164,7 +164,7 @@ public final class InterpolationParity {
             boolean shown = false;
             for (int j = 0; j < want.length; j++) {
                 values++;
-                if (Double.doubleToLongBits(want[j]) == Double.doubleToLongBits(got[j])) continue;
+                if (MathParity.same(want[j], got[j])) continue;
                 if (bad++ < 40 && !shown) System.out.printf("  %s, value %d: Orekit %s, Rust %s%n", what, j, want[j], got[j]);
                 shown = true;
             }

@@ -101,7 +101,7 @@ final class EnvironmentCheck {
             for (int j = 0; j < w.length; j++, values++) {
                 double g = got.getAtIndex(JAVA_DOUBLE, (long) i * w.length + j);
                 if (Double.isFinite(w[j])) finite++;
-                if (Double.doubleToLongBits(w[j]) != Double.doubleToLongBits(g) && bad++ == 0) first = "; first: item " + i + ", value " + j + ": " + g + " for " + w[j];
+                if (!MathParity.same(w[j], g) && bad++ == 0) first = "; first: item " + i + ", value " + j + ": " + g + " for " + w[j];
             }
         }
         for (int i = 0, left = about == null ? 0 : Integer.getInteger("tell", 0); i < n && left > 0; i++) {

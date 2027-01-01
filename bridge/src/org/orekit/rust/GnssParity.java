@@ -31,7 +31,7 @@ public final class GnssParity {
     static Arena arena;
     static long compared, differ, failures;
 
-    static void check(double want, double got) { compared++; if (Double.doubleToLongBits(want) != Double.doubleToLongBits(got)) differ++; }
+    static void check(double want, double got) { compared++; if (!MathParity.same(want, got)) differ++; }
 
     static void report(String what) {
         if (differ != 0 || compared == 0) failures++;

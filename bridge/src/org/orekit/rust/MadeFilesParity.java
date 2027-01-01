@@ -45,7 +45,7 @@ public final class MadeFilesParity {
     static void same(String what, double[] java, double[] rust) {
         for (int i = 0; i < java.length; i++) {
             compared++;
-            if (Double.doubleToLongBits(java[i]) != Double.doubleToLongBits(rust[i]) && differ++ < 3) System.out.println("  " + what + ", value " + i + ": Orekit " + java[i] + ", Rust " + rust[i]);
+            if (!MathParity.same(java[i], rust[i]) && differ++ < 3) System.out.println("  " + what + ", value " + i + ": Orekit " + java[i] + ", Rust " + rust[i]);
         }
     }
 

@@ -34,6 +34,7 @@ public final class CrdHistoryParity {
             if (!CrdParity.orekit(file, dates).equals(all)) throw new AssertionError("fresh weather or another field");
             var rows = RustCrd.text(ctx, file, dates, true).lines().filter(row -> row.startsWith("weather|")).toList();
             int bad = 0;
+            Counted.values(5L * dates.size());
             for (int i = 0; i < dates.size(); i++) {
                 var date = dates.get(i);
                 var w = meteo.getMeteo(date);

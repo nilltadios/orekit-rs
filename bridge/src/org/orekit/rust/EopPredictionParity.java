@@ -33,7 +33,7 @@ public final class EopPredictionParity {
 
     static void same(String what, double java, double rust) {
         compared++;
-        if (Double.doubleToLongBits(java) != Double.doubleToLongBits(rust) && differ++ < 5) System.out.println("  " + what + ": Orekit " + java + ", Rust " + rust);
+        if (!MathParity.same(java, rust) && differ++ < 5) System.out.println("  " + what + ": Orekit " + java + ", Rust " + rust);
     }
 
     static double[] curve(SecularAndHarmonic s) { return s.getFittedParameters(); }

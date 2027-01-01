@@ -152,7 +152,7 @@ public final class LeapFilesParity {
                 for (int i = 0; i < dates.size(); i++) {
                     double want = paths.get(i).delay(model, dates.get(i));
                     double got = out.getAtIndex(JAVA_DOUBLE, i);
-                    if (Double.doubleToLongBits(want) != Double.doubleToLongBits(got))
+                    if (!MathParity.same(want, got))
                         throw new AssertionError(how + " " + i + " Java " + want + " Rust " + got);
                 }
                 System.out.println("PASS IONEX " + how + " " + dates.size() + " delays");

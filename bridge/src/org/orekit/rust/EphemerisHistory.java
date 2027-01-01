@@ -30,7 +30,7 @@ public final class EphemerisHistory {
                     rust.states(body, 1, RustTles.epochs(arena, List.of(d)), out);
                     double y = out.get(JAVA_DOUBLE, 0);
                     System.out.println(d.toString(tdb) + " Mars x (m) Java " + x + " Rust " + y);
-                    if (Double.doubleToLongBits(x) != Double.doubleToLongBits(y)) bad++;
+                    if (!MathParity.same(x, y)) bad++;
                 }
             }
         }

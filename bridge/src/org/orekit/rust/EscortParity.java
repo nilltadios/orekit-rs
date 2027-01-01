@@ -193,7 +193,7 @@ public final class EscortParity {
         synchronized (n) { n.values += values; if (!wrong.isEmpty()) { n.bad++; n.first.add(story + ties.stream().map(t -> t.asked.kind() + (t.change == null ? "" : t.chaser < 0 ? " own" : " chaser " + t.chaser)).toList() + wrong); } }
     }
 
-    static boolean same(double[] a, double[] b) { for (int i = 0; i < a.length; i++) if (Double.doubleToLongBits(a[i]) != Double.doubleToLongBits(b[i])) return false; return a.length == b.length; }
+    static boolean same(double[] a, double[] b) { for (int i = 0; i < a.length; i++) if (!MathParity.same(a[i], b[i])) return false; return a.length == b.length; }
 
     static void numerical(EventParity.Tools t, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, int i, SplittableRandom r, Count n) throws Exception {
         double mu = field.getMu();

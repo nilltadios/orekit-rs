@@ -497,7 +497,7 @@ public final class FieldDetectorParity {
             wrong.add(i);
             if (System.getenv("SHOW") != null && all.get(i).nodes.size() < 2 + (propagate ? 1 : 0)) {
                 StringBuilder b = new StringBuilder("SHOW " + kind.name + " " + where(kind, all.get(i), i, want[i], got[i]) + " f " + Arrays.toString(all.get(i).nodes.getFirst().f) + "\n");
-                for (int k = 0; k < want[i].length; k++) if (k < got[i].length && Double.doubleToLongBits(want[i][k]) != Double.doubleToLongBits(got[i][k])) b.append(k / kind.size + "." + k % kind.size + ": " + want[i][k] + " / " + got[i][k] + "; ");
+                for (int k = 0; k < want[i].length; k++) if (k < got[i].length && !MathParity.same(want[i][k], got[i][k])) b.append(k / kind.size + "." + k % kind.size + ": " + want[i][k] + " / " + got[i][k] + "; ");
                 System.out.println(b.substring(0, Math.min(b.length(), 900)));
             }
         }

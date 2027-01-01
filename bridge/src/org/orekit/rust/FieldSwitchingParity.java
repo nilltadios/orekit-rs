@@ -171,7 +171,7 @@ public final class FieldSwitchingParity {
                 } catch (Throwable e) { throw RustTroposphere.wrap(e); }
                 if (rc != 0) c.expect("the laws are understood", false);
                 want.add(orekit(kind, how, law(laws.stream().map(Usable::orekit).toList(), changes, atOnce, near), GCRF, near, place, legs, times));
-                if (Boolean.getBoolean("names")) { int w = LEGS * (TIMES + 1) * ROW * kind.size, bad = 0, first = -1; for (int j = 0; j < w; j++) if (Double.doubleToLongBits(want.getLast()[j]) != Double.doubleToLongBits(out.getAtIndex(JAVA_DOUBLE, (long) (want.size() - 1) * w + j))) { if (bad++ == 0) first = j / (ROW * kind.size); }
+                if (Boolean.getBoolean("names")) { int w = LEGS * (TIMES + 1) * ROW * kind.size, bad = 0, first = -1; for (int j = 0; j < w; j++) if (!MathParity.same(want.getLast()[j], out.getAtIndex(JAVA_DOUBLE, (long) (want.size() - 1) * w + j))) { if (bad++ == 0) first = j / (ROW * kind.size); }
                 System.out.println("NAME " + (bad > 0 ? "BAD row " + first + " " : "ok ") + kind.name + " " + (want.size() - 1) + " how " + how + " at once " + atOnce + " " + changes + " legs " + Arrays.toString(legs) + laws.stream().map(Usable::kind).toList()); }
             }
         });

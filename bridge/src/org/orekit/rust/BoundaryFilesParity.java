@@ -15,7 +15,7 @@ public final class BoundaryFilesParity {
     private static byte[] bytes(String s) { return s.getBytes(StandardCharsets.US_ASCII); }
 
     private static void same(String label, double a, double b) {
-        if (Double.doubleToLongBits(a) != Double.doubleToLongBits(b)) throw new AssertionError(label + " Java " + a + " Rust " + b);
+        if (!MathParity.same(a, b)) throw new AssertionError(label + " Java " + a + " Rust " + b);
     }
 
     private static void observations(RustContext ctx) throws IOException {

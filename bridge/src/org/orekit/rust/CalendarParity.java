@@ -213,6 +213,7 @@ public final class CalendarParity {
                     differ++;
                     if (shown++ < 8) System.out.printf("  %s%n    Orekit %s%n    Rust   %s%n", questions.get(i), answers.get(i), got.get(i + 1));
                 }
+                Counted.values(answers.size());
                 if (differ > 0) failed++;
                 System.out.printf("%s %s: %,d questions, of which Orekit refuses %,d; %,d answers differ%n", differ == 0 ? "PASS" : "FAIL", part.getKey(), questions.size(), refused, differ);
             }

@@ -181,7 +181,7 @@ public final class FieldForceParity {
                 Asked a = all.get(i / STATES);
                 double[] w = flying ? orekit(kind, a, i % STATES, flights.get(i / STATES)) : orekit(kind, a, i % STATES);
                 int bad = 0;
-                for (int k = 0; k < w.length; k++) if (Double.doubleToLongBits(w[k]) != Double.doubleToLongBits(out.getAtIndex(JAVA_DOUBLE, (long) i * w.length + k))) bad++;
+                for (int k = 0; k < w.length; k++) if (!MathParity.same(w[k], out.getAtIndex(JAVA_DOUBLE, (long) i * w.length + k))) bad++;
                 var model = a.force.java instanceof org.orekit.forces.drag.AbstractDragForceModel d ? d.getAtmosphere().getClass().getSimpleName() : "";
                 System.out.println("NAME " + name + " " + kind.name + " " + i + " bad " + bad + " " + a.frame + " orbit " + a.orbits[i % STATES] + " " + model + " " + Arrays.toString(Arrays.copyOf(a.x[i % STATES], Math.min(9, kind.size))) + Arrays.toString(Arrays.copyOfRange(a.x[i % STATES], kind.size, kind.size + Math.min(9, kind.size))));
             }

@@ -132,7 +132,7 @@ public final class FormulaPolesParity {
                 if (first.isEmpty()) first = "; first: " + what + ": refused by Orekit alone";
                 return;
             }
-            for (int k = 0; k < orekit.length; k++, values++) if (Double.doubleToLongBits(orekit[k]) != Double.doubleToLongBits(rust[k]) && bad++ == 0) first = "; first: " + what + ", value " + k + ": java=" + orekit[k] + " rust=" + rust[k];
+            for (int k = 0; k < orekit.length; k++, values++) if (!MathParity.same(orekit[k], rust[k]) && bad++ == 0) first = "; first: " + what + ", value " + k + ": java=" + orekit[k] + " rust=" + rust[k];
         }
 
         void report(String name, EnvironmentCheck c) {

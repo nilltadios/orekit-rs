@@ -22,7 +22,7 @@ public final class BodyFramesParity {
         for (int i = 0; i < rust.length; i++) {
             double[] want = orekit.apply(i);
             for (int j = 0; j < want.length; j++) {
-                if (Double.doubleToLongBits(want[j]) != Double.doubleToLongBits(rust[i][j]) && bad++ == 0)
+                if (!MathParity.same(want[j], rust[i][j]) && bad++ == 0)
                     first = " " + dates.get(i) + " value " + j + " java=" + want[j] + " rust=" + rust[i][j];
             }
         }

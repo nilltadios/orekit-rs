@@ -33,7 +33,7 @@ public final class AtmosphereParity {
         try { return java.getDensity(date, p, body); } catch (org.orekit.errors.OrekitException e) { return Double.NaN; }
     }
 
-    static boolean differ(double a, double b) { return Double.doubleToLongBits(a) != Double.doubleToLongBits(b); }
+    static boolean differ(double a, double b) { return !MathParity.same(a, b); }
 
     public static void main(String[] args) throws Exception {
         var data = Setup.orekitData();

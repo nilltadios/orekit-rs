@@ -151,7 +151,7 @@ public final class GnssMessageParity {
         v.add(h.getSsrEpoch1s(), h.getSsrUpdateInterval(), h.getSsrMultipleMessageIndicator(), h.getIodSsr(), h.getSsrProviderId(), h.getSsrSolutionId(), datum);
     }
 
-    static boolean same(double a, double b) { return Double.doubleToLongBits(a) == Double.doubleToLongBits(b); }
+    static boolean same(double a, double b) { return MathParity.same(a, b); }
 
     /** The names of the Rust side for what Orekit does not read. */
     static String why(OrekitException e) {

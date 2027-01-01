@@ -121,6 +121,7 @@ public final class DataNamesParity {
                 if (want != rust.contains(k)) { differ[k]++; if (shown++ < 10) System.out.printf("  %s: %s %s%n", kinds.get(k).name, names.get(i), want ? "fits only in Orekit" : "fits only in Rust"); }
             }
         }
+        Counted.values((long) names.size() * kinds.size());
         long bad = 0;
         for (int k = 0; k < kinds.size(); k++) {
             boolean ok = differ[k] == 0 && fit[k] > 2;

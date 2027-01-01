@@ -11,7 +11,7 @@ public final class RandomParity {
     static long bad;
 
     static void check(String name, double[] want, double[] got, String what) {
-        for (int k = 0; k < want.length; k++) if (Double.doubleToLongBits(want[k]) != Double.doubleToLongBits(got[k]) && bad++ < 5) System.out.printf("  %s, %s, value %d: Hipparchus %s, Rust %s%n", name, what, k, want[k], got[k]);
+        for (int k = 0; k < want.length; k++) if (!MathParity.same(want[k], got[k]) && bad++ < 5) System.out.printf("  %s, %s, value %d: Hipparchus %s, Rust %s%n", name, what, k, want[k], got[k]);
     }
 
     static long generator(int n) {

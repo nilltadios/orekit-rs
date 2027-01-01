@@ -54,7 +54,7 @@ public final class ShapesParity {
         double[] got = op.run(in);
         long bad = 0;
         String first = "";
-        for (int k = 0; k < want.length; k++) if (Double.doubleToLongBits(want[k]) != Double.doubleToLongBits(got[k]) && bad++ == 0)
+        for (int k = 0; k < want.length; k++) if (!MathParity.same(want[k], got[k]) && bad++ == 0)
             first = " case " + k / op.results + " value " + k % op.results + " java=" + want[k] + " rust=" + got[k];
         // the cases themselves with -Dtell=5
         for (int i = 0, left = Integer.getInteger("tell", 0); i < n && left > 0; i++) {

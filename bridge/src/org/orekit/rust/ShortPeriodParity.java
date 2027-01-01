@@ -50,7 +50,7 @@ public final class ShortPeriodParity {
 
     private void unlike(String where, double want, double got) {
         values++;
-        if (Double.doubleToLongBits(want) != Double.doubleToLongBits(got) && bad++ == 0) first = "; first: " + where + ": " + got + " for " + want;
+        if (!MathParity.same(want, got) && bad++ == 0) first = "; first: " + where + ": " + got + " for " + want;
     }
 
     /** Compares factors with those that Rust wrote. */

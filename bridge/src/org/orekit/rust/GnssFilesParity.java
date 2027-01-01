@@ -48,7 +48,7 @@ public final class GnssFilesParity {
     }
 
     /** All NaN are alike. */
-    static boolean same(double a, double b) { return Double.doubleToLongBits(a) == Double.doubleToLongBits(b); }
+    static boolean same(double a, double b) { return MathParity.same(a, b); }
 
     /** What a file should have besides its tables, in the form of {@link RustGnssFiles#records}. */
     static final class Records {

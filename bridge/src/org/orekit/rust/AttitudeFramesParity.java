@@ -43,7 +43,7 @@ public final class AttitudeFramesParity {
             if (orekit == null || rust == null) { differ(where + " Orekit gives " + (orekit == null ? "an error" : "numbers") + ", Rust " + (rust == null ? "an error" : "numbers")); return; }
             for (int i = 0; i < orekit.length; i++) {
                 values++;
-                if (Double.doubleToLongBits(orekit[i]) != Double.doubleToLongBits(rust[i])) differ(where + " value " + i + ": Orekit " + orekit[i] + ", Rust " + rust[i]);
+                if (!MathParity.same(orekit[i], rust[i])) differ(where + " value " + i + ": Orekit " + orekit[i] + ", Rust " + rust[i]);
             }
         }
         private void differ(String how) { if (bad++ == 0) first = how; }
