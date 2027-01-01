@@ -422,9 +422,11 @@ impl<'a, 'w> Motion<'a, 'w> {
     fn blame(&mut self, date: Epoch, y: &State) {
         if self.reason.is_some() { return; }
         self.reason = self.free.and_then(|free| free.missing(date));
-        if self.reason.is_some() { return; }
-        if let Ok(y) = self.variables.to_cartesian(y, self.forces.mu) { self.reason = self.forces.fault(date, &y, &mut self.work); }
+        if let Ok(y) = self.variables.to_cartesian(y, self.forces.mu) { self.blame_at(date, &y); }
     }
+    /// The same at a position and velocity.
+    #[cold]
+    fn blame_at(&mut self, date: Epoch, y: &State) { if self.reason.is_none() { self.reason = self.forces.fault(date, y, &mut self.work); } }
     /// Nothing can go on, for a reason that is known.
     #[cold]
     fn leaves(&mut self, why: Error) { self.left_range = true; self.reason.get_or_insert(why); }
@@ -631,14 +633,14 @@ impl Problem<7> for Motion<'_, '_> {
             let inside = g.is_nan() && (matches!(force, Force::Solar(_)) || force.ends_inside());
             self.work.inside |= inside;
             self.left_range |= inside;
-            if inside { self.blame(date, &y); }
+            if inside { self.blame_at(date, &y); }
             return g;
         }
         let (Source::Sunlight(event), Some((light, ephemeris, earth))) = (source, &self.forces.sunlight) else { return f64::NAN };
         let sun = if self.forces.seen.is_some() { Vector3::ZERO } else { ephemeris.position(Body::Sun, Moment::new(date)) };
         let [p, sun] = self.forces.shaded(earth, date, [Vector3::new(y[0], y[1], y[2]), sun], &mut self.work);
         let g = Sunlight::switch(event, &light.angles(p, sun));
-        self.left_range |= g.is_nan();
+        if g.is_nan() { self.left_range = true; self.blame_at(date, &y); }
         g
     }
     fn sign(&mut self, event: usize, t: f64, y: &State) -> Option<f64> {
