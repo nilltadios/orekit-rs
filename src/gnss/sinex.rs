@@ -29,8 +29,8 @@ pub struct Span { pub from: Epoch, pub until: Epoch }
 
 /// The entry for a date, the last one in the file if there are several. Ends are in whole seconds, so what a station has holds through the
 /// second of its end (a day ends at 86399).
-fn find<T>(entries: &[T], date: Epoch, span: impl Fn(&T) -> Span) -> Option<usize> {
-    entries.iter().rposition(|e| { let Span { from, until } = span(e); from <= date && (date < until || date < until.shifted(1.0)) })
+fn find<T>(entries: &[T], date: Epoch, span: impl Fn(&T) -> Span) -> Result<usize, Error> {
+    entries.iter().rposition(|e| { let Span { from, until } = span(e); from <= date && (date < until || date < until.shifted(1.0)) }).ok_or_else(|| Error::new(Orekit::MissingStationDataForEpoch, [date.into()]))
 }
 
 /// Position (m) and velocity (m/s) of a station, of which one may be missing.
@@ -72,8 +72,8 @@ impl Station {
     /// The last position in the file and its date, which is what Orekit gives.
     pub fn position(&self) -> Option<(Epoch, [f64; 3])> { let s = &self.solutions[self.last[0]?]; Some((s.epoch, s.position?)) }
     pub fn velocity(&self) -> Option<[f64; 3]> { self.solutions[self.last[1]?].velocity }
-    pub fn eccentricity(&self, date: Epoch) -> Option<&Eccentricity> { Some(&self.eccentricities[find(&self.eccentricities, date, |e| e.span)?]) }
-    pub fn antenna(&self, date: Epoch) -> Option<&SiteAntenna> { Some(&self.antennas[find(&self.antennas, date, |a| a.span)?]) }
+    pub fn eccentricity(&self, date: Epoch) -> Result<&Eccentricity, Error> { Ok(&self.eccentricities[find(&self.eccentricities, date, |e| e.span)?]) }
+    pub fn antenna(&self, date: Epoch) -> Result<&SiteAntenna, Error> { Ok(&self.antennas[find(&self.antennas, date, |a| a.span)?]) }
 
     /// Index of the eccentricity that Orekit gives at each date.
     pub fn eccentricities_like_orekit(&self) -> Timeline<Option<usize>> { like_orekit(self.eccentricities.iter().map(|e| e.span)) }
@@ -424,8 +424,8 @@ impl Sinex {
     pub fn station(&self, code: &str) -> Option<&Station> { self.stations.iter().find(|s| s.code == code) }
 
     /// Index of the eccentricity (`table` 0) or antenna (1) of a station at a date.
-    pub fn find(&self, table: i32, station: usize, date: Epoch) -> Option<usize> {
-        let station = self.stations.get(station)?;
+    pub fn find(&self, table: i32, station: usize, date: Epoch) -> Result<usize, Error> {
+        let station = self.stations.get(station).ok_or_else(|| Error::refused("no such station"))?;
         if table == 0 { find(&station.eccentricities, date, |e| e.span) } else { find(&station.antennas, date, |a| a.span) }
     }
 

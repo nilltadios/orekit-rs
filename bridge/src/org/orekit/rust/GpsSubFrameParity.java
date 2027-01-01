@@ -60,14 +60,12 @@ public final class GpsSubFrameParity {
             kind = f.getClass().getSimpleName();
             want = values(f);
             if (f instanceof SubFrame4C) want[8] = bytes[8] >> 2 & 3;
-        } catch (OrekitException e) {
-            why = e.getSpecifier() == OrekitMessages.END_OF_ENCODED_MESSAGE ? "END 0" : (e.getSpecifier() == OrekitMessages.GNSS_PARITY_ERROR ? "PARITY " : e.getSpecifier() == OrekitMessages.INVALID_GNSS_DATA ? "INVALID " : "? ") + e.getParts()[0];
-        }
-        try { got = RustGpsSubFrames.read(bytes); } catch (RustGpsSubFrames.SubFrameException e) { reason = e.getMessage(); }
+        } catch (OrekitException e) { why = RustErrors.line(e); }
+        try { got = RustGpsSubFrames.read(bytes); } catch (RustGpsSubFrames.SubFrameException e) { reason = "!" + e.reason + "!" + e.getMessage(); }
         String where = null;
         compared++;
         if (!Objects.equals(why, reason)) where = why + " and " + reason;
-        else if (why != null) { if (why.startsWith("E")) cut++; else if (why.startsWith("P")) broken++; else invalid++; }
+        else if (why != null) { if (why.startsWith("!END")) cut++; else if (why.startsWith("!GNSS_PARITY")) broken++; else invalid++; }
         else {
             KINDS.merge(kind, 1L, Long::sum);
             compared += want.length;

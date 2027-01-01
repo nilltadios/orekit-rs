@@ -153,12 +153,6 @@ public final class GnssMessageParity {
 
     static boolean same(double a, double b) { return Double.doubleToLongBits(a) == Double.doubleToLongBits(b); }
 
-    /** The names of the Rust side for what Orekit does not read. */
-    static String why(OrekitException e) {
-        return e.getSpecifier() == OrekitMessages.END_OF_ENCODED_MESSAGE ? "END" : e.getSpecifier() == OrekitMessages.UNKNOWN_ENCODED_MESSAGE_NUMBER ? "UNKNOWN"
-            : e.getSpecifier() == OrekitMessages.TOO_LARGE_DATA_TYPE ? "TOO_MANY_SIGNALS" : e.toString();
-    }
-
     static void compare(boolean igs, byte[] bytes) throws Exception {
         double[] want = null;
         long[][] orbit = {null};
@@ -169,7 +163,7 @@ public final class GnssMessageParity {
             List<Integer> all = List.of(0);
             // the Earth-fixed frame, slow to make, is not part of the contents
             want = values((igs ? new IgsSsrMessagesParser(all, scales, gcrf, gcrf) : new RtcmMessagesParser(all, scales, gcrf, gcrf)).parse(encoded, false), orbit);
-        } catch (OrekitException e) { why = why(e); } catch (NullPointerException e) { why = "no data"; }
+        } catch (OrekitException e) { why = RustErrors.line(e); } catch (NullPointerException e) { why = "no data"; }
         compare(igs, bytes, want, orbit[0], why);
     }
 
@@ -181,7 +175,7 @@ public final class GnssMessageParity {
         try (Arena arena = Arena.ofConfined()) {
             got = RustGnssMessages.read(ctx, arena, igs, bytes, rollover);
             if (got.orbit() != null) words = got.orbit().toArray(JAVA_LONG);
-        } catch (RustGnssMessages.MessageException e) { reason = e.reason.toString(); }
+        } catch (RustGnssMessages.MessageException e) { reason = "!" + e.reason + "!" + e.getMessage(); }
         compared++;
         String where = null;
         if ("no data".equals(why)) {
@@ -194,9 +188,9 @@ public final class GnssMessageParity {
                 for (int i = 18; i < got.values().length; i += 13) seen.add(got.values()[i]);
                 none = seen.size() < Long.bitCount((long) got.values()[11]) + Long.bitCount((long) got.values()[12]);
             }
-            if (!none && !"END".equals(reason)) where = "no data in Orekit, " + reason;
+            if (!none && (reason == null || !reason.startsWith("!END"))) where = "no data in Orekit, " + reason;
         } else if (!Objects.equals(why, reason)) where = why + " and " + reason;
-        else if (why != null) { switch (why) { case "END" -> cut++; case "UNKNOWN" -> unknown++; default -> crowded++; } }
+        else if (why != null) { switch (why.split("!")[1]) { case "END_OF_ENCODED_MESSAGE" -> cut++; case "UNKNOWN_ENCODED_MESSAGE_NUMBER" -> unknown++; default -> crowded++; } }
         else {
             whole++;
             if (want.length != got.values().length || (orbit == null) != (words == null)) where = want.length + " and " + got.values().length + " values";
@@ -366,7 +360,7 @@ public final class GnssMessageParity {
             int most = List.of(1, 5, 100, 1500, 20000).get(r.nextInt(5));
             try {
                 OrekitException e = CannedStream.read(stream, n -> r.nextInt(1, most + 1), igs ? org.orekit.gnss.metric.ntrip.Type.IGS_SSR : org.orekit.gnss.metric.ntrip.Type.RTCM, ignore, observers);
-                if (e != null) why = why(e);
+                if (e != null) why = RustErrors.line(e);
             } catch (NullPointerException e) { why = "no data"; }
             // the same with the frames of Rust, up to the message where Orekit stops
             RustGnssMessages.Frames reader = new RustGnssMessages.Frames();
@@ -377,7 +371,7 @@ public final class GnssMessageParity {
                 for (byte[] message : reader.add(Arrays.copyOfRange(stream, at, to))) {
                     frames++;
                     boolean known = true;
-                    try (Arena arena = Arena.ofConfined()) { RustGnssMessages.read(ctx, arena, igs, message, null); } catch (RustGnssMessages.MessageException e) { known = e.reason != RustGnssMessages.Reason.UNKNOWN; }
+                    try (Arena arena = Arena.ofConfined()) { RustGnssMessages.read(ctx, arena, igs, message, null); } catch (RustGnssMessages.MessageException e) { known = !e.reason.equals("UNKNOWN_ENCODED_MESSAGE_NUMBER"); }
                     if (!known && ignore) continue;
                     int number = message.length < 2 ? -1 : (message[0] & 0xFF) << 4 | (message[1] & 0xFF) >> 4;
                     if (known && number >= 0 && wanted[0] != 0 && Arrays.stream(wanted).noneMatch(w -> w == number)) continue;

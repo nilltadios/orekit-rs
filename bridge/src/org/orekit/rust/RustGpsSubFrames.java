@@ -13,14 +13,12 @@ public final class RustGpsSubFrames {
 
     private RustGpsSubFrames() { }
 
-    public enum Reason { END, PARITY, INVALID }
-
+    /** A subframe that cannot be read; its message is the text of the error. */
     public static final class SubFrameException extends Exception {
         private static final long serialVersionUID = 1L;
-        public final Reason reason;
-        /** The word with a wrong parity from 1, or the preamble or number that is none. */
-        public final int value;
-        SubFrameException(Reason reason, int value) { super(reason + " " + value); this.reason = reason; this.value = value; }
+        /** The name of the error, as {@link RustErrors.Error#name}. */
+        public final String reason;
+        SubFrameException(RustErrors.Error error) { super(error.text()); reason = error.name(); }
     }
 
     /** Reads 300 bits. The values are in the order given in {@code src/gnss/subframe.rs}: the first 8 are the same for all, number 5 is that of the subframe. */
@@ -32,9 +30,7 @@ public final class RustGpsSubFrames {
             n = (long) READ.invokeExact(arena.allocateFrom(JAVA_BYTE, bits), (long) bits.length, out);
             values = n < 0 ? null : out.asSlice(0, 8 * n).toArray(JAVA_DOUBLE);
         } catch (Throwable t) { throw new IllegalStateException(t); }
-        if (n <= -2000) throw new SubFrameException(Reason.INVALID, (int) (-2000 - n));
-        if (n <= -1000) throw new SubFrameException(Reason.PARITY, (int) (-1000 - n));
-        if (n < 0) throw new SubFrameException(Reason.END, 0);
+        if (n < 0) throw new SubFrameException(RustErrors.last(null, ""));
         return values;
     }
 }

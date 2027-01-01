@@ -1,5 +1,5 @@
 //! Files with GNSS observations and what goes with them. All kinds share one handle: small things are given as text, large tables in place.
-use super::errors::said;
+use super::errors::{keep, said};
 use crate::errors::Error;
 use super::Context;
 use crate::gnss::antenna::AntennaFile;
@@ -292,13 +292,13 @@ pub unsafe extern "C" fn orekit_rs_antenna_variations(file: &GnssFile, pattern: 
     0
 }
 
-/// Which entry holds at a date, -1 if none: the eccentricity (`table` 0) or antenna (1) of station number `item` in a SINEX file, or the bias of
+/// Which entry holds at a date, -1 if none, with an error for those of a station: the eccentricity (`table` 0) or antenna (1) of station number `item` in a SINEX file, or the bias of
 /// series number `item`.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_sinex_find(file: &GnssFile, table: i32, item: usize, seconds: i64, attos: i64) -> i32 {
     let date = Epoch(TimeOffset { seconds, attos });
     let found = match file {
-        GnssFile::Stations(f) => f.find(table, item, date),
+        GnssFile::Stations(f) => f.find(table, item, date).map_err(keep).ok(),
         GnssFile::Biases(f) => f.series.get(item).and_then(|s| s.find(date)),
         _ => None,
     };
@@ -321,12 +321,23 @@ pub unsafe extern "C" fn orekit_rs_sinex_like_orekit(file: &GnssFile, table: i32
     spans.len() as i64
 }
 
-/// Index of the antenna of a satellite at a date, -1 if there is none.
+/// Index of the antenna of a satellite at a date, -1 if there is none, with an error.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_antenna_find(file: &GnssFile, system: u8, prn: i32, seconds: i64, attos: i64) -> i32 {
     let (GnssFile::Antennas(file), Ok(prn)) = (file, prn.try_into()) else { return -1 };
     let found = file.satellite(crate::gnss::SatId { system, prn }, Epoch(TimeOffset { seconds, attos }));
-    found.and_then(|a| file.antennas.iter().position(|b| std::ptr::eq(a, b))).map_or(-1, |i| i as i32)
+    found.map_err(keep).ok().and_then(|a| file.antennas.iter().position(|b| std::ptr::eq(a, b))).map_or(-1, |i| i as i32)
+}
+
+/// Index of the pattern of an antenna for a signal, whose name has `len` bytes, -1 if there is none, with an error.
+/// # Safety
+/// `signal` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_antenna_pattern(file: &GnssFile, antenna: usize, signal: *const u8, len: usize) -> i32 {
+    let GnssFile::Antennas(file) = file else { return -1 };
+    let Some(antenna) = file.antennas.get(antenna) else { return -1 };
+    let found = antenna.pattern(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(signal, len) }));
+    found.map_err(keep).ok().and_then(|p| antenna.patterns.iter().position(|q| std::ptr::eq(p, q))).map_or(-1, |i| i as i32)
 }
 
 /// Combinations of the observations of some rows, see `gnss::combination`: 0 geometry-free, 1 ionosphere-free, 2 narrow lane, 3 wide lane,

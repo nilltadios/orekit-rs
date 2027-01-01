@@ -16,13 +16,12 @@ public final class RustGnssMessages {
 
     private RustGnssMessages() { }
 
-    /** Why a message cannot be read, in the order of the Rust side. */
-    public enum Reason { END, UNKNOWN, TOO_MANY_SIGNALS, NO_ROLLOVER_REFERENCE }
-
+    /** A message that cannot be read; its message is the text of the error. */
     public static final class MessageException extends Exception {
         private static final long serialVersionUID = 1L;
-        public final Reason reason;
-        MessageException(Reason reason) { super(reason.toString()); this.reason = reason; }
+        /** The name of the error, as {@link RustErrors.Error#name}. */
+        public final String reason;
+        MessageException(RustErrors.Error error) { super(error.text()); reason = error.name(); }
     }
 
     /**
@@ -49,7 +48,7 @@ public final class RustGnssMessages {
                 rollover == null ? Integer.MIN_VALUE : rollover.getJ2000Day(), broadcast, state, out, (long) ROOM);
             values = n < 0 ? null : out.asSlice(0, 8 * n).toArray(JAVA_DOUBLE);
         } catch (Throwable t) { throw new IllegalStateException(t); }
-        if (n < 0) throw new MessageException(Reason.values()[(int) (-1 - n)]);
+        if (n < 0) throw new MessageException(RustErrors.last(context, ""));
         int number = (int) values[0];
         return new Message(values, igs ? null : number == 1020 ? state : number == 1019 || number >= 1042 && number <= 1046 ? broadcast : null);
     }

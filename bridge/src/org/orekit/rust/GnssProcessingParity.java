@@ -359,10 +359,14 @@ public final class GnssProcessingParity {
                 DOP d = computer.compute(date, fleet);
                 want = new double[] {d.getGnssNb(), d.getGdop(), d.getPdop(), d.getHdop(), d.getVdop(), d.getTdop()};
                 seen[d.getGnssNb()]++;
-            } catch (RuntimeException e) { failed++; }
+            } catch (RuntimeException e) {
+                failed++;
+                String other = RustErrors.difference(e, null, "", false);
+                if (other != null) { context = "place " + i; fail(other); }
+            }
             for (int k = 0; k < 6; k++) { compared++; if (!same(want[k], got[k])) { context = "place " + i; fail(Arrays.toString(want) + " and " + Arrays.toString(got)); } }
         }
-        report("dilution of precision, by number of satellites in view " + Arrays.toString(seen) + ", " + failed + " where Orekit fails");
+        report("dilution of precision, by number of satellites in view " + Arrays.toString(seen) + ", " + failed + " where Orekit fails, " + RustErrors.compared());
     }
 
     public static void main(String[] args) throws Exception {

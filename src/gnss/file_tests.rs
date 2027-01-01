@@ -132,7 +132,7 @@ fn clocks_between_lines() {
 fn antenna_in_a_direction() {
     let file = AntennaFile::parse(&antennas()).unwrap();
     let satellite = SatId { system: b'G', prn: 1 };
-    assert!(file.satellite(satellite, gps(1, 0, 0)).is_some() && file.satellite(satellite, gps(1, 0, 0).shifted(-1e8)).is_none());
+    assert!(file.satellite(satellite, gps(1, 0, 0)).is_ok() && file.satellite(satellite, gps(1, 0, 0).shifted(-1e8)).is_err());
     let pattern = &file.antennas[0].patterns[0];
     assert_eq!((pattern.signal.as_str(), pattern.center), ("G01", [0.394, 0.0, 1.6]));
     let angle = 7.5f64.to_radians();
@@ -143,7 +143,7 @@ fn antenna_in_a_direction() {
 #[test]
 fn stations_and_biases_over_time() {
     let file = Sinex::parse(STATIONS, &utc()).unwrap();
-    let at = |days: f64| file.stations[0].eccentricity(gps(1, 1, 0).shifted(86400.0 * days)).map(|e| e.offset);
+    let at = |days: f64| file.stations[0].eccentricity(gps(1, 1, 0).shifted(86400.0 * days)).ok().map(|e| e.offset);
     assert_eq!((at(0.0), at(-30.0), at(-10.0)), (Some([4.0, 5.0, 6.0]), Some([1.0, 2.0, 3.0]), None));
     let biases = BiasFile::parse(BIASES, &utc()).unwrap();
     let bias = |day| biases.series[0].at(gps(day, 12, 0));

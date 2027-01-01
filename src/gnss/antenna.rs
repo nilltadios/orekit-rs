@@ -7,7 +7,7 @@
 //!
 //! An antenna is found by its time of validity. Orekit instead gives the last antenna added after some date, also when that is not valid any
 //! more, and a wrong one if the file is not in the order of time (finding F66).
-use super::header::{as_java, letter, system_of, FileScale, Row};
+use super::header::{as_java, letter, system_name, system_of, FileScale, Row};
 use super::{Lines, Records, SatId};
 use crate::errors::{Error, Orekit, Part};
 use crate::math::fast::{normalize_angle, to_radians};
@@ -52,6 +52,13 @@ pub struct Variations { start: f64, step: f64, azimuth_step: Option<f64>, column
 
 #[derive(Clone, Debug, Default)]
 pub struct AntennaFile { pub antennas: Vec<Antenna> }
+
+impl Antenna {
+    /// The phase center for a signal, such as `G01`.
+    pub fn pattern(&self, signal: &str) -> Result<&Pattern, Error> {
+        self.patterns.iter().find(|p| p.signal == signal).ok_or_else(|| Error::new(Orekit::UnsupportedFrequencyForAntenna, [signal.into(), self.kind.as_str().into()]))
+    }
+}
 
 impl Pattern {
     /// See [`Variations::at`].
@@ -109,13 +116,16 @@ impl AntennaFile {
         Ok(reader.finish())
     }
 
-    /// The antenna of a satellite at a date; if there are several, the one with the latest start.
-    pub fn satellite(&self, satellite: SatId, date: Epoch) -> Option<&Antenna> {
-        if date.0.is_nan() { return None; }
+    /// The antenna of a satellite at a date; if there are several, the one with the latest start. Orekit has an error if the file has none for the satellite, and gives one of another date if it has none for this one (finding F66).
+    pub fn satellite(&self, satellite: SatId, date: Epoch) -> Result<&Antenna, Error> {
+        let of = |a: &&Antenna| matches!(&a.owner, Owner::Satellite(s) if s.satellite == satellite);
         // as in Orekit, what is no date comes after all others
         let last = |d: Epoch| d.0.is_nan();
-        let start = |a: &Antenna| match &a.owner { Owner::Satellite(s) if s.satellite == satellite && !last(s.from) && s.from <= date && (last(s.until) || date <= s.until) => Some(s.from), _ => None };
-        self.antennas.iter().filter_map(|a| Some((start(a)?, a))).max_by_key(|(from, _)| *from).map(|(_, a)| a)
+        let start = |a: &Antenna| match &a.owner { Owner::Satellite(s) if !last(s.from) && s.from <= date && (last(s.until) || date <= s.until) => Some(s.from), _ => None };
+        let found = self.antennas.iter().filter(of).filter_map(|a| Some((start(a)?, a))).max_by_key(|(from, _)| *from).filter(|_| !date.0.is_nan());
+        found.map(|(_, a)| a).ok_or_else(|| if self.antennas.iter().any(|a| of(&a)) { Error::refused("the satellite has no antenna at this date") } else {
+            Error::new(Orekit::CannotFindSatelliteInSystem, [satellite.prn.into(), system_name(satellite.system)])
+        })
     }
 
     /// The antenna of a receiver, by its type such as `AERAT1675_120   SPKE`; with a serial number only if there is one for that receiver alone.

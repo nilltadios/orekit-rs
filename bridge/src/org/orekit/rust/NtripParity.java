@@ -107,25 +107,13 @@ public final class NtripParity {
         return t.all.toString();
     }
 
-    static String why(RuntimeException e, String table) {
-        if (e instanceof NumberFormatException || e instanceof IndexOutOfBoundsException) return "table";
-        if (e instanceof IllegalArgumentException && !(e instanceof OrekitIllegalArgumentException)) return "no streams";
-        if (!(e instanceof OrekitException o)) return e.toString();
-        Object[] parts = o.getParts();
-        return switch ((OrekitMessages) o.getSpecifier()) {
-            case CANNOT_PARSE_SOURCETABLE, CANNOT_PARSE_GNSS_DATA -> "network";
-            case FAILED_AUTHENTICATION -> "authentication";
-            case CONNECTION_ERROR -> "refused " + parts[1];
-            case UNEXPECTED_CONTENT_TYPE -> "type " + parts[0];
-            case MISSING_HEADER -> "no flags";
-            case SOURCETABLE_PARSE_ERROR -> "table " + parts[1] + " " + parts[2];
-            case UNKNOWN_CARRIER_PHASE_CODE, UNKNOWN_NAVIGATION_SYSTEM, UNKNOWN_DATA_FORMAT, UNKNOWN_AUTHENTICATION_METHOD -> "table";
-            case MOUNPOINT_ALREADY_CONNECTED -> "started " + parts[0];
-            case STREAM_REQUIRES_NMEA_FIX -> "no fix";
-            case END_OF_ENCODED_MESSAGE -> "end";
-            case UNKNOWN_ENCODED_MESSAGE_NUMBER -> "unknown";
-            default -> o.getSpecifier().toString();
-        };
+    /** The errors that both gave, by their names. */
+    static final Map<String, Integer> ERRORS = new TreeMap<>();
+
+    static String why(RuntimeException e) {
+        String line = RustErrors.line(e);
+        ERRORS.merge(line.split("!")[1], 1, Integer::sum);
+        return line;
     }
 
     static String last(java.util.function.Supplier<String> s) { try { return s.get(); } catch (IndexOutOfBoundsException e) { return ""; } }
@@ -170,7 +158,7 @@ public final class NtripParity {
                 }
                 case "observe" -> client.addObserver(Integer.parseInt(w[2]), w.length > 3 ? w[3] : null, (mount, m) -> { synchronized (heard) { heard.computeIfAbsent(w[1] + " " + mount, k -> new StringBuilder()).append(message(m)); } });
                 case "empty" -> { /* Orekit cannot skip them */ }
-                case "table" -> { try { table(client.getSourceTable(), out); } catch (RuntimeException e) { out.line("table").text(why(e, line)); } }
+                case "table" -> { try { table(client.getSourceTable(), out); } catch (RuntimeException e) { out.line("table").text(why(e)); } }
                 case "start" -> { try { client.startStreaming(w[1], w[2].equals("1") ? Type.IGS_SSR : Type.RTCM, w[3].equals("1"), w[4].equals("1")); } catch (RuntimeException e) { failed = e; } }
                 case "wait" -> {
                     var field = NtripClient.class.getDeclaredField("executorService");
@@ -182,7 +170,7 @@ public final class NtripParity {
                 case "check" -> { try { client.checkException(); } catch (RuntimeException e) { failed = e; } }
                 default -> throw new IllegalArgumentException(line);
             }
-            if (Set.of("start", "stop", "check").contains(w[0])) out.line(w[0]).text(failed == null ? "good" : why(failed, line));
+            if (Set.of("start", "stop", "check").contains(w[0])) out.line(w[0]).text(failed == null ? "good" : why(failed));
         }
         synchronized (heard) { heard.forEach((name, all) -> out.line("heard").text(name).text(all)); }
         return out.all.toString();
@@ -208,8 +196,7 @@ public final class NtripParity {
         compared += said.get(0).chars().filter(c -> c == '|').count() + asked.get(0).values().stream().mapToInt(List::size).sum();
         // Java sends a password at once when it knows it
         if (what.equals("password")) asked.forEach(a -> a.values().forEach(list -> { if (list.size() > 2) list.subList(2, list.size()).clear(); }));
-        // records that cannot be read have a reason of their own in Orekit
-        boolean same = said.get(0).equals(said.get(1)) || said.get(0).equals(said.get(1).replaceAll("(?m)^(table\\|table|start\\|table) \\d+ .*$", "$1"));
+        boolean same = said.get(0).equals(said.get(1));
         if (!same || !asked.get(0).equals(asked.get(1))) {
             if (differ++ < 3) {
                 String[] a = said.get(0).split("\n"), b = said.get(1).split("\n");
@@ -225,8 +212,9 @@ public final class NtripParity {
 
     static void report(String what) {
         if (differ != 0 || compared == 0) failures++;
-        System.out.printf("%s %s: %,d values, %,d differ%n", differ == 0 && compared > 0 ? "PASS" : "FAIL", what, compared, differ);
+        System.out.printf("%s %s: %,d values, %,d differ, with the errors %s%n", differ == 0 && compared > 0 ? "PASS" : "FAIL", what, compared, differ, ERRORS);
         compared = differ = 0;
+        ERRORS.clear();
     }
 
     static byte[] bytes(String s) { return s.getBytes(StandardCharsets.UTF_8); }
