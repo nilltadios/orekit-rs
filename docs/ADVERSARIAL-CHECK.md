@@ -100,13 +100,14 @@ With `-Dorekit.odd=true` some comparisons fail for reasons that were looked at a
 
 | Rule | Where | How many |
 |---|---|---|
-| "take too long": more than so many events, impulses or steps in Orekit. The port is not asked for these. | `PropagatorEventParity 300 13` | 63 of 2,700 propagators of nine kinds: 22 of 300 with two-line elements, 16 with two bodies, 11 with Eckstein-Hechler, at most 7 for the others |
+| "take too long": more than so many events, impulses or steps in Orekit. The port is not asked for these. | `PropagatorEventParity 300 13` | 133 of 4,200 propagators of fourteen kinds: 51 of 300 with mean elements, 22 with two-line elements, 16 with two bodies, 11 with Eckstein-Hechler, 10 with free motion, at most 7 for the others. `-Dpatience=10` waits for ten times as many |
 | the same | `PropagatorParity 300 13` | 15 of 4,200, 12 of them numerical |
-| "only up to a failure of Orekit" | `PropagatorEventParity 300 13` | 12, all navigation messages |
+| "only up to a failure of Orekit" | `PropagatorEventParity 300 13` | 116 of 4,200: 58 stored, 45 adapted, 12 navigation messages, 1 free motion |
 | | `PropagatorParity 300 13` | 25 of 4,200: 9 navigation, 7 numerical, 4 mean elements, 3 free motion, 2 stored |
 | "calls refused by both": the reason is not compared | `PropagatorParity 300 13` | 2,935 calls |
+| the same | `PropagatorEventParity 300 13` | 2,047 calls |
 | propagations that fail in both | `AttitudeFlightsParity`, laws of one's own after each other | 108 of 200; 59 to 84 of 200 for the other sets there |
-| objects in different inertial frames | `CollisionParity` | 176 of 2,039 messages; 327 more are refused by both |
+| objects in different inertial frames | `CollisionParity` | 187 of 2,039 messages; 334 more are refused by both, and 7 cannot be read |
 | "Orekit breaks off with ..." | `DataPlacesParity` | 68 of 5,000 places, 11 of 10,000 with damaged files. Rust was not run there before; now it is, and must come to an end |
 | states that are not numbers | `CovarianceParity` | 42 of 1,200 cases are refused by Orekit with two bodies, 33 of 776 with Brouwer-Lyddane |
 

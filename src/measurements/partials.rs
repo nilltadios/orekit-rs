@@ -385,7 +385,7 @@ impl<const N: usize> Turn<N> {
     }
     fn inverse(self) -> Self {
         let back = revert(self.rotation);
-        Self { rotation: back, rate: Triple([Gradient::ZERO; 3]) - Triple(apply(back, self.rate.0)) }
+        Self { rotation: back, rate: Triple(apply(back, self.rate.0.map(|x| -x))) }
     }
 }
 
@@ -447,8 +447,10 @@ impl<'a, const N: usize> Place<'a, N> {
     fn turning(&self, origin: V<N>, spin: Spin, date: Moment<N>) -> (V<N>, V<N>) {
         let rate = V::from(spin.rate);
         let back = self.known_from(Turn { rotation: turned(quaternion(spin.rotation), rate.0, date.shift), rate }, date);
-        let p = Triple(apply(back.rotation, origin.0));
-        (p, Triple([Gradient::ZERO; 3]) - back.rate.cross(p))
+        // Orekit adds the place of the center, which is zero, and turns the velocity on the Earth, which is zero too: both can change the signs of zeros
+        let none = Triple([Gradient::ZERO; 3]);
+        let p = Triple(apply(back.rotation, (origin + none).0));
+        (p, Triple(apply(back.rotation, none.0)) - back.rate.cross(p))
     }
 
     /// The change from the real frame of the Earth, given that from the known one.
