@@ -7,7 +7,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
-import org.hipparchus.exception.Localizable;
+import java.util.regex.Pattern;
 import org.hipparchus.exception.LocalizedException;
 import org.orekit.time.AbsoluteDate;
 
@@ -122,7 +122,7 @@ public final class RustErrors {
     /** The name that a file has in the errors of Java in a comparison that is about files; "x" unless a loader wants another. */
     static String file = "x";
 
-    private static final java.util.regex.Pattern CELL = java.util.regex.Pattern.compile("(?<=[|\n])![A-Z][A-Z0-9_x]*(![^|\n]*)?"), DATE = java.util.regex.Pattern.compile("-?\\d{4,}-\\d\\d-\\d\\dT[\\d:.]+(Z|[-+]\\d\\d:\\d\\d)?");
+    private static final Pattern CELL = Pattern.compile("(?<=[|\n])![A-Z][A-Z0-9_x]*(![^|\n]*)?"), DATE = Pattern.compile("-?\\d{4,}-\\d\\d-\\d\\dT[\\d:.]+(Z|[-+]\\d\\d:\\d\\d)?");
 
     /**
      * Answers of Rust in which each error that is the one at its place in the answers of Java, or that Rust may have instead, is written as in Java. Both have errors as {@link #line} gives them. Dates do not
