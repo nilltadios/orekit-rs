@@ -1289,7 +1289,7 @@ Its library is slower, so never take timings with it. Before a part is finished,
 comparison and the unit tests once with the full build. The full `tools/parity.sh` is for merging, or for a change to
 code that other parts share.
 
-`tools/compare-far.sh` runs every comparison as `tools/parity.sh` does (`usual`), again with the seeds in `SEEDS` (`seeds`), and with many more cases (`long`, the lines of `tools/compare-far.txt`), one run per core. What has ended for the same code, by the
+`tools/compare-far.sh` runs every comparison as `tools/parity.sh` does (`usual`), again with the seeds in `SEEDS` (`seeds`), and with many more cases (`long`, the lines of `tools/compare-far.txt`), one run per core. What has ended for the same code, by the The longest runs come first, and with `FAR_TIME=7000` none is begun that would not end within so many seconds. `PropagatorEventParity`, `PropagatorMatricesParity` and `PropagatorDataParity` take hours and are run for two kinds of propagator at a time, with the same random numbers as for all together.
 hashes of `src`, `bridge` and the Cargo files, is not run again, so it can be stopped at any time and called again after a merge. `DataParity`, `DataPlacesParity` and `DataSetParity`, which write to one folder, wait for each other. A run is a pass only if the program
 ends with 0 and with its line "ALL ... IDENTICAL"; runs that take too much memory or time are made again alone, and are never counted as passes. With `-Dorekit.count=true`, which the script sets, each comparison also says how many values it has compared and how often it
 called the library (`Counted.java`); two values are compared by `MathParity.same`, so that they are counted in one place.
