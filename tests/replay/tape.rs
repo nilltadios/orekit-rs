@@ -238,7 +238,9 @@ impl<'a> Player<'a> {
         let known = |w: u64| self.numbers.contains_key(&(w as *mut u8)) || self.places.range(..=w as usize).next_back().is_some_and(|(at, id)| w as usize <= at + self.regions[*id].as_ref().unwrap().size);
         let words = hidden.into_iter().enumerate().map(|(i, hidden)| {
             let w = word(&got, 8 * i);
-            if hidden || w > 1 << 32 && w < 1 << 47 && w % 8 == 0 && w == word(before, 8 * i) && known(w) { 0 } else { w }
+            // the recorder has left out all that looks like an address there, also a number that only looks like one
+            let alike = (0x5500 << 32..0x8000 << 32).contains(&w);
+            if hidden || w > 1 << 32 && w < 1 << 47 && w % 8 == 0 && w == word(before, 8 * i) && (alike || known(w)) { 0 } else { w }
         });
         if checksum(words, &got[got.len() & !7..]) != wanted && !self.unchecked.contains_key(place) { self.differs(format!("{}: not the checksum of what Orekit gives, in {} bytes", what(), got.len())); }
     }

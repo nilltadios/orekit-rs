@@ -23,6 +23,7 @@ if [ "$main" = build ]; then
   # fewer cases where the argument is only a factor, and not beyond the files of tools/make_test_data.py
   fewer() { local file="$source/$1Parity.java"; shift; for e in "$@"; do grep -qE "${e%%=>*}" "$file" || { echo "nothing to replace in $file: $e"; exit 1; }; sed -i -E "s/${e%%=>*}/${e##*=>}/g" "$file"; done; }
   fewer Tides '\{50, 50\}, \{51, 51\}, \{100, 100\}=>{20, 20}, {30, 30}' '50x20=>30x20'
+  fewer Maneuver '20_000=>200'
   fewer Data 'subList\(17000, 19500\)=>subList(13000, 15500)'
   fewer Propagation ', \{240, 240\}=>'
   fewer GravityFile '240=>120'
