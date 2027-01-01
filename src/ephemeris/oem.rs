@@ -375,3 +375,22 @@ fn covariance_key(name: &str) -> Option<(usize, usize)> {
         Some((i, COORDINATES[..=i].iter().position(|c| *c == column)?))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_segment_needs() {
+        let utc = crate::time::Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S\n").unwrap();
+        let text = "CCSDS_OEM_VERS = 3.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nOBJECT_NAME = A\nOBJECT_ID = 2020-001A\nCENTER_NAME = EARTH\nREF_FRAME = GCRF\nTIME_SYSTEM = TAI\n\
+            START_TIME = 2020-01-01T00:00:00\nSTOP_TIME = 2020-01-01T00:10:00\nMETA_STOP\n2020-01-01T00:00:00 7000 0 0 0 7.5 0\n2020-01-01T00:10:00 0 7000 0 -7.5 0 0\n";
+        let read = |text: String| Oem::parse(text.as_bytes(), &utc, 1).map(|m| m.metadata.len());
+        assert_eq!(read(text.into()), Ok(1));
+        for key in ["START_TIME", "STOP_TIME", "OBJECT_ID"] {
+            let without: String = text.lines().filter(|l| !l.starts_with(key)).map(|l| format!("{l}\n")).collect();
+            let why = read(without).unwrap_err();
+            assert!(why.contains(&format!("{key} is missing")), "{why}");
+        }
+    }
+}

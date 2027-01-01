@@ -92,3 +92,16 @@ impl Outline {
         Ok(order)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_whole_circle_starts_at_its_first_phase() {
+        let circle = Circle::around(Vector3::PLUS_K).unwrap();
+        let mut outline = Outline::default();
+        outline.add(&circle, &vec![[1.0, 1.0 + TWO_PI], [2.0, 2.0]], false, 0, &|_| None);
+        for edge in &outline.edges { assert_eq!((outline.vertices[edge.start].location.distance(circle.at(0.0)), edge.length), (0.0, TWO_PI)); }
+    }
+}

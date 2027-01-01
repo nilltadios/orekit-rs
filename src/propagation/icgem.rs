@@ -441,4 +441,12 @@ mod tests {
     fn dates_that_cannot_be() {
         for (text, impossible) in [("20000101.0000", false), ("20000101", false), ("20001301", true), ("20000230.0000", true), ("20000101.2401", true), ("20000101.xx00", false), ("x", false)] { assert_eq!(is_impossible(text), impossible, "{text}"); }
     }
+
+    /// What is given stays as it is, also where the other number of a pair is missing.
+    #[test]
+    fn missing_coefficients_become_zeros() {
+        let mut values = vec![[1.0, 2.0], [f64::NAN; 2], [3.0, f64::NAN], [4.0, 5.0], [6.0, 7.0], [f64::NAN, 8.0]];
+        assert!(complete(&mut values.clone(), 2, 2, false).is_err() && complete(&mut values, 2, 2, true).is_ok());
+        assert!(values[1] == [0.0; 2] && values[2][0] == 3.0 && values[2][1].is_nan() && values[5] == [0.0; 2]);
+    }
 }

@@ -237,3 +237,24 @@ impl<'a> Mesh<'a> {
         (if k == 0 { node.along } else { node.across }).dot(position - node.position)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nodes_by_their_order_and_their_distance() {
+        let node = |index: [i32; 2], x: f64| {
+            let point = crate::math::sphere::Point::along(Vector3::new(1.0, x, 0.0));
+            Node { point, position: Vector3::new(x, 2.0 * x, 3.0 * x), along: Vector3::PLUS_I, across: Vector3::PLUS_J, inside: true, index, enabled: true }
+        };
+        let zone = Region::everything(true, 1e-10).unwrap();
+        let aiming = Aiming::own(Vec::new(), |_, g| Some(g.north()));
+        let mesh = Mesh { body: Ellipsoid::WGS84, zone: &zone, aiming: &aiming, step: Size { width: 1.0, length: 1.0 }, nodes: vec![node([2, 1], 1.0), node([1, 3], 2.0)], numbers: HashMap::new(), limits: [[0; 2]; 2], coverage: None };
+        // Java goes by the numbers 2 ^ 1 and 1 ^ 3
+        assert_eq!(mesh.in_java_order(), [1, 0]);
+        assert_eq!((mesh.closest(Vector3::new(2.0, 4.0, 5.0)), mesh.closest(Vector3::new(f64::NAN, 0.0, 0.0))), (1, 0));
+        assert_eq!((mesh.distance(1, 0, Vector3::new(7.0, 7.0, 7.0)), mesh.distance(1, 1, Vector3::new(7.0, 7.0, 7.0))), (5.0, 3.0));
+        assert_eq!(format!("{:?}", mesh.start_point().vector), format!("{:?}", mesh.nodes[0].point.vector));
+    }
+}

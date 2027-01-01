@@ -190,7 +190,7 @@ fn stations_and_antennas_by_name() {
         "    394.00      0.00   1600.00|NORTH / EAST / UP", "   NOAZI    1.00    3.00    2.00|", "   G01|END OF FREQUENCY", "|END OF ANTENNA"]);
     let text = header(&["     1.4            M|ANTEX VERSION / SYST", "A|PCV TYPE / REFANT", "|END OF HEADER"]) + &receiver("") + &receiver("5317");
     let file = crate::gnss::antenna::AntennaFile::parse(&text).unwrap();
-    let found = |serial| file.receiver("AERAT1675_120   SPKE", serial).map(|a| std::ptr::from_ref(a));
+    let found = |serial| file.receiver("AERAT1675_120   SPKE", serial).map(std::ptr::from_ref);
     assert_eq!([found(""), found("5317"), found("1")], [Some(&raw const file.antennas[0]), Some(&raw const file.antennas[1]), None]);
 }
 

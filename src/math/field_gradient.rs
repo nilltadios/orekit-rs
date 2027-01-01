@@ -190,4 +190,11 @@ mod tests {
         assert!((x[0] - 1.0).abs() < 1e-15 && (x[1] - 2.0).abs() < 1e-15);
         assert!(solve([[2.0, 0.0], [0.0, 3.0]], [1.0, 1.0], 2.0).is_none() && solve([[2.0, 0.0], [0.0, 3.0]], [1.0, 1.0], 1.9).is_some());
     }
+
+    #[test]
+    fn small_with_all_derivatives() {
+        let number = |v: f64, d: f64| FieldGradient::<f64, 2> { v, d: [0.0, d] };
+        let one = FieldGradient::<f64, 2> { v: 1.0, d: [1.0; 2] };
+        assert_eq!([number(1e-9, 1e-9), number(1e-9, 1e-3), number(1e-3, 1e-9)].map(|x| x.is_small(one, 1e-6)), [true, false, false]);
+    }
 }

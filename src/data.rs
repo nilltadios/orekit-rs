@@ -494,4 +494,13 @@ mod tests {
         let stop = |file: &[u8]| Filter::Unix.apply(file, &mut Vec::new(), true, &mut Reading::like_orekit(), &mut false).unwrap_err();
         assert!(matches!(stop(&[1, 2]), Stop::Place(_)) && matches!(stop(&[1, 2, 3]), Stop::File(_)) && matches!(stop(&[0x1F, 0x9D, 0x9F]), Stop::All(_)));
     }
+
+    #[test]
+    fn what_is_left_out_has_no_line() {
+        let mut how = Reading::like_orekit();
+        let data = Data { places: Vec::new(), filters: Filters::default(), loaded: Mutex::default() };
+        let mut search = Search { wanted: |_: &str| true, parse: |_: &DataFile| Ok(()), keep: |_, _| true, how: &mut how, done: false, dead: Vec::new(), data: &data };
+        assert!(matches!(search.stop(Stop::File("damaged".into())), Stop::File(_)));
+        assert_eq!(how.problems().iter().map(|p| (p.line, p.what.as_ref())).collect::<Vec<_>>(), [(0, "damaged")]);
+    }
 }

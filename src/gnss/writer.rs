@@ -297,4 +297,11 @@ mod tests {
         let writer = Writer::new(0, 60, &[]);
         assert_eq!([59, 60, 61].map(|column| writer.too_far(column)), [false, false, true]);
     }
+
+    #[test]
+    fn glonass_is_three_hours_ahead() {
+        let utc = crate::time::Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let t = FileScale::Glonass(&utc).reading(Scale::Utc(&utc).to_epoch(&DateTime::new(2019, 2, 3, 22, 30, 0.0).unwrap()));
+        assert_eq!((t.date, t.hour, t.minute, t.second), (Date { year: 2019, month: 2, day: 4 }, 1, 30, TimeOffset::ZERO));
+    }
 }

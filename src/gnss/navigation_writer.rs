@@ -295,3 +295,11 @@ impl Navigation<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_of_satellites() { assert_eq!([1, 9, 10, 33].map(|prn| satellite('G', prn)), ["G01", "G09", "G10", "G33"]); }
+}

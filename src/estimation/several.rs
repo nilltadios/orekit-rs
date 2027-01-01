@@ -246,6 +246,9 @@ mod tests {
         let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-3, scale: 1.0, parameters: &[], others: &[] };
         let guesses = truth.map(|y| std::array::from_fn(|i| y[i] + [40.0, -50.0, 30.0, 0.03, -0.04, 0.02, 0.0][i]));
         let sought = guesses.map(|guess| Sought::alone(&model, start, guess));
+        let mut unknown = pairs[0][0];
+        unknown.of = [0, 2];
+        assert!(Places::new(&sought).0.have(&[Measurement::One(&pairs[0][0])]).is_ok() && matches!(Places::new(&sought).0.have(&[Measurement::One(&unknown)]), Err(Unfit::NoMeasurements)));
         let near = |found: &[State], truth: &[State], by: f64| found.iter().zip(truth).all(|(a, b)| (0..6).all(|i| (a[i] - b[i]).abs() < [by, by * 1e-3][i / 3]));
 
         let apart: Vec<Measurement> = pairs.iter().flatten().map(Measurement::One).collect();

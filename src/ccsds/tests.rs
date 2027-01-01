@@ -169,3 +169,12 @@ fn cut_messages_give_errors_or_results_without_panic() {
         }
     }
 }
+
+#[test]
+fn places_of_messages_and_what_a_user_defines() -> Outcome {
+    let all = Defaults { mu: 3.986e14, mass: 1000.0 };
+    assert_eq!((File::Acm(Acm::parse(acm().as_bytes(), &utc())?).kind(), File::Ocm(Ocm::parse(ocm().as_bytes(), &utc(), all.mu)?).kind()), (7, 6));
+    let m = Opm::parse((opm() + "COMMENT about it\nUSER_DEFINED_X = 1\n").as_bytes(), &utc(), all)?;
+    assert_eq!(m.segments[0].user.as_ref().ok_or("nothing")?.notes.lines, ["about it"]);
+    Ok(())
+}

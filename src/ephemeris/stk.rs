@@ -174,4 +174,7 @@ mod tests {
 
     #[test]
     fn names_of_versions() { assert_eq!(["stk.v.12.0", "STK.V.4.3", "stk.v.12", "stk.v.a.0", "abc.v.12.0", "stk"].map(is_version), [true, true, false, false, false, false]); }
+
+    #[test]
+    fn versions() { assert_eq!(["stk.v.11.0", "STK.V.4.3", "stk.v.x.0", "stk.v.11", "abcdef11.0"].map(is_version), [true, true, false, false, false]); }
 }

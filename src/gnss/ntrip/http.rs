@@ -187,4 +187,11 @@ mod tests {
         assert_eq!(["", "f", "fo", "foo", "user:p\u{e4}ss"].map(|s| super::base64(s.as_bytes())), ["", "Zg==", "Zm8=", "Zm9v", "dXNlcjpww6Rzcw=="]);
         assert_eq!(super::quoted("RTCM 3%/a?b"), "RTCM%203%25/a%3Fb");
     }
+
+    #[test]
+    fn a_line_has_an_end() {
+        let long = vec![b'a'; 70_000];
+        assert_eq!(super::line(&mut &long[..]).unwrap().unwrap().len(), 65_536);
+        assert_eq!(super::line(&mut &b"ab\r\ncd"[..]).unwrap().unwrap(), "ab");
+    }
 }

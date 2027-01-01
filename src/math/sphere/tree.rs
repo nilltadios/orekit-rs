@@ -448,4 +448,16 @@ mod tests {
             assert_eq!(met(t + 0.3, t), (0..=100).any(|i| (t + 0.003 * f64::from(i)).cos() > 0.0), "{t} back");
         }
     }
+
+    /// A point exactly as far away from a cut as the tolerance is not on it.
+    #[test]
+    fn the_tolerance_is_a_limit() {
+        let mut half = Region::hemisphere(Vector3::PLUS_I, 1e-10).unwrap();
+        let (root, point) = (half.root, Vector3::new(0.6, 0.8, 0.0));
+        let inside = half.tree.place(root, point).unwrap();
+        half.tree.tolerance = half.tree.nodes[root].cut.as_ref().unwrap().circle.offset(point).abs();
+        assert!(half.tree.tolerance > 0.5 && half.tree.place(root, point).unwrap() == inside);
+        half.tree.tolerance = half.tree.tolerance.next_up();
+        assert!(half.tree.place(root, point).unwrap() == Place::Boundary);
+    }
 }

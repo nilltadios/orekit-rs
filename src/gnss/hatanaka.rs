@@ -380,4 +380,14 @@ mod tests {
         };
         assert_eq!(["5&123", "\u{fffd}&123", "x&123", "123"].map(fault), [None, Some(Fault::Java), Some(Fault::Java), Some(Fault::Own)]);
     }
+
+    #[test]
+    fn other_characters_and_numbers_of_lines() {
+        assert_eq!(Others::default().masked("a\u{e4}\u{f6}\u{e4}").unwrap().as_ref(), [97, 128, 129, 128]);
+        let file = format!("{:60}CRINEX VERS   / TYPE\n{:60}CRINEX PROG / DATE\n\n\n", "3.0", "");
+        let mut lines = Hatanaka::new(&file).unwrap();
+        assert_eq!((lines.line, lines.next(), lines.line, lines.next(), lines.line), (2, Some(""), 3, Some(""), 4));
+        lines.header(&format!("{:60}SYS / # / OBS TYPES", "G10002 C1C")).unwrap();
+        assert_eq!(lines.types[6], 10002);
+    }
 }

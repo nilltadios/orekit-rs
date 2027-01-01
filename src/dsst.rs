@@ -879,4 +879,25 @@ mod tests {
         assert!(!Auxiliary::new([7e6, 0.8, 0.7, 0.0, 0.0, 0.0]).is_elliptic());
         assert!(coefficients::jacobi(200, 3, 4).is_none());
     }
+
+    #[test]
+    fn how_far_the_points_of_a_step_reach() {
+        assert_eq!(Points([[0.0, 10.0], [1.0, 2.0], [-3.0, -1.0]]).reach(), 1.1 * 10.0 * 32.0f64.hypot(63.0));
+    }
+
+    /// Two zeros one after the other are too many if only two are allowed.
+    #[test]
+    fn zeros_one_after_the_other() {
+        use crate::events::{Detector, Fleet, Interval, Measure, Response, Scene, Watching};
+        let utc = Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let earth = Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) };
+        let scene = Scene { earth: &earth, grids: None, ellipsoid: crate::ellipsoid::Ellipsoid::WGS84, ephemeris: None, others: Fleet::NONE, attitude: crate::attitude::Attitude::Fixed(crate::math::Rotation::IDENTITY), magnetic: [None; 2] };
+        let detectors = [Detector { measure: Measure::Date(Epoch::J2000), interval: Interval::Constant(1000.0), threshold: 1e-9, max_calls: 100, response: Response::Stop }];
+        let mut watching = Watching::new(&scene, None, &detectors).unwrap();
+        watching.limit_zeros(2);
+        watching.begin(3.986e14, Epoch::J2000, true);
+        let mut at = |t: f64| watching.switch(0, t, &[7e6, 0.0, 0.0, 0.0, 7.5e3, 0.0, 1.0], None);
+        assert_eq!([at(0.0), at(5.0), at(0.0)].map(f64::abs), [0.0, 5.0, 0.0]);
+        assert!(at(0.0).is_nan());
+    }
 }

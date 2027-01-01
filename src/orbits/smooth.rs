@@ -295,4 +295,10 @@ mod tests {
         let number = |v: f64| Dual { v, d: 0.0 };
         assert!((root(number(0.36), number(0.48)).v - 0.8).abs() < 1e-15);
     }
+
+    #[test]
+    fn nothing_is_small() {
+        let dual = |v, d| Dual { v, d };
+        assert!(dual(0.0, 0.0).is_small(dual(0.0, 1.0), 1e-6) && dual(0.5, 0.5).is_small(dual(1.0, 1.0), 0.5) && !dual(0.0, 0.1).is_small(dual(1.0, 0.0), 0.5));
+    }
 }

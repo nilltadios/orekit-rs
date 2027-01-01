@@ -186,3 +186,39 @@ fn damaged_files_do_not_panic() {
     damage(STATIONS, |t| both(|how| Sinex::read([t], utc, how), |file| file.describe().0));
     damage(BIASES, |t| both(|how| BiasFile::read([t], utc, how), |file| file.describe().0));
 }
+
+#[test]
+fn epochs_at_the_same_time_are_together() {
+    let file = Observations::parse(&(observations() + &PLAIN.replace("01 00 01", "01 00 00")), &utc()).unwrap();
+    assert_eq!(file.together(), [0..4, 4..6]);
+}
+
+#[test]
+fn a_first_observation_without_seconds() {
+    let all = observations() + PLAIN;
+    let other = all.replace("    0.0000000     GPS", "             X    GPS");
+    assert!(other != all && Observations::parse(&other, &utc()).is_err());
+}
+
+#[test]
+fn an_antenna_without_a_center() {
+    let text = antennas();
+    let without: String = text.lines().filter(|l| !l.contains("NORTH / EAST / UP")).map(|l| format!("{l}\n")).collect();
+    let file = AntennaFile::read(&without, &mut Reading::like_orekit()).unwrap();
+    assert_eq!(file.antennas[0].patterns[0].center, [0.0; 3]);
+}
+
+#[test]
+fn stations_with_wrong_lines() {
+    let read = |text: String| Sinex::parse(&text, &utc());
+    assert!(read(STATIONS.replace("19:001:00000 19:010:86399", "19:001:00000 19:001:00000")).is_err());
+    let close = read(STATIONS.replace(" 1148  A    1 L 19:032", " 1148X A    1 L 19:032")).unwrap();
+    assert_eq!(close.stations[0].eccentricities.len(), 2);
+    let estimate = |types: &[&str]| {
+        let lines: String = types.iter().map(|t| format!("     1 {t}   1148  A    1 10:001:00000 {}  2 0.100000000000000E+01 .10000E-03\n", if t.starts_with('S') { "m  " } else { "m/y" })).collect();
+        read(STATIONS.replace("%ENDSNX", &format!("+SOLUTION/ESTIMATE\n{lines}-SOLUTION/ESTIMATE\n%ENDSNX")))
+    };
+    let whole = estimate(&["STAX", "STAY", "STAZ", "VELX", "VELY", "VELZ"]).unwrap();
+    assert_eq!(whole.stations[0].position().unwrap().1, [1.0; 3]);
+    assert!(estimate(&["STAX", "STAY", "STAZ", "VELX"]).is_err() && estimate(&["STAX", "STAY"]).is_err());
+}
