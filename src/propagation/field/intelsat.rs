@@ -72,7 +72,7 @@ impl<T: Scalar> Formula<T> for Intelsat<T> {
     fn frame(&self) -> Option<Frame> { Some(self.inertial) }
     fn path(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<FieldPath<T>, Error> {
         let place = tree.transform::<FieldTransform<T>>(self.fixed, self.inertial, at)?.apply(self.elements.place(at));
-        let orbit = FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(EARTH_MU)).ok_or(Error::Orbit)?;
+        let orbit = FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(EARTH_MU)).ok().ok_or(Error::Orbit)?;
         FieldPath::on_orbit(tree.plain(), orbit, self.inertial)
     }
     fn mass(&self, _: &FieldTree<'_, T>, _: &FieldEpoch<T>) -> Result<T, Error> { Ok(self.mass) }

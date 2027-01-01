@@ -52,7 +52,7 @@ impl Target {
     pub fn at(&self, date: Epoch) -> Option<Self> {
         let (mu, dt) = (self.mu, date.since(self.date));
         let orbit = match self.orbit {
-            Orbit::Cartesian(p, v) => { let (p, v) = cartesian::shifted(p, v, mu, dt)?; Orbit::Cartesian(p, v) }
+            Orbit::Cartesian(p, v) => { let (p, v) = cartesian::shifted(p, v, mu, dt).ok()?; Orbit::Cartesian(p, v) }
             Orbit::Keplerian(k) => Orbit::Keplerian(k.shifted(mu, dt)),
             Orbit::Circular(k) => Orbit::Circular(k.shifted(mu, dt)),
             Orbit::Equinoctial(k) => Orbit::Equinoctial(k.shifted(mu, dt)),
@@ -100,7 +100,7 @@ impl Target {
     fn keplerian(&self) -> Option<Keplerian> {
         if let Orbit::Keplerian(k) = self.orbit { return Some(k); }
         let [p, v, _] = self.state();
-        Keplerian::from_cartesian_orbit(p, v, self.mu, Anomaly::True)
+        Keplerian::from_cartesian_orbit(p, v, self.mu, Anomaly::True).ok()
     }
 
     fn mean_motion(&self) -> f64 { mean_motion(self.a(), self.mu) }

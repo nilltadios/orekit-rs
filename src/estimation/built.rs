@@ -63,7 +63,7 @@ fn satellite<'c>(state: &State, o: &Observation, clock: Clock<'c>) -> Option<Sat
     }
     // a position alone comes from the elements, even if these were found from another one
     let position = if let Quantity::Position = o.quantity { orbit.position_alone() } else { orbit.position };
-    Some(Satellite { date: state.date, position, velocity: orbit.velocity, acceleration: orbit.acceleration()?, mu: orbit.mu, clock, elements: None })
+    Some(Satellite { date: state.date, position, velocity: orbit.velocity, acceleration: orbit.acceleration().ok()?, mu: orbit.mu, clock, elements: None })
 }
 
 /// Whether a measurement only says where the satellite is, in whatever frame.
@@ -100,7 +100,7 @@ fn seen(state: &State, steps: [f64; 2], slopes: &Matrix6, angle: Anomaly) -> Opt
     let there = steps.into_iter().filter(|dt| *dt != 0.0).try_fold(state.clone(), |s, dt| s.shifted(dt))?;
     let orbit = there.orbit()?;
     let kind = variables(orbit, angle);
-    let by = if kind == Variables::Cartesian { IDENTITY } else { inverse(&orbit.jacobian(kind)?, 0.0)? };
+    let by = if kind == Variables::Cartesian { IDENTITY } else { inverse(&orbit.jacobian(kind).ok()?, 0.0)? };
     Some((there, multiply(slopes, &by)))
 }
 
@@ -302,9 +302,9 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
         let (mut place, mut change) = (Place { position: orbit.position, velocity: orbit.velocity, acceleration: Vector3::ZERO }, None);
         // only this noise is about the orbit
         if let Noise::Growing(..) = self.errors.noise {
-            place.acceleration = orbit.acceleration().ok_or(Unfit::Stuck)?;
+            place.acceleration = orbit.acceleration().ok().ok_or(Unfit::Stuck)?;
             let kind = variables(orbit, self.builder.angle());
-            if kind != Variables::Cartesian { change = Some(orbit.jacobian(kind).ok_or(Unfit::Stuck)?); }
+            if kind != Variables::Cartesian { change = Some(orbit.jacobian(kind).ok().ok_or(Unfit::Stuck)?); }
         }
         Ok(scaled(&self.errors.noise.after(now.date.since(self.state.date), &place, orbit.mu, change.as_ref()), &self.scales))
     }
@@ -426,7 +426,7 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
         let predicted = self.initial()?;
         let orbit = predicted.orbit().ok_or(Unfit::Stuck)?;
         // Orekit goes by position and velocity here
-        let orbit = Orbit::from_motion(Variables::Cartesian, orbit.position, orbit.velocity, orbit.acceleration().ok_or(Unfit::Stuck)?, orbit.mu).ok_or(Unfit::Stuck)?;
+        let orbit = Orbit::from_motion(Variables::Cartesian, orbit.position, orbit.velocity, orbit.acceleration().ok().ok_or(Unfit::Stuck)?, orbit.mu).ok().ok_or(Unfit::Stuck)?;
         self.builder.reset(&orbit, predicted.frame, m.date()).map_err(|_| Unfit::Stuck)?;
         let predicted = self.initial()?;
         add(&mut covariance, &self.noise(&predicted)?);

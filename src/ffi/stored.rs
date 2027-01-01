@@ -28,7 +28,7 @@ pub unsafe extern "C" fn orekit_rs_stored_flight(ctx: &Context, set: &Settings, 
         let variables = Variables::from_ids(set.variables, set.angle)?;
         let maneuvers = collect(ctx, set, 1, unsafe { list(maneuvers, count) })?;
         let shared = Shared::new(ctx, set, slice::from_ref(job), &[])?;
-        let first = if set.elements != 0 { job.state } else { variables.from_cartesian(&job.state, set.mu)? };
+        let first = if set.elements != 0 { job.state } else { variables.from_cartesian(&job.state, set.mu).ok()? };
         let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
         Flight::new(&shared.forces(job, maneuvers.first()), variables, job.start, &first, job.end, &steps).ok()
     };
@@ -78,7 +78,7 @@ impl Change {
     pub(super) fn effect(&self) -> Option<J2Effect> {
         let (without, before, field) = (self.without.orbit()?, self.before != 0, [self.radius, self.mu, self.j2]);
         if self.direct == 0 { return J2Effect::new(self.date, &without, &self.with.orbit()?, before, field); }
-        let push = |_, o: Orbit| Orbit::from_motion(Variables::Cartesian, o.position, o.velocity + self.impulse, Vector3::ZERO, o.mu)?.convert(o.variables);
+        let push = |_, o: Orbit| Orbit::from_motion(Variables::Cartesian, o.position, o.velocity + self.impulse, Vector3::ZERO, o.mu).ok()?.convert(o.variables).ok();
         J2Effect::of(self.date, &without, push, before, field)
     }
 }

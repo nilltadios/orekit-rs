@@ -107,7 +107,7 @@ pub(super) fn change_frame_dated<L: LocalFrame + Copy + PartialEq>(tree: &Tree<'
     use Variables::Cartesian;
     let states = |c: &Matrix6, from, to| convert_at(c, orbit, Representation::Inertial(from), Representation::Inertial(to));
     let between = |c: &Matrix6, from, to| transform_covariance(&tree.transform::<Transform>(from, to, date).jacobian(), c);
-    let into = |axes: L, frame| axes.change(tree, date, tree.state(home, frame, seen, [orbit.position, orbit.velocity, orbit.acceleration()?]));
+    let into = |axes: L, frame| axes.change(tree, date, tree.state(home, frame, seen, [orbit.position, orbit.velocity, orbit.acceleration().ok()?]));
     let inertial = |frame| tree.is_inertial(frame);
     if !inertial(home) { return None; }
     Some(match (from, to) {
@@ -146,7 +146,7 @@ pub fn change_type<L>(tree: &Tree<'_>, covariance: &Matrix6, orbit: &Orbit, abou
 /// The covariance after a time (s) of two-body motion, about the same as before: the counterpart of `StateCovariance.shiftedBy`. `orbit` is given in the inertial
 /// frame `home` at the date. Other forces on it only matter for frames that turn and local orbital ones. `None` as for [`change_frame`], and if there is no orbit then.
 pub fn shifted<L: LocalFrame + Copy + PartialEq>(tree: &Tree<'_>, covariance: &Matrix6, date: Epoch, orbit: &Orbit, home: Frame, about: Reference<L>, dt: f64) -> Option<Matrix6> {
-    let later = orbit.shifted(dt)?;
+    let later = orbit.shifted(dt).ok()?;
     let ahead = |c: &Matrix6, variables| Some(transform_covariance(&transition(orbit, variables, dt)?, c));
     if let Reference::Frame(frame, variables) = about && tree.is_inertial(frame) { return ahead(covariance, variables); }
     let there = Reference::Frame(home, Variables::Cartesian);
@@ -156,10 +156,10 @@ pub fn shifted<L: LocalFrame + Copy + PartialEq>(tree: &Tree<'_>, covariance: &M
 
 /// How these variables at another date depend on those now, in two-body motion.
 fn transition(orbit: &Orbit, variables: Variables, dt: f64) -> Option<Matrix6> {
-    let same = orbit.convert(variables)?;
+    let same = orbit.convert(variables).ok()?;
     let mut values = same.values;
-    if let Some(kind) = variables.angle() { values[5] = same.angle_alone(kind)?; }
-    Orbit::new(variables, values, orbit.mu)?.transition(dt)
+    if let Some(kind) = variables.angle() { values[5] = same.angle_alone(kind).ok()?; }
+    Orbit::new(variables, values, orbit.mu).ok()?.transition(dt).ok()
 }
 
 #[cfg(test)]

@@ -207,17 +207,17 @@ impl Flight {
         let path = match &self.theory {
             Theory::Kepler(_) => Path::Kepler(date, *orbit),
             Theory::BrouwerLyddane(field, m2) => {
-                let equinoctial = orbit.equinoctial().ok_or(Rejected::NotElliptic)?;
+                let equinoctial = orbit.equinoctial().ok().ok_or(Rejected::NotElliptic)?;
                 let (mut mean, found) = BrouwerLyddane::mean_of(date, keplerian(orbit)?, equinoctial, orbit.mu, field, *m2, BrouwerLyddane::SEARCH)?;
                 if let Some(x) = found {
                     // Orekit goes back by way of the variables of the state
                     let own = Orbit::new(Variables::Equinoctial(Anomaly::True), x, orbit.mu).and_then(|o| o.convert(orbit.variables));
-                    mean = keplerian(&own.ok_or(Rejected::NotElliptic)?)?;
+                    mean = keplerian(&own.ok().ok_or(Rejected::NotElliptic)?)?;
                 }
                 Path::BrouwerLyddane(Box::new(BrouwerLyddane::from_mean(date, mean, field, *m2)?))
             }
             Theory::EcksteinHechler(field) => {
-                let equinoctial = orbit.equinoctial().ok_or(Rejected::NotElliptic)?;
+                let equinoctial = orbit.equinoctial().ok().ok_or(Rejected::NotElliptic)?;
                 let mean = EcksteinHechler::mean_of(date, circular(orbit)?, equinoctial, field, EcksteinHechler::SEARCH)?;
                 Path::EcksteinHechler(Box::new(EcksteinHechler::from_mean(date, mean, field)?))
             }
@@ -275,27 +275,27 @@ impl Flight {
         let leg = self.legs.at(date);
         let cartesian = |p, v, mu| Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, mu);
         let orbit = match (&leg.path, &self.theory) {
-            (Path::Kepler(start, orbit), _) => orbit.shifted(date.since(*start)),
+            (Path::Kepler(start, orbit), _) => orbit.shifted(date.since(*start)).ok(),
             (Path::BrouwerLyddane(model), Theory::BrouwerLyddane(field, _)) => {
                 let dt = date.since(model.start());
                 if let ToInertial::Whole(_) = to_inertial {
                     let [elements, rates] = model.drifting(dt);
-                    Orbit::with_rates(Variables::Keplerian(Anomaly::Mean), elements, rates, field.mu).filter(|_| !elements[0].is_nan())
+                    Orbit::with_rates(Variables::Keplerian(Anomaly::Mean), elements, rates, field.mu).ok().filter(|_| !elements[0].is_nan())
                 } else {
                     let k = model.osculating(dt);
-                    Orbit::new(Variables::Keplerian(k.kind), k.elements(), field.mu).filter(|_| !k.a.is_nan())
+                    Orbit::new(Variables::Keplerian(k.kind), k.elements(), field.mu).ok().filter(|_| !k.a.is_nan())
                 }
             }
             (Path::EcksteinHechler(model), Theory::EcksteinHechler(field)) => if let ToInertial::Whole(_) = to_inertial {
                 let s = model.motion(date.since(model.start()));
-                Orbit::from_motion(Variables::Cartesian, s.position, s.velocity, s.acceleration, field.mu).filter(|_| !s.position.x.is_nan())
+                Orbit::from_motion(Variables::Cartesian, s.position, s.velocity, s.acceleration, field.mu).ok().filter(|_| !s.position.x.is_nan())
             } else {
                 let [[x, y, z, vx, vy, vz]] = model.states(Lanes([date.since(model.start())]));
-                if x.is_nan() { None } else { cartesian(Vector3::new(x, y, z), Vector3::new(vx, vy, vz), field.mu) }
+                if x.is_nan() { None } else { cartesian(Vector3::new(x, y, z), Vector3::new(vx, vy, vz), field.mu).ok() }
             }
             (_, Theory::Tle(model)) => {
                 let (p, v) = model.at_minutes(date.since(model.tle().epoch) / 60.0, cursor).ok()?;
-                cartesian(p, v, MU)
+                cartesian(p, v, MU).ok()
             }
             (_, Theory::Navigation(satellite, frame)) => match to_inertial {
                 ToInertial::Moving(f) => satellite.orbit_at(date, &f(*frame)),
@@ -315,17 +315,17 @@ impl State {
 /// The orbit with its mean angle and another central attraction.
 fn mean_angle(orbit: &Orbit, mu: f64) -> Option<Orbit> {
     let mut values = orbit.values;
-    if orbit.variables != Variables::Cartesian { values[5] = orbit.angle(Anomaly::Mean)?.0; }
-    Orbit::new(orbit.variables.with_angle(Anomaly::Mean), values, mu)
+    if orbit.variables != Variables::Cartesian { values[5] = orbit.angle(Anomaly::Mean).ok()?.0; }
+    Orbit::new(orbit.variables.with_angle(Anomaly::Mean), values, mu).ok()
 }
 
 fn keplerian(orbit: &Orbit) -> Result<Keplerian, Rejected> {
-    let o = orbit.convert(Variables::Keplerian(Anomaly::Mean)).ok_or(Rejected::NotElliptic)?;
+    let o = orbit.convert(Variables::Keplerian(Anomaly::Mean)).ok().ok_or(Rejected::NotElliptic)?;
     Ok(Keplerian::new(o.values, o.variables.angle().unwrap_or(Anomaly::Mean)))
 }
 
 fn circular(orbit: &Orbit) -> Result<Circular, Rejected> {
-    let o = orbit.convert(Variables::Circular(Anomaly::Mean)).ok_or(Rejected::NotElliptic)?;
+    let o = orbit.convert(Variables::Circular(Anomaly::Mean)).ok().ok_or(Rejected::NotElliptic)?;
     Ok(Circular::new(o.values, o.variables.angle().unwrap_or(Anomaly::Mean)))
 }
 
@@ -333,13 +333,13 @@ impl Orbit {
     /// The orbit after an impulse, in its variables and with its angles within half a turn of the old ones. Orekit does the latter to the
     /// anomaly of a hyperbola too, though it is not periodic.
     pub(crate) fn after_impulse(&self, delta_v: Vector3) -> Option<Self> {
-        let new = Self::from_motion(Variables::Cartesian, self.position, self.velocity + delta_v, Vector3::ZERO, self.mu)?.convert(self.variables)?;
+        let new = Self::from_motion(Variables::Cartesian, self.position, self.velocity + delta_v, Vector3::ZERO, self.mu).ok()?.convert(self.variables).ok()?;
         let Some(kind) = new.variables.angle() else { return Some(new) };
         let mut values = new.values;
         let turning = match new.variables { Variables::Keplerian(_) => 3..5, Variables::Circular(_) => 4..5, _ => 5..5 };
         for i in turning { values[i] = normalize_angle(values[i], self.values[i]); }
-        values[5] = normalize_angle(values[5], self.angle_alone(kind)?);
-        Self::with_rates(new.variables, values, new.rates, new.mu)
+        values[5] = normalize_angle(values[5], self.angle_alone(kind).ok()?);
+        Self::with_rates(new.variables, values, new.rates, new.mu).ok()
     }
 }
 

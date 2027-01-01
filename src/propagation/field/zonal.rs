@@ -34,7 +34,7 @@ pub struct Averaged<T, M> { field: Zonal, mu: T, m2: T, spans: FieldSpans<(M, Fr
 
 impl<T: Scalar, M: Theory<T>> Averaged<T, M> {
     /// The theory for a mean orbit in any variables.
-    fn theory(mean: &FieldOrbit<T>, field: &Zonal, mu: T, m2: T) -> Result<M, Error> { M::new(mean.convert(M::VARIABLES).ok_or(Error::Orbit)?, field, mu, m2) }
+    fn theory(mean: &FieldOrbit<T>, field: &Zonal, mu: T, m2: T) -> Result<M, Error> { M::new(mean.convert(M::VARIABLES).ok().ok_or(Error::Orbit)?, field, mu, m2) }
 
     fn span(field: &Zonal, mu: T, m2: T, path: &FieldPath<T>, mass: T, is_mean: bool) -> Result<(M, Frame, T), Error> {
         let FieldPath::Orbit(orbit, frame) = path else { return Err(Error::Path) };
@@ -46,7 +46,7 @@ impl<T: Scalar, M: Theory<T>> Averaged<T, M> {
     /// From a state whose orbit is first converted to the elements of the theory.
     fn whole_span(field: &Zonal, mu: T, m2: T, state: &FieldState<T>, is_mean: bool) -> Result<(M, Frame, T), Error> {
         let FieldPath::Orbit(orbit, frame) = &state.path else { return Err(Error::Path) };
-        Self::span(field, mu, m2, &FieldPath::Orbit(orbit.convert(M::VARIABLES).ok_or(Error::Orbit)?, *frame), state.mass, is_mean)
+        Self::span(field, mu, m2, &FieldPath::Orbit(orbit.convert(M::VARIABLES).ok().ok_or(Error::Orbit)?, *frame), state.mass, is_mean)
     }
 
     /// The mean orbit of an osculating one.
@@ -54,7 +54,7 @@ impl<T: Scalar, M: Theory<T>> Averaged<T, M> {
         if osculating.semi_major_axis().value() < field.radius { return Err(Rejected::BelowReferenceRadius.into()); }
         let mu = T::from(field.mu);
         let mean = settle(osculating, 1.0e-13, M::TRIES, |mean| Self::theory(mean, field, mu, T::from(m2))?.osculating(&mean.at, mu))?;
-        mean.convert(M::mean_variables(osculating.variables)).ok_or(Error::Orbit)
+        mean.convert(M::mean_variables(osculating.variables)).ok().ok_or(Error::Orbit)
     }
 
     /// The osculating orbit in the elements of the theory.
@@ -66,7 +66,7 @@ pub(super) fn settle<T: Scalar>(osculating: &FieldOrbit<T>, tolerance: f64, trie
     let elements = |orbit: &FieldOrbit<T>| {
         use Element::*;
         let mut all = [T::ZERO; 6];
-        for (x, element) in all.iter_mut().zip([SemiMajorAxis, Ex, Ey, Hx, Hy, Longitude(Anomaly::True)]) { *x = orbit.get(element).ok_or(Error::Orbit)?; }
+        for (x, element) in all.iter_mut().zip([SemiMajorAxis, Ex, Ey, Hx, Hy, Longitude(Anomaly::True)]) { *x = orbit.get(element).ok().ok_or(Error::Orbit)?; }
         Ok::<_, Error>(all)
     };
     let target = elements(osculating)?;
@@ -80,7 +80,7 @@ pub(super) fn settle<T: Scalar>(osculating: &FieldOrbit<T>, tolerance: f64, trie
         gaps[5] = normalize_angle(gaps[5], T::ZERO);
         if gaps.iter().zip(limits).all(|(gap, limit)| gap.value().abs() < limit) { return Ok(mean); }
         for (x, gap) in now.iter_mut().zip(gaps) { *x = *x + gap; }
-        mean = FieldOrbit::new(FieldElements { variables: Variables::Equinoctial(Anomaly::True), values: now }, osculating.at, osculating.mu).ok_or(Error::Orbit)?;
+        mean = FieldOrbit::new(FieldElements { variables: Variables::Equinoctial(Anomaly::True), values: now }, osculating.at, osculating.mu).ok().ok_or(Error::Orbit)?;
     }
     Err(Rejected::NotConverged.into())
 }

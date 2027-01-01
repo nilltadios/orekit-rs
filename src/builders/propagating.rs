@@ -299,7 +299,7 @@ impl<'a> PropagatorBuilder<'a> {
             Start::Tle(f) => f.reset(orbit, frame, date, tree, &earth.utc)?,
             Start::Message(f, six, own) => {
                 let own = *own;
-                orbit.acceleration().ok_or(Error::NoOrbit)?;
+                orbit.acceleration().ok().ok_or(Error::NoOrbit)?;
                 // straight into the stopped frame, not by the inertial one above it
                 f.reset_by(orbit, earth, |last| {
                     let last = FullTransform { turn: Motion::still(last.rotation), ..FullTransform::IDENTITY };

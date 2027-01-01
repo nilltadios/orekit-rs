@@ -85,7 +85,7 @@ pub unsafe extern "C" fn orekit_rs_elements_convert(set: i32, way: i32, kind: i3
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_elements_jacobian(set: i32, way: i32, kind: i32, mu: f64, n: usize, input: *const [f64; 6], out: *mut [[f64; 6]; 6]) -> i32 {
     fn one<E: Elements>(way: i32, kind: Anomaly, mu: f64, x: &[f64; 6]) -> Option<[[f64; 6]; 6]> {
-        if way == 2 { return Some(E::jacobian_from_cartesian_orbit(Vector3::new(x[0], x[1], x[2]), Vector3::new(x[3], x[4], x[5]), mu, kind)?.matrix()); }
+        if way == 2 { return Some(E::jacobian_from_cartesian_orbit(Vector3::new(x[0], x[1], x[2]), Vector3::new(x[3], x[4], x[5]), mu, kind).ok()?.matrix()); }
         let k = E::new(*x, kind);
         if k.refused() { return None; }
         let (p, v) = k.position_velocity(mu);

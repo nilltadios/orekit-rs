@@ -222,7 +222,7 @@ pub struct Unknowns<'a> {
 
 impl Integrator {
     fn steps(&self, orbit: &Orbit) -> Option<Steps<7>> {
-        let absolute = orbit.scales(self.tolerance)?;
+        let absolute = orbit.scales(self.tolerance).ok()?;
         Some(Steps { min: self.min_step, max: self.max_step, relative: [self.tolerance / orbit.position.norm(); 7], absolute: std::array::from_fn(|i| if i < 6 { absolute[i] } else { 1e-6 }) })
     }
 }
@@ -233,7 +233,7 @@ fn watching<'a>(watched: Option<(&'a Scene<'a>, &'a [Detector])>) -> Result<Opti
 impl Unknowns<'_> {
     /// All six elements.
     fn list(&self) -> Option<Vec<Unknown>> {
-        let (y, s) = (self.orbit.values, self.orbit.scales(self.scale)?);
+        let (y, s) = (self.orbit.values, self.orbit.scales(self.scale).ok()?);
         let within = |i: usize, least, most| Unknown { first: y[i], scale: s[i], least, most };
         Some((0..6).map(|i| match (self.orbit.variables, i) {
             (Variables::Cartesian, _) => free(y[i], s[i]),
@@ -292,7 +292,7 @@ impl Unknowns<'_> {
             (Model::BrouwerLyddane(field, _) | Model::EcksteinHechler(field), _) => parameters.formula(CENTRAL_ATTRACTION).filter(|d| d.selected).map_or(field.mu, Driver::value),
             _ => parameters.formula(CENTRAL_ATTRACTION)?.value(),
         };
-        let orbit = Orbit::new(variables, values, mu)?;
+        let orbit = Orbit::new(variables, values, mu).ok()?;
         let dates = places.iter().map(|p| p.date);
         if let Some((scene, watches)) = impulses {
             let path = match *model {
@@ -308,17 +308,17 @@ impl Unknowns<'_> {
         match (model, parameters) {
             (Model::Keplerian, _) => {
                 let mut mean = orbit.values;
-                if variables != Variables::Cartesian { mean[5] = orbit.angle(Anomaly::Mean)?.0; }
-                let mean = Orbit::new(variables.with_angle(Anomaly::Mean), mean, orbit.mu)?;
-                dates.map(|d| mean.shifted(d.since(self.start)).map(|o| [o.position, o.velocity])).collect()
+                if variables != Variables::Cartesian { mean[5] = orbit.angle(Anomaly::Mean).ok()?.0; }
+                let mean = Orbit::new(variables.with_angle(Anomaly::Mean), mean, orbit.mu).ok()?;
+                dates.map(|d| mean.shifted(d.since(self.start)).ok().map(|o| [o.position, o.velocity])).collect()
             }
             (Model::BrouwerLyddane(field, _), _) => {
-                let k = orbit.convert(Variables::Keplerian(Anomaly::Mean))?;
+                let k = orbit.convert(Variables::Keplerian(Anomaly::Mean)).ok()?;
                 let k = Keplerian::new(k.values, k.variables.angle()?);
                 analytical(&BrouwerLyddane::from_osculating(self.start, k, orbit.mu, field, m2?, BrouwerLyddane::SEARCH).ok()?, dates)
             }
             (Model::EcksteinHechler(field), _) => {
-                let c = orbit.convert(Variables::Circular(Anomaly::Mean))?;
+                let c = orbit.convert(Variables::Circular(Anomaly::Mean)).ok()?;
                 let c = Circular::new(c.values, c.variables.angle()?);
                 analytical(&EcksteinHechler::from_osculating(self.start, c, field, EcksteinHechler::SEARCH).ok()?, dates)
             }
@@ -336,7 +336,7 @@ impl Unknowns<'_> {
                         (there, averaged, from) = (Some(y), Some(again), date);
                     }
                     let Some(y) = there else { return Some([orbit.position, orbit.velocity]) };
-                    split(Variables::Equinoctial(Anomaly::Mean).to_cartesian(&y, orbit.mu)?)
+                    split(Variables::Equinoctial(Anomaly::Mean).to_cartesian(&y, orbit.mu).ok()?)
                 }).collect();
                 *kept = averaged;
                 all
@@ -350,7 +350,7 @@ impl Unknowns<'_> {
                         y = propagate_watching(&forces, variables, from, &y, date, &steps, &[], |_, _| (), watching.as_mut()).ok()?.y;
                         from = date;
                     }
-                    split(variables.to_cartesian(&y, forces.mu)?)
+                    split(variables.to_cartesian(&y, forces.mu).ok()?)
                 }).collect()
             }
             _ => None,
@@ -363,7 +363,7 @@ impl Unknowns<'_> {
     #[allow(clippy::too_many_arguments)]
     fn integrated(&self, named: &Named, integrator: &Integrator, watched: Option<(&Scene, &[Detector])>, request: Request, elements: &[Unknown], values: [f64; 6], places: &[Place]) -> Slopes {
         let (forces, columns) = (named.forces(), named.columns());
-        let orbit = Orbit::new(Variables::Cartesian, values, forces.mu)?;
+        let orbit = Orbit::new(Variables::Cartesian, values, forces.mu).ok()?;
         let dates: Vec<Epoch> = places.iter().map(|p| p.date).collect();
         let parameters: Vec<Parameter> = columns.iter().map(|a| a.parameter).collect();
         let looked_for: Vec<usize> = (0..6).filter(|&j| self.elements[j]).collect();

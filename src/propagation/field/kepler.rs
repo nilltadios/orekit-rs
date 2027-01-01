@@ -18,7 +18,7 @@ impl<T: Scalar> Kepler<T> {
     /// The orbit with its mean anomaly and this attraction of the central body, without rates by other forces.
     fn fixed(path: &FieldPath<T>, mu: T) -> Result<FieldPath<T>, Error> {
         let FieldPath::Orbit(orbit, frame) = path else { return Err(Error::Path) };
-        Ok(FieldPath::Orbit(orbit.elements().with_angle(Anomaly::Mean).and_then(|elements| FieldOrbit::new(elements, orbit.at, mu)).ok_or(Error::Orbit)?, *frame))
+        Ok(FieldPath::Orbit(orbit.elements().with_angle(Anomaly::Mean).and_then(|elements| FieldOrbit::new(elements, orbit.at, mu)).ok().ok_or(Error::Orbit)?, *frame))
     }
 }
 
@@ -29,7 +29,7 @@ impl<T: Scalar> Formula<T> for Kepler<T> {
         // as in Orekit the derivatives of the date of the orbit are left out here, and are there twice in the date of the result (finding F414)
         let epoch = orbit.at.date;
         let moved = orbit.shifted_exact(at.date.since_exact(epoch)).and_then(|orbit| orbit.shifted_by(at.since_epoch(epoch).addendum()));
-        Ok(FieldPath::Orbit(moved.ok_or(Error::Orbit)?, *frame))
+        Ok(FieldPath::Orbit(moved.ok().ok_or(Error::Orbit)?, *frame))
     }
     fn mass(&self, _: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<T, Error> { Ok(self.spans.at(at).1) }
 

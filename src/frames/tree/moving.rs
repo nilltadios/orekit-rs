@@ -65,7 +65,7 @@ pub struct OrbitPath { orbit: Orbit, date: Epoch }
 
 impl Path for OrbitPath {
     fn motion(&self, date: Epoch) -> [Vector3; 3] {
-        self.orbit.shifted(date.since(self.date)).and_then(|o| Some([o.position, o.velocity, o.acceleration()?])).unwrap_or([UNKNOWN; 3])
+        self.orbit.shifted(date.since(self.date)).and_then(|o| Ok([o.position, o.velocity, o.acceleration()?])).unwrap_or([UNKNOWN; 3])
     }
     fn position(&self, date: Epoch) -> Vector3 { self.orbit.position_after(date.since(self.date)).unwrap_or(UNKNOWN) }
     fn route(&self) -> Route<'_> { Route::Orbit(&self.orbit, self.date) }
@@ -79,7 +79,7 @@ pub struct ElementsPath(Sgp4);
 
 impl Path for ElementsPath {
     fn motion(&self, date: Epoch) -> [Vector3; 3] {
-        let found = self.0.at(date).ok().and_then(|(p, v)| Some([p, v, Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, MU)?.acceleration()?]));
+        let found = self.0.at(date).ok().and_then(|(p, v)| Some([p, v, Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, MU).ok()?.acceleration().ok()?]));
         found.unwrap_or([UNKNOWN; 3])
     }
     fn route(&self) -> Route<'_> { Route::Elements(self.0.tle()) }

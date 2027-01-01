@@ -61,11 +61,11 @@ pub unsafe extern "C" fn orekit_rs_escort_numerical(ctx: &Context, set: &Setting
     let (epochs, chasers) = unsafe { (escorts.epochs(), escorts.chasers()) };
     let mut states: Vec<Option<State>> = vec![None; epochs.len()];
     let mut run = || {
-        let y = variables.from_cartesian(&job.state, set.mu).ok_or(Failure::Singular)?;
+        let y = variables.from_cartesian(&job.state, set.mu).ok().ok_or(Failure::Singular)?;
         let outcome = propagate_watching(&forces, variables, job.start, &y, job.end, &steps, epochs, |i, y| states[i] = Some(*y), watching.as_mut())?;
         let all = maneuvers.first().map_or_else(|| Some(chasers.iter().map(|&c| Escort::new(c, job.end >= job.start)).collect()),
             |m| Escort::numerical(&chasers, m, &outcome, variables, set.mu, job.start, job.end >= job.start));
-        Ok::<_, Failure>((all.ok_or(Failure::Singular)?, variables.to_cartesian(&outcome.y, set.mu).ok_or(Failure::Singular)?))
+        Ok::<_, Failure>((all.ok_or(Failure::Singular)?, variables.to_cartesian(&outcome.y, set.mu).ok().ok_or(Failure::Singular)?))
     };
     let Ok((all, end)) = run() else { return 1 };
     let target = |(y, &date): (&Option<State>, &Epoch)| { let [a, b, c, d, e, f, _] = (*y)?; Target::of(&Orbit::accept(variables, [a, b, c, d, e, f], [0.0; 6], set.mu), date) };

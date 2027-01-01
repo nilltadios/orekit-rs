@@ -51,9 +51,9 @@ impl Orbiting {
 
     fn moving_as(&self, [p, v, a]: [Vector3; 3]) -> Option<Orbit> {
         // Orekit computes the rate of the anomaly from the mean one, which has no solution for some extreme hyperbolas
-        Orbit::from_motion(Variables::Keplerian(Anomaly::Eccentric), p, v, a, self.mu).filter(|o| {
+        Orbit::from_motion(Variables::Keplerian(Anomaly::Eccentric), p, v, a, self.mu).ok().filter(|o| {
             let [a, e, ..] = o.values;
-            a > 0.0 || o.angle(Anomaly::Mean).is_some_and(|(m, _)| !convert_anomaly(Anomaly::Mean, m, e, Anomaly::Eccentric).is_nan())
+            a > 0.0 || o.angle(Anomaly::Mean).ok().is_some_and(|(m, _)| !convert_anomaly(Anomaly::Mean, m, e, Anomaly::Eccentric).is_nan())
         })
     }
 

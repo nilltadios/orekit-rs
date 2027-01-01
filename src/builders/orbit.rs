@@ -44,7 +44,7 @@ impl OrbitFactory {
     pub fn new(template: &Orbit, angle: Anomaly, frame: Frame, date: Epoch, position: f64) -> Result<Self, Error> {
         let variables = template.variables.with_angle(angle);
         let values = numbers(template, variables)?;
-        let scales = template.scales(position).ok_or(Error::Singular)?;
+        let scales = template.scales(position).ok().ok_or(Error::Singular)?;
         let mut drivers = from_fn(|i| Driver::of(names(variables)[i], values[i], scales[i], limits(variables, i)));
         for d in &mut drivers {
             *d = Driver::new(&d.name, d.reference, d.scale, d.limits())?;
@@ -58,12 +58,12 @@ impl OrbitFactory {
     pub fn set_angle(&mut self, angle: Anomaly) { self.variables = self.variables.with_angle(angle); }
 
     /// The orbit of the values as they are now.
-    pub fn orbit(&self) -> Result<Orbit, Error> { Orbit::new(self.variables, from_fn(|i| self.drivers[i].value()), self.mu).ok_or(Error::NoOrbit) }
+    pub fn orbit(&self) -> Result<Orbit, Error> { Orbit::new(self.variables, from_fn(|i| self.drivers[i].value()), self.mu).ok().ok_or(Error::NoOrbit) }
 
     /// Another orbit, given in some frame, for the references and the values. The scales stay.
     pub fn reset(&mut self, orbit: &Orbit, frame: Frame, date: Epoch, tree: &Tree) -> Result<(), Error> {
         let turned = if frame == self.frame { *orbit } else { tree.orbit(orbit, frame, self.frame, date)? };
-        let values = numbers(&turned.convert(self.variables).ok_or(Error::NoOrbit)?, self.variables)?;
+        let values = numbers(&turned.convert(self.variables).ok().ok_or(Error::NoOrbit)?, self.variables)?;
         for (d, x) in self.drivers.iter_mut().zip(values) {
             d.reference = x;
             d.set(x);
@@ -78,7 +78,7 @@ impl OrbitFactory {
         inverse_of_any(&self.by_coordinates()?).ok_or(Error::Singular)
     }
     /// Derivatives of the elements with respect to position and velocity.
-    pub fn by_coordinates(&self) -> Result<Matrix6, Error> { self.orbit()?.jacobian(self.variables).ok_or(Error::NoOrbit) }
+    pub fn by_coordinates(&self) -> Result<Matrix6, Error> { self.orbit()?.jacobian(self.variables).ok().ok_or(Error::NoOrbit) }
 
     /// What `clone` gives in Orekit: the references are the values as they are now. All other copies, those of Rust, are the same as the original. A scale must not be too small then.
     pub fn renewed(&self) -> Result<Self, Error> { Ok(Self { drivers: renewed(&self.drivers)?, ..self.clone() }) }
@@ -96,7 +96,7 @@ pub(super) fn renewed(drivers: &[Driver; 6]) -> Result<[Driver; 6], Error> {
 
 fn numbers(orbit: &Orbit, variables: Variables) -> Result<[f64; 6], Error> {
     let mut values = orbit.values;
-    if let Some(kind) = variables.angle() { values[5] = orbit.angle_alone(kind).ok_or(Error::NoOrbit)?; }
+    if let Some(kind) = variables.angle() { values[5] = orbit.angle_alone(kind).ok().ok_or(Error::NoOrbit)?; }
     Ok(values)
 }
 

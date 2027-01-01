@@ -1,5 +1,6 @@
 //! Circular elements, regular for circular orbits that are not equatorial.
-use super::{argument, orbit::is_fall, mean_motion, Anomaly, Elements, Equinoctial, Keplerian, Partials, Response};
+use super::{argument, orbit::is_fall, mean_motion, not_closed, Anomaly, Elements, Equinoctial, Keplerian, Partials, Response};
+use crate::errors::{Error, Hipparchus};
 use crate::frames::dual::Dual;
 use crate::math::fast::{atan, atan2, sin_cos, tan};
 use crate::math::Vector3;
@@ -138,16 +139,16 @@ impl From<&Circular> for Equinoctial {
 impl Elements for Circular {
     fn new([a, ex, ey, i, node, latitude]: [f64; 6], kind: Anomaly) -> Self { Self { a, ex, ey, i, node, latitude, kind } }
     fn elements(&self) -> [f64; 6] { [self.a, self.ex, self.ey, self.i, self.node, self.latitude] }
-    fn refused(&self) -> bool { self.ex * self.ex + self.ey * self.ey >= 1.0 }
+    fn check(&self) -> Result<(), Error> { if self.ex * self.ex + self.ey * self.ey >= 1.0 { Err(not_closed("CircularOrbit")) } else { Ok(()) } }
     fn angle(&self, kind: Anomaly) -> f64 { Self::convert(self.kind, self.latitude, self.ex, self.ey, kind) }
 
-    fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> {
-        if is_fall(p, v) { return None; }
+    fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Result<Self, Error> {
         let up = Vector3::PLUS_K;
         let r = p.norm();
         let energy = r * v.norm_sq() / mu;
         let a = r / (2.0 - energy);
-        if !(a > 0.0) { return None; }
+        if !(a > 0.0) { return Err(not_closed("CircularOrbit")); }
+        if is_fall(p, v) { return Err(Hipparchus::ZeroNorm.into()); }
         let momentum = p.cross(v);
         let i = momentum.angle(up);
         let node = up.cross(momentum).alpha();
@@ -163,11 +164,12 @@ impl Elements for Circular {
         let beta = 1.0 / (1.0 + (1.0 - ex * ex - ey * ey).sqrt());
         let eccentric = atan2(y + ey + e_sin * beta * ex, x + ex - e_sin * beta * ey);
         let latitude = Self::convert(Anomaly::Eccentric, eccentric, ex, ey, Anomaly::True);
-        Some(Self { a, ex, ey, i, node, latitude: Self::convert(Anomaly::True, latitude, ex, ey, kind), kind })
+        Ok(Self { a, ex, ey, i, node, latitude: Self::convert(Anomaly::True, latitude, ex, ey, kind), kind })
     }
 
-    fn from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> {
-        Some(Self::from_equinoctial(&Equinoctial::from_cartesian_orbit(p, v, mu, Anomaly::True)?, Vector3::PLUS_K.angle(p.cross(v)), kind))
+    fn from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Result<Self, Error> {
+        if is_fall(p, v) { return Err(Hipparchus::ZeroNorm.into()); }
+        Ok(Self::from_equinoctial(&Equinoctial::from_cartesian_orbit(p, v, mu, Anomaly::True)?, Vector3::PLUS_K.angle(p.cross(v)), kind))
     }
 
     fn jacobian(&self, kind: Anomaly, mu: f64, p: Vector3, v: Vector3) -> Partials {

@@ -60,7 +60,7 @@ impl<'a> Kept<'a> {
 pub(super) fn path(about: Option<(Variables, f64)>, y: &[f64; 7], slope: Option<&[f64; 7]>) -> Option<Path> {
     let first = |x: &[f64; 7]| std::array::from_fn(|i| x[i]);
     Some(match about {
-        Some((variables, mu)) => Path::Orbit(match slope { Some(slope) => Orbit::with_rates(variables, first(y), first(slope), mu), None => Orbit::new(variables, first(y), mu) }?),
+        Some((variables, mu)) => Path::Orbit(match slope { Some(slope) => Orbit::with_rates(variables, first(y), first(slope), mu), None => Orbit::new(variables, first(y), mu) }.ok()?),
         None => Path::Free(attitude::State { position: Vector3::new(y[0], y[1], y[2]), velocity: Vector3::new(y[3], y[4], y[5]), acceleration: slope.map_or(Vector3::ZERO, |s| Vector3::new(s[3], s[4], s[5])) }),
     })
 }

@@ -25,7 +25,7 @@ pub fn gibbs(mu: f64, dates: [Epoch; 3], [r1, r2, r3]: [Vector3; 3]) -> Option<O
     let v = b.scale(vm / n2) + s.scale(vm);
     // the direction that leads to the third position
     let dt = dates[2].since(dates[1]);
-    let miss = |v: Vector3| Some((shifted(r2, v, mu, dt)?.0 - r3).norm());
+    let miss = |v: Vector3| Some((shifted(r2, v, mu, dt).ok()?.0 - r3).norm());
     let back = v.scale(-1.0);
     let (forward, backward) = (miss(v)?, miss(back)?);
     Some((r2, if forward <= backward { v } else { back }))
@@ -248,7 +248,7 @@ impl Gooding {
         let [p1, p3] = [(0, r1), (2, r3)].map(|(i, r)| self.observers[i] + self.sights[i].scale(r));
         let lambert = Lambert::new(self.mu, self.posigrade, p1, p3, self.dates[2].since(self.dates[0]))?;
         let [low, other] = if self.revolutions == 0 { [lambert.direct(), None] } else { lambert.with_revolutions(self.revolutions) };
-        shifted(p1, if high { other } else { low }?.start, self.mu, self.dates[1].since(self.dates[0]))
+        shifted(p1, if high { other } else { low }?.start, self.mu, self.dates[1].since(self.dates[0])).ok()
     }
 
     fn guess(&self, guess: RangeGuess) -> Option<(f64, f64)> {
@@ -258,7 +258,7 @@ impl Gooding {
             RangeGuess::Far => { let r = 2.0 * (o1.norm() + o3.norm() + o3.norm()); (r, r) }
             RangeGuess::Gauss => {
                 let (p, v) = gauss(self.mu, self.dates, self.sights, [o1, o3, o3])?;
-                let distance = |i: usize| Some(self.observers[i].distance(shifted(p, v, self.mu, self.dates[i].since(self.dates[1]))?.0));
+                let distance = |i: usize| Some(self.observers[i].distance(shifted(p, v, self.mu, self.dates[i].since(self.dates[1])).ok()?.0));
                 (distance(0)?, distance(2)?)
             }
             RangeGuess::Projection => (-l1.dot(o1), -l3.dot(o3)),

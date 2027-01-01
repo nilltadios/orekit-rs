@@ -43,9 +43,9 @@ pub(super) fn read<T: Row>(growing: &Growing, x: &mut Numbers, dates: [Epoch; 2]
     let elements = FieldElements { variables: Variables::from_ids(set, angle).expect("kind of elements"), values };
     let on_orbit = |orbit: Option<FieldOrbit<T>>| FieldPath::on_orbit(&growing.tree, orbit?, frame).ok();
     let path = match way {
-        0 => on_orbit(FieldOrbit::new(elements, at, mu))?,
-        1 => on_orbit(FieldOrbit::with_rates(elements, rates, at, mu))?,
-        2 => on_orbit(FieldOrbit::from_place(elements.variables, place, at, mu))?,
+        0 => on_orbit(FieldOrbit::new(elements, at, mu).ok())?,
+        1 => on_orbit(FieldOrbit::with_rates(elements, rates, at, mu).ok())?,
+        2 => on_orbit(FieldOrbit::from_place(elements.variables, place, at, mu).ok())?,
         _ => FieldPath::Free(FieldAbsolute { frame, stamped: place.at(at) }),
     };
     let mut state = FieldState { path, attitude: FieldAttitude { frame: seen_from, stamped: turn.at(turned_at) }, mass, mass_rate, extra: Named::default(), rates: Named::default() };

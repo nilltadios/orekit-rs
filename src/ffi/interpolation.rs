@@ -24,9 +24,9 @@ impl Row {
         let variables = Variables::from_ids(self.set, self.angle)?;
         let [p, v, a] = self.place;
         match self.from {
-            1 => Orbit::from_motion(variables, p, v, a, self.mu),
-            2 => Orbit::new(variables, self.values, self.mu),
-            _ => Orbit::with_rates(variables, self.values, self.rates, self.mu),
+            1 => Orbit::from_motion(variables, p, v, a, self.mu).ok(),
+            2 => Orbit::new(variables, self.values, self.mu).ok(),
+            _ => Orbit::with_rates(variables, self.values, self.rates, self.mu).ok(),
         }
     }
 
@@ -55,10 +55,10 @@ pub unsafe extern "C" fn orekit_rs_orbits(n: usize, rows: *const Row, set: i32, 
     let mut failed = 0;
     for (row, out) in rows.iter().zip(out) {
         let found = || {
-            let o = row.orbit()?.convert(Variables::from_ids(set, angle)?)?;
-            let o = if dt == 0.0 { o } else { o.shifted(dt)? };
+            let o = row.orbit()?.convert(Variables::from_ids(set, angle)?).ok()?;
+            let o = if dt == 0.0 { o } else { o.shifted(dt).ok()? };
             let mut row = Row::of(&o);
-            if o.variables != Variables::Cartesian { ((row.values[5], row.rates[5]), row.angle) = (o.angle(Anomaly::from_id(angle)?)?, angle); }
+            if o.variables != Variables::Cartesian { ((row.values[5], row.rates[5]), row.angle) = (o.angle(Anomaly::from_id(angle)?).ok()?, angle); }
             Some(row)
         };
         *out = found().unwrap_or_else(|| { failed += 1; NO_ROW });

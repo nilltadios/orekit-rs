@@ -201,12 +201,12 @@ pub unsafe extern "C" fn orekit_rs_tile_points(tile: &Tile, n: usize, shares: *c
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_walker(t: i32, p: i32, f: i32, star: i32, mu: f64, set: i32, kind: i32, known: &Slot, orbit: &[f64; 6], n: usize, slots: *const Slot, out: *mut [f64; 12]) -> i32 {
     let (slots, out) = unsafe { (slice::from_raw_parts(slots, n), slice::from_raw_parts_mut(out, n)) };
-    let Some(walker) = Walker::new(t, p, f, if star != 0 { Pattern::Star } else { Pattern::Delta }) else { return 1 };
+    let Ok(walker) = Walker::new(t, p, f, if star != 0 { Pattern::Star } else { Pattern::Delta }) else { return 1 };
     let Some(kind) = Anomaly::from_id(kind) else { return 2 };
     let flat = |[p, v]: State| [p.x, p.y, p.z, v.x, v.y, v.z];
     let join = |a: [f64; 6], b: [f64; 6]| std::array::from_fn(|i| if i < 6 { a[i] } else { b[i - 6] });
     fn elements<E: Elements>(walker: &Walker, known: Slot, orbit: &[f64; 6], kind: Anomaly, mu: f64, slot: Slot) -> Option<([f64; 6], State)> {
-        let (orbit, state) = walker.orbit(known, &E::new(*orbit, kind), mu, slot)?;
+        let (orbit, state) = walker.orbit(known, &E::new(*orbit, kind), mu, slot).ok()?;
         let mut numbers = orbit.elements();
         numbers[5] = orbit.angle(kind);
         Some((numbers, state))
@@ -215,7 +215,7 @@ pub unsafe extern "C" fn orekit_rs_walker(t: i32, p: i32, f: i32, star: i32, mu:
         let found = match set {
             0 => {
                 let [x, y, z, vx, vy, vz] = *orbit;
-                walker.state(*known, [Vector3::new(x, y, z), Vector3::new(vx, vy, vz)], mu, slot).map(|s| (flat(s), s))
+                walker.state(*known, [Vector3::new(x, y, z), Vector3::new(vx, vy, vz)], mu, slot).ok().map(|s| (flat(s), s))
             }
             1 => elements::<Keplerian>(&walker, *known, orbit, kind, mu, slot),
             2 => elements::<Circular>(&walker, *known, orbit, kind, mu, slot),

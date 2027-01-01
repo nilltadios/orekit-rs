@@ -45,7 +45,7 @@ impl<T: Scalar> Theory<T> for Model<T> {
         let s6 = s2 * s4;
         if s2.value() < 1.0e-10 { return Err(Rejected::AlmostEquatorial.into()); }
         if (s2.value() - 4.0 / 5.0).abs() < 1.0e-3 { return Err(Rejected::AlmostCriticalInclination.into()); }
-        if mean.get(Element::Eccentricity).ok_or(Error::Orbit)?.value() > 0.1 { return Err(Rejected::TooEccentric.into()); }
+        if mean.get(Element::Eccentricity).ok().ok_or(Error::Orbit)?.value() > 0.1 { return Err(Rejected::TooEccentric.into()); }
 
         // secular terms
         let rdpom = g2 * -0.75 * (s2 * -5.0 + 4.0);
@@ -98,10 +98,10 @@ impl<T: Scalar> Theory<T> for Model<T> {
 
     fn osculating(&self, at: &FieldEpoch<T>, mu: T) -> Result<FieldOrbit<T>, Error> {
         let values = self.elements(at)?.map(|x| T::whole(x.v));
-        FieldOrbit::new(FieldElements { variables: Variables::Circular(Anomaly::Mean), values }, *at, mu).ok_or(Error::Orbit)
+        FieldOrbit::new(FieldElements { variables: Variables::Circular(Anomaly::Mean), values }, *at, mu).ok().ok_or(Error::Orbit)
     }
     /// Its velocity and acceleration are the derivatives of the position.
-    fn orbit(&self, at: &FieldEpoch<T>, mu: T) -> Result<FieldOrbit<T>, Error> { FieldOrbit::from_place(Variables::Cartesian, self.place(at)?, *at, mu).ok_or(Error::Orbit) }
+    fn orbit(&self, at: &FieldEpoch<T>, mu: T) -> Result<FieldOrbit<T>, Error> { FieldOrbit::from_place(Variables::Cartesian, self.place(at)?, *at, mu).ok().ok_or(Error::Orbit) }
 }
 
 impl<T: Scalar> Model<T> {
@@ -109,7 +109,7 @@ impl<T: Scalar> Model<T> {
     fn elements(&self, at: &FieldEpoch<T>) -> Result<[Derivative2<T::Part>; 6], Error> {
         type By<T> = Derivative2<<T as Scalar>::Part>;
         let [a, ex, ey, i, node, _] = self.mean.values;
-        let latitude = self.mean.angle(Anomaly::Mean).ok_or(Error::Orbit)?;
+        let latitude = self.mean.angle(Anomaly::Mean).ok().ok_or(Error::Orbit)?;
         let Self { eps1, eps2, .. } = *self;
         let n = Derivative2::<T::Part>::variable(at.since(&self.mean.at).part()).times(self.n.part());
         let turn = n.times((self.perigee_rate[0] + self.perigee_rate[1]).part());

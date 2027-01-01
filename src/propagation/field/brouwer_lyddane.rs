@@ -128,7 +128,7 @@ impl<T: Scalar> Theory<T> for Model<T> {
     /// The orbit has the rates of its elements.
     fn orbit(&self, at: &FieldEpoch<T>, mu: T) -> Result<FieldOrbit<T>, Error> {
         let elements = self.elements(at)?;
-        FieldOrbit::with_rates(FieldElements { variables: Variables::Keplerian(Anomaly::Mean), values: elements.map(|x| T::whole(x.v)) }, elements.map(|x| T::whole(x.d)), *at, mu).ok_or(Error::Orbit)
+        FieldOrbit::with_rates(FieldElements { variables: Variables::Keplerian(Anomaly::Mean), values: elements.map(|x| T::whole(x.v)) }, elements.map(|x| T::whole(x.d)), *at, mu).ok().ok_or(Error::Orbit)
     }
 }
 
@@ -139,7 +139,7 @@ impl<T: Scalar> Model<T> {
         const MAX_ECCENTRICITY: f64 = 0.999999;
         let one = T::ONE;
         let [a, e, i, perigee, node, _] = self.mean.values;
-        let mean_anomaly = self.mean.angle(Anomaly::Mean).ok_or(Error::Orbit)?;
+        let mean_anomaly = self.mean.angle(Anomaly::Mean).ok().ok_or(Error::Orbit)?;
         let Self { n0, rates: [l_rate, g_rate, h_rate], eta: [n, n2, n3, t8], y2, si, ci, sin2, cos2, .. } = *self;
         let more = |x: By<T>, c: T| Derivative1 { v: x.v + c.part(), ..x };
         let times = |x: By<T>, c: T| x.times(c.part());
@@ -171,7 +171,7 @@ impl<T: Scalar> Model<T> {
 
         // short-period corrections
         let turns = T::whole(lp.v) - normalize_angle(T::whole(lp.v), T::ZERO);
-        let f = more(crate::orbits::smooth::anomaly_on(false, Anomaly::Mean, lp, ep, Anomaly::True).ok_or(Error::Orbit)?, turns);
+        let f = more(crate::orbits::smooth::anomaly_on(false, Anomaly::Mean, lp, ep, Anomaly::True).ok().ok_or(Error::Orbit)?, turns);
         let (sf, cf) = f.sin_cos();
         let (esf, ecf) = (ep * sf, ep * cf);
         let p1 = ecf + 1.0;

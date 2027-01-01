@@ -166,12 +166,12 @@ impl Factory {
 
 /// Keplerian elements with the mean anomaly of an orbit that has this position and velocity in another frame. The rounding depends on the variables of the orbit.
 fn elements_in((p, v): (Vector3, Vector3), orbit: &Orbit) -> Option<[f64; 6]> {
-    let mut turned = Orbit::from_motion(orbit.variables, p, v, Vector3::ZERO, orbit.mu)?;
+    let mut turned = Orbit::from_motion(orbit.variables, p, v, Vector3::ZERO, orbit.mu).ok()?;
     if let Some(kind) = orbit.variables.angle() && turned.variables != orbit.variables {
-        let angle = turned.angle(kind)?.0;
-        turned = Orbit::new(orbit.variables, from_fn(|k| if k == 5 { angle } else { turned.values[k] }), orbit.mu)?;
+        let angle = turned.angle(kind).ok()?.0;
+        turned = Orbit::new(orbit.variables, from_fn(|k| if k == 5 { angle } else { turned.values[k] }), orbit.mu).ok()?;
     }
-    let k = turned.convert(Variables::Keplerian(Anomaly::Mean))?;
-    let mean = k.angle(Anomaly::Mean)?.0;
+    let k = turned.convert(Variables::Keplerian(Anomaly::Mean)).ok()?;
+    let mean = k.angle(Anomaly::Mean).ok()?.0;
     Some(from_fn(|i| if i == 5 { mean } else { k.values[i] }))
 }

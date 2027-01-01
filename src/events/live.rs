@@ -271,7 +271,7 @@ impl<'a> Live<'a> {
 
     /// The state from which that handler makes a new one. If the date is shifted, so is the state, and the propagation goes on from there.
     pub fn told_state(&self, state: State, increasing: bool) -> Option<State> {
-        Some(self.told_as(state, increasing, &|s, dt| Some(State { date: s.date.shifted(dt), orbit: s.orbit.shifted(dt)?, ..*s }))?.0)
+        Some(self.told_as(state, increasing, &|s, dt| Some(State { date: s.date.shifted(dt), orbit: s.orbit.shifted(dt).ok()?, ..*s }))?.0)
     }
     /// The same for any states that can be shifted, with the direction.
     pub fn told_as<S>(&self, state: S, increasing: bool, shifted: &dyn Fn(&S, f64) -> Option<S>) -> Option<(S, bool)> {
@@ -333,7 +333,7 @@ impl View<'_> {
             return look(&View { sky: &sky, date, at, whole: moved.as_ref().filter(|o| o.is_whole()), ..*self });
         }
         let orbit = self.at.orbit.map(|k| k.shifted(self.mu, dt));
-        let moved = match orbit { Some(k) => Some(k.position_velocity(self.mu)), None => cartesian::shifted(self.at.p, self.at.v, self.mu, dt) };
+        let moved = match orbit { Some(k) => Some(k.position_velocity(self.mu)), None => cartesian::shifted(self.at.p, self.at.v, self.mu, dt).ok() };
         let (p, v) = moved.unwrap_or_else(|| { let nan = self.fail(); let nan = Vector3::new(nan, nan, nan); (nan, nan) });
         look(&View { sky: &sky, date, at: Place { p, v, a: orbit.map(|k| k.a), orbit, paired: None }, alone: None, ..*self })
     }
@@ -362,7 +362,7 @@ impl Interval {
                 // both come from the Keplerian elements, whose axis may be rounded differently from that of other elements
                 let kepler = s.whole.map(|o| o.convert(Variables::Keplerian(Anomaly::Mean)));
                 let (mean, n) = match kepler {
-                    Some(o) => o.and_then(|o| Some((o.angle(Anomaly::Mean)?.0, mean_motion(o.values[0], s.mu)))).unwrap_or_else(|| (s.fail(), f64::NAN)),
+                    Some(o) => o.and_then(|o| Ok((o.angle(Anomaly::Mean)?.0, mean_motion(o.values[0], s.mu)))).ok().unwrap_or_else(|| (s.fail(), f64::NAN)),
                     None => (s.angle(super::Angle::Anomaly, Anomaly::Mean), s.mean_motion()),
                 };
                 let peri = || if forward { (TAU - fast::normalize_angle(mean, PI)) / n } else { since_periapsis(mean, n) };

@@ -89,7 +89,7 @@ unsafe fn for_all<'a>(growing: &'a Growing, kind: i32, acting: &dyn Fn() -> Vec<
         let at = FieldEpoch::from(date).shifted_by(x.next::<T>());
         let (values, mass) = (x.some(), x.next());
         let still = FieldAttitude { frame: Tree::GCRF, stamped: FieldTurn { rotation: FieldRotation::fixed(Rotation::IDENTITY), rate: Triple::ZERO, acceleration: Triple::ZERO }.at(at) };
-        let state = FieldOrbit::new(FieldElements { variables, values }, at, T::from(mu)).and_then(|o| FieldState::new(tree.plain(), FieldPath::Orbit(o, Tree::GCRF), still, mass).ok());
+        let state = FieldOrbit::new(FieldElements { variables, values }, at, T::from(mu)).ok().and_then(|o| FieldState::new(tree.plain(), FieldPath::Orbit(o, Tree::GCRF), still, mass).ok());
         let mut describe = |state: Option<FieldState<T>>| match state.as_ref().map(|s| &s.path) { Some(FieldPath::Orbit(o, _)) => { r.all(o.values); r.all(o.rates); } _ => r.nothing::<T>(12) };
         describe(state.as_ref().and_then(|s| osculating_state(&tree, &AlongFrame(Tree::GCRF), s, acting()).ok()));
         describe(state.as_ref().and_then(|s| mean_state(&tree, &AlongFrame(Tree::GCRF), s, acting()).ok()));

@@ -53,12 +53,12 @@ impl Orbit {
     }
 
     fn keplerian(&self) -> Option<Keplerian> {
-        if let Own::Keplerian(k) = self.own { Some(k) } else { Keplerian::from_cartesian_orbit(self.position, self.velocity, self.mu, Anomaly::Eccentric) }
+        if let Own::Keplerian(k) = self.own { Some(k) } else { Keplerian::from_cartesian_orbit(self.position, self.velocity, self.mu, Anomaly::Eccentric).ok() }
     }
 
     fn circular(&self) -> Option<Circular> {
         match self.own {
-            Own::Cartesian(None) => Circular::from_cartesian_orbit(self.position, self.velocity, self.mu, Anomaly::True),
+            Own::Cartesian(None) => Circular::from_cartesian_orbit(self.position, self.velocity, self.mu, Anomaly::True).ok(),
             Own::Cartesian(Some(q)) => Some(Circular::from_equinoctial(&q, Vector3::PLUS_K.angle(self.position.cross(self.velocity)), Anomaly::True)),
             Own::Keplerian(k) => Some(Circular::from_keplerian(&k, Anomaly::True)),
             Own::Circular(c) => Some(c),
@@ -71,7 +71,7 @@ impl Orbit {
         if dt == 0.0 { return Some(*self); }
         let mu = self.mu;
         Some(match self.own {
-            Own::Cartesian(_) => { let (p, v) = cartesian::shifted(self.position, self.velocity, mu, dt)?; Self::cartesian(p, v, mu) }
+            Own::Cartesian(_) => { let (p, v) = cartesian::shifted(self.position, self.velocity, mu, dt).ok()?; Self::cartesian(p, v, mu) }
             Own::Keplerian(k) => { let k = k.shifted(mu, dt); Self::of(k, Own::Keplerian(k), mu) }
             Own::Circular(c) => { let c = c.shifted(mu, dt); Self::of(c, Own::Circular(c), mu) }
             Own::Equinoctial(q) => { let q = q.shifted(mu, dt); Self::of(q, Own::Equinoctial(q), mu) }
@@ -100,7 +100,7 @@ impl Site for Orbit {
             (Own::Circular(c), Variables::Circular(kind)) => c.jacobian(kind, mu, p, v).matrix(),
             (Own::Equinoctial(q), Variables::Equinoctial(kind)) => q.jacobian(kind, mu, p, v).matrix(),
             (Own::Cartesian(Some(q)), Variables::Equinoctial(kind)) => converted(q, mu, kind),
-            (Own::Cartesian(None), _) | (_, Variables::Keplerian(_)) => variables.jacobian_from_cartesian(p, v, mu)?,
+            (Own::Cartesian(None), _) | (_, Variables::Keplerian(_)) => variables.jacobian_from_cartesian(p, v, mu).ok()?,
             (_, Variables::Circular(kind)) => converted(self.circular()?, mu, kind),
             (Own::Keplerian(k), Variables::Equinoctial(kind)) => converted(Equinoctial::from_keplerian(&k, Anomaly::True), mu, kind),
             (Own::Circular(c), Variables::Equinoctial(kind)) => converted(Equinoctial::from(&c), mu, kind),
@@ -139,7 +139,7 @@ pub fn brouwer_lyddane(r: Reference, field: &Zonal, m2: f64, osculating: bool, s
         let k = model.osculating(t.since(date));
         check(&k).ok()?;
         let acceleration = || { let [elements, rates] = model.drifting(t.since(date)); crate::orbits::Orbit::with_rates(Variables::Keplerian(Anomaly::Mean), elements, rates, field.mu)?.acceleration() };
-        Some(Orbit { acceleration: if turns { acceleration()? } else { Vector3::ZERO }, ..Orbit::of(k, Own::Keplerian(k), field.mu) })
+        Some(Orbit { acceleration: if turns { acceleration().ok()? } else { Vector3::ZERO }, ..Orbit::of(k, Own::Keplerian(k), field.mu) })
     };
     carry(r, start, dates, orbit, |dates, m| partials::brouwer_lyddane(field, m2, &start.start(date), dates, m), out)
 }
@@ -170,7 +170,7 @@ pub fn gnss(r: Reference, message: &Broadcast, frame: Inertial, earth: &Earth, d
         let ((p, v), mu) = (state(message, date), message.system.mu());
         let (p, v) = frame.from_earth(earth, date).position_velocity(p, v);
         let acceleration = if turns { satellite.whole_motion_at(date, &frame.from_earth_full(earth, date))[2] } else { Vector3::ZERO };
-        Some(Orbit { own: Own::Keplerian(Keplerian::from_state(p, v, mu, Anomaly::Eccentric)?), acceleration, ..Orbit::cartesian(p, v, mu) })
+        Some(Orbit { own: Own::Keplerian(Keplerian::from_state(p, v, mu, Anomaly::Eccentric).ok()?), acceleration, ..Orbit::cartesian(p, v, mu) })
     };
     let start = orbit(message.toe.date).ok_or(Rejected::NotElliptic)?;
     carry(r, &start, dates, orbit, |dates, m| gnss::partials::matrices(message, frame, earth, dates, m), out)

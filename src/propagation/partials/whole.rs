@@ -182,7 +182,7 @@ impl<const P: usize> Whole<'_, '_, '_, P> {
     fn lighten(&mut self, t: f64, y: &[f64], slope: &mut [f64]) {
         let motion = &mut self.motion;
         let (forces, date) = (motion.forces, motion.start.shifted(t));
-        let Some(state) = motion.variables.to_cartesian(orbit(y), forces.mu) else { motion.left_range = true; return };
+        let Ok(state) = motion.variables.to_cartesian(orbit(y), forces.mu) else { motion.left_range = true; return };
         let pushed = forces.pushed(date, &state, &mut motion.work);
         for e in &self.edges {
             let Some(from) = e.lighter else { continue };
@@ -275,16 +275,16 @@ impl Burner {
         let flow = match self.engine(forces) { Some(e) => e.flow(date), None => self.burn(forces)?.flow() };
         let [a, b, c, d, e, f, mass] = *y;
         let [da, db, dc, dd, de, df, lost] = *slope;
-        let now = Orbit::with_rates(variables, [a, b, c, d, e, f], [da, db, dc, dd, de, df], forces.mu)?;
-        let then = now.shifted(dt)?;
+        let now = Orbit::with_rates(variables, [a, b, c, d, e, f], [da, db, dc, dd, de, df], forces.mu).ok()?;
+        let then = now.shifted(dt).ok()?;
         let there = date.shifted(dt);
         if !self.on(there, work) { return Some((Vector3::ZERO, flow)); }
         let own = match self.own(forces) {
             None => None,
-            Some((law, earth)) => Some(turning(forces, law, earth, date, Moving { position: now.position, velocity: now.velocity, acceleration: now.acceleration()? }, work)?.shifted(dt).rotation),
+            Some((law, earth)) => Some(turning(forces, law, earth, date, Moving { position: now.position, velocity: now.velocity, acceleration: now.acceleration().ok()? }, work)?.shifted(dt).rotation),
         };
         // a law of the engine's own asks the orbit for its state once more
-        let seen = if own.is_some() { then } else { then.shifted(0.0)? };
+        let seen = if own.is_some() { then } else { then.shifted(0.0).ok()? };
         let (p, v) = (seen.position, seen.velocity);
         Some((self.push(forces, there, &[p.x, p.y, p.z, v.x, v.y, v.z, mass + dt * lost], own, work), flow))
     }
@@ -393,7 +393,7 @@ impl Plan {
     /// Derivatives of the variables, in the order of the parameters; `given` is there for the date of the start itself.
     fn derivatives(&self, variables: Variables, mu: f64, given: Option<&Beginning>, time: (f64, Epoch, bool), forward: bool, y: &[f64]) -> Option<Vec<f64>> {
         let d = self.d;
-        let jacobian = match given { _ if variables == Variables::Cartesian => None, Some(first) => Some(first.jacobian), None => Some(variables.jacobian(orbit(y), mu)?) };
+        let jacobian = match given { _ if variables == Variables::Cartesian => None, Some(first) => Some(first.jacobian), None => Some(variables.jacobian(orbit(y), mu).ok()?) };
         let whole: Vec<[f64; 7]> = (0..d).map(|i| from_fn(|k| match &jacobian { Some(j) if i < 6 && k < 6 => j[i][k], _ => (i == k) as u8 as f64 })).collect();
         let turned = |x: &[f64], width: usize, out: &mut Vec<f64>| for row in &whole { for c in 0..width { out.push((0..d).fold(0.0, |sum, k| sum + row[k] * x[k * width + c])); } };
         let mut out = Vec::with_capacity(d * d + d * self.columns.len());

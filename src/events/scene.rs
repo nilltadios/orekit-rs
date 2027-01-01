@@ -496,7 +496,7 @@ impl<'a> View<'a> {
     /// Semi-major axis and eccentricity as given by the orbit itself.
     pub fn shape(&self) -> (f64, f64) {
         if let Some(whole) = self.whole {
-            return whole.shape().map_or_else(|| (self.fail(), self.fail()), |[a, e, _]| (a, e));
+            return whole.shape().ok().map_or_else(|| (self.fail(), self.fail()), |[a, e, _]| (a, e));
         }
         if let Some(k) = self.at.orbit { return (k.a, k.e); }
         let (p, v, a) = (self.at.p, self.at.v, self.a());
@@ -524,16 +524,16 @@ impl<'a> View<'a> {
         let Place { p, v, orbit, .. } = self.at;
         if let Some(whole) = self.whole {
             let elements = match angle { Angle::Anomaly => Variables::Keplerian(kind), Angle::Latitude => Variables::Circular(kind), Angle::Longitude => Variables::Equinoctial(kind) };
-            return whole.convert(elements).and_then(|o| o.angle_alone(kind)).unwrap_or_else(|| self.fail());
+            return whole.convert(elements).and_then(|o| o.angle_alone(kind)).ok().unwrap_or_else(|| self.fail());
         }
         match (angle, orbit) {
             (_, None) if is_fall(p, v) => None,
             (Angle::Anomaly, Some(k)) => Some(k.angle(kind)),
-            (Angle::Anomaly, None) => Keplerian::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
+            (Angle::Anomaly, None) => Keplerian::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)).ok(),
             (Angle::Latitude, Some(k)) => Some(Circular::from_keplerian(&k, kind).angle(kind)),
-            (Angle::Latitude, None) => Circular::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
+            (Angle::Latitude, None) => Circular::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)).ok(),
             (Angle::Longitude, Some(k)) => Some(Equinoctial::from_keplerian(&k, kind).angle(kind)),
-            (Angle::Longitude, None) => Equinoctial::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
+            (Angle::Longitude, None) => Equinoctial::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)).ok(),
         }.unwrap_or_else(|| self.fail())
     }
 }

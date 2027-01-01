@@ -25,8 +25,8 @@ fn digits(text: &[u8], n: usize) -> Option<i32> {
 }
 
 fn parse_date(text: &str) -> Result<Date, Error> {
-    let year = text.trim_start_matches('-').split('-').next().unwrap_or("");
-    if year.len() > 4 && year.bytes().all(|c| c.is_ascii_digit()) && year.parse::<i32>().map_or(true, |y| y > MAX_YEAR) { return Err(Error::refused(format!("a date beyond the year {MAX_YEAR}"))); }
+    let year = text.strip_prefix('-').unwrap_or(text).split_once('-').map_or("", |(year, _)| year);
+    if year.bytes().all(|c| c.is_ascii_digit()) && year.parse::<i32>().map_or(true, |y| y > MAX_YEAR) { return Err(Error::refused(format!("a date beyond the year {MAX_YEAR}"))); }
     form_of_date(text).unwrap_or_else(|| Err(Error::new(Orekit::NonExistentDate, [text.into()])))
 }
 

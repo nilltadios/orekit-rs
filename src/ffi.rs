@@ -117,6 +117,7 @@ mod propagator;
 mod random;
 mod reading;
 mod utilities;
+mod refusals;
 mod relative;
 mod shapes;
 mod short_periods;
@@ -586,7 +587,7 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
             let named = more.get(i).and_then(|o| o.named(&usual));
             let forces = match &named { Some(n) => n.forces(), None => usual };
             let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
-            let first = if set.elements != 0 { Some(job.state) } else { variables.from_cartesian(&job.state, set.mu) };
+            let first = if set.elements != 0 { Some(job.state) } else { variables.from_cartesian(&job.state, set.mu).ok() };
             // the orbit at the start has the central attraction of the settings, and those that follow that of the forces
             let back = |y: &[f64; 7]| if set.elements != 0 { *y } else { variables.to_cartesian(y, forces.mu).unwrap_or([f64::NAN; 7]) };
             let result = first.ok_or(Failure::Singular)
@@ -594,7 +595,7 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
                     let output = |i: usize, y: &[f64; 7]| row[i] = back(y);
                     if let (Some(p), Some(given)) = (parameters, given) {
                         let jacobian = if set.elements != 0 { variables.jacobian(&y, set.mu) } else { variables.jacobian_from_cartesian(part(&job.state, 0), part(&job.state, 3), set.mu) };
-                        let first = jacobian.and_then(|j| given.of(i, &j, p.len())).ok_or(Failure::Singular)?;
+                        let first = jacobian.ok().and_then(|j| given.of(i, &j, p.len())).ok_or(Failure::Singular)?;
                         return partials::propagate_from(&forces, variables, job.start, &y, &first, p, job.end, &steps, wanted, tangents, output);
                     }
                     if let Some(p) = parameters {
@@ -602,7 +603,7 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
                             let [x, y0, z, vx, vy, vz, _] = job.state;
                             let jacobian = if set.elements != 0 { variables.jacobian(&y, set.mu) }
                                 else { variables.jacobian_from_cartesian(Vector3::new(x, y0, z), Vector3::new(vx, vy, vz), set.mu) };
-                            jacobian.and_then(|j| inverse(&j, f64::MIN_POSITIVE)).ok_or(Failure::Singular)?
+                            jacobian.ok().and_then(|j| inverse(&j, f64::MIN_POSITIVE)).ok_or(Failure::Singular)?
                         };
                         let run = |watching: Option<&mut _>| partials::propagate(&forces, variables, job.start, &y, &first, p, job.end, &steps, wanted, tangents, output, watching);
                         return match watch { Some(watch) => watch.follow(i, job.start, run), None => run(None) };

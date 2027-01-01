@@ -127,15 +127,15 @@ fn build_orbit<T: Row>(
     let at = FieldEpoch::from(date).shifted_by(shift);
     let elements = FieldElements { variables, values };
     match way {
-        0 => FieldOrbit::new(elements, at, mu),
-        1 => FieldOrbit::with_rates(elements, rates, at, mu),
+        0 => FieldOrbit::new(elements, at, mu).ok(),
+        1 => FieldOrbit::with_rates(elements, rates, at, mu).ok(),
         2 => {
             let place = FieldPlace {
                 position: Triple([values[0], values[1], values[2]]),
                 velocity: Triple([values[3], values[4], values[5]]),
                 acceleration: Triple([rates[3], rates[4], rates[5]]),
             };
-            FieldOrbit::from_place(variables, place, at, mu)
+            FieldOrbit::from_place(variables, place, at, mu).ok()
         }
         _ => None,
     }
@@ -183,7 +183,7 @@ fn put_orbit<T: Row>(o: &FieldOrbit<T>, ids: &mut [i32], date_slot: &mut [i64; 2
     r.put(field_shift(&o.at));
     r.put(o.mu);
     for v in o.values { r.put(v); }
-    if let Some(p) = o.place() {
+    if let Ok(p) = o.place() {
         for c in p.position.0 { r.put(c); }
         for c in p.velocity.0 { r.put(c); }
         for c in p.acceleration.0 { r.put(c); }

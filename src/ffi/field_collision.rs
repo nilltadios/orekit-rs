@@ -196,13 +196,13 @@ fn build_orbit<T: Row>(
     let at = FieldEpoch::from(date).shifted_by(shift);
     let elements = FieldElements { variables, values };
     match way {
-        0 => FieldOrbit::new(elements, at, mu),
-        1 => FieldOrbit::with_rates(elements, rates, at, mu),
+        0 => FieldOrbit::new(elements, at, mu).ok(),
+        1 => FieldOrbit::with_rates(elements, rates, at, mu).ok(),
         _ => {
             let p = crate::coordinates::Triple([values[0], values[1], values[2]]);
             let v = crate::coordinates::Triple([values[3], values[4], values[5]]);
             let a = crate::coordinates::Triple([rates[3], rates[4], rates[5]]);
-            FieldOrbit::from_place(variables, FieldPlace { position: p, velocity: v, acceleration: a }, at, mu)
+            FieldOrbit::from_place(variables, FieldPlace { position: p, velocity: v, acceleration: a }, at, mu).ok()
         }
     }
 }
@@ -219,7 +219,7 @@ fn build_covariance<T: Row>(
         let variables = Variables::from_ids(set_or_lof, angle)?;
         Some(FieldStateCovariance::in_inertial(matrix, epoch, variables))
     } else if cov_kind == 2 {
-        Some(FieldStateCovariance::in_encounter(matrix, epoch, FieldEncounterLof::new(plane_of(set_or_lof), other.place()?)))
+        Some(FieldStateCovariance::in_encounter(matrix, epoch, FieldEncounterLof::new(plane_of(set_or_lof), other.place().ok()?)))
     } else {
         let lof = lof_of(set_or_lof)?;
         Some(FieldStateCovariance::in_lof(matrix, epoch, lof))

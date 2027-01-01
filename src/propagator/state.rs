@@ -110,21 +110,21 @@ impl State {
 impl Orbit {
     /// The shifted orbit. Orekit fails where it finds no anomaly of a hyperbola for its rate.
     pub(crate) fn later(&self, dt: f64) -> Option<Self> {
-        self.shifted(dt).filter(|o| !o.forced || !matches!(o.variables, Variables::Keplerian(_)) || o.values[0] >= 0.0 || o.values[5].is_finite())
+        self.shifted(dt).ok().filter(|o| !o.forced || !matches!(o.variables, Variables::Keplerian(_)) || o.values[0] >= 0.0 || o.values[5].is_finite())
     }
 }
 
 impl Path {
     pub fn position(&self) -> Vector3 { match self { Self::Orbit(o) => o.position, Self::Free(s) => s.position } }
     /// What a law sees that is given an orbit alone and not the propagator: Orekit then shifts the orbit by nothing.
-    pub(super) fn alone(&self) -> Option<Self> { Some(match self { Self::Orbit(o) => Self::Orbit(o.shifted(0.0)?), free => *free }) }
+    pub(super) fn alone(&self) -> Option<Self> { Some(match self { Self::Orbit(o) => Self::Orbit(o.shifted(0.0).ok()?), free => *free }) }
     /// What an integration sees that begins there and knows no rates yet.
     pub(super) fn without_rates(&self) -> Option<Self> {
-        Some(match self { Self::Orbit(o) => Self::Orbit(Orbit::new(o.variables, o.values, o.mu)?), Self::Free(s) => Self::Free(attitude::State { acceleration: Vector3::ZERO, ..*s }) })
+        Some(match self { Self::Orbit(o) => Self::Orbit(Orbit::new(o.variables, o.values, o.mu).ok()?), Self::Free(s) => Self::Free(attitude::State { acceleration: Vector3::ZERO, ..*s }) })
     }
     pub(super) fn motion(&self) -> Option<attitude::State> {
         match self {
-            Self::Orbit(o) => Some(attitude::State { position: o.position, velocity: o.velocity, acceleration: o.acceleration()? }),
+            Self::Orbit(o) => Some(attitude::State { position: o.position, velocity: o.velocity, acceleration: o.acceleration().ok()? }),
             Self::Free(s) => Some(*s),
         }
     }

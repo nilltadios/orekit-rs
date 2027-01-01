@@ -36,10 +36,10 @@ struct Moves { what: i32, frame: Frame, state: State, orbit: Option<Orbit>, date
 
 /// The orbit made again from its elements of another kind.
 fn given_as(kind: Variables, orbit: &Orbit) -> Option<Orbit> {
-    let other = orbit.convert(kind)?;
+    let other = orbit.convert(kind).ok()?;
     let mut values = other.values;
-    if let Some(angle) = kind.angle() { values[5] = other.angle_alone(angle)?; }
-    Orbit::new(kind, values, MU)
+    if let Some(angle) = kind.angle() { values[5] = other.angle_alone(angle).ok()?; }
+    Orbit::new(kind, values, MU).ok()
 }
 
 impl Moves {
@@ -47,14 +47,14 @@ impl Moves {
         let v = |i: usize| Vector3::new(x[i], x[i + 1], x[i + 2]);
         let state = State { position: v(0), velocity: v(3), acceleration: v(6) };
         let kind = Variables::from_ids(set, angle).unwrap_or(Variables::Keplerian(Anomaly::Mean));
-        Self { what, frame, state, orbit: Orbit::from_motion(Variables::Cartesian, v(0), v(3), Vector3::ZERO, MU).and_then(|o| given_as(kind, &o)), date }
+        Self { what, frame, state, orbit: Orbit::from_motion(Variables::Cartesian, v(0), v(3), Vector3::ZERO, MU).ok().and_then(|o| given_as(kind, &o)), date }
     }
     /// None only where Kepler's equation has no solution: Orekit goes on with a position that is not a number.
     fn position(&self, tree: &Tree, to: Frame, date: Epoch) -> Option<Vector3> {
         let p = match self.what {
             0 => self.state.position,
             1 => { let (dt, s) = (date.since(self.date), &self.state); if dt == 0.0 { s.position } else { Vector3::combine([1.0, dt, 0.5 * dt * dt], [s.position, s.velocity, s.acceleration]) } }
-            _ => self.orbit?.position_after(date.since(self.date))?,
+            _ => self.orbit?.position_after(date.since(self.date)).ok()?,
         };
         Some(if self.frame == to { p } else { tree.position(self.frame, to, date, p) })
     }
@@ -67,7 +67,7 @@ impl Moves {
                 // Orekit does not change the frame here
                 Some(FieldAbsolute { frame: self.frame, stamped: FieldPlace { position, velocity, acceleration }.at(self.date.into()) }.position_at(date))
             }
-            _ => tree.orbit_position_at(&FieldOrbit::fixed(&self.orbit?, self.date)?, self.frame, date, to).ok(),
+            _ => tree.orbit_position_at(&FieldOrbit::fixed(&self.orbit?, self.date).ok()?, self.frame, date, to).ok(),
         }
     }
 
@@ -78,7 +78,7 @@ impl Moves {
         let who: Box<dyn Whereabouts<T>> = match self.what {
             0 => Box::new(AtRest { frame: self.frame, position }),
             1 => Box::new(FieldPath::Free(FieldAbsolute { frame: self.frame, stamped: FieldPlace::fixed([position, velocity, acceleration]).at(self.date.into()) })),
-            2 => Box::new(FieldPath::Orbit(FieldOrbit::fixed(&self.orbit?, self.date)?, self.frame)),
+            2 => Box::new(FieldPath::Orbit(FieldOrbit::fixed(&self.orbit?, self.date).ok()?, self.frame)),
             _ => Box::new(AtOrigin(self.frame)),
         };
         Some((who.velocity_at(tree, at, to).ok()?, who.stamped_at(tree, at, to).ok()?.place))
@@ -98,8 +98,8 @@ impl Moves {
             2 => {
                 // Orekit cannot make a Cartesian orbit again that begins at the centre
                 let orbit = self.orbit.filter(|o| o.variables != Variables::Cartesian || o.position != zero)?;
-                let now = orbit.shifted(at.since(self.date))?;
-                (tree.orbit_velocity_at(&orbit, self.date, self.frame, at, to)?, [now.position, now.velocity, now.acceleration()?])
+                let now = orbit.shifted(at.since(self.date)).ok()?;
+                (tree.orbit_velocity_at(&orbit, self.date, self.frame, at, to)?, [now.position, now.velocity, now.acceleration().ok()?])
             }
             _ => (tree.transform::<crate::frames::Transform>(self.frame, to, at).position_velocity(zero, zero).1, [zero; 3]),
         };

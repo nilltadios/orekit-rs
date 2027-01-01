@@ -57,7 +57,7 @@ impl TleFactory {
 
     /// Finds the mean elements of another orbit, given in some frame, for the references and the values.
     pub fn reset(&mut self, orbit: &Orbit, frame: Frame, date: Epoch, tree: &Tree, utc: &Utc) -> Result<(), Error> {
-        let own = [orbit.position, orbit.velocity, orbit.acceleration().ok_or(Error::NoOrbit)?];
+        let own = [orbit.position, orbit.velocity, orbit.acceleration().ok().ok_or(Error::NoOrbit)?];
         let [p, v, _] = if frame == self.frame { own } else { tree.transform::<FullTransform>(frame, self.frame, date).apply(own) };
         // Orekit then turns what is in TEME already once more, by nothing
         let k = Tle::mean_of(&self.template, date, Some(orbit.semi_major_axis()), p, v, utc, self.search).map_err(|_| Error::NoOrbit)?;

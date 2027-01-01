@@ -49,9 +49,9 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
 /// What is integrated for a state: position and velocity, or elements, and mass.
 pub(crate) fn numbers(state: &propagator::State, variables: Option<Variables>) -> Option<super::State> {
     let Some(variables) = variables else { let [x, y, z, vx, vy, vz, mass] = state.row(); return Some([x, y, z, vx, vy, vz, mass]) };
-    let orbit = state.orbit()?.convert(variables)?;
+    let orbit = state.orbit()?.convert(variables).ok()?;
     let [a, b, c, d, e, last] = orbit.values;
-    Some([a, b, c, d, e, match variables.angle() { Some(kind) => orbit.angle_alone(kind)?, None => last }, state.mass])
+    Some([a, b, c, d, e, match variables.angle() { Some(kind) => orbit.angle_alone(kind).ok()?, None => last }, state.mass])
 }
 
 /// A time of a step with its numbers and slopes, and whether these are interpolated.

@@ -29,7 +29,7 @@ fn aims<T: Row>(x: &mut Numbers, date: [i64; 2], [set, angle, rated, aim, cost, 
     let (date, forward) = (epoch(date), forward != 0);
     let elements = FieldElements { variables: Variables::from_ids(set, angle).expect("kind of elements"), values };
     let at = FieldEpoch::from(date).shifted_by(shift);
-    let Some(orbit) = (if rated != 0 { FieldOrbit::with_rates(elements, rates, at, mu) } else { FieldOrbit::new(elements, at, mu) }) else { return r.nothing::<T>(RESULTS) };
+    let Some(orbit) = (if rated != 0 { FieldOrbit::with_rates(elements, rates, at, mu).ok() } else { FieldOrbit::new(elements, at, mu).ok() }) else { return r.nothing::<T>(RESULTS) };
     let [most, wanted, _] = vector.0;
     let aim = match aim { 0 => FieldAim::Fixed(vector), 1 => FieldAim::SemiMajorAxis { most, wanted }, _ => FieldAim::Circular { most } };
     match aim.at(&orbit, forward) { Some(v) => r.vector(v), None => r.nothing::<T>(3) }

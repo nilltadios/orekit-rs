@@ -63,15 +63,15 @@ fn build_orbit<T: Row>(
     let at = FieldEpoch::from(date).shifted_by(shift);
     let elements = FieldElements { variables, values };
     match way {
-        0 => FieldOrbit::new(elements, at, mu),
-        1 => FieldOrbit::with_rates(elements, rates, at, mu),
+        0 => FieldOrbit::new(elements, at, mu).ok(),
+        1 => FieldOrbit::with_rates(elements, rates, at, mu).ok(),
         2 => {
             let place = FieldPlace {
                 position: Triple([values[0], values[1], values[2]]),
                 velocity: Triple([values[3], values[4], values[5]]),
                 acceleration: Triple([rates[3], rates[4], rates[5]]),
             };
-            FieldOrbit::from_place(variables, place, at, mu)
+            FieldOrbit::from_place(variables, place, at, mu).ok()
         }
         _ => None,
     }
@@ -408,7 +408,7 @@ pub unsafe extern "C" fn orekit_rs_field_relative_bench_provider(
         if theory == 0 {
             let prov = FieldClohessyWiltshireProvider::new(target.clone(), chaser);
             for (i, row) in out.chunks_exact_mut(6 * T::SIZE).enumerate() {
-                let Some(st) = target.shifted(dts[i]) else { return -1 };
+                let Ok(st) = target.shifted(dts[i]) else { return -1 };
                 let Some(pv) = prov.extract_chaser_pvt_inertial(&st) else { return -1 };
                 let mut r = Results(row);
                 for c in pv.place.position.0 { r.put(c); }
@@ -418,7 +418,7 @@ pub unsafe extern "C" fn orekit_rs_field_relative_bench_provider(
         } else {
             let prov = FieldYamanakaAnkersenProvider::new(target.clone(), chaser);
             for (i, row) in out.chunks_exact_mut(6 * T::SIZE).enumerate() {
-                let Some(st) = target.shifted(dts[i]) else { return -1 };
+                let Ok(st) = target.shifted(dts[i]) else { return -1 };
                 let Some(pv) = prov.extract_chaser_pvt_inertial(&st) else { return -1 };
                 let mut r = Results(row);
                 for c in pv.place.position.0 { r.put(c); }

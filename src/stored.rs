@@ -122,7 +122,7 @@ impl Stored for Flight {
         if date < self.span.0.shifted(-BEYOND) || date > self.span.1.shifted(BEYOND) { return None; }
         let (y, d) = self.recording.at(date.since(self.start))?;
         if y[6] <= 0.0 { return None; }
-        let orbit = Orbit::with_rates(self.variables, std::array::from_fn(|i| y[i]), std::array::from_fn(|i| d[i]), self.mu)?;
+        let orbit = Orbit::with_rates(self.variables, std::array::from_fn(|i| y[i]), std::array::from_fn(|i| d[i]), self.mu).ok()?;
         Some(State { orbit, mass: y[6], mass_rate: d[6], attitude: Motion::still(Rotation::IDENTITY) })
     }
 }
@@ -164,7 +164,7 @@ impl J2Effect {
     /// `radius` (m), `mu`
     /// and `j2` belong to the gravity field. `None` for an orbit without a plane.
     pub fn new(date: Epoch, without: &Orbit, with: &Orbit, before: bool, [radius, mu, j2]: [f64; 3]) -> Option<Self> {
-        let ([a0, e0, i0], [a1, e1, i1]) = (without.shape()?, with.shape()?);
+        let ([a0, e0, i0], [a1, e1, i1]) = (without.shape().ok()?, with.shape().ok()?);
         let open = 1.0 - e0 * e0;
         let ratio = radius / (a0 * open);
         let (sin, cos) = sin_cos(i0);
@@ -179,7 +179,7 @@ impl J2Effect {
 
     /// From an orbit and a direct effect, such as an impulse, which is seen a millisecond later.
     pub fn of(date: Epoch, orbit: &Orbit, effect: impl FnOnce(Epoch, Orbit) -> Option<Orbit>, before: bool, field: [f64; 3]) -> Option<Self> {
-        let with = effect(date.shifted(0.001), orbit.shifted(0.001)?)?.shifted(-0.001)?;
+        let with = effect(date.shifted(0.001), orbit.shifted(0.001).ok()?)?.shifted(-0.001).ok()?;
         Self::new(date, orbit, &with, before, field)
     }
 
@@ -189,13 +189,13 @@ impl J2Effect {
     /// The orbit with the effect, on which only the central body then acts.
     pub fn apply(&self, date: Epoch, orbit: &Orbit) -> Option<Orbit> {
         if date <= self.date && !self.before { return Some(*orbit); }
-        let o = orbit.convert(Variables::Equinoctial(Anomaly::True))?;
+        let o = orbit.convert(Variables::Equinoctial(Anomaly::True)).ok()?;
         let [a, ex, ey, hx, hy, _] = o.values;
         let dt = date.since(self.date);
         let along = (self.perigee_rate + self.node_rate) * dt;
         let ((s, c), (sn, cn)) = (sin_cos(along), sin_cos(self.node_rate * dt));
-        let longitude = o.angle(Anomaly::True)?.0 + along;
-        Orbit::new(Variables::Equinoctial(Anomaly::True), [a, ex * c - ey * s, ex * s + ey * c, hx * cn - hy * sn, hx * sn + hy * cn, longitude], o.mu)?.convert(orbit.variables)
+        let longitude = o.angle(Anomaly::True).ok()?.0 + along;
+        Orbit::new(Variables::Equinoctial(Anomaly::True), [a, ex * c - ey * s, ex * s + ey * c, hx * cn - hy * sn, hx * sn + hy * cn, longitude], o.mu).ok()?.convert(orbit.variables).ok()
     }
 }
 

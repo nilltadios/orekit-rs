@@ -43,22 +43,22 @@ impl Impulse {
     /// For a satellite with this orbit and a change of velocity `delta_v` (m/s) in the frame of the orbit. Without `elements`, they are Keplerian from
     /// an eccentricity of 0.9 on and equinoctial below. `None` where they cannot describe the orbit.
     pub fn new(date: Epoch, orbit: &Orbit, elements: Option<Variables>, delta_v: Vector3, isp: f64) -> Option<Self> {
-        let [a, e, _] = orbit.shape()?;
+        let [a, e, _] = orbit.shape().ok()?;
         let elements = elements.unwrap_or(if e < 0.9 { Variables::Equinoctial(Anomaly::Mean) } else { Variables::Keplerian(Anomaly::Mean) }).with_angle(Anomaly::Mean);
         // Cartesian coordinates need a position, which some elements do not give
-        let change = orbit.convert(elements)?.jacobian(elements)?.map(|[.., x, y, z]| x * delta_v.x + y * delta_v.y + z * delta_v.z);
+        let change = orbit.convert(elements).ok()?.jacobian(elements).ok()?.map(|[.., x, y, z]| x * delta_v.x + y * delta_v.y + z * delta_v.z);
         Some(Self { date, elements, change, slope: -1.5 * (orbit.mu / a).sqrt() / (a * a), mass_ratio: exp(-delta_v.norm() / (G0 * isp)) })
     }
 
     fn apply(&self, state: &State) -> Option<State> {
         if state.date <= self.date { return Some(*state); }
-        let orbit = state.orbit.convert(self.elements)?;
+        let orbit = state.orbit.convert(self.elements).ok()?;
         let mut values = orbit.values;
-        if let Some((angle, _)) = orbit.angle(Anomaly::Mean) { values[5] = angle; }
+        if let Ok((angle, _)) = orbit.angle(Anomaly::Mean) { values[5] = angle; }
         let mut change = self.change;
         change[5] += self.slope * change[0] * state.date.since(self.date);
         for (x, d) in values.iter_mut().zip(change) { *x += d; }
-        let orbit = Orbit::new(self.elements, values, orbit.mu)?.convert(state.orbit.variables)?;
+        let orbit = Orbit::new(self.elements, values, orbit.mu).ok()?.convert(state.orbit.variables).ok()?;
         Some(State { orbit, mass: self.mass_ratio * state.mass, ..*state })
     }
 }

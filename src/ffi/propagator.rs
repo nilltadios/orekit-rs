@@ -143,7 +143,7 @@ impl EventHandler for Listener {
             (None, _) if own => if self.looked.contains(&k) { Answer::Continue } else { self.looked.push(k); Answer::LookAgain },
             (None, _) => Answer::Stop,
             (Some(Effect::Add { position, velocity, mass }), Path::Orbit(o)) if own => {
-                let orbit = Orbit::from_motion(Variables::Cartesian, o.position + position, o.velocity + velocity, Vector3::ZERO, o.mu).ok_or(Error::Path)?;
+                let orbit = Orbit::from_motion(Variables::Cartesian, o.position + position, o.velocity + velocity, Vector3::ZERO, o.mu).ok().ok_or(Error::Path)?;
                 let mut new = State { path: Path::Orbit(orbit), mass: s.mass + mass, ..s.clone() };
                 for (name, values) in s.data.iter() { new.data.put(name.clone(), values.iter().map(|x| x + 1.0).collect::<Vec<_>>()); }
                 Answer::Reset(new)
@@ -202,7 +202,7 @@ impl Equations for Rated {
 /// Changes the mass and the velocity of each state.
 fn changed(s: State, x: f64) -> Result<State, Error> {
     let path = match s.path {
-        Path::Orbit(o) => Path::Orbit(Orbit::from_motion(Variables::Cartesian, o.position, o.velocity + Vector3::new(x, 0.0, 0.0), Vector3::ZERO, o.mu).ok_or(Error::Path)?),
+        Path::Orbit(o) => Path::Orbit(Orbit::from_motion(Variables::Cartesian, o.position, o.velocity + Vector3::new(x, 0.0, 0.0), Vector3::ZERO, o.mu).ok().ok_or(Error::Path)?),
         free => free,
     };
     Ok(State { path, mass: s.mass * 0.9, ..s })
@@ -315,9 +315,9 @@ impl<'a> Orders<'a> {
         let variables = Variables::from_ids(set, angle)?;
         let mu = self.c.double()?;
         match self.c.int()? {
-            0 => Orbit::new(variables, self.six()?, mu),
-            1 => Orbit::with_rates(variables, self.six()?, self.six()?, mu),
-            _ => Orbit::from_motion(variables, self.c.vector()?, self.c.vector()?, self.c.vector()?, mu),
+            0 => Orbit::new(variables, self.six()?, mu).ok(),
+            1 => Orbit::with_rates(variables, self.six()?, self.six()?, mu).ok(),
+            _ => Orbit::from_motion(variables, self.c.vector()?, self.c.vector()?, self.c.vector()?, mu).ok(),
         }
     }
 
@@ -347,7 +347,7 @@ impl<'a> Orders<'a> {
                 _ => {
                     let kick = self.c.vector()?;
                     match state.as_mut().map(|s| &mut s.path) {
-                        Some(Path::Orbit(o)) => match o.acceleration().and_then(|a| Orbit::from_motion(o.variables, o.position, o.velocity + kick, a, o.mu)) { Some(new) => *o = new, None => fails = true },
+                        Some(Path::Orbit(o)) => match o.acceleration().and_then(|a| Orbit::from_motion(o.variables, o.position, o.velocity + kick, a, o.mu)) { Ok(new) => *o = new, Err(_) => fails = true },
                         Some(Path::Free(s)) => s.velocity = s.velocity + kick,
                         None => (),
                     }

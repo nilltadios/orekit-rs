@@ -60,7 +60,7 @@ impl<T: Scalar> FieldElements<T> {
     /// `propagateOrbit`: the orbit in an inertial frame, to which `seen` brings what is fixed to the Earth at this date. None where the change of frame has nothing, or
     /// where no orbit goes through the place.
     pub fn orbit(&self, date: &FieldEpoch<T>, seen: impl FnOnce(FieldPlace<T>) -> Option<FieldPlace<T>>) -> Option<FieldOrbit<T>> {
-        FieldOrbit::from_place(Variables::Cartesian, seen(self.at(date).place)?, *date, T::ZERO + MU)
+        FieldOrbit::from_place(Variables::Cartesian, seen(self.at(date).place)?, *date, T::ZERO + MU).ok()
     }
 }
 

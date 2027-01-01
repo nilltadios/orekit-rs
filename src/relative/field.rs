@@ -115,7 +115,7 @@ impl<T: Scalar, const N: usize> FieldQr<T, N> {
 pub(crate) fn shifted_target<T: Scalar>(target: &FieldOrbit<T>, date: &FieldEpoch<T>) -> Option<FieldOrbit<T>> {
     let time_offset = date.date.since_exact(target.at.date);
     let field_shift = date.since(&target.at) - time_offset.to_f64();
-    target.shifted_exact(time_offset)?.shifted_by(field_shift)
+    target.shifted_exact(time_offset).ok()?.shifted_by(field_shift).ok()
 }
 
 fn col3<T: Copy>(v: Triple<T>) -> [[T; 1]; 3] {
@@ -215,7 +215,7 @@ impl<T: Scalar> FieldClohessyWiltshireProvider<T> {
     pub fn from_inertial(target_orbit: FieldOrbit<T>, initial_chaser_inertial: StampedPlace<T>) -> Option<Self> {
         let chaser_date = initial_chaser_inertial.at;
         let pv_inertial = same_frame_place(initial_chaser_inertial.place, chaser_date.has_zero_field());
-        let target_pv = target_orbit.place_at(&chaser_date)?.place;
+        let target_pv = target_orbit.place_at(&chaser_date).ok()?.place;
         let initial_chaser_lof = CW_LOF.field_transform(&target_pv)?.apply(pv_inertial).at(chaser_date);
         Some(Self::new(target_orbit, initial_chaser_lof))
     }
@@ -242,7 +242,7 @@ impl<T: Scalar> FieldClohessyWiltshireProvider<T> {
     /// Chaser PVT in the target's inertial frame, matching `extractChaserPVT(targetState, targetState.getFrame())`.
     pub fn extract_chaser_pvt_inertial(&self, target_state: &FieldOrbit<T>) -> Option<StampedPlace<T>> {
         let chaser_lof = self.extract_chaser_pvt(target_state);
-        let lof_to_inertial = CW_LOF.field_transform(&target_state.place()?)?.inverse();
+        let lof_to_inertial = CW_LOF.field_transform(&target_state.place().ok()?)?.inverse();
         let pv_inertial = lof_to_inertial.apply(chaser_lof.place);
         Some(same_frame_place(pv_inertial, target_state.at.has_zero_field()).at(chaser_lof.at))
     }
@@ -263,7 +263,7 @@ pub fn cw_rendezvous<T: Scalar>(
         if waypoints_lof == CW_LOF {
             return Some(pvt);
         }
-        let target_pv = target_orbit.place_at(&pvt.at)?.place;
+        let target_pv = target_orbit.place_at(&pvt.at).ok()?.place;
         Some(waypoints_lof.field_place_in(CW_LOF, &target_pv, pvt.place)?.at(pvt.at))
     };
     let init_lof = to_qsw(initial)?;
@@ -460,7 +460,7 @@ impl<T: Scalar> FieldYamanakaAnkersenProvider<T> {
     pub fn from_inertial(target_orbit: FieldOrbit<T>, initial_chaser_inertial: StampedPlace<T>) -> Option<Self> {
         let chaser_date = initial_chaser_inertial.at;
         let pv_inertial = same_frame_place(initial_chaser_inertial.place, chaser_date.has_zero_field());
-        let target_pv = target_orbit.place_at(&chaser_date)?.place;
+        let target_pv = target_orbit.place_at(&chaser_date).ok()?.place;
         let initial_chaser_lof = YA_LOF.field_transform(&target_pv)?.apply(pv_inertial).at(chaser_date);
         Some(Self::new(target_orbit, initial_chaser_lof))
     }
@@ -480,13 +480,13 @@ impl<T: Scalar> FieldYamanakaAnkersenProvider<T> {
     /// Replaces the provider's target orbit with the same Keplerian orbit at `true_anomaly`,
     /// matching `FieldYamanakaAnkersenProvider.setTargetTrueAnomaly`.
     pub fn set_target_true_anomaly(&mut self, true_anomaly: T) -> Option<()> {
-        let orb = self.target_orbit.convert(Variables::Keplerian(Anomaly::True))?;
+        let orb = self.target_orbit.convert(Variables::Keplerian(Anomaly::True)).ok()?;
         let [a, e, i, pa, raan, _] = orb.values;
         self.target_orbit = FieldOrbit::new(
             FieldElements { variables: Variables::Keplerian(Anomaly::True), values: [a, e, i, pa, raan, true_anomaly] },
             orb.at,
             orb.mu,
-        )?;
+        ).ok()?;
         Some(())
     }
 
@@ -494,10 +494,10 @@ impl<T: Scalar> FieldYamanakaAnkersenProvider<T> {
     /// matching `FieldYamanakaAnkersenProvider.extractChaserPVT(targetState)`.
     pub fn extract_chaser_pvt(&self, target_state: &FieldOrbit<T>) -> Option<StampedPlace<T>> {
         let dt = target_state.at.since(&self.initial_chaser_lof.at);
-        let a = target_state.get(Element::SemiMajorAxis)?;
-        let e = target_state.get(Element::Eccentricity)?;
-        let initial_nu = self.target_orbit.convert(Variables::Keplerian(Anomaly::True))?.angle(Anomaly::True)?;
-        let nu = target_state.convert(Variables::Keplerian(Anomaly::True))?.angle(Anomaly::True)?;
+        let a = target_state.get(Element::SemiMajorAxis).ok()?;
+        let e = target_state.get(Element::Eccentricity).ok()?;
+        let initial_nu = self.target_orbit.convert(Variables::Keplerian(Anomaly::True)).ok()?.angle(Anomaly::True).ok()?;
+        let nu = target_state.convert(Variables::Keplerian(Anomaly::True)).ok()?.angle(Anomaly::True).ok()?;
         let mu = target_state.mu;
         let ya = FieldYamanakaAnkersenMatrices::compute(dt, a, e, initial_nu, nu, mu);
         Some(ya.transform_stamped(self.initial_chaser_lof, initial_nu, nu, e, a, mu))
@@ -506,7 +506,7 @@ impl<T: Scalar> FieldYamanakaAnkersenProvider<T> {
     /// Chaser PVT in the target's inertial frame, matching `extractChaserPVT(targetState, targetState.getFrame())`.
     pub fn extract_chaser_pvt_inertial(&self, target_state: &FieldOrbit<T>) -> Option<StampedPlace<T>> {
         let chaser_lof = self.extract_chaser_pvt(target_state)?;
-        let lof_to_inertial = YA_LOF.field_transform(&target_state.place()?)?.inverse();
+        let lof_to_inertial = YA_LOF.field_transform(&target_state.place().ok()?)?.inverse();
         let pv_inertial = lof_to_inertial.apply(chaser_lof.place);
         Some(same_frame_place(pv_inertial, target_state.at.has_zero_field()).at(chaser_lof.at))
     }
@@ -530,17 +530,17 @@ pub fn ya_rendezvous<T: Scalar>(
         if waypoints_lof == YA_LOF {
             return Some(pvt);
         }
-        Some(waypoints_lof.field_place_in(YA_LOF, &shifted.place()?, pvt.place)?.at(pvt.at))
+        Some(waypoints_lof.field_place_in(YA_LOF, &shifted.place().ok()?, pvt.place)?.at(pvt.at))
     };
     let init_lof = to_lvlh(initial, &initial_target)?;
     let final_lof = to_lvlh(final_, &final_target)?;
 
     let dt = final_lof.at.since(&init_lof.at);
 
-    let initial_kep = initial_target.convert(Variables::Keplerian(Anomaly::True))?;
-    let initial_nu = initial_kep.angle(Anomaly::True)?;
-    let final_kep = final_target.convert(Variables::Keplerian(Anomaly::True))?;
-    let final_nu = final_kep.angle(Anomaly::True)?;
+    let initial_kep = initial_target.convert(Variables::Keplerian(Anomaly::True)).ok()?;
+    let initial_nu = initial_kep.angle(Anomaly::True).ok()?;
+    let final_kep = final_target.convert(Variables::Keplerian(Anomaly::True)).ok()?;
+    let final_nu = final_kep.angle(Anomaly::True).ok()?;
 
     let a = final_kep.values[0];
     let e = final_kep.values[1];

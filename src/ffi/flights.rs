@@ -40,7 +40,7 @@ impl StateRow {
     pub(super) fn read(&self) -> Option<State> {
         let variables = Variables::from_ids(self.set, self.angle)?;
         let cartesian = variables == Variables::Cartesian;
-        let mut orbit = if cartesian { Orbit::with_rates(variables, self.values, self.rates, self.mu)? } else { Orbit::accept(variables, self.values, self.rates, self.mu) };
+        let mut orbit = if cartesian { Orbit::with_rates(variables, self.values, self.rates, self.mu).ok()? } else { Orbit::accept(variables, self.values, self.rates, self.mu) };
         if !self.position.x.is_nan() { (orbit.position, orbit.velocity) = (self.position, self.velocity); }
         if !self.equinoctial[0][0].is_nan() { orbit = orbit.remembering(self.equinoctial); }
         Some(State { date: self.date, orbit, mass: self.mass })

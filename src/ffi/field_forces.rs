@@ -174,7 +174,7 @@ pub unsafe extern "C" fn orekit_rs_field_forces(ctx: &Context, set: &Settings<'s
             let at = FieldEpoch::from(*date).shifted_by(x.next::<T>());
             let place = FieldPlace::new(x.vector(), x.vector());
             let (mass, rotation) = (x.next(), FieldRotation(x.some()));
-            let path = if *moves == 1 { FieldOrbit::from_place(Variables::Cartesian, place, at, T::from(mu)).map(|orbit| FieldPath::Orbit(orbit, source)) }
+            let path = if *moves == 1 { FieldOrbit::from_place(Variables::Cartesian, place, at, T::from(mu)).ok().map(|orbit| FieldPath::Orbit(orbit, source)) }
                 else { Some(FieldPath::Free(FieldAbsolute { frame: source, stamped: place.at(at) })) };
             let state = path.and_then(|path| FieldState::new(tree.plain(), path, FieldAttitude { frame: source, stamped: FieldTurn { rotation, rate: Triple::ZERO, acceleration: Triple::ZERO }.at(at) }, mass).ok());
             let mut r = Results(out);

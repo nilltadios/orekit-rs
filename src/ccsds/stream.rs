@@ -303,11 +303,11 @@ impl Trajectories {
         match kind {
             "CARTP" | "CARTPV" | "CARTPVA" => out = [x, y, z, vx, vy, vz, ax, ay, az],
             "KEPLERIAN" | "KEPLERIANMEAN" => {
-                let k = Keplerian::from_state(p, v, self.mu, Anomaly::Eccentric).ok_or("no Keplerian elements")?;
+                let k = Keplerian::from_state(p, v, self.mu, Anomaly::Eccentric).ok().ok_or("no Keplerian elements")?;
                 out[..6].copy_from_slice(&[k.a, k.e, k.i, k.node, k.perigee, k.angle(if kind == "KEPLERIAN" { Anomaly::True } else { Anomaly::Mean })]);
             }
             "EQUINOCTIAL" | "EQUINOCTIALMOD" => {
-                let k = Equinoctial::from_state(p, v, self.mu, Anomaly::True).ok_or("no equinoctial elements for a hyperbolic orbit")?;
+                let k = Equinoctial::from_state(p, v, self.mu, Anomaly::True).ok().ok_or("no equinoctial elements for a hyperbolic orbit")?;
                 let (size, longitude) = if kind == "EQUINOCTIAL" { (k.a, k.angle(Anomaly::Mean)) } else { (k.a * (1.0 - (k.ex * k.ex + k.ey * k.ey)), k.longitude) };
                 out[..7].copy_from_slice(&[size, k.ex, k.ey, longitude, k.hy, k.hx, 1.0]);
             }

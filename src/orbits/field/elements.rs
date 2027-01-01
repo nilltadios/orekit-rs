@@ -1,9 +1,10 @@
 //! Sets of orbital elements with derivatives, as Orekit's `FieldKeplerianParameters`, `FieldCircularParameters` and `FieldEquinoctialParameters`, and what converts
 //! them to coordinates and back.
 use crate::coordinates::{FieldPlace, Triple};
+use crate::errors::{Error, Hipparchus};
 use crate::math::scalar::Scalar;
 use crate::orbits::smooth::{anomaly_on, argument, Origin};
-use crate::orbits::Anomaly;
+use crate::orbits::{no_angle, not_closed, Anomaly};
 use crate::propagation::Variables;
 use std::array::from_fn;
 
@@ -11,11 +12,11 @@ use std::array::from_fn;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldElements<T> { pub variables: Variables, pub values: [T; 6] }
 
-/// Converts the angle `x` of elements. That of an open orbit follows other equations, but only Keplerian elements have one. `None` if Kepler's equation cannot be
-/// solved, or without an angle.
-pub(super) fn turn<T: Scalar>(variables: Variables, open: bool, [e, ex, ey]: [T; 3], x: T, to: Anomaly) -> Option<T> {
+/// Converts the angle `x` of elements. That of an open orbit follows other equations, but only Keplerian elements have one. Kepler's equation may have
+/// no solution.
+pub(super) fn turn<T: Scalar>(variables: Variables, open: bool, [e, ex, ey]: [T; 3], x: T, to: Anomaly) -> Result<T, Error> {
     match variables {
-        Variables::Cartesian => None,
+        Variables::Cartesian => Err(no_angle()),
         Variables::Keplerian(from) => anomaly_on(open, from, x, e, to),
         Variables::Circular(from) => argument(Origin::Latitude, from, x, ex, ey, to),
         Variables::Equinoctial(from) => argument(Origin::Longitude, from, x, ex, ey, to),
@@ -34,48 +35,48 @@ impl<T: Scalar> FieldElements<T> {
 
     pub fn plain(&self) -> [f64; 6] { self.values.map(T::value) }
 
-    /// The angle of the elements as another kind. `None` if Kepler's equation cannot be solved, and for Cartesian variables.
-    pub fn angle(&self, kind: Anomaly) -> Option<T> {
+    /// The angle of the elements as another kind. Kepler's equation may have no solution, and Cartesian variables have no angle.
+    pub fn angle(&self, kind: Anomaly) -> Result<T, Error> {
         let [_, e, ey, .., x] = self.values;
         turn(self.variables, e.value() > 1.0, [e, e, ey], x, kind)
     }
 
     /// The same elements with another kind of angle.
-    pub fn with_angle(self, kind: Anomaly) -> Option<Self> {
-        if self.variables == Variables::Cartesian { return Some(self); }
+    pub fn with_angle(self, kind: Anomaly) -> Result<Self, Error> {
+        if self.variables == Variables::Cartesian { return Ok(self); }
         let mut values = self.values;
         values[5] = self.angle(kind)?;
-        Some(Self { variables: self.variables.with_angle(kind), values })
+        Ok(Self { variables: self.variables.with_angle(kind), values })
     }
 
-    /// The elements of a position and velocity. `None` where Orekit refuses them: on a straight line, and for circular and equinoctial elements of open orbits.
-    pub fn from_place(variables: Variables, place: &FieldPlace<T>, mu: T) -> Option<Self> {
+    /// The elements of a position and velocity. Orekit refuses them on a straight line, and for circular and equinoctial elements of open orbits.
+    pub fn from_place(variables: Variables, place: &FieldPlace<T>, mu: T) -> Result<Self, Error> {
         let (kind, values) = match variables {
-            Variables::Cartesian => return Some(Self { variables, values: join(place.position, place.velocity) }),
+            Variables::Cartesian => return Ok(Self { variables, values: join(place.position, place.velocity) }),
             Variables::Keplerian(_) => (Anomaly::Eccentric, keplerian(place, mu)?),
             Variables::Circular(_) => (Anomaly::True, circular(place, mu)?),
             Variables::Equinoctial(_) => (Anomaly::True, equinoctial(place, mu)?),
         };
-        Self { variables: variables.with_angle(kind), values }.with_angle(variables.angle()?)
+        Self { variables: variables.with_angle(kind), values }.with_angle(variables.angle().unwrap_or(kind))
     }
 
     /// Position and velocity.
-    pub fn motion(&self, mu: T) -> Option<[Triple<T>; 2]> { self.state::<true>(mu) }
+    pub fn motion(&self, mu: T) -> Result<[Triple<T>; 2], Error> { self.state::<true>(mu) }
 
     /// The position alone.
-    pub fn position(&self) -> Option<Triple<T>> { self.state::<false>(T::ZERO).map(|[position, _]| position) }
+    pub fn position(&self) -> Result<Triple<T>, Error> { self.state::<false>(T::ZERO).map(|[position, _]| position) }
 
-    fn state<const VELOCITY: bool>(&self, mu: T) -> Option<[Triple<T>; 2]> {
+    fn state<const VELOCITY: bool>(&self, mu: T) -> Result<[Triple<T>; 2], Error> {
         let y = self.values;
         match self.variables {
-            Variables::Cartesian => Some([Triple([y[0], y[1], y[2]]), Triple([y[3], y[4], y[5]])]),
+            Variables::Cartesian => Ok([Triple([y[0], y[1], y[2]]), Triple([y[3], y[4], y[5]])]),
             Variables::Keplerian(_) => self.in_orbital_plane::<VELOCITY>(mu),
             Variables::Circular(_) => {
                 let [ex, ey] = self.eccentricity_vector();
                 let [hx, hy] = self.inclination_vector();
-                Some(from_longitude::<T, VELOCITY>(Origin::Latitude, y[0], [ex, ey], [hx, hy], self.angle(Anomaly::Eccentric)? + y[4], mu))
+                Ok(from_longitude::<T, VELOCITY>(Origin::Latitude, y[0], [ex, ey], [hx, hy], self.angle(Anomaly::Eccentric)? + y[4], mu))
             }
-            Variables::Equinoctial(_) => Some(from_longitude::<T, VELOCITY>(Origin::Longitude, y[0], [y[1], y[2]], [y[3], y[4]], self.angle(Anomaly::Eccentric)?, mu)),
+            Variables::Equinoctial(_) => Ok(from_longitude::<T, VELOCITY>(Origin::Longitude, y[0], [y[1], y[2]], [y[3], y[4]], self.angle(Anomaly::Eccentric)?, mu)),
         }
     }
 
@@ -95,7 +96,7 @@ impl<T: Scalar> FieldElements<T> {
         [Scalar::cos(node) * t, Scalar::sin(node) * t]
     }
 
-    fn in_orbital_plane<const VELOCITY: bool>(&self, mu: T) -> Option<[Triple<T>; 2]> {
+    fn in_orbital_plane<const VELOCITY: bool>(&self, mu: T) -> Result<[Triple<T>; 2], Error> {
         let [a, e, i, w, node, _] = self.values;
         let ((sn, cn), (sw, cw), (si, ci)) = (node.sin_cos(), w.sin_cos(), i.sin_cos());
         let (crcp, crsp, srcp, srsp) = (cn * cw, cn * sw, sn * cw, sn * sw);
@@ -105,17 +106,17 @@ impl<T: Scalar> FieldElements<T> {
             let width = ((-e + 1.0) * (e + 1.0)).sqrt();
             let (s, c) = self.angle(Anomaly::Eccentric)?.sin_cos();
             let position = combine(a * (c - e), a * s * width);
-            if !VELOCITY { return Some([position, Triple::ZERO]); }
+            if !VELOCITY { return Ok([position, Triple::ZERO]); }
             let factor = (mu / a).sqrt() / (-e * c + 1.0);
-            Some([position, combine(-s * factor, c * width * factor)])
+            Ok([position, combine(-s * factor, c * width * factor)])
         } else {
             let (s, c) = self.angle(Anomaly::True)?.sin_cos();
             let f = a * (-e.square() + 1.0);
             let r = f / (e * c + 1.0);
             let position = combine(r * c, r * s);
-            if !VELOCITY { return Some([position, Triple::ZERO]); }
+            if !VELOCITY { return Ok([position, Triple::ZERO]); }
             let speed = (mu / f).sqrt();
-            Some([position, combine(-(speed * s), speed * (e + c))])
+            Ok([position, combine(-(speed * s), speed * (e + c))])
         }
     }
 }
@@ -154,10 +155,10 @@ fn size<T: Scalar>(place: &FieldPlace<T>, mu: T) -> [T; 3] {
 }
 
 /// Keplerian elements with the eccentric anomaly.
-fn keplerian<T: Scalar>(place: &FieldPlace<T>, mu: T) -> Option<[T; 6]> {
+fn keplerian<T: Scalar>(place: &FieldPlace<T>, mu: T) -> Result<[T; 6], Error> {
     let (momentum, north) = (place.momentum(), north());
     let m2 = momentum.norm_sq();
-    let i = momentum.angle_to(north)?;
+    let i = momentum.angle_to(north).ok_or(Hipparchus::ZeroNorm)?;
     let node = north.cross(momentum).alpha();
     let [a, _, share] = size(place, mu);
     let (mu_a, pv, ce) = (a * mu, place.position.dot(place.velocity), share - 1.0);
@@ -172,15 +173,15 @@ fn keplerian<T: Scalar>(place: &FieldPlace<T>, mu: T) -> Option<[T; 6]> {
     let x = place.position.dot(towards);
     let y = place.position.dot(momentum.cross(towards)) / m2.sqrt();
     let truth = anomaly_on(e.value() > 1.0, Anomaly::Eccentric, eccentric, e, Anomaly::True)?;
-    Some([a, e, i, y.atan2(x) - truth, node, eccentric])
+    Ok([a, e, i, y.atan2(x) - truth, node, eccentric])
 }
 
 /// Circular elements with the true latitude argument.
-fn circular<T: Scalar>(place: &FieldPlace<T>, mu: T) -> Option<[T; 6]> {
+fn circular<T: Scalar>(place: &FieldPlace<T>, mu: T) -> Result<[T; 6], Error> {
     let [a, r, share] = size(place, mu);
-    if !(a.value() > 0.0) { return None; }
+    if !(a.value() > 0.0) { return Err(not_closed("FieldCircularOrbit")); }
     let (momentum, north) = (place.momentum(), north());
-    let i = momentum.angle_to(north)?;
+    let i = momentum.angle_to(north).ok_or(Hipparchus::ZeroNorm)?;
     let node = north.cross(momentum).alpha();
     let ((sn, cn), (si, ci), [x, y, z]) = (node.sin_cos(), i.sin_cos(), place.position.0);
     let x2 = (x * cn + y * sn) / a;
@@ -195,14 +196,14 @@ fn circular<T: Scalar>(place: &FieldPlace<T>, mu: T) -> Option<[T; 6]> {
     let ey = scale * (f * y2 - g * x2);
     let beta = (((-(ex * ex + ey * ey)) + 1.0).sqrt() + 1.0).inverse();
     let eccentric = (y2 + ey + se * beta * ex).atan2(x2 + ex - se * beta * ey);
-    Some([a, ex, ey, i, node, argument(Origin::Latitude, Anomaly::Eccentric, eccentric, ex, ey, Anomaly::True)?])
+    Ok([a, ex, ey, i, node, argument(Origin::Latitude, Anomaly::Eccentric, eccentric, ex, ey, Anomaly::True)?])
 }
 
 /// Equinoctial elements with the true longitude argument.
-fn equinoctial<T: Scalar>(place: &FieldPlace<T>, mu: T) -> Option<[T; 6]> {
+fn equinoctial<T: Scalar>(place: &FieldPlace<T>, mu: T) -> Result<[T; 6], Error> {
     let [a, r, share] = size(place, mu);
-    if a.value() < 0.0 { return None; }
-    let (Triple([wx, wy, wz]), [x, y, z]) = (place.momentum().unit()?, place.position.0);
+    if a.value() < 0.0 { return Err(not_closed("FieldEquinoctialParametersConverter")); }
+    let (Triple([wx, wy, wz]), [x, y, z]) = (place.momentum().unit().ok_or(Hipparchus::CannotNormalizeAZeroNormVector)?, place.position.0);
     let d = T::ONE / (T::ONE + wz);
     let c = (x - d * z * wx) / r;
     let s = (y - d * z * wy) / r;
@@ -211,5 +212,5 @@ fn equinoctial<T: Scalar>(place: &FieldPlace<T>, mu: T) -> Option<[T; 6]> {
     let e2 = ce.square() + se.square();
     let f = ce - e2;
     let g = (-e2 + 1.0).sqrt() * se;
-    Some([a, a * (f * c + g * s) / r, a * (f * s - g * c) / r, -d * wy, d * wx, s.atan2(c)])
+    Ok([a, a * (f * c + g * s) / r, a * (f * s - g * c) / r, -d * wy, d * wx, s.atan2(c)])
 }

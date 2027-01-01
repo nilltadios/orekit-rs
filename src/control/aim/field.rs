@@ -34,13 +34,13 @@ impl<T: Scalar> FieldAim<T> {
         match *self {
             Self::Fixed(delta_v) => Some(if forward { delta_v } else { -delta_v }),
             Self::SemiMajorAxis { most, wanted } => {
-                let (position, velocity) = (orbit.position()?, orbit.place()?.velocity);
+                let (position, velocity) = (orbit.position().ok()?, orbit.place().ok()?.velocity);
                 let energy = -orbit.mu / (wanted * 2.0);
                 let speed = ((energy + orbit.mu / position.norm()) * 2.0).sqrt();
                 limited(unit(velocity)?.scale(speed - velocity.norm()), most)
             }
             Self::Circular { most } => {
-                let (position, place) = (orbit.position()?, orbit.place()?);
+                let (position, place) = (orbit.position().ok()?, orbit.place().ok()?);
                 let speed = (orbit.mu / position.norm()).sqrt();
                 limited(unit(place.momentum().cross(position))?.scale(speed) - place.velocity, most)
             }
@@ -52,14 +52,14 @@ impl<T: Scalar> FieldImpulse<T> {
     /// Orbit and mass after the impulse of a satellite that `rotation` turns out of the inertial frame. The angles of the new orbit are as near to the old ones as whole turns allow.
     pub fn applied(&self, orbit: &FieldOrbit<T>, mass: T, rotation: FieldRotation<T>, forward: bool) -> Option<(FieldOrbit<T>, T)> {
         let delta_v = self.aim.at(orbit, forward)?;
-        let place = orbit.place()?;
+        let place = orbit.place().ok()?;
         let one = T::from(1.0);
         let sign = if forward { one } else { -one };
         let zero = Triple([T::from(0.0); 3]);
         let new = FieldPlace { position: place.position, velocity: place.velocity + rotation.apply_inverse(delta_v), acceleration: zero };
         let mass = mass * (cost(self.cost, delta_v) * -sign / (self.isp * G0)).exp();
-        let new = FieldOrbit::from_place(Variables::Cartesian, new, orbit.at, orbit.mu)?;
-        Some((new.near(orbit, orbit.variables)?, mass))
+        let new = FieldOrbit::from_place(Variables::Cartesian, new, orbit.at, orbit.mu).ok()?;
+        Some((new.near(orbit, orbit.variables).ok()?, mass))
     }
 }
 

@@ -625,7 +625,7 @@ impl<M> Fixed<M> {
         let change = if self.ground == world.ground { site.from_ground(date) } else { world.tree.transform::<FullTransform>(self.ground, frame, date) };
         let [p, v, a] = change.apply([s.position, s.velocity, s.acceleration]);
         if p.x.is_nan() { return Err(Error::Model(date)); }
-        Ok(Point::new(Path::Orbit(Orbit::from_motion(Variables::Cartesian, p, v, a, mu).ok_or(Error::Model(date))?), self.mass))
+        Ok(Point::new(Path::Orbit(Orbit::from_motion(Variables::Cartesian, p, v, a, mu).ok().ok_or(Error::Model(date))?), self.mass))
     }
 }
 

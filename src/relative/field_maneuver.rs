@@ -143,7 +143,7 @@ impl<T: Scalar> FieldRelativeManeuver<T> {
             }
             FieldRelativeProviderKind::YamanakaAnkersen(p) => {
                 p.set_initial_chaser_lof(updated);
-                let nu = old_state.convert(Variables::Keplerian(Anomaly::True))?.angle(Anomaly::True)?;
+                let nu = old_state.convert(Variables::Keplerian(Anomaly::True)).ok()?.angle(Anomaly::True).ok()?;
                 p.set_target_true_anomaly(nu)?;
             }
         }
@@ -161,7 +161,7 @@ pub fn waypoints_in_lof<T: Scalar>(
 ) -> Option<Vec<StampedPlace<T>>> {
     let mut out = Vec::with_capacity(waypoints.len());
     for w in waypoints {
-        let pv_target = target_orbit.place_at(&w.at)?.place;
+        let pv_target = target_orbit.place_at(&w.at).ok()?.place;
         out.push(from_lof.field_place_in(output_lof, &pv_target, w.place)?.at(w.at));
     }
     Some(out)
@@ -529,8 +529,8 @@ pub struct FieldNaturalCircumnavigation<T> {
 impl<T: Scalar> FieldNaturalCircumnavigation<T> {
     fn from_orbits(target_orbit: FieldOrbit<T>, chaser_orbit: FieldOrbit<T>) -> Option<Self> {
         let injection_date = chaser_orbit.at;
-        let target_pv = target_orbit.place_at(&injection_date)?.place;
-        let chaser_pv = chaser_orbit.place()?;
+        let target_pv = target_orbit.place_at(&injection_date).ok()?.place;
+        let chaser_pv = chaser_orbit.place().ok()?;
         let relative_chaser_pvt = CW_LOF
             .field_transform(&target_pv)?
             .apply(chaser_pv)
@@ -561,12 +561,12 @@ impl<T: Scalar> FieldNaturalCircumnavigation<T> {
         }
 
         let relative_chaser_pvt = FieldPlace::new(injection_position, velocity_after_man).at(start_date);
-        let target_pv = target_orbit.place_at(&start_date)?.place;
+        let target_pv = target_orbit.place_at(&start_date).ok()?.place;
         let inertial_place = CW_LOF
             .field_transform(&target_pv)?
             .inverse()
             .apply(relative_chaser_pvt.place);
-        let chaser_orbit = FieldOrbit::from_place(Variables::Cartesian, inertial_place, start_date, target_orbit.mu)?;
+        let chaser_orbit = FieldOrbit::from_place(Variables::Cartesian, inertial_place, start_date, target_orbit.mu).ok()?;
         Self::from_orbits(target_orbit, chaser_orbit)
     }
 
@@ -584,7 +584,7 @@ impl<T: Scalar> FieldNaturalCircumnavigation<T> {
             return None;
         }
         let [a, e, inc, pa, raan, _] = target_orbit.values;
-        let true_anomaly = target_orbit.angle(Anomaly::True)?;
+        let true_anomaly = target_orbit.angle(Anomaly::True).ok()?;
 
         let delta_a = (-drift_per_orbit) / (3.0 * PI);
         let chaser_a = a + delta_a;
@@ -649,7 +649,7 @@ impl<T: Scalar> FieldNaturalCircumnavigation<T> {
             },
             target_orbit.at,
             target_orbit.mu,
-        )?;
+        ).ok()?;
         Self::from_orbits(target_orbit, chaser_orbit)
     }
 
@@ -661,7 +661,7 @@ impl<T: Scalar> FieldNaturalCircumnavigation<T> {
     /// matching `FieldAbstractNaturalCircumnavigation.getChaserRelativePVCoordinates`.
     pub fn chaser_relative_pv(&self, output_lof: Lof) -> Option<StampedPlace<T>> {
         let injection_date = self.relative_chaser_pvt.at;
-        let target_pv = self.target_orbit.place_at(&injection_date)?.place;
+        let target_pv = self.target_orbit.place_at(&injection_date).ok()?.place;
         Some(
             CW_LOF
                 .field_place_in(output_lof, &target_pv, self.relative_chaser_pvt.place)?
@@ -696,7 +696,7 @@ pub fn forced_maneuvers<T: Scalar>(
 ) -> Option<Vec<FieldRelativeManeuver<T>>> {
     let first = *waypoints.first()?;
     let first_date = first.at;
-    let pv_target = target_orbit.place_at(&first_date)?.place;
+    let pv_target = target_orbit.place_at(&first_date).ok()?.place;
     let position_in = waypoints_lof
         .field_place_in(lof_in, &pv_target, FieldPlace::new(first.place.position, Triple::ZERO))?
         .position;
@@ -745,7 +745,7 @@ pub fn convert_to_impulse_maneuver<T: Scalar>(
             return None;
         }
         let date = m.trigger_dates[0];
-        let target_pv = target.place_at(&date)?.place;
+        let target_pv = target.place_at(&date).ok()?.place;
         let delta_v = m
             .theory
             .lof()

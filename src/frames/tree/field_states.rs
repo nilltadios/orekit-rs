@@ -55,11 +55,11 @@ impl<T: Scalar> FieldTree<'_, T> {
     }
 
     /// The place of a satellite on an orbit that is given in the frame `from`.
-    pub fn orbit_place(&self, orbit: &FieldOrbit<T>, from: Frame, to: Frame) -> Result<StampedPlace<T>, FrameError> { self.moved(boxed_some(|| orbit.stamped()).ok_or(FrameError::NoOrbit)?, from, to).map(|p| *p) }
+    pub fn orbit_place(&self, orbit: &FieldOrbit<T>, from: Frame, to: Frame) -> Result<StampedPlace<T>, FrameError> { self.moved(boxed_some(|| orbit.stamped().ok()).ok_or(FrameError::NoOrbit)?, from, to).map(|p| *p) }
 
     /// Its velocity alone, which can have other last digits.
     pub fn orbit_velocity(&self, orbit: &FieldOrbit<T>, from: Frame, to: Frame) -> Result<Triple<T>, FrameError> {
-        let place = orbit.place().ok_or(FrameError::NoOrbit)?;
+        let place = orbit.place().ok().ok_or(FrameError::NoOrbit)?;
         if from == to { return Ok(place.velocity); }
         Ok(self.position_velocity(from, to, &orbit.at, place.position, place.velocity)?.1)
     }
@@ -69,7 +69,7 @@ impl<T: Scalar> FieldTree<'_, T> {
         self.orbit_place_at_boxed(orbit, from, date, to).map(|p| *p)
     }
     pub(super) fn orbit_place_at_boxed(&self, orbit: &FieldOrbit<T>, from: Frame, date: &FieldEpoch<T>, to: Frame) -> Result<Box<StampedPlace<T>>, FrameError> {
-        self.moved(boxed_some(|| orbit.place_at(date)).ok_or(FrameError::NoOrbit)?, from, to)
+        self.moved(boxed_some(|| orbit.place_at(date).ok()).ok_or(FrameError::NoOrbit)?, from, to)
     }
 
     /// The velocity alone at another date. As in Orekit the change of frame is that at the date of the orbit (F293).
@@ -81,7 +81,7 @@ impl<T: Scalar> FieldTree<'_, T> {
 
     /// The position at another date, or at that of the orbit; it can have other last digits than the place.
     pub fn orbit_position_at(&self, orbit: &FieldOrbit<T>, from: Frame, date: &FieldEpoch<T>, to: Frame) -> Result<Triple<T>, FrameError> {
-        self.position(from, to, date, apart(|| orbit.ahead_at(date)).ok_or(FrameError::NoOrbit)?)
+        self.position(from, to, date, apart(|| orbit.ahead_at(date)).ok().ok_or(FrameError::NoOrbit)?)
     }
 
     /// An orbit with the same kind of elements in another inertial frame: the counterpart of `FieldOrbit.inFrame`. As in Orekit the new one is made from position and
@@ -89,11 +89,11 @@ impl<T: Scalar> FieldTree<'_, T> {
     pub fn orbit(&self, orbit: &FieldOrbit<T>, from: Frame, to: Frame) -> Result<FieldOrbit<T>, FrameError> {
         let tree = self.plain();
         if let Some(turning) = [from, to].into_iter().find(|&f| !tree.is_inertial(f)) { return Err(FrameError::NotInertial(tree.name(turning).into())); }
-        let place = orbit.place().ok_or(FrameError::NoOrbit)?;
+        let place = orbit.place().ok().ok_or(FrameError::NoOrbit)?;
         let place = if !orbit.forced {
             let (p, v) = self.position_velocity(from, to, &orbit.at, place.position, place.velocity)?;
             FieldPlace::new(p, v)
         } else if from == to { place } else { self.state(from, to, &orbit.at, place)? };
-        orbit.remade(place).ok_or(FrameError::NoOrbit)
+        orbit.remade(place).ok().ok_or(FrameError::NoOrbit)
     }
 }

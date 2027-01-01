@@ -381,7 +381,7 @@ impl<'a, 'w> Motion<'a, 'w> {
                 w.turned = attitude.map(|a| a.shifted(dt).rotation);
                 if dt == 0.0 { return w.at_start(k, t, &y, a); }
                 // without an orbit Orekit goes straight on, since it knows no acceleration yet
-                let moved = if self.free.is_some() { Some((Vector3::combine([1.0, dt, 0.5 * dt * dt], [p, v, Vector3::ZERO]), Vector3::combine([1.0, dt], [v, Vector3::ZERO]))) } else { shifted(p, v, mu, dt) };
+                let moved = if self.free.is_some() { Some((Vector3::combine([1.0, dt, 0.5 * dt * dt], [p, v, Vector3::ZERO]), Vector3::combine([1.0, dt], [v, Vector3::ZERO]))) } else { shifted(p, v, mu, dt).ok() };
                 let Some((p, v)) = moved else { return f64::NAN };
                 w.switch(k, t + dt, &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], None)
             });
@@ -418,7 +418,7 @@ impl<'a> Motion<'a, '_> {
     /// The state as an orbit, whose elements change at these rates, or else as if only the central body acted.
     fn orbit(&self, y: &State, slope: Option<&State>) -> Option<Orbit> {
         let (first, mu) = (|y: &State| std::array::from_fn(|i| y[i]), self.forces.mu);
-        match slope { Some(slope) => Orbit::with_rates(self.variables, first(y), first(slope), mu), None => Orbit::new(self.variables, first(y), mu) }
+        match slope { Some(slope) => Orbit::with_rates(self.variables, first(y), first(slope), mu).ok(), None => Orbit::new(self.variables, first(y), mu).ok() }
     }
     /// Lets the laws that guide the satellite, if there are any, look at a state.
     fn guided<T>(&mut self, y: &State, slope: Option<&State>, look: impl FnOnce(&mut Guide<'a>, &Course, &mut World) -> Option<T>) -> Option<T> {
@@ -436,7 +436,7 @@ impl<'a> Motion<'a, '_> {
         self.guided_on(&Course::Orbit(Orbit::unseen(self.variables, std::array::from_fn(|i| y[i]), self.forces.mu)), |guide, orbit, world| guide.rotation(date, orbit, world)).is_some()
     }
     /// Whether there is no orbit with these elements, which some of them can tell even if others are no numbers.
-    fn refused(&self, y: &State) -> bool { self.free.is_none() && Orbit::new(self.variables, std::array::from_fn(|i| y[i]), self.forces.mu).is_none() }
+    fn refused(&self, y: &State) -> bool { self.free.is_none() && Orbit::new(self.variables, std::array::from_fn(|i| y[i]), self.forces.mu).ok().is_none() }
     /// Whether the law fails at a state that is no number, or an immense one. Without one, Kepler's equation has no answer for it.
     fn fails_nowhere(&mut self, date: Epoch, y: &State) -> bool {
         if self.guide.is_some() { !self.turns_nowhere(date, y) } else { self.unasked.map_or(self.variables.solved(), |fails| fails(date, std::array::from_fn(|i| y[i]))) }
@@ -533,7 +533,7 @@ impl<'a> Motion<'a, '_> {
 
     fn element_rates(&mut self, date: Epoch, y: &State, along: &mut impl Along) -> State {
         self.margins = self.margins_with(y);
-        let Some(at) = self.variables.response(y, self.forces.mu) else { self.left_range = true; return [f64::NAN; 7] };
+        let Ok(at) = self.variables.response(y, self.forces.mu) else { self.left_range = true; return [f64::NAN; 7] };
         let (p, v) = (at.position, at.velocity);
         self.passes(p.x, p.y, p.z);
         let rates = Rates { partials: &at.partials, sum: [0.0; 6] };
@@ -581,7 +581,7 @@ impl Problem<7> for Motion<'_, '_> {
         let source = self.source(event);
         if let Source::Burn(m, i) = source { return m.burn_switch(i, date); }
         if let Some((w, k, y, a)) = self.watcher(&source, y) { return y.map_or(f64::NAN, |y| w.switch(k, t, &y, a)); }
-        let Some(y) = self.variables.to_cartesian(y, self.forces.mu) else { self.left_range = true; return f64::NAN };
+        let Ok(y) = self.variables.to_cartesian(y, self.forces.mu) else { self.left_range = true; return f64::NAN };
         if let Source::Impulse(m, i) = source { return m.impulse_switch(i, date, &y); }
         if let Source::More(more, i, k) = source {
             let force = &more.forces[i];
@@ -802,7 +802,7 @@ impl<'a> Motion<'a, '_> {
     }
     /// What detectors see of a state: its Cartesian form and the semi-major axis if that is integrated.
     fn cartesian(&mut self, y: &State) -> Option<(State, Option<f64>)> {
-        let cartesian = if y[6] <= 0.0 { None } else { self.variables.to_cartesian(y, self.forces.mu) };
+        let cartesian = if y[6] <= 0.0 { None } else { self.variables.to_cartesian(y, self.forces.mu).ok() };
         self.left_range |= cartesian.is_none();
         Some((cartesian?, (self.variables != Variables::Cartesian).then_some(y[0])))
     }

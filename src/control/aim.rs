@@ -160,7 +160,7 @@ impl Mean {
                 let elements = |mean: &Equinoctial<T>| {
                     let mut averaged = Averaged::with(forces, site.date, &[a, ex, ey, hx, hy, l, 0.0]);
                     let [a, ex, ey, hx, hy, l] = averaged.osculating_by_zonal(site.date, *mean).ok_or(Rejected::NotElliptic)?;
-                    Ok([a, ex, ey, hx, hy, argument(Origin::Longitude, Anomaly::Mean, l, ex, ey, Anomaly::True).ok_or(Rejected::NotElliptic)?])
+                    Ok([a, ex, ey, hx, hy, argument(Origin::Longitude, Anomaly::Mean, l, ex, ey, Anomaly::True).ok().ok_or(Rejected::NotElliptic)?])
                 };
                 // Orekit gives the mean orbit back as position and velocity, like the osculating one
                 Some(semi_major_axis(state(&mean_elements(osculating, osculating, RADIUS, search, damping, elements, |x| *x).ok()?, mu), mu))
@@ -169,7 +169,7 @@ impl Mean {
                 const RADIUS: f64 = 6378135.0;
                 if semi_major_axis(now, mu).value() < RADIUS { return None; }
                 let place = FieldPlace::new(now[0], now[1]);
-                let orbit = FieldOrbit::from_place(Variables::Cartesian, place, FieldEpoch::from(site.date), T::from(mu))?;
+                let orbit = FieldOrbit::from_place(Variables::Cartesian, place, FieldEpoch::from(site.date), T::from(mu)).ok()?;
                 let there = FieldTree::new(&frames.tree).orbit_place(&orbit, frames.own, frames.teme).ok()?.place;
                 let epoch = Scale::Utc(&site.earth.utc).to_date_time(site.date);
                 let osculating = Keplerian::from_state([there.position, there.velocity], tle::MU);

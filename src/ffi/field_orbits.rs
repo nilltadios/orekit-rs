@@ -42,8 +42,8 @@ pub(super) fn describe<T: Row>(orbit: Option<FieldOrbit<T>>, date: Epoch, r: &mu
     r.all(orbit.rates);
     r.put(T::from(f64::from(u8::from(orbit.forced))));
     r.put(orbit.at.since_epoch(date));
-    match orbit.position() { Some(p) => r.vector(p), None => r.nothing::<T>(3) }
-    match orbit.place() { Some(p) => r.place(p), None => r.nothing::<T>(9) }
+    match orbit.position() { Ok(p) => r.vector(p), Err(_) => r.nothing::<T>(3) }
+    match orbit.place() { Ok(p) => r.place(p), Err(_) => r.nothing::<T>(9) }
 }
 
 fn one<T: Row>(x: Option<T>, r: &mut Results) { match x { Some(x) => r.put(x), None => r.nothing::<T>(1) } }
@@ -51,8 +51,8 @@ fn one<T: Row>(x: Option<T>, r: &mut Results) { match x { Some(x) => r.put(x), N
 /// Whatever has elements of all kinds.
 trait Described { type Number: Row; fn both(&self, element: Element) -> [Option<Self::Number>; 2]; }
 
-impl<T: Row> Described for FieldOrbit<T> { type Number = T; fn both(&self, element: Element) -> [Option<T>; 2] { [self.get(element), self.rate(element)] } }
-impl Described for Orbit { type Number = f64; fn both(&self, element: Element) -> [Option<f64>; 2] { [self.get(element), self.rate(element)] } }
+impl<T: Row> Described for FieldOrbit<T> { type Number = T; fn both(&self, element: Element) -> [Option<T>; 2] { [self.get(element).ok(), self.rate(element).ok()] } }
+impl Described for Orbit { type Number = f64; fn both(&self, element: Element) -> [Option<f64>; 2] { [self.get(element).ok(), self.rate(element).ok()] } }
 
 fn all_elements<O: Described>(orbit: Option<&O>, r: &mut Results) {
     use Element::*;
@@ -79,41 +79,41 @@ fn orbits<T: Row>(x: &mut Numbers, [date, other_date]: [Epoch; 2], exact: TimeOf
         3 => Orbit::with_rates(variables, elements.plain(), rates.map(T::value), mu.value()).and_then(|orbit| FieldOrbit::fixed(&orbit.convert(other_variables)?, date)),
         _ => FieldOrbit::with_rates_as(elements, rates, other_kind, at, mu),
     };
-    describe(made.clone(), date, r);
-    match FieldElements::from_place(variables, &place, mu) { Some(e) => r.all(e.values), None => r.nothing::<T>(6) }
-    let Some(orbit) = made else { return r.nothing::<T>(RESULTS - ORBIT - 6) };
+    describe(made.clone().ok(), date, r);
+    match FieldElements::from_place(variables, &place, mu) { Ok(e) => r.all(e.values), Err(_) => r.nothing::<T>(6) }
+    let Ok(orbit) = made else { return r.nothing::<T>(RESULTS - ORBIT - 6) };
     all_elements(Some(&orbit), r);
-    for kind in KINDS { one(orbit.angle(kind), r); one(orbit.angle_rate(kind), r); }
+    for kind in KINDS { one(orbit.angle(kind).ok(), r); one(orbit.angle_rate(kind).ok(), r); }
     r.all([orbit.mean_motion(), orbit.mean_motion_slope(), orbit.period()]);
-    one(orbit.periapsis_radius(), r);
-    one(orbit.apoapsis_radius(), r);
+    one(orbit.periapsis_radius().ok(), r);
+    one(orbit.apoapsis_radius().ok(), r);
     for kind in KINDS {
-        for rows in [orbit.jacobian(kind), orbit.jacobian_by_elements(kind)] { match rows { Some(rows) => for row in rows { r.all(row); }, None => r.nothing::<T>(36) } }
+        for rows in [orbit.jacobian(kind), orbit.jacobian_by_elements(kind)] { match rows { Ok(rows) => for row in rows { r.all(row); }, Err(_) => r.nothing::<T>(36) } }
     }
-    for set in 0..4 { describe(orbit.convert(Variables::from_ids(set, 0).expect("kind of elements")), date, r); }
+    for set in 0..4 { describe(orbit.convert(Variables::from_ids(set, 0).expect("kind of elements")).ok(), date, r); }
     let cartesian = orbit.convert(Variables::Cartesian);
-    all_elements(cartesian.as_ref(), r);
-    describe(cartesian.and_then(|orbit| orbit.convert(other_variables)), date, r);
-    for later in [orbit.shifted(seconds), orbit.shifted_by(dt), orbit.shifted_exact(exact)] { describe(later, date, r); }
+    all_elements(cartesian.as_ref().ok(), r);
+    describe(cartesian.and_then(|orbit| orbit.convert(other_variables)).ok(), date, r);
+    for later in [orbit.shifted(seconds), orbit.shifted_by(dt), orbit.shifted_exact(exact)] { describe(later.ok(), date, r); }
     let then = FieldEpoch::from(other_date).shifted_by(other_shift);
-    match orbit.place_at(&then) { Some(p) => r.place(p.place), None => r.nothing::<T>(9) }
-    match orbit.position_at(&then) { Some(p) => r.vector(p), None => r.nothing::<T>(3) }
-    describe(orbit.with_angle(other_kind), date, r);
-    describe(orbit.without_forces(), date, r);
+    match orbit.place_at(&then) { Ok(p) => r.place(p.place), Err(_) => r.nothing::<T>(9) }
+    match orbit.position_at(&then) { Ok(p) => r.vector(p), Err(_) => r.nothing::<T>(3) }
+    describe(orbit.with_angle(other_kind).ok(), date, r);
+    describe(orbit.without_forces().ok(), date, r);
     let other = FieldOrbit::new(FieldElements { variables: other_variables, values: others }, at, mu);
-    describe(other.and_then(|other| orbit.near(&other, other_variables)), date, r);
+    describe(other.and_then(|other| orbit.near(&other, other_variables)).ok(), date, r);
     for kind in KINDS {
         let mut rates = others;
-        match orbit.add_kepler_rates(kind, gm, &mut rates) { Some(()) => r.all(rates), None => r.nothing::<T>(6) }
+        match orbit.add_kepler_rates(kind, gm, &mut rates) { Ok(()) => r.all(rates), Err(_) => r.nothing::<T>(6) }
     }
     match orbit.plain() {
-        Some((date, plain)) => { r.all(plain.values.map(T::from)); r.all(plain.rates.map(T::from)); r.all([T::from(plain.mu), orbit.at.since_epoch(date)]); }
-        None => r.nothing::<T>(14),
+        Ok((date, plain)) => { r.all(plain.values.map(T::from)); r.all(plain.rates.map(T::from)); r.all([T::from(plain.mu), orbit.at.since_epoch(date)]); }
+        Err(_) => r.nothing::<T>(14),
     }
     describe(FieldTree::new(tree()).orbit(&orbit, Tree::GCRF, Tree::GCRF).ok(), date, r);
     for kind in KINDS {
         for wide in [variables, other_variables] {
-            match (FieldElements { variables: wide, values: others }).with_angle(kind) { Some(e) => r.all(e.values), None => r.nothing::<T>(6) }
+            match (FieldElements { variables: wide, values: others }).with_angle(kind) { Ok(e) => r.all(e.values), Err(_) => r.nothing::<T>(6) }
         }
     }
 }
@@ -150,16 +150,16 @@ pub unsafe extern "C" fn orekit_rs_orbit_elements(n: usize, choices: *const [i32
         let variables = Variables::from_ids(set, angle).expect("kind of elements");
         let part = |i: usize| std::array::from_fn(|k| x[i + k]);
         match Orbit::with_rates_as(variables, part(0), part(6), KINDS[kept as usize], x[12]) {
-            None => r.nothing::<f64>(PLAIN),
-            Some(orbit) => {
+            Err(_) => r.nothing::<f64>(PLAIN),
+            Ok(orbit) => {
                 r.all(orbit.values);
                 r.all(orbit.rates);
                 r.put(f64::from(u8::from(orbit.forced)));
                 r.put(orbit.mu);
-                match orbit.acceleration() { Some(a) => for v in [orbit.position, orbit.velocity, a] { r.all([v.x, v.y, v.z]); }, None => r.nothing::<f64>(9) }
+                match orbit.acceleration() { Ok(a) => for v in [orbit.position, orbit.velocity, a] { r.all([v.x, v.y, v.z]); }, Err(_) => r.nothing::<f64>(9) }
                 all_elements(Some(&orbit), &mut r);
-                all_elements(orbit.convert(Variables::Cartesian).as_ref(), &mut r);
-                one(orbit.between_nodes().map(|t| 2.0 * t / 3.0), &mut r);
+                all_elements(orbit.convert(Variables::Cartesian).as_ref().ok(), &mut r);
+                one(orbit.between_nodes().map(|t| 2.0 * t / 3.0).ok(), &mut r);
             }
         }
         r.end();
@@ -177,11 +177,11 @@ pub unsafe extern "C" fn orekit_rs_orbit_differences(n: usize, choices: *const [
         let of = |set, angle| Variables::from_ids(set, angle).expect("kind of elements");
         let part = |i: usize| std::array::from_fn(|k| x[i + k]);
         out.fill(f64::NAN);
-        let Some(orbit) = Orbit::with_rates_as(of(set, angle), part(0), part(6), KINDS[kept as usize], x[12]) else { continue };
+        let Ok(orbit) = Orbit::with_rates_as(of(set, angle), part(0), part(6), KINDS[kept as usize], x[12]) else { continue };
         let a = orbit.semi_major_axis();
-        let rows = orbit.differences(of(other, by), points as usize, x[13], |o| { o.acceleration()?; let (p, v) = (o.position, o.velocity); Some([p.x, p.y, p.z, v.x, v.y, v.z, o.semi_major_axis()]) });
-        if let Some(rows) = rows { out[..42].copy_from_slice(rows.as_flattened()); }
-        if let Some([slope]) = (Differences { points: points as usize, step: x[13] }).slopes(a, |x| Some([x * x * x - 2.0 / x])) { out[42] = slope; }
+        let rows = orbit.differences(of(other, by), points as usize, x[13], |o| { o.acceleration()?; let (p, v) = (o.position, o.velocity); Ok([p.x, p.y, p.z, v.x, v.y, v.z, o.semi_major_axis()]) });
+        if let Ok(rows) = rows { out[..42].copy_from_slice(rows.as_flattened()); }
+        if let Ok([slope]) = (Differences { points: points as usize, step: x[13] }).slopes(a, |x| Ok([x * x * x - 2.0 / x])) { out[42] = slope; }
     }
 }
 
@@ -203,16 +203,16 @@ pub unsafe extern "C" fn orekit_rs_blended_orbits(kind: i32, n: usize, mu: f64, 
             if bare {
                 let [from, to, at] = std::array::from_fn(|k| dates[k].shifted(shifts[k].value()));
                 let orbit = |p: &FieldPlace<T>| Orbit::from_motion(Variables::Cartesian, p.position.plain(), p.velocity.plain(), crate::math::Vector3::ZERO, mu);
-                let found = orbit(&places[0]).zip(orbit(&places[1])).and_then(|(a, b)| blend([(from, &a), (to, &b)], at, step, |o, from| o.shifted(at.since(from))));
-                match found.and_then(|o| Some([o.position, o.velocity, o.acceleration()?])) { Some(all) => for v in all { r.all([v.x, v.y, v.z]); }, None => r.nothing::<f64>(9) }
+                let found = orbit(&places[0]).ok().zip(orbit(&places[1]).ok()).and_then(|(a, b)| blend([(from, &a), (to, &b)], at, step, |o, from| o.shifted(at.since(from))).ok());
+                match found.and_then(|o| Some([o.position, o.velocity, o.acceleration().ok()?])) { Some(all) => for v in all { r.all([v.x, v.y, v.z]); }, None => r.nothing::<f64>(9) }
             } else {
                 let [from, to, at] = std::array::from_fn(|k| FieldEpoch::from(dates[k]).shifted_by(shifts[k]));
                 let orbit = |p: &FieldPlace<T>, at| FieldOrbit::from_place(Variables::Cartesian, *p, at, T::from(mu));
-                let found = orbit(&places[0], from).zip(orbit(&places[1], to)).and_then(|(a, b)| field_blend([&a, &b], &at, step, |o| {
+                let found = orbit(&places[0], from).ok().zip(orbit(&places[1], to).ok()).and_then(|(a, b)| field_blend([&a, &b], &at, step, |o| {
                     let tree = FieldTree::new(tree());
-                    let state = Analytical::kepler(&tree, o.clone(), Tree::GCRF).ok()?.propagate(&at).ok()?;
-                    state.orbit().cloned()
-                }));
+                    let state = Analytical::kepler(&tree, o.clone(), Tree::GCRF).map_err(|e| crate::errors::Error::told(e.to_string()))?.propagate(&at).map_err(|e| crate::errors::Error::told(e.to_string()))?;
+                    Ok(state.orbit().expect("an orbit").clone())
+                }).ok());
                 describe(found, dates[2], &mut r);
             }
             r.end();

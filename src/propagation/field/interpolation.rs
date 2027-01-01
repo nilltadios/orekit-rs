@@ -70,7 +70,7 @@ impl Interpolator {
                     return Err(Error::Frames(a, b));
                 }
                 let orbits: Vec<_> = near.iter().filter_map(|s| s.orbit().cloned()).collect();
-                let orbit = FieldOrbit::interpolate(&orbits, at, &part.rules, part.derivatives).ok_or(Error::Samples)?;
+                let orbit = FieldOrbit::interpolate(&orbits, at, &part.rules, part.derivatives).ok().ok_or(Error::Samples)?;
                 FieldPath::Orbit(if *frame == part.frame { orbit } else { tree.orbit(&orbit, *frame, part.frame)? }, part.frame)
             }
             (FieldPath::Free(_), _, Some(part)) => {

@@ -80,13 +80,13 @@ impl<T: Scalar> FieldPath<T> {
     pub fn frame(&self) -> Frame { match self { Self::Orbit(_, frame) => *frame, Self::Free(place) => place.frame } }
 
     /// None where Orekit finds no place for the elements, as for all functions about places here.
-    pub fn position(&self) -> Option<Triple<T>> { match self { Self::Orbit(orbit, _) => orbit.position(), Self::Free(place) => Some(place.stamped.place.position) } }
+    pub fn position(&self) -> Option<Triple<T>> { match self { Self::Orbit(orbit, _) => orbit.position().ok(), Self::Free(place) => Some(place.stamped.place.position) } }
     pub fn velocity(&self) -> Option<Triple<T>> { Some(self.stamped()?.place.velocity) }
     /// Position, velocity and acceleration. The position can have other last digits than [`FieldPath::position`].
-    pub fn stamped(&self) -> Option<StampedPlace<T>> { match self { Self::Orbit(orbit, _) => orbit.stamped(), Self::Free(place) => Some(place.stamped) } }
+    pub fn stamped(&self) -> Option<StampedPlace<T>> { match self { Self::Orbit(orbit, _) => orbit.stamped().ok(), Self::Free(place) => Some(place.stamped) } }
 
-    pub fn shifted(&self, dt: f64) -> Option<Self> { Some(match self { Self::Orbit(orbit, frame) => Self::Orbit(orbit.shifted(dt)?, *frame), Self::Free(place) => Self::Free(place.shifted(dt)) }) }
-    pub fn shifted_by(&self, dt: T) -> Option<Self> { Some(match self { Self::Orbit(orbit, frame) => Self::Orbit(orbit.shifted_by(dt)?, *frame), Self::Free(place) => Self::Free(place.shifted_by(dt)) }) }
+    pub fn shifted(&self, dt: f64) -> Option<Self> { Some(match self { Self::Orbit(orbit, frame) => Self::Orbit(orbit.shifted(dt).ok()?, *frame), Self::Free(place) => Self::Free(place.shifted(dt)) }) }
+    pub fn shifted_by(&self, dt: T) -> Option<Self> { Some(match self { Self::Orbit(orbit, frame) => Self::Orbit(orbit.shifted_by(dt).ok()?, *frame), Self::Free(place) => Self::Free(place.shifted_by(dt)) }) }
 
     pub fn position_in(&self, tree: &FieldTree<'_, T>, frame: Frame) -> Result<Triple<T>, Error> { self.position_at(tree, &self.at(), frame) }
     pub fn stamped_in(&self, tree: &FieldTree<'_, T>, frame: Frame) -> Result<StampedPlace<T>, Error> {
@@ -190,7 +190,7 @@ impl<T: Scalar> FieldState<T> {
 
     pub fn fixed(state: &PlainState) -> Result<Self, Error> {
         let path = match &state.path {
-            PlainPath::Orbit(orbit) => FieldPath::Orbit(FieldOrbit::fixed(orbit, state.date).ok_or(Error::Orbit)?, state.frame),
+            PlainPath::Orbit(orbit) => FieldPath::Orbit(FieldOrbit::fixed(orbit, state.date).ok().ok_or(Error::Orbit)?, state.frame),
             PlainPath::Free(place) => FieldPath::Free(FieldAbsolute { frame: state.frame, stamped: StampedPlace::fixed(state.date, *place) }),
         };
         Ok(Self {
@@ -206,7 +206,7 @@ impl<T: Scalar> FieldState<T> {
         let path = match fixed.path {
             FieldPath::Orbit(o, frame) => {
                 let elements = FieldElements { variables: o.variables, values: from_fn(|i| number(i, o.values[i].value())) };
-                FieldPath::Orbit(FieldOrbit::with_rates(elements, o.rates, o.at, o.mu).ok_or(Error::Orbit)?, frame)
+                FieldPath::Orbit(FieldOrbit::with_rates(elements, o.rates, o.at, o.mu).ok().ok_or(Error::Orbit)?, frame)
             }
             FieldPath::Free(mut free) => {
                 let place = &mut free.stamped.place;
@@ -221,7 +221,7 @@ impl<T: Scalar> FieldState<T> {
     /// The values alone, if path and attitude match. As in Orekit the mass does not change any more (finding F413).
     pub fn plain(&self, tree: &Tree) -> Result<PlainState, Error> {
         let (date, path) = match &self.path {
-            FieldPath::Orbit(orbit, _) => { let (date, orbit) = orbit.plain().ok_or(Error::Orbit)?; (date, PlainPath::Orbit(orbit)) }
+            FieldPath::Orbit(orbit, _) => { let (date, orbit) = orbit.plain().ok().ok_or(Error::Orbit)?; (date, PlainPath::Orbit(orbit)) }
             FieldPath::Free(place) => { let (date, place) = place.stamped.plain(); (date, PlainPath::Free(place)) }
         };
         let attitude = self.attitude.stamped.plain();

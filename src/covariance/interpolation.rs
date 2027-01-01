@@ -1,5 +1,6 @@
 //! Interpolation of covariances between dates: `StateCovarianceBlender` and `StateCovarianceKeplerianHermiteInterpolator`.
 use super::{change_frame, change_type, convert_at, LocalFrame, Reference, Representation};
+use crate::errors::{Error, Hipparchus};
 use crate::frames::{Frame, Tree};
 use crate::lof::Lof;
 use crate::interpolation::{hermite, orbit, Nodes};
@@ -18,14 +19,14 @@ pub enum SmoothStep {
 }
 
 impl SmoothStep {
-    /// `None` outside of 0 to 1.
-    pub(crate) fn weight(self, x: f64) -> Option<f64> {
-        if !unit(x) { return None; }
+    /// For a place between 0 and 1.
+    pub(crate) fn weight(self, x: f64) -> Result<f64, Error> {
+        if !unit(x) { return Err(Error::new(Hipparchus::InputExpectedBetweenZeroAndOneIncluded, [x.into()])); }
         let Self::Order(n) = self else {
-            return Some(if (0.0..=0.5).contains(&x) { 2.0 * x * x } else { 4.0 * x - 2.0 * x * x - 1.0 });
+            return Ok(if (0.0..=0.5).contains(&x) { 2.0 * x * x } else { 4.0 * x - 2.0 * x * x - 1.0 });
         };
         let all = self.coefficients(n);
-        Some(all[..=2 * n].iter().rev().fold(all[2 * n + 1], |y, c| x * y + c))
+        Ok(all[..=2 * n].iter().rev().fold(all[2 * n + 1], |y, c| x * y + c))
     }
 
     /// Of the polynomial of order `2n + 1`, from the constant term on.
@@ -109,7 +110,7 @@ impl Interpolator {
                     convert_at(&transform_covariance(&transition, &equinoctial(i)?), &here, EQUINOCTIAL, CARTESIAN)
                 };
                 let (a, b) = (moved(0)?, moved(1)?);
-                let w = step.weight(date.since(dates[0]) / dates[1].since(dates[0])).filter(|&w| unit(w))?;
+                let w = step.weight(date.since(dates[0]) / dates[1].since(dates[0])).ok().filter(|&w| unit(w))?;
                 (here, from_fn(|i| from_fn(|j| a[i][j] * (1.0 - w) + b[i][j] * w)), Variables::Cartesian)
             }
             Method::Hermite => {

@@ -93,7 +93,7 @@ impl<T: Scalar> FieldBroadcast<T> {
     pub fn through(&self, tree: &FieldTree<'_, T>, path: &FieldPath<T>, fixed: Frame) -> Result<Self, Error> {
         let FieldPath::Orbit(orbit, frame) = path else { return Err(Error::Path) };
         let frozen = Frozen::new(tree.plain(), *frame, fixed, orbit.at.date);
-        let there = orbit.stamped().ok_or(Error::Orbit)?.place;
+        let there = orbit.stamped().ok().ok_or(Error::Orbit)?.place;
         let target = if orbit.at.has_zero_field() { FieldTransform::fixed(&FullTransform::IDENTITY.inverse().then(&frozen.0.then(&FullTransform::IDENTITY))) }
             else { FieldTransform::IDENTITY.inverse().then(&FieldTransform::fixed(&frozen.0).then(&FieldTransform::IDENTITY)) }.apply(there);
         let from_earth = FieldTransform::fixed(&frozen.from_earth(tree.plain(), *frame, fixed, self.toe.date));
@@ -253,7 +253,7 @@ impl<T: Scalar> Formula<T> for Navigation<T> {
     fn frame(&self) -> Option<Frame> { Some(self.inertial) }
     fn path(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<FieldPath<T>, Error> {
         let place = tree.transform::<FieldTransform<T>>(self.fixed, self.inertial, at)?.apply(self.message.place(self.message.after(at)));
-        let orbit = FieldOrbit::from_place(Variables::Keplerian(Anomaly::Eccentric), place, *at, self.message.mu).ok_or(Error::Orbit)?;
+        let orbit = FieldOrbit::from_place(Variables::Keplerian(Anomaly::Eccentric), place, *at, self.message.mu).ok().ok_or(Error::Orbit)?;
         FieldPath::on_orbit(tree.plain(), orbit, self.inertial)
     }
     fn mass(&self, _: &FieldTree<'_, T>, _: &FieldEpoch<T>) -> Result<T, Error> { Ok(self.mass) }

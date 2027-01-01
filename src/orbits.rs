@@ -16,6 +16,7 @@ pub use equinoctial::Equinoctial;
 pub use orbit::Orbit;
 pub(crate) use orbit::is_fall;
 
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::math::fast::{self, asinh, atan, atan2, cbrt, normalize_angle, sin, sin_cos, sinh, tanh};
 use crate::math::lanes::{sum_of_products, Lanes};
 use crate::math::Vector3;
@@ -160,21 +161,23 @@ fn hyperbolic_from_mean(e: f64, mean: f64) -> f64 {
 pub trait Elements: Copy {
     fn new(elements: [f64; 6], kind: Anomaly) -> Self;
     fn elements(&self) -> [f64; 6];
-    /// True where Orekit refuses to build the orbit.
-    fn refused(&self) -> bool;
+    /// What Orekit says if it does not build the orbit.
+    fn check(&self) -> Result<(), Error>;
+    /// Whether Orekit refuses to build the orbit.
+    fn refused(&self) -> bool { self.check().is_err() }
     /// The angle converted to another kind.
     fn angle(&self, kind: Anomaly) -> f64;
-    /// Elements of the orbit through a position and velocity, for central attraction `mu`; `None` if these elements
-    /// cannot describe it.
-    fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self>;
+    /// Elements of the orbit through a position and velocity, for central attraction `mu`, if these elements can
+    /// describe it.
+    fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Result<Self, Error>;
     /// The same, rounded as when Orekit converts a `CartesianOrbit` instead of coordinates.
-    fn from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> { Self::from_state(p, v, mu, kind) }
+    fn from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Result<Self, Error> { Self::from_state(p, v, mu, kind) }
     fn position_velocity(&self, mu: f64) -> (Vector3, Vector3);
     /// What Orekit makes of a `CartesianOrbit`: elements with the kind of angle it keeps, and the position and velocity it then gives.
-    fn converted(p: Vector3, v: Vector3, mu: f64) -> Option<(Self, [Vector3; 2])> {
+    fn converted(p: Vector3, v: Vector3, mu: f64) -> Result<(Self, [Vector3; 2]), Error> {
         let k = Self::from_cartesian_orbit(p, v, mu, Anomaly::True)?;
         let (p, v) = k.position_velocity(mu);
-        Some((k, [p, v]))
+        Ok((k, [p, v]))
     }
     /// The same orbit `dt` seconds later, with the kind of angle Orekit then uses.
     fn shifted(&self, mu: f64, dt: f64) -> Self;
@@ -182,10 +185,10 @@ pub trait Elements: Copy {
     /// Partial derivatives with this kind of angle, given the position and velocity of these elements.
     fn jacobian(&self, kind: Anomaly, mu: f64, p: Vector3, v: Vector3) -> Partials;
     /// The same for the orbit through a position and velocity, rounded as when Orekit converts a `CartesianOrbit`.
-    fn jacobian_from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Partials> {
+    fn jacobian_from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Result<Partials, Error> {
         let k = Self::from_cartesian_orbit(p, v, mu, Anomaly::True)?;
         let (p, v) = k.position_velocity(mu);
-        Some(k.jacobian(kind, mu, p, v))
+        Ok(k.jacobian(kind, mu, p, v))
     }
 }
 
@@ -219,6 +222,28 @@ pub struct Response {
     /// Rate of the angle in two-body motion (rad/s).
     pub rate: f64,
 }
+
+/// What Orekit says of circular and equinoctial elements for an orbit that is not closed, from this class of its orbits.
+#[cold]
+pub(crate) fn not_closed(class: &str) -> Error { Error::new(Orekit::HyperbolicOrbitNotHandledAs, [format!("org.orekit.orbits.{class}").into()]) }
+
+/// For a semi-major axis and an eccentricity that do not belong to the same kind of orbit.
+#[cold]
+pub(crate) fn wrong_conic(a: f64, e: f64) -> Error { Error::new(Orekit::OrbitAEMismatchWithConicType, [a.into(), e.into()]) }
+
+#[cold]
+pub(crate) fn negative_eccentricity(e: f64) -> Error { Error::new(Orekit::InvalidParameterRange, ["eccentricity".into(), e.into(), 0.0.into(), f64::INFINITY.into()]) }
+
+/// For a true anomaly that a hyperbola does not reach.
+#[cold]
+pub(crate) fn beyond_hyperbola(truth: f64, e: f64) -> Error {
+    let most = fast::acos(-1.0 / e);
+    Error::new(Orekit::OrbitAnomalyOutOfHyperbolicRange, [truth.into(), e.into(), (-most).into(), most.into()])
+}
+
+/// For the angle of Cartesian coordinates, for which Orekit has no function.
+#[cold]
+pub(crate) fn no_angle() -> Error { Error::unchecked("Cartesian coordinates have no angle") }
 
 /// Mean motion (rad/s).
 pub(crate) fn mean_motion(a: f64, mu: f64) -> f64 { let a = a.abs(); (mu / a).sqrt() / a }
@@ -259,23 +284,29 @@ fn axes([(sr, cr), (sp, cp), (si, ci)]: [(f64, f64); 3]) -> [Vector3; 2] {
 }
 
 impl Elements for Keplerian {
-    fn converted(p: Vector3, v: Vector3, mu: f64) -> Option<(Self, [Vector3; 2])> { Some((Self::from_cartesian_orbit(p, v, mu, Anomaly::Eccentric)?, [p, v])) }
+    fn converted(p: Vector3, v: Vector3, mu: f64) -> Result<(Self, [Vector3; 2]), Error> { Ok((Self::from_cartesian_orbit(p, v, mu, Anomaly::Eccentric)?, [p, v])) }
     fn new([a, e, i, perigee, node, anomaly]: [f64; 6], kind: Anomaly) -> Self { Self { a, e, i, perigee, node, anomaly, kind } }
     fn elements(&self) -> [f64; 6] { [self.a, self.e, self.i, self.perigee, self.node, self.anomaly] }
     fn angle(&self, kind: Anomaly) -> f64 { convert_anomaly(self.kind, self.anomaly, self.e, kind) }
 
-    fn refused(&self) -> bool {
+    fn check(&self) -> Result<(), Error> {
         let (a, e) = (self.a, self.e);
+        if a * (1.0 - e) < 0.0 { return Err(wrong_conic(a, e)); }
+        if e < 0.0 { return Err(negative_eccentricity(e)); }
         // Orekit takes a semi-major axis that is not a number for one of a hyperbola here
-        a * (1.0 - e) < 0.0 || e < 0.0 || (a <= 0.0 || a.is_nan()) && 1.0 + e * fast::cos(self.angle(Anomaly::True)) <= 0.0
+        if a <= 0.0 || a.is_nan() {
+            let truth = self.angle(Anomaly::True);
+            if 1.0 + e * fast::cos(truth) <= 0.0 { return Err(beyond_hyperbola(truth, e)); }
+        }
+        Ok(())
     }
 
-    fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> {
+    fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Result<Self, Error> {
         let up = Vector3::new(0.0, 0.0, 1.0);
         let momentum = p.cross(v);
         let m2 = momentum.norm_sq();
         // straight up or down
-        if m2 == 0.0 { return None; }
+        if m2 == 0.0 { return Err(Hipparchus::ZeroNorm.into()); }
         let i = momentum.angle(up);
         let node = up.cross(momentum).alpha();
         let r = p.norm_sq().sqrt();
@@ -295,7 +326,7 @@ impl Elements for Keplerian {
         let y = p.dot(momentum.cross(towards_node)) / m2.sqrt();
         let truth = convert_anomaly(Anomaly::Eccentric, eccentric, e, Anomaly::True);
         let anomaly = if kind == Anomaly::True { truth } else { convert_anomaly(Anomaly::Eccentric, eccentric, e, kind) };
-        Some(Self { a, e, i, perigee: atan2(y, x) - truth, node, anomaly, kind })
+        Ok(Self { a, e, i, perigee: atan2(y, x) - truth, node, anomaly, kind })
     }
 
     fn jacobian(&self, kind: Anomaly, mu: f64, p: Vector3, v: Vector3) -> Partials {
@@ -312,8 +343,8 @@ impl Elements for Keplerian {
         partials
     }
 
-    fn jacobian_from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Partials> {
-        Some(Self::from_state(p, v, mu, Anomaly::Eccentric)?.jacobian(kind, mu, p, v))
+    fn jacobian_from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Result<Partials, Error> {
+        Ok(Self::from_state(p, v, mu, Anomaly::Eccentric)?.jacobian(kind, mu, p, v))
     }
 
     fn position_velocity(&self, mu: f64) -> (Vector3, Vector3) {

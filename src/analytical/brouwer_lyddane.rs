@@ -184,7 +184,7 @@ impl BrouwerLyddane {
         };
         mean_elements((orbit, None), target, field.radius, search, theory, |x| {
             let (p, v) = state(x, orbit_mu);
-            Some((Keplerian::from_state(p, v, orbit_mu, Anomaly::Eccentric)?, Some(x)))
+            Some((Keplerian::from_state(p, v, orbit_mu, Anomaly::Eccentric).ok()?, Some(x)))
         })
     }
 

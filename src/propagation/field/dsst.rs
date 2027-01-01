@@ -57,7 +57,7 @@ impl<'a> MeanForce<'a> {
         let (at, frame) = (state.at(), state.frame());
         let force = self.whole().ok_or(Error::Orbit)?;
         let acceleration = |values: [T; 6], mu: T| {
-            let path = FieldPath::Orbit(FieldOrbit::new(FieldElements { variables: ELEMENTS, values }, at, mu).ok_or(Error::Orbit)?, frame);
+            let path = FieldPath::Orbit(FieldOrbit::new(FieldElements { variables: ELEMENTS, values }, at, mu).ok().ok_or(Error::Orbit)?, frame);
             let turn = FieldTurn { rotation: law.rotation(tree, &path, &at, frame)?, rate: Triple::ZERO, acceleration: Triple::ZERO };
             let there = FieldState::new(tree.plain(), path, FieldAttitude { frame, stamped: turn.at(at) }, state.mass)?;
             Ok(force.push(tree, &there)?.map_or(Triple::ZERO, |push| push.acceleration))
@@ -109,15 +109,15 @@ struct Averages<'a, T> { forces: Rc<Vec<RefCell<Acting<'a, T>>>>, used: RefCell<
 fn auxiliary<T: Term + Scalar>(orbit: &FieldOrbit<T>) -> Result<Auxiliary<T>, Error> {
     use Element::*;
     let mut all = [T::ZERO; 7];
-    for (x, element) in all.iter_mut().zip([SemiMajorAxis, Ex, Ey, Hx, Hy, Longitude(Anomaly::Mean), Eccentricity]) { *x = orbit.get(element).ok_or(Error::Orbit)?; }
+    for (x, element) in all.iter_mut().zip([SemiMajorAxis, Ex, Ey, Hx, Hy, Longitude(Anomaly::Mean), Eccentricity]) { *x = orbit.get(element).ok().ok_or(Error::Orbit)?; }
     // Orekit always has the other longitudes too, and refuses an orbit for which the equation of Kepler has no solution, whether a force needs them or not
-    orbit.get(Longitude(Anomaly::Eccentric)).ok_or(Error::Orbit)?;
+    orbit.get(Longitude(Anomaly::Eccentric)).ok().ok_or(Error::Orbit)?;
     let [a, k, h, q, p, longitude, e] = all;
     Ok(Auxiliary { e, ..Auxiliary::new([a, k, h, q, p, longitude]) })
 }
 
 /// The elements after a conversion, which rounds them in another way than [`auxiliary`] does.
-fn mean_elements<T: Term + Scalar>(orbit: &FieldOrbit<T>) -> Result<[T; 6], Error> { Ok(orbit.convert(ELEMENTS).and_then(|m| m.elements().with_angle(Anomaly::Mean)).ok_or(Error::Orbit)?.values) }
+fn mean_elements<T: Term + Scalar>(orbit: &FieldOrbit<T>) -> Result<[T; 6], Error> { Ok(orbit.convert(ELEMENTS).and_then(|m| m.elements().with_angle(Anomaly::Mean)).ok().ok_or(Error::Orbit)?.values) }
 
 /// The axes of a body in the frame of an orbit. For the angle of the body in the rates Orekit turns x and y as vectors with derivatives, otherwise as plain ones, which rounds differently.
 fn axes<T: Scalar>(tree: &FieldTree<'_, T>, body: Frame, frame: Frame, at: &FieldEpoch<T>, for_rates: bool) -> Result<[Triple<T>; 3], Error> {
@@ -164,7 +164,7 @@ impl<'a, T: Term + Scalar> Acting<'a, T> {
             (MeanForce::Body(body, gm), Work::Body(t)) => t.rates(x, T::from(*gm), T::from(mu), body.stamped_at(tree, at, frame)?.place.position),
             (force, Work::Push(rule)) => {
                 let (reach, mu) = (force.reach(tree, at, frame)?, T::from(mu));
-                let limits = reach.limits(x, orbit.get(Element::Longitude(Anomaly::True)).ok_or(Error::Orbit)?);
+                let limits = reach.limits(x, orbit.get(Element::Longitude(Anomaly::True)).ok().ok_or(Error::Orbit)?);
                 let given = mean_elements(orbit)?;
                 force.pushed(tree, law, state, |push| reach.rates(x, given, mu, limits, rule, &mut |elements, mu| push(elements, mu)))?
             }
@@ -189,7 +189,7 @@ impl<'a, T: Term + Scalar> Acting<'a, T> {
                     let reach = force.reach(tree, &at, *frame)?;
                     slot.angle = Angle::True(3);
                     let given = mean_elements(orbit)?;
-                    let truth = orbit.get(Element::Longitude(Anomaly::True)).ok_or(Error::Orbit)?;
+                    let truth = orbit.get(Element::Longitude(Anomaly::True)).ok().ok_or(Error::Orbit)?;
                     force.pushed(tree, law, state, |push| reach.short_period(&x, given, T::from(mu), truth, *rule, &mut |elements, mu| push(elements, mu)))?
                 }
                 _ => return Err(Error::Orbit),
@@ -238,7 +238,7 @@ impl<'a, T: Term + Scalar> Acting<'a, T> {
         let (at, spans) = (orbit.at, spans.borrow());
         let slot = spans.at(&at);
         let count = slot.terms.first().ok_or(Error::Samples)?.len();
-        let of = |kind| orbit.get(Element::Longitude(kind)).ok_or(Error::Orbit);
+        let of = |kind| orbit.get(Element::Longitude(kind)).ok().ok_or(Error::Orbit);
         let longitudes = [of(Anomaly::Mean)?, of(Anomaly::Eccentric)?, of(Anomaly::True)?];
         let since: Vec<T> = slot.dates.iter().map(|d| d.since(&at)).collect();
         let term = |i: usize| slot.value(&since, i);
@@ -274,17 +274,17 @@ impl<'a, T: Term + Scalar> Averaging<'a, T> for Averages<'a, T> {
         /// Radius of the Earth (m), below which Orekit does not look.
         const RADIUS: f64 = 6378136.6;
         if orbit.semi_major_axis().value() < RADIUS { return Err(crate::analytical::Rejected::BelowReferenceRadius.into()); }
-        let mean = settle(&orbit.convert(ELEMENTS).ok_or(Error::Orbit)?, SEARCH.tolerance, SEARCH.limit, |mean| {
+        let mean = settle(&orbit.convert(ELEMENTS).ok().ok_or(Error::Orbit)?, SEARCH.tolerance, SEARCH.limit, |mean| {
             let terms = self.begin_all(tree, mean, frame, true)?;
             // the mass has no derivatives here, as in Orekit
             self.renew_all(tree, law, &[FieldState { path: FieldPath::Orbit(mean.clone(), frame), mass: T::from(state.mass.value()), extra: Default::default(), rates: Default::default(), ..state.clone() }])?;
-            let elements = mean.convert(ELEMENTS).and_then(|m| m.elements().with_angle(Anomaly::Mean)).ok_or(Error::Orbit)?;
+            let elements = mean.convert(ELEMENTS).and_then(|m| m.elements().with_angle(Anomaly::Mean)).ok().ok_or(Error::Orbit)?;
             let mut y = elements.values;
             self.add(tree, &terms, mean, frame, &mut y)?;
-            FieldOrbit::new(FieldElements { variables: ELEMENTS, values: y }, mean.at, mean.mu).ok_or(Error::Orbit)
+            FieldOrbit::new(FieldElements { variables: ELEMENTS, values: y }, mean.at, mean.mu).ok().ok_or(Error::Orbit)
         })?;
         // Orekit gives the mean orbit in the variables of the osculating one, which can change last digits
-        let mean = mean.convert(orbit.variables).ok_or(Error::Orbit)?;
+        let mean = mean.convert(orbit.variables).ok().ok_or(Error::Orbit)?;
         Ok(FieldState { path: FieldPath::Orbit(mean, frame), mass_rate: T::ZERO, rates: Default::default(), ..state.clone() })
     }
 
@@ -319,10 +319,10 @@ pub fn osculating_state<T: Term + Scalar>(tree: &FieldTree<'_, T>, law: &dyn Fie
     let (orbit, frame) = orbit_of(&mean.path)?;
     let averages = Averages::new(forces, orbit.mu.value());
     averages.begin(tree, law, mean, true)?;
-    let elements = orbit.convert(ELEMENTS).and_then(|m| m.with_angle(Anomaly::Mean)).ok_or(Error::Orbit)?;
+    let elements = orbit.convert(ELEMENTS).and_then(|m| m.with_angle(Anomaly::Mean)).ok().ok_or(Error::Orbit)?;
     let mut y = elements.values;
     averages.add_to(tree, orbit, frame, &mut y)?;
-    let osculating = FieldOrbit::with_rates(FieldElements { variables: ELEMENTS, values: y }, elements.rates, orbit.at, orbit.mu).ok_or(Error::Orbit)?;
+    let osculating = FieldOrbit::with_rates(FieldElements { variables: ELEMENTS, values: y }, elements.rates, orbit.at, orbit.mu).ok().ok_or(Error::Orbit)?;
     Ok(FieldState { path: FieldPath::Orbit(osculating, frame), mass_rate: T::ZERO, rates: Default::default(), ..mean.clone() })
 }
 

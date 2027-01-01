@@ -224,7 +224,7 @@ impl<T: Row> Watcher<'_, T> {
                 let (FieldPath::Orbit(orbit, frame), Some(place)) = (&state.path, state.path.stamped()) else { return Err(Error::Path) };
                 let FieldPlace { position, velocity, acceleration } = place.place;
                 let place = FieldPlace { position, velocity: velocity.scale(T::ONE + amount * 1e-5), acceleration };
-                let orbit = FieldOrbit::from_place(orbit.variables, place, orbit.at, orbit.mu).ok_or(Error::Orbit)?;
+                let orbit = FieldOrbit::from_place(orbit.variables, place, orbit.at, orbit.mu).ok().ok_or(Error::Orbit)?;
                 FieldState::new(&self.log.growing.tree, FieldPath::Orbit(orbit, *frame), state.attitude, state.mass)?
             }
             5 => new.with(NAMES[which as usize % 3], vec![amount]),
@@ -429,9 +429,9 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
                     Model::Navigation(Box::new(Analytical::navigation_from(tree, state, &message, fixed, laws[0].clone())?))
                 } else {
                     let FieldPath::Orbit(orbit, _) = path else { return Err(Error::Path) };
-                    let k = orbit.convert(Variables::Keplerian(Anomaly::Eccentric)).ok_or(Error::Orbit)?;
+                    let k = orbit.convert(Variables::Keplerian(Anomaly::Eccentric)).ok().ok_or(Error::Orbit)?;
                     let [a, e, i, pa, raan, _] = k.elements().values;
-                    (message.mu, message.elements) = (k.mu, [a, e, i, pa, raan, k.angle(Anomaly::Mean).ok_or(Error::Orbit)?]);
+                    (message.mu, message.elements) = (k.mu, [a, e, i, pa, raan, k.angle(Anomaly::Mean).ok().ok_or(Error::Orbit)?]);
                     Model::Navigation(Box::new(Analytical::navigation_with(tree, message, growing.frames[some(case.frame)], fixed, laws[0].clone(), mass)?))
                 })
             }),

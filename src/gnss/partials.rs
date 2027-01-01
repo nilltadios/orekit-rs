@@ -65,7 +65,7 @@ fn has_orbit<const N: usize>(state: &[[Gradient<N>; 3]; 2], found: &Orbiting, fr
     let [.., a] = earth.gcrf_to_itrf_full(date).inverse().apply([s.position, s.velocity, s.acceleration]);
     let a = frame.below_gcrf().map_or(a, |down| down.rotation.apply(a));
     let place = FieldPlace { position: p, velocity: v, acceleration: Triple::from(a) };
-    FieldOrbit::from_place(Variables::Keplerian(Anomaly::Eccentric), place, date.into(), number(mu)).is_some()
+    FieldOrbit::from_place(Variables::Keplerian(Anomaly::Eccentric), place, date.into(), number(mu)).ok().is_some()
 }
 
 /// The derivatives of position and velocity at the reference date by the six elements of the message.

@@ -1,5 +1,6 @@
 //! Equinoctial elements, regular for circular and equatorial orbits (except retrograde equatorial ones).
-use super::{argument, orbit::is_fall, mean_motion, Anomaly, Elements, Keplerian, Partials, Response};
+use super::{argument, orbit::is_fall, mean_motion, not_closed, Anomaly, Elements, Keplerian, Partials, Response};
+use crate::errors::{Error, Hipparchus};
 use crate::math::fast::{atan2, sin_cos, tan};
 use crate::math::matrix::least_squares;
 use crate::math::Vector3;
@@ -99,15 +100,15 @@ impl Equinoctial {
 impl Elements for Equinoctial {
     fn new([a, ex, ey, hx, hy, longitude]: [f64; 6], kind: Anomaly) -> Self { Self { a, ex, ey, hx, hy, longitude, kind } }
     fn elements(&self) -> [f64; 6] { [self.a, self.ex, self.ey, self.hx, self.hy, self.longitude] }
-    fn refused(&self) -> bool { self.ex * self.ex + self.ey * self.ey >= 1.0 }
+    fn check(&self) -> Result<(), Error> { if self.ex * self.ex + self.ey * self.ey >= 1.0 { Err(not_closed("EquinoctialOrbit")) } else { Ok(()) } }
     fn angle(&self, kind: Anomaly) -> f64 { Self::convert(self.kind, self.longitude, self.ex, self.ey, kind) }
 
-    fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> {
-        if is_fall(p, v) { return None; }
+    fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Result<Self, Error> {
         let r = p.norm();
         let energy = r * v.norm_sq() / mu;
         let a = r / (2.0 - energy);
-        if a <= 0.0 { return None; }
+        if a <= 0.0 { return Err(not_closed("EquinoctialParametersConverter")); }
+        if is_fall(p, v) { return Err(Hipparchus::CannotNormalizeAZeroNormVector.into()); }
         let w = p.cross(v).normalize();
         let d = 1.0 / (1.0 + w.z);
         let (c, s) = ((p.x - d * p.z * w.x) / r, (p.y - d * p.z * w.y) / r);
@@ -115,13 +116,13 @@ impl Elements for Equinoctial {
         let e2 = e_cos * e_cos + e_sin * e_sin;
         let (f, g) = (e_cos - e2, (1.0 - e2).sqrt() * e_sin);
         let k = Self { a, ex: a * (f * c + g * s) / r, ey: a * (f * s - g * c) / r, hx: -d * w.y, hy: d * w.x, longitude: atan2(s, c), kind: Anomaly::True };
-        Some(Self { longitude: k.angle(kind), kind, ..k })
+        Ok(Self { longitude: k.angle(kind), kind, ..k })
     }
 
-    fn from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> {
+    fn from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Result<Self, Error> {
         let w = p.cross(v).normalize();
         let (hx, hy) = if w.x * w.x + w.y * w.y == 0.0 && w.z < 0.0 { (f64::NAN, f64::NAN) } else { (-w.y / (1.0 + w.z), w.x / (1.0 + w.z)) };
-        Some(Self { hx, hy, ..Self::from_state(p, v, mu, kind)? })
+        Ok(Self { hx, hy, ..Self::from_state(p, v, mu, kind)? })
     }
 
     fn jacobian(&self, kind: Anomaly, mu: f64, p: Vector3, v: Vector3) -> Partials {

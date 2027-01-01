@@ -218,7 +218,7 @@ pub unsafe extern "C" fn orekit_rs_framed_attitudes(growing: &mut Growing, ephem
     // a transition begins with a state of its own, whose way can be rounded otherwise
     let at = |date: Epoch| -> Option<Box<Moving<'static>>> {
         Some(match (&orbit, coast) {
-            (Some(orbit), _) => Box::new(on_orbit(frame, orbit.as_ref()?.shifted(date.since(*start))?, date)),
+            (Some(orbit), _) => Box::new(on_orbit(frame, orbit.as_ref()?.shifted(date.since(*start)).ok()?, date)),
             (_, Some(coast)) => Box::new(Mover { frame, path: coasting(date, coasting(*start, *coast)(date)) }),
             _ => Box::new(Mover::origin(frame)),
         })
@@ -274,7 +274,7 @@ pub unsafe extern "C" fn orekit_rs_framed_field_attitudes(growing: &mut Growing,
         let frame = growing.frames[source as usize];
         let path: Box<dyn Whereabouts<T>> = match moves {
             0 => Box::new(AtOrigin(frame)),
-            1 => match FieldOrbit::from_place(Variables::Cartesian, FieldPlace::new(place.position, place.velocity), start.into(), T::from(mu)) { Some(orbit) => Box::new(FieldPath::Orbit(orbit, frame)), None => return 1 },
+            1 => match FieldOrbit::from_place(Variables::Cartesian, FieldPlace::new(place.position, place.velocity), start.into(), T::from(mu)) { Ok(orbit) => Box::new(FieldPath::Orbit(orbit, frame)), Err(_) => return 1 },
             _ => Box::new(FieldPath::Free(FieldAbsolute { frame, stamped: place.at(start.into()) })),
         };
         let [p, v, a] = place.plain();
@@ -282,7 +282,7 @@ pub unsafe extern "C" fn orekit_rs_framed_field_attitudes(growing: &mut Growing,
         let at = |date: Epoch| -> Option<Box<Moving<'static>>> {
             Some(match moves {
                 0 => Box::new(Mover::origin(frame)),
-                1 => Box::new(on_orbit(frame, Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, mu)?.shifted(date.since(start))?, date)),
+                1 => Box::new(on_orbit(frame, Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, mu).ok()?.shifted(date.since(start)).ok()?, date)),
                 _ => Box::new(Mover { frame, path: coasting(date, coast(date)) }),
             })
         };
@@ -360,7 +360,7 @@ pub unsafe extern "C" fn orekit_rs_relayed_attitudes(growing: &mut Growing, ephe
         let (place, frame) = (FieldPlace::new(x.vector::<T>(), x.vector()), growing.frames[source as usize]);
         let variables = if how >= 2 { Variables::Equinoctial(Anomaly::Mean) } else { Variables::Cartesian };
         let orbit = FieldOrbit::from_place(Variables::Cartesian, place, start.into(), T::from(mu));
-        let Some(orbit) = (if how >= 2 { orbit.and_then(|o| o.convert(variables)) } else { orbit }) else { return 0 };
+        let Ok(orbit) = (if how >= 2 { orbit.and_then(|o| o.convert(variables)) } else { orbit }) else { return 0 };
         let put = |s: &FieldState<T>, row: &mut [f64]| {
             let (mut r, turn) = (Results(row), s.attitude.stamped.turn);
             match s.path.position() { Some(p) => r.vector(p), None => r.nothing::<T>(3) }

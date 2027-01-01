@@ -95,7 +95,7 @@ impl<const N: usize> Ellipse<N> {
             if i == 5 { orbit.mean_motion() + x * ax + y * ay + z * az } else { x * ax + y * ay + z * az }
         });
         let rated = |v, d| First { v, d };
-        of[5] = argument(Origin::Longitude, Anomaly::Mean, rated(orbit.angle(Anomaly::Mean)?, of[5]), rated(orbit.e[0], of[1]), rated(orbit.e[1], of[2]), Anomaly::True)?.d;
+        of[5] = argument(Origin::Longitude, Anomaly::Mean, rated(orbit.angle(Anomaly::Mean)?, of[5]), rated(orbit.e[0], of[1]), rated(orbit.e[1], of[2]), Anomaly::True).ok()?.d;
         Some(Self { rates: Some(Rates { of: Some(of), place }), ..orbit })
     }
 
@@ -125,7 +125,7 @@ impl<const N: usize> Ellipse<N> {
         let Some(Rates { of: Some(of), .. }) = self.rates else { return Some(None) };
         let (p, v) = self.given()?;
         let rated = |v, d| First { v, d };
-        let longitude = argument(Origin::Longitude, self.kind, rated(self.longitude, of[5]), rated(self.e[0], of[1]), rated(self.e[1], of[2]), Anomaly::Mean)?.d;
+        let longitude = argument(Origin::Longitude, self.kind, rated(self.longitude, of[5]), rated(self.e[0], of[1]), rated(self.e[1], of[2]), Anomaly::Mean).ok()?.d;
         let [a, ex, ey, hx, hy, _] = of;
         let [.., x, y, z] = solve(self.jacobian(p, v), [a, ex, ey, hx, hy, longitude - self.mean_motion()])?;
         Some(Some(Triple([x, y, z])))

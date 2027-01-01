@@ -135,7 +135,7 @@ impl<'a> Satellite<'a> {
     /// On an orbit whose elements also change by other forces, if its rates say so. `None` where Orekit throws.
     pub(crate) fn moving(orbit: &Orbit, date: Epoch, clock: Clock<'a>) -> Option<Self> {
         let Variables::Equinoctial(kind) = orbit.variables else { return None };
-        let (acceleration, extra) = if orbit.forced { (orbit.acceleration()?, Some(orbit.extra_acceleration()?)) } else { (Vector3::ZERO, None) };
+        let (acceleration, extra) = if orbit.forced { (orbit.acceleration().ok()?, Some(orbit.extra_acceleration().ok()?)) } else { (Vector3::ZERO, None) };
         let elements = Some(Moved { orbit: Equinoctial::new(orbit.values, kind), again: None, extra, from_place: false });
         Some(Self { date, position: orbit.position, velocity: orbit.velocity, acceleration, mu: orbit.mu, clock, elements })
     }
@@ -166,11 +166,11 @@ impl<'a> Satellite<'a> {
             let (position, velocity) = (extra.scale(dt * dt / 2.0) + p, extra.scale(dt) + v);
             let r2 = position.norm_sq();
             let whole = extra + p.scale(-self.mu / (r2 * r2.sqrt()));
-            let mut moved = Self::moving(&Orbit::from_motion(Variables::Equinoctial(Anomaly::True), position, velocity, whole, self.mu)?, date, self.clock)?;
+            let mut moved = Self::moving(&Orbit::from_motion(Variables::Equinoctial(Anomaly::True), position, velocity, whole, self.mu).ok()?, date, self.clock)?;
             if let Some(e) = &mut moved.elements { e.from_place = true; }
             return Some(moved);
         }
-        let (p, v) = cartesian::shifted(self.position, self.velocity, self.mu, dt)?;
+        let (p, v) = cartesian::shifted(self.position, self.velocity, self.mu, dt).ok()?;
         if !has_other_forces(self.position, self.acceleration, self.mu) { return Some(Self { date, position: p, velocity: v, acceleration: Vector3::ZERO, ..*self }); }
         let r = self.position.norm();
         let other = self.acceleration + self.position.scale(self.mu / (r * r * r));

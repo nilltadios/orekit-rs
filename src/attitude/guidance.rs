@@ -171,12 +171,12 @@ impl Course {
     fn state(&self) -> Option<State> { match self { Self::Orbit(orbit) => state(orbit), Self::Straight(s) => Some(*s) } }
 
     /// The state later, with the acceleration on the way.
-    fn later(&self, dt: f64) -> Option<State> { match self { Self::Orbit(orbit) => state(&orbit.shifted_by(dt)?), Self::Straight(s) => Some(s.after(dt)) } }
+    fn later(&self, dt: f64) -> Option<State> { match self { Self::Orbit(orbit) => state(&orbit.shifted_by(dt).ok()?), Self::Straight(s) => Some(s.after(dt)) } }
 
     /// Position and velocity later, and the position alone.
     fn passing(&self, dt: f64) -> Option<([Vector3; 2], Vector3)> {
         Some(match self {
-            Self::Orbit(orbit) => { let there = orbit.shifted(dt)?; ([there.position, there.velocity], there.position_alone()) }
+            Self::Orbit(orbit) => { let there = orbit.shifted(dt).ok()?; ([there.position, there.velocity], there.position_alone()) }
             Self::Straight(s) => { let there = s.after(dt); ([there.position, there.velocity], there.position) }
         })
     }
@@ -197,7 +197,7 @@ enum From<'x> { Course(&'x Course, Epoch), Path(&'x Path) }
 /// What is around a satellite at one date.
 struct Here<'x, 'y, 'a> { world: &'x mut World<'y>, sky: Option<&'x (Sky<'a>, Frame)>, date: Epoch, from: From<'x>, earth: Option<Spin> }
 
-pub(super) fn state(orbit: &Orbit) -> Option<State> { Some(State { position: orbit.position, velocity: orbit.velocity, acceleration: orbit.acceleration()? }) }
+pub(super) fn state(orbit: &Orbit) -> Option<State> { Some(State { position: orbit.position, velocity: orbit.velocity, acceleration: orbit.acceleration().ok()? }) }
 
 impl Around for Here<'_, '_, '_> {
     fn satellite(&mut self) -> Option<State> {

@@ -39,7 +39,7 @@ fn states<T: Row>(tree: &FieldTree<'_, T>, x: &mut Numbers, dates: [Epoch; 2], [
     let variables = Variables::from_ids(set, angle).expect("kind of elements");
     let elements = FieldElements { variables, values };
     let made = match way { 0 => FieldOrbit::new(elements, at, mu), 1 => FieldOrbit::with_rates(elements, rates, at, mu), _ => FieldOrbit::from_place(variables, place, at, mu) };
-    let Some(orbit) = made else { return r.nothing::<T>(RESULTS - 41) };
+    let Ok(orbit) = made else { return r.nothing::<T>(RESULTS - 41) };
     for date in [&at, &other] { vector(tree.orbit_position_at(&orbit, orbit_in, date, to), r); }
     stamped(tree.orbit_place(&orbit, orbit_in, to), r);
     stamped(tree.orbit_place_at(&orbit, orbit_in, &other, to), r);

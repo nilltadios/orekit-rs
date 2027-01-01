@@ -240,10 +240,10 @@ impl Segment {
         let frame = names.states(tree, &self.metadata)?;
         if !tree.is_inertial(frame) { return Err(FrameError::NotInertial(tree.name(frame).into()).into()); }
         let orbit = match (self.keplerian(), self.state()) {
-            (Some(k), _) if !cartesian => Orbit::new(Variables::Keplerian(k.kind), [k.a, k.e, k.i, k.perigee, k.node, k.anomaly], self.own_mu().unwrap_or(mu)),
+            (Some(k), _) if !cartesian => Orbit::new(Variables::Keplerian(k.kind), [k.a, k.e, k.i, k.perigee, k.node, k.anomaly], self.own_mu().unwrap_or(mu)).ok(),
             (_, Some((_, state))) => {
                 let [p, v, a] = state.map(|[x, y, z]| Vector3::new(x, y, z));
-                Orbit::from_motion(if cartesian { Variables::Cartesian } else { Variables::Keplerian(Anomaly::True) }, p, v, a, mu)
+                Orbit::from_motion(if cartesian { Variables::Cartesian } else { Variables::Keplerian(Anomaly::True) }, p, v, a, mu).ok()
             }
             _ => None,
         };

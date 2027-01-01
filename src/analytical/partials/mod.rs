@@ -34,7 +34,7 @@ pub fn kepler(start: &Start, dates: &[Epoch], out: &mut [Rows<6>]) {
     let state = start.state();
     rows(start, dates, out, |dt| {
         if dt == 0.0 { return Some(state); }
-        kepler_ahead(state[0], state[1], number(start.mu), dt).map(|(p, v)| [p, v])
+        kepler_ahead(state[0], state[1], number(start.mu), dt).map(|(p, v)| [p, v]).ok()
     });
 }
 
@@ -279,7 +279,7 @@ impl<T: Varying> Circular<T> {
     }
 
     pub fn angle(&self, kind: Anomaly) -> Result<T, Rejected> {
-        argument(Origin::Latitude, self.kind, self.latitude, self.ex, self.ey, kind).ok_or(Rejected::EccentricLatitude)
+        argument(Origin::Latitude, self.kind, self.latitude, self.ex, self.ey, kind).ok().ok_or(Rejected::EccentricLatitude)
     }
 
     fn equinoctial(&self) -> Result<Equinoctial<T>, Rejected> {

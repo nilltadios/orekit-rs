@@ -304,7 +304,7 @@ impl Forces<'_> {
         let m = self.maneuvers?;
         let impulse = &m.impulses[i];
         if let Aim::Chaser { .. } = impulse.aim { return Some(*y); }
-        let [x0, x1, x2, v0, v1, v2, mass] = variables.to_cartesian(y, self.mu)?;
+        let [x0, x1, x2, v0, v1, v2, mass] = variables.to_cartesian(y, self.mu).ok()?;
         let (p, v) = (Vector3::new(x0, x1, x2), Vector3::new(v0, v1, v2));
         let q = impulse.attitude.as_ref().filter(|_| !(impulse.own && known)).map_or(turned, |law| self.attitude(law, impulse.own, date, [p, v], m.earth, work));
         let sign = if forward { 1.0 } else { -1.0 };
@@ -326,7 +326,7 @@ impl Forces<'_> {
 /// anomaly of a hyperbola, though it is not periodic, as in Orekit.
 fn near<E: Elements>(y: &State, kind: Anomaly, compared: Anomaly, angles: &[usize], p: Vector3, v: Vector3, mu: f64) -> Option<[f64; 6]> {
     let old = E::new([y[0], y[1], y[2], y[3], y[4], y[5]], kind);
-    let mut new = E::from_cartesian_orbit(p, v, mu, compared)?.elements();
+    let mut new = E::from_cartesian_orbit(p, v, mu, compared).ok()?.elements();
     for &i in angles { new[i] = normalize_angle(new[i], old.elements()[i]); }
     new[5] = normalize_angle(new[5], old.angle(compared));
     let new = E::new(new, compared);

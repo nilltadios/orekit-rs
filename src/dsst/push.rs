@@ -88,7 +88,7 @@ impl<const N: usize> Triple<Gradient<N>> {
 /// As Orekit's `FieldEquinoctialParametersConverter`.
 pub(crate) fn position_velocity<const N: usize>([a, ex, ey, hx, hy, mean]: [Gradient<N>; 6], mu: Gradient<N>) -> (Triple<Gradient<N>>, Triple<Gradient<N>>) {
     let one = Gradient::ONE;
-    let Some(eccentric) = smooth::argument(Origin::Longitude, Anomaly::Mean, mean, ex, ey, Anomaly::Eccentric) else { return (Triple([Gradient::constant(f64::NAN); 3]), Triple([Gradient::constant(f64::NAN); 3])) };
+    let Ok(eccentric) = smooth::argument(Origin::Longitude, Anomaly::Mean, mean, ex, ey, Anomaly::Eccentric) else { return (Triple([Gradient::constant(f64::NAN); 3]), Triple([Gradient::constant(f64::NAN); 3])) };
     let (hx2, hy2) = (hx.square(), hy.square());
     let size = one / (hx2 + one + hy2);
     let cross = hx * hy * size * 2.0;

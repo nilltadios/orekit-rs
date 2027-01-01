@@ -48,7 +48,7 @@ impl Errors {
         }
         if variables == Variables::Cartesian { return Ok(cartesian); }
         let Tolerances { absolute, relative } = cartesian;
-        let rows = orbit.convert(angle).and_then(|o| o.jacobian(angle)).ok_or(Error::NoOrbit)?;
+        let rows = orbit.convert(angle).and_then(|o| o.jacobian(angle)).ok().ok_or(Error::NoOrbit)?;
         let carried: [f64; 7] = from_fn(|i| rows.get(i).map_or(absolute[6], |row| (1..6).fold(row[0].abs() * absolute[0], |sum, j| sum + row[j].abs() * absolute[j])));
         if carried[..6].iter().any(|x| x.is_nan()) { return Err(Error::Singular); }
         let least = relative[..6].iter().fold(relative[6], |a, &b| min(a, b));

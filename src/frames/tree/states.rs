@@ -30,8 +30,8 @@ impl Tree<'_> {
 
     /// The velocity at `date` of a satellite on an orbit that is given at another one in the frame `from`. As in Orekit the change of frame is that at the date of the orbit (F293).
     pub fn orbit_velocity_at(&self, orbit: &Orbit, given: Epoch, from: Frame, date: Epoch, to: Frame) -> Option<Vector3> {
-        let orbit = if date == given { *orbit } else { orbit.shifted(date.since(given))? };
-        orbit.acceleration()?;
+        let orbit = if date == given { *orbit } else { orbit.shifted(date.since(given)).ok()? };
+        orbit.acceleration().ok()?;
         Some(self.position_velocity(from, to, given, orbit.position, orbit.velocity).1)
     }
 
@@ -41,16 +41,16 @@ impl Tree<'_> {
     pub fn orbit(&self, orbit: &Orbit, from: Frame, to: Frame, date: Epoch) -> Result<Orbit, FrameError> {
         if let Some(turning) = [from, to].into_iter().find(|&f| !self.is_inertial(f)) { return Err(FrameError::NotInertial(self.name(turning).into())); }
         let moved = || {
-            let (p, v, a) = (orbit.position, orbit.velocity, orbit.acceleration()?);
+            let (p, v, a) = (orbit.position, orbit.velocity, orbit.acceleration().ok()?);
             let [p, v, a] = if orbit.forced { self.state(from, to, date, [p, v, a]) } else {
                 let (p, v) = self.transform::<Transform>(from, to, date).position_velocity(p, v);
                 [p, v, Vector3::ZERO]
             };
-            let new = Orbit::from_motion(orbit.variables, p, v, a, orbit.mu)?;
+            let new = Orbit::from_motion(orbit.variables, p, v, a, orbit.mu).ok()?;
             let Some(kind) = orbit.variables.angle().filter(|_| new.variables != orbit.variables) else { return Some(new) };
             let (mut values, mut rates) = (new.values, new.rates);
-            (values[5], rates[5]) = new.angle(kind)?;
-            Orbit::with_rates(orbit.variables, values, rates, orbit.mu)
+            (values[5], rates[5]) = new.angle(kind).ok()?;
+            Orbit::with_rates(orbit.variables, values, rates, orbit.mu).ok()
         };
         moved().ok_or(FrameError::NoOrbit)
     }

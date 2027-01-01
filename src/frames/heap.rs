@@ -12,3 +12,7 @@ pub(crate) fn boxed<R>(compute: impl FnOnce() -> R) -> Box<R> { Box::new(compute
 /// The same for something that there may not be.
 #[inline(never)]
 pub(crate) fn boxed_some<R>(compute: impl FnOnce() -> Option<R>) -> Option<Box<R>> { compute().map(Box::new) }
+
+/// The same for something that can go wrong.
+#[inline(never)]
+pub(crate) fn boxed_ok<R, E>(compute: impl FnOnce() -> Result<R, E>) -> Result<Box<R>, E> { compute().map(Box::new) }

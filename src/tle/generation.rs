@@ -26,19 +26,19 @@ impl Tle {
 
     /// Only the elements, with angles as the search leaves them.
     pub(crate) fn mean_of(template: &Tle, epoch: Epoch, a: Option<f64>, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Keplerian, Rejected> {
-        let kepler = |p, v| Keplerian::from_state(p, v, MU, Anomaly::Eccentric).filter(|k| k.a > 0.0 && k.e < 1.0).ok_or(Rejected::NotElliptic);
+        let kepler = |p, v| Keplerian::from_state(p, v, MU, Anomaly::Eccentric).ok().filter(|k| k.a > 0.0 && k.e < 1.0).ok_or(Rejected::NotElliptic);
         let given = kepler(p, v)?;
         if a.unwrap_or(given.a) < Self::RADIUS { return Err(Rejected::BelowReferenceRadius); }
         let theory = |mean: Keplerian| {
             let (p, v) = Sgp4::new(template.with_elements(&mean, epoch, utc)).at(epoch).map_err(|_| Rejected::TooEccentric)?;
             let r = p.norm();
             let w = p.cross(v).normalize();
-            let e = Equinoctial::from_state(p, v, MU, Anomaly::True).ok_or(Rejected::NotElliptic)?;
+            let e = Equinoctial::from_state(p, v, MU, Anomaly::True).ok().ok_or(Rejected::NotElliptic)?;
             Ok([r / (2.0 - r * v.norm_sq() / MU), e.ex, e.ey, -w.y / (1.0 + w.z), w.x / (1.0 + w.z), e.longitude])
         };
         mean_elements(given, equinoctial(&given), 0.0, search, theory, |x| {
             let (p, v) = state(x, MU);
-            Keplerian::from_state(p, v, MU, Anomaly::Eccentric)
+            Keplerian::from_state(p, v, MU, Anomaly::Eccentric).ok()
         })
     }
 

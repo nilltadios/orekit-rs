@@ -191,9 +191,9 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
             // without a central body, and for the mass, Orekit gives no rates
             let mut slope = vec![0.0; 7];
             if let Some(variables) = variables {
-                let orbit = state.orbit()?.convert(variables)?;
+                let orbit = state.orbit()?.convert(variables).ok()?;
                 slope[..6].copy_from_slice(&orbit.rates);
-                if let Some(kind) = variables.angle() { slope[5] = orbit.angle(kind)?.1; }
+                if let Some(kind) = variables.angle() { slope[5] = orbit.angle(kind).ok()?.1; }
             }
             y.extend(beside(&integrated, state).ok()?);
             for e in &integrated { slope.extend(state.rates.get(e.name())?); }

@@ -91,7 +91,7 @@ impl Orders<'_> {
                 0 => for d in &f.drivers { log.driver(d); },
                 1 => { let k = self.size()?; let done = change(f.drivers.get_mut(k)?, self.c.int()?, self.c.double()?); log.outcome(done, |_, _| ()); }
                 // Orekit finds only here that it cannot place an orbit
-                2 => log.outcome(f.orbit().and_then(|o| o.acceleration().map(|_| o).ok_or(Error::NoOrbit)), |log, o| { log.date(f.date); log.six(&o); }),
+                2 => log.outcome(f.orbit().and_then(|o| o.acceleration().map(|_| o).ok().ok_or(Error::NoOrbit)), |log, o| { log.date(f.date); log.six(&o); }),
                 3 => { let orbit = self.orbit()?; let done = f.reset(&orbit, self.frame()?, self.c.date()?, self.world.tree); log.outcome(done, |_, _| ()); }
                 4 => log.outcome(f.by_elements(), |log, m| log.numbers(m.as_flattened())),
                 5 => log.outcome(f.by_coordinates(), |log, m| log.numbers(m.as_flattened())),

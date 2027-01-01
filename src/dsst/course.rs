@@ -59,7 +59,7 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
         if let Some((_, states)) = self.latest.filter(|l| l.0 == t) { return Some(states); }
         let mean = first(y);
         let elements = self.motion.short.as_ref().map_or(mean, |s| s.borrow().add_to(self.motion.start.shifted(t), &mean));
-        let there = if mean[6] > 0.0 && [&mean, &elements].iter().all(|e| Auxiliary::of(e).is_elliptic()) { ELEMENTS.to_cartesian(&elements, self.motion.averaged.mu()) } else { None };
+        let there = if mean[6] > 0.0 && [&mean, &elements].iter().all(|e| Auxiliary::of(e).is_elliptic()) { ELEMENTS.to_cartesian(&elements, self.motion.averaged.mu()).ok() } else { None };
         self.lost |= there.is_none();
         self.latest = Some((t, [elements, there?]));
         self.latest.map(|l| l.1)
@@ -77,7 +77,7 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
         if let Effect::Restart = effect { return Some((t, y)); }
         let (start, [elements, there]) = (self.motion.start, self.states(t, &y)?);
         let [a, ex, ey, hx, hy, longitude, mass] = elements;
-        let orbit = orbits::Orbit::new(ELEMENTS, [a, ex, ey, hx, hy, longitude], self.motion.averaged.mu())?;
+        let orbit = orbits::Orbit::new(ELEMENTS, [a, ex, ey, hx, hy, longitude], self.motion.averaged.mu()).ok()?;
         let new = self.watched.as_mut()?.watching.changed(effect, t, &there, orbit, mass)?;
         y[..7].copy_from_slice(&self.mean(&new)?);
         Some((new.date.since(start), y))

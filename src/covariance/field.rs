@@ -40,14 +40,14 @@ pub fn field_change_frame<T: Scalar>(tree: &FieldTree<'_, T>, covariance: &Matri
             (if at == b { c } else { between(&c, home, b)? }, At(b, Cartesian))
         }
         (Local(a), Local(b)) if a == b => (*covariance, to),
-        (Local(a), Local(b)) => (transform_covariance(&a.field_transform_to(b, &orbit.place()?)?.kinematic().jacobian(), covariance), to),
+        (Local(a), Local(b)) => (transform_covariance(&a.field_transform_to(b, &orbit.place().ok()?)?.kinematic().jacobian(), covariance), to),
     })
 }
 
 /// The covariance after a time (s) of two-body motion, in the same frame and variables.
 pub fn field_shifted<T: Scalar>(tree: &FieldTree<'_, T>, covariance: &Matrix<T>, orbit: &FieldOrbit<T>, home: Frame, about: Reference, dt: T) -> Option<Matrix<T>> {
     if let Reference::Frame(frame, variables) = about && tree.plain().is_inertial(frame) { return Some(transform_covariance(&transition(orbit, variables, dt)?, covariance)); }
-    let later = orbit.shifted_by(dt)?;
+    let later = orbit.shifted_by(dt).ok()?;
     let (at_home, there) = field_change_frame(tree, covariance, orbit, home, about, Reference::Frame(home, Variables::Cartesian))?;
     Some(field_change_frame(tree, &field_shifted(tree, &at_home, orbit, home, there, dt)?, &later, home, there, about)?.0)
 }
@@ -57,16 +57,16 @@ fn transition<T: Scalar>(orbit: &FieldOrbit<T>, variables: Variables, dt: T) -> 
     let known = FieldGradient::<T::Part, 6>::fixed;
     let values = array(orbit, variables)?;
     let varied = || FieldElements { variables, values: from_fn(|i| FieldGradient::variable(i, values[i].part())) };
-    let varied = boxed_some(|| FieldOrbit::new(varied(), FieldEpoch::from(orbit.at.date), known(orbit.mu.part())))?;
-    let later = boxed_some(|| varied.shifted_by(known(dt.part())))?;
+    let varied = boxed_some(|| FieldOrbit::new(varied(), FieldEpoch::from(orbit.at.date), known(orbit.mu.part())).ok())?;
+    let later = boxed_some(|| varied.shifted_by(known(dt.part())).ok())?;
     let later = boxed_some(|| array(&later, variables))?;
     Some(later.map(|x| x.d.map(T::whole)))
 }
 
 /// An orbit as six numbers.
 fn array<T: Scalar>(orbit: &FieldOrbit<T>, variables: Variables) -> Option<[T; 6]> {
-    let orbit = orbit.convert(variables)?;
+    let orbit = orbit.convert(variables).ok()?;
     let mut values = orbit.elements().values;
-    if let Some(kind) = variables.angle() { values[5] = orbit.angle(kind)?; }
+    if let Some(kind) = variables.angle() { values[5] = orbit.angle(kind).ok()?; }
     Some(values)
 }

@@ -1,5 +1,6 @@
 //! Constellations of satellites on circular orbits spread evenly around the Earth, as `WalkerConstellation` builds them.
 use super::{cartesian, Elements};
+use crate::errors::{Error, Orekit};
 use crate::math::{Convention, Rotation, Vector3};
 use std::f64::consts::PI;
 
@@ -20,9 +21,13 @@ pub struct Slot { pub satellite: f64, pub plane: i32 }
 pub type State = [Vector3; 2];
 
 impl Walker {
-    /// `None` unless the satellites can be shared out evenly.
-    pub fn new(total: i32, planes: i32, phasing: i32, pattern: Pattern) -> Option<Self> {
-        (total > 0 && planes > 0 && total % planes == 0).then_some(Self { total, planes, phasing, pattern })
+    /// The satellites must be shared out evenly.
+    pub fn new(total: i32, planes: i32, phasing: i32, pattern: Pattern) -> Result<Self, Error> {
+        // Java divides by zero, and makes constellations without satellites
+        if planes == 0 { return Err(Error::unchecked("a constellation without planes")); }
+        if total % planes != 0 { return Err(Error::new(Orekit::WalkerInconsistentPlanes, [planes.into(), total.into()])); }
+        if total <= 0 || planes < 0 { return Err(Error::refused("a constellation with less than one satellite")); }
+        Ok(Self { total, planes, phasing, pattern })
     }
 
     /// All whole slots, plane by plane.
@@ -31,19 +36,19 @@ impl Walker {
         (0..self.planes).flat_map(move |plane| (0..each).map(move |s| Slot { plane, satellite: f64::from(s) }))
     }
 
-    /// The orbit in another slot at the same date, with its position and velocity; `None` where Orekit finds none. Orekit does not
+    /// The orbit in another slot at the same date, with its position and velocity. Orekit does not
     /// compute that of the first of the slots built around a reference, which is the reference itself.
-    pub fn orbit<E: Elements>(&self, known: Slot, orbit: &E, mu: f64, slot: Slot) -> Option<(E, State)> {
+    pub fn orbit<E: Elements>(&self, known: Slot, orbit: &E, mu: f64, slot: Slot) -> Result<(E, State), Error> {
         let shifted = orbit.shifted(mu, self.delay(known, slot, orbit.elements()[0], mu));
         let [p, v] = self.turned(known, slot, shifted.position_velocity(mu));
         E::converted(p, v, mu)
     }
 
     /// The same for an orbit given by a position and velocity.
-    pub fn state(&self, known: Slot, [p, v]: State, mu: f64, slot: Slot) -> Option<State> {
+    pub fn state(&self, known: Slot, [p, v]: State, mu: f64, slot: Slot) -> Result<State, Error> {
         let r = p.norm();
         let a = r / (2.0 - r * v.norm_sq() / mu);
-        Some(self.turned(known, slot, cartesian::shifted(p, v, mu, self.delay(known, slot, a, mu))?))
+        Ok(self.turned(known, slot, cartesian::shifted(p, v, mu, self.delay(known, slot, a, mu))?))
     }
 
     /// Time by which a satellite is ahead in its plane.
@@ -67,7 +72,7 @@ mod tests {
 
     #[test]
     fn satellites_are_spread_evenly() {
-        assert!(Walker::new(24, 5, 1, Pattern::Delta).is_none());
+        assert!(Walker::new(24, 5, 1, Pattern::Delta).is_err());
         let walker = Walker::new(24, 3, 1, Pattern::Delta).unwrap();
         assert_eq!(walker.slots().count(), 24);
         let (r, mu) = (2.96e7, 3.986004418e14f64);

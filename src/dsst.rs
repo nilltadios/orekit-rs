@@ -682,7 +682,7 @@ impl Auxiliary {
 
     /// The same, but with the eccentricity and the mean longitude as an orbit in other variables gives them, which are rounded in another way.
     fn seen_in(orbit: &crate::orbits::Orbit, state: &State) -> Option<Self> {
-        Some(Self { e: orbit.shape()?[1], longitude: normalize_angle(orbit.mean_longitude()?, PI), ..Self::of(state) })
+        Some(Self { e: orbit.shape().ok()?[1], longitude: normalize_angle(orbit.mean_longitude().ok()?, PI), ..Self::of(state) })
     }
 
     /// Orekit lets a be negative, as it may become for a while in the search for mean elements.

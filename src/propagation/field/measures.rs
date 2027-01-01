@@ -428,7 +428,7 @@ impl<T: Scalar> Interval<'_, T> {
                 if elevation <= *lower || elevation >= *upper {
                     let spin = tree.plain().transform::<FullTransform>(*station, plain.frame, plain.date).turn.rate.norm();
                     let orbit = orbit()?;
-                    let [a, e, _] = orbit.shape().ok_or(Error::Orbit)?;
+                    let [a, e, _] = orbit.shape().ok().ok_or(Error::Orbit)?;
                     let rp = a * (1.0 - e);
                     let vp = (orbit.mu * (1.0 + e) / rp).sqrt();
                     let delta = if elevation <= *lower { lower - elevation } else { elevation - upper };
@@ -443,8 +443,8 @@ impl<T: Scalar> Interval<'_, T> {
 
 /// Time to the next apside of two-body motion.
 fn to_apside(orbit: &Orbit, which: Apside, forward: bool) -> Option<f64> {
-    let orbit = orbit.convert(crate::propagation::Variables::Keplerian(Anomaly::Mean))?;
-    let (n, mean) = (orbit.mean_motion(), orbit.angle(Anomaly::Mean)?.0);
+    let orbit = orbit.convert(crate::propagation::Variables::Keplerian(Anomaly::Mean)).ok()?;
+    let (n, mean) = (orbit.mean_motion(), orbit.angle(Anomaly::Mean).ok()?.0);
     let peri = || { let m = fast::normalize_angle(mean, PI); if forward { (TAU - m) / n } else { m / n } };
     let apo = || { let m = fast::normalize_angle(mean, TAU); if forward { (TAU + PI - m) / n } else { (m - PI) / n } };
     Some(match which { Apside::Either => fast::min(peri(), apo()), Apside::Periapsis => peri(), Apside::Apoapsis => apo() })

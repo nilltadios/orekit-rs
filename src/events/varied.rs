@@ -28,7 +28,7 @@ pub(crate) enum Path { Orbit(Box<FieldOrbit<Varying>>), Free(StampedPlace<Varyin
 impl Path {
     /// The state itself, without derivatives. `place` counts without an orbit.
     pub fn known(orbit: Option<&Orbit>, date: Epoch, place: [Vector3; 3]) -> Option<Self> {
-        Some(match orbit { Some(orbit) => Self::Orbit(Box::new(FieldOrbit::fixed(orbit, date)?)), None => Self::Free(StampedPlace::fixed(date, place)) })
+        Some(match orbit { Some(orbit) => Self::Orbit(Box::new(FieldOrbit::fixed(orbit, date).ok()?)), None => Self::Free(StampedPlace::fixed(date, place)) })
     }
 
     /// The place at a date with its coordinates for variables, and the time from there on, or back for a propagation backward. `mu` is that of an orbit.
@@ -37,14 +37,14 @@ impl Path {
         let time = Varying::variable(6, 0.0);
         let time = if forward { time } else { -time };
         Some(match mu {
-            Some(mu) => Self::Orbit(Box::new(FieldOrbit::from_place(Variables::Cartesian, place, date.into(), mu.into())?.shifted_by(time)?)),
+            Some(mu) => Self::Orbit(Box::new(FieldOrbit::from_place(Variables::Cartesian, place, date.into(), mu.into()).ok()?.shifted_by(time).ok()?)),
             None => Self::Free(place.at(date.into()).shifted_by(time)),
         })
     }
 
     fn date(&self) -> FieldEpoch<Varying> { match self { Self::Orbit(o) => o.at, Self::Free(s) => s.at } }
-    fn position(&self) -> Option<Triple<Varying>> { match self { Self::Orbit(o) => o.position(), Self::Free(s) => Some(s.place.position) } }
-    fn motion(&self) -> Option<[Triple<Varying>; 2]> { let place = match self { Self::Orbit(o) => o.place()?, Self::Free(s) => s.place }; Some([place.position, place.velocity]) }
+    fn position(&self) -> Option<Triple<Varying>> { match self { Self::Orbit(o) => o.position().ok(), Self::Free(s) => Some(s.place.position) } }
+    fn motion(&self) -> Option<[Triple<Varying>; 2]> { let place = match self { Self::Orbit(o) => o.place().ok()?, Self::Free(s) => s.place }; Some([place.position, place.velocity]) }
 
     /// The position in another frame of the tree. Without an orbit, Orekit leaves it in its own (F233).
     fn seen_in(&self, tree: &FieldTree<Varying>, [own, to]: [Node; 2]) -> Option<Triple<Varying>> {

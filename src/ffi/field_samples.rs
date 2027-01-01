@@ -56,9 +56,9 @@ fn interpolate<T: Row>(what: usize, x: &mut Numbers, dates: &[[i64; 2]], choices
         _ => {
             let orbits: Option<Vec<_>> = samples.iter().zip(&choices[2..]).map(|((at, x), &set)| {
                 let elements = FieldElements { variables: Variables::from_ids(set / 10, set % 10)?, values: x[..6].try_into().ok()? };
-                FieldOrbit::with_rates(elements, x[6..12].try_into().ok()?, *at, x[12])
+                FieldOrbit::with_rates(elements, x[6..12].try_into().ok()?, *at, x[12]).ok()
             }).collect();
-            describe(orbits.and_then(|orbits| FieldOrbit::interpolate(&orbits, &at, &rules, derivatives)), date, r);
+            describe(orbits.and_then(|orbits| FieldOrbit::interpolate(&orbits, &at, &rules, derivatives).ok()), date, r);
         }
     }
 }

@@ -1,8 +1,9 @@
 //! The sets of variables that can be integrated.
 use super::State;
+use crate::errors::Error;
 use crate::math::matrix::{Matrix6, IDENTITY};
 use crate::math::Vector3;
-use crate::orbits::{Anomaly, Circular, Elements, Equinoctial, Keplerian, Response};
+use crate::orbits::{no_angle, Anomaly, Circular, Elements, Equinoctial, Keplerian, Response};
 use std::ops::Add;
 
 /// What describes the orbit during integration: Cartesian coordinates, or orbital elements with a kind of angle, in the
@@ -21,15 +22,15 @@ impl Variables {
     /// Whether a position needs the solution of Kepler's equation, which Orekit does not find for what is no number.
     pub(crate) fn solved(self) -> bool { matches!(self, Self::Keplerian(Anomaly::Mean) | Self::Circular(Anomaly::Mean) | Self::Equinoctial(Anomaly::Mean)) }
 
-    /// Converts a Cartesian state, as Orekit does when a propagation starts from a `CartesianOrbit`; `None` if these
-    /// variables cannot describe it.
-    pub fn from_cartesian(self, s: &State, mu: f64) -> Option<State> {
-        fn elements<E: Elements>(s: &State, mu: f64, kind: Anomaly) -> Option<State> {
+    /// Converts a Cartesian state, as Orekit does when a propagation starts from a `CartesianOrbit`, which these
+    /// variables may be unable to describe.
+    pub fn from_cartesian(self, s: &State, mu: f64) -> Result<State, Error> {
+        fn elements<E: Elements>(s: &State, mu: f64, kind: Anomaly) -> Result<State, Error> {
             let [a, b, c, d, e, f] = E::from_cartesian_orbit(Vector3::new(s[0], s[1], s[2]), Vector3::new(s[3], s[4], s[5]), mu, kind)?.elements();
-            Some([a, b, c, d, e, f, s[6]])
+            Ok([a, b, c, d, e, f, s[6]])
         }
         match self {
-            Self::Cartesian => Some(*s),
+            Self::Cartesian => Ok(*s),
             Self::Keplerian(kind) => elements::<Keplerian>(s, mu, kind),
             Self::Circular(kind) => elements::<Circular>(s, mu, kind),
             Self::Equinoctial(kind) => elements::<Equinoctial>(s, mu, kind),
@@ -45,26 +46,26 @@ impl Variables {
         }
     }
 
-    /// Converts back to a Cartesian state; `None` where Orekit refuses the elements.
-    pub fn to_cartesian(self, y: &State, mu: f64) -> Option<State> {
+    /// Converts back to a Cartesian state, unless Orekit refuses the elements.
+    pub fn to_cartesian(self, y: &State, mu: f64) -> Result<State, Error> {
         let (p, v) = match self {
-            Self::Cartesian => return Some(*y),
+            Self::Cartesian => return Ok(*y),
             Self::Keplerian(kind) => accepted::<Keplerian>(y, kind)?.position_velocity(mu),
             Self::Circular(kind) => accepted::<Circular>(y, kind)?.position_velocity(mu),
             Self::Equinoctial(kind) => accepted::<Equinoctial>(y, kind)?.position_velocity(mu),
         };
-        Some([p.x, p.y, p.z, v.x, v.y, v.z, y[6]])
+        Ok([p.x, p.y, p.z, v.x, v.y, v.z, y[6]])
     }
 
     /// Derivatives of the variables with respect to Cartesian coordinates, one row for each variable, at the values `y`.
-    pub fn jacobian(self, y: &State, mu: f64) -> Option<Matrix6> {
-        fn of<E: Elements>(y: &State, mu: f64, kind: Anomaly) -> Option<Matrix6> {
+    pub fn jacobian(self, y: &State, mu: f64) -> Result<Matrix6, Error> {
+        fn of<E: Elements>(y: &State, mu: f64, kind: Anomaly) -> Result<Matrix6, Error> {
             let k = accepted::<E>(y, kind)?;
             let (p, v) = k.position_velocity(mu);
-            Some(k.jacobian(kind, mu, p, v).matrix())
+            Ok(k.jacobian(kind, mu, p, v).matrix())
         }
         match self {
-            Self::Cartesian => Some(IDENTITY),
+            Self::Cartesian => Ok(IDENTITY),
             Self::Keplerian(kind) => of::<Keplerian>(y, mu, kind),
             Self::Circular(kind) => of::<Circular>(y, mu, kind),
             Self::Equinoctial(kind) => of::<Equinoctial>(y, mu, kind),
@@ -72,19 +73,19 @@ impl Variables {
     }
 
     /// The same at a position and velocity, as Orekit computes it from a `CartesianOrbit`.
-    pub fn jacobian_from_cartesian(self, p: Vector3, v: Vector3, mu: f64) -> Option<Matrix6> {
-        Some(match self {
-            Self::Cartesian => return Some(IDENTITY),
+    pub fn jacobian_from_cartesian(self, p: Vector3, v: Vector3, mu: f64) -> Result<Matrix6, Error> {
+        Ok(match self {
+            Self::Cartesian => return Ok(IDENTITY),
             Self::Keplerian(kind) => Keplerian::jacobian_from_cartesian_orbit(p, v, mu, kind)?,
             Self::Circular(kind) => Circular::jacobian_from_cartesian_orbit(p, v, mu, kind)?,
             Self::Equinoctial(kind) => Equinoctial::jacobian_from_cartesian_orbit(p, v, mu, kind)?,
         }.matrix())
     }
 
-    /// How the elements respond to accelerations; `None` for Cartesian variables or refused elements.
-    pub(super) fn response(self, y: &State, mu: f64) -> Option<Response> {
-        Some(match self {
-            Self::Cartesian => return None,
+    /// How the elements respond to accelerations. Cartesian variables have none.
+    pub(super) fn response(self, y: &State, mu: f64) -> Result<Response, Error> {
+        Ok(match self {
+            Self::Cartesian => return Err(no_angle()),
             Self::Keplerian(kind) => accepted::<Keplerian>(y, kind)?.response(mu),
             Self::Circular(kind) => accepted::<Circular>(y, kind)?.response(mu),
             Self::Equinoctial(kind) => accepted::<Equinoctial>(y, kind)?.response(mu),
@@ -92,9 +93,10 @@ impl Variables {
     }
 }
 
-fn accepted<E: Elements>(y: &State, kind: Anomaly) -> Option<E> {
+fn accepted<E: Elements>(y: &State, kind: Anomaly) -> Result<E, Error> {
     let k = E::new([y[0], y[1], y[2], y[3], y[4], y[5]], kind);
-    (!k.refused()).then_some(k)
+    k.check()?;
+    Ok(k)
 }
 
 /// Rates of the elements, to which accelerations are added one at a time: adding the accelerations first would round

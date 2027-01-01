@@ -294,7 +294,7 @@ unsafe fn give<P: Points>(tree: &mut Growing, placed: Result<Placed<P>, impl std
             0 => placed.state(t, to, date).map(|s| s.map(|[x, y, z]| Vector3::new(x, y, z))),
             1 => placed.position(t, to, date).map(|p| [p, NOTHING, NOTHING]),
             2 => placed.velocity(t, to, date).map(|v| [NOTHING, v, NOTHING]),
-            _ => placed.orbit(t, date).and_then(|(o, _)| Some([o.position, o.velocity, o.acceleration()?])),
+            _ => placed.orbit(t, date).and_then(|(o, _)| Some([o.position, o.velocity, o.acceleration().ok()?])),
         }.unwrap_or([NOTHING; 3]);
     }
     0

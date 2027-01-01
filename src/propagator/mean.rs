@@ -126,7 +126,7 @@ impl Averagely<'_> {
     fn mean(state: &State) -> Result<dsst::State, Error> {
         let orbit = state.orbit().ok_or(Error::Path)?;
         let [a, ex, ey, hx, hy, _, mass] = Orbit::of(orbit).ok_or(Error::Path)?.state(state.mass);
-        Ok([a, ex, ey, hx, hy, orbit.mean_longitude().ok_or(Error::Path)?, mass])
+        Ok([a, ex, ey, hx, hy, orbit.mean_longitude().ok().ok_or(Error::Path)?, mass])
     }
 }
 

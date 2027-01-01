@@ -127,7 +127,7 @@ impl Seen<'_> {
         let stamped = match self.way {
             Route::Origin => return tree.transform_boxed::<FieldTransform<T>>(self.from, self.to, date).map(|t| boxed(|| t.apply_fixed([Vector3::ZERO; 3]))),
             Route::Orbit(orbit, start) => tree.orbit_place_at_boxed(&*tree.field_orbit(orbit, start)?, self.from, date, self.to)?,
-            Route::Elements(tle) => { let orbit = tree.on_elements(tle, self.from, date)?; tree.moved(boxed_some(|| orbit.stamped()).ok_or(FrameError::NoOrbit)?, self.from, self.to)? }
+            Route::Elements(tle) => { let orbit = tree.on_elements(tle, self.from, date)?; tree.moved(boxed_some(|| orbit.stamped().ok()).ok_or(FrameError::NoOrbit)?, self.from, self.to)? }
             Route::Plain => return Err(tree.unknown(self.from)),
         };
         Ok(boxed(|| stamped.place))
@@ -268,7 +268,7 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
 
     /// An orbit that frames follow, made for these numbers once.
     fn field_orbit(&self, orbit: &'t Orbit, start: Epoch) -> Result<Rc<FieldOrbit<T>>, FrameError> {
-        self.orbits.borrow_mut().entry(std::ptr::from_ref(orbit)).or_insert_with(|| FieldOrbit::fixed(orbit, start).map(Rc::new)).clone().ok_or(FrameError::NoOrbit)
+        self.orbits.borrow_mut().entry(std::ptr::from_ref(orbit)).or_insert_with(|| FieldOrbit::fixed(orbit, start).map(Rc::new).ok()).clone().ok_or(FrameError::NoOrbit)
     }
 
     /// Where two-line elements that frames follow are at a date.

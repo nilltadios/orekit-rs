@@ -164,6 +164,6 @@ impl<P: Points> Placed<P> {
     pub fn orbit(&self, tree: &Tree<'_>, date: Epoch) -> Option<(Orbit, Frame)> {
         let ([frame, inertial], state) = self.at(date)?;
         let [p, v, a] = tree.state(frame, inertial, date, state);
-        Some((Orbit::from_motion(Variables::Cartesian, p, v, a, self.mu)?, inertial))
+        Some((Orbit::from_motion(Variables::Cartesian, p, v, a, self.mu).ok()?, inertial))
     }
 }

@@ -198,7 +198,7 @@ impl<'l, T: Scalar> Impulse<'l, T> {
         let mass = old.mass * (self.cost.of_field(change) * -sign / (self.isp * G0)).exp();
         let path = match &old.path {
             FieldPath::Orbit(orbit, frame) => {
-                let new = FieldOrbit::from_place(Variables::Cartesian, new, at, orbit.mu).and_then(|new| new.near(orbit, orbit.elements().variables)).ok_or(Error::Orbit)?;
+                let new = FieldOrbit::from_place(Variables::Cartesian, new, at, orbit.mu).and_then(|new| new.near(orbit, orbit.elements().variables)).ok().ok_or(Error::Orbit)?;
                 FieldPath::Orbit(new, *frame)
             }
             FieldPath::Free(place) => FieldPath::Free(FieldAbsolute { frame: place.frame, stamped: new.at(at) }),

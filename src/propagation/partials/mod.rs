@@ -183,7 +183,7 @@ impl Motion<'_, '_> {
         let g = self.switch(event, t, y);
         let date = self.start.shifted(t);
         // without an orbit, a satellite moves on with its velocity as it is
-        let (at, free) = (if self.free.is_some() { *y } else { self.variables.to_cartesian(y, self.forces.mu)? }, self.free.is_some());
+        let (at, free) = (if self.free.is_some() { *y } else { self.variables.to_cartesian(y, self.forces.mu).ok()? }, self.free.is_some());
         let (p, v) = (Vector3::new(at[0], at[1], at[2]), Vector3::new(at[3], at[4], at[5]));
         let s = Satellite { date, p, v: if free { v } else { v.scale(coasting(p, v, self.forces.mu)) }, mass: at[6], attitude: Rotation::IDENTITY, seen: self.forces.seen.as_ref() };
         all.into_iter().find_map(|i| {
@@ -208,7 +208,7 @@ impl Motion<'_, '_> {
         let (forward, slope) = (self.forward, self.slope);
         let ((at, a), orbit) = (self.cartesian(y)?, if self.free.is_some() { None } else { Some(self.orbit(y, Some(&slope))) });
         let place = match &orbit {
-            Some(orbit) => orbit.as_ref().and_then(|o| Some([o.position, o.velocity, o.acceleration()?])),
+            Some(orbit) => orbit.as_ref().and_then(|o| Some([o.position, o.velocity, o.acceleration().ok()?])),
             None => Some([Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]), Vector3::new(slope[3], slope[4], slope[5])]),
         };
         let paths = place.and_then(|place| Some([Path::known(orbit.as_ref().and_then(Option::as_ref), date, place)?, Path::varying(orbit.is_some().then_some(self.forces.mu), date, place, forward)?]));
@@ -236,7 +236,7 @@ impl Motion<'_, '_> {
     /// jump there.
     fn jump(&mut self, &Crossing { threshold, gradient, rate }: &Crossing, date: Epoch, y: &State) -> Option<([f64; 4], [f64; 6])> {
         let (forces, free) = (self.forces, self.free);
-        let y = if free.is_some() { *y } else { self.variables.to_cartesian(y, forces.mu)? };
+        let y = if free.is_some() { *y } else { self.variables.to_cartesian(y, forces.mu).ok()? };
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
         let twice = threshold * 2.0;
         let dt = if self.forward { -twice } else { twice };
@@ -410,7 +410,7 @@ pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: V
     if !forces.differentiable() || !still { return Err(Failure::NoDerivatives); }
     if timed(parameters) {
         if watching.is_some() { return Err(Failure::NoDerivatives); }
-        let first = Beginning::of_cartesian(variables.jacobian(state, forces.mu).ok_or(Failure::Singular)?, first, parameters.len());
+        let first = Beginning::of_cartesian(variables.jacobian(state, forces.mu).ok().ok_or(Failure::Singular)?, first, parameters.len());
         let mut output = output;
         return propagate_from_partials(forces, variables, start, state, &first, parameters, end, steps, wanted, |i, y, t| output(i, y, Tangent(t)), |y, t| last(y, Tangent(t)));
     }
@@ -635,7 +635,7 @@ pub(super) fn widened<const N: usize>(steps: &Steps<7>) -> Steps<N> {
 /// Turns derivatives of Cartesian coordinates into those of the variables, unless they are wanted as they are.
 fn in_variables<const N: usize>(variables: Variables, mu: f64, epoch: bool, y: &[f64; N]) -> Option<[f64; N]> {
     if epoch || variables == Variables::Cartesian { return Some(*y); }
-    let jacobian = variables.jacobian(orbit(y), mu)?;
+    let jacobian = variables.jacobian(orbit(y), mu).ok()?;
     let mut out = *y;
     for (from, width) in columns(N) {
         for (i, row) in jacobian.iter().enumerate() {

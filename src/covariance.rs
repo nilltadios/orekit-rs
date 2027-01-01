@@ -52,17 +52,17 @@ pub(crate) trait Site {
 }
 
 impl Site for (Place, f64) {
-    fn jacobian(&self, variables: Variables) -> Option<Matrix6> { variables.jacobian_from_cartesian(self.0.position, self.0.velocity, self.1) }
+    fn jacobian(&self, variables: Variables) -> Option<Matrix6> { variables.jacobian_from_cartesian(self.0.position, self.0.velocity, self.1).ok() }
     fn transform(&self, axes: Lof) -> Option<Transform> { Some(self.0.transform(axes, self.1)) }
 }
 
 impl Site for Orbit {
-    fn jacobian(&self, variables: Variables) -> Option<Matrix6> { self.jacobian(variables) }
+    fn jacobian(&self, variables: Variables) -> Option<Matrix6> { self.jacobian(variables).ok() }
     fn inverse_jacobian(&self, variables: Variables) -> Option<Matrix6> {
         // where the derivatives do not exist, Orekit goes on with an orbit without covariance
-        inverse(&self.jacobian(variables)?, 0.0)
+        inverse(&self.jacobian(variables).ok()?, 0.0)
     }
-    fn transform(&self, axes: Lof) -> Option<Transform> { local(axes, [self.position, self.velocity, self.acceleration()?]) }
+    fn transform(&self, axes: Lof) -> Option<Transform> { local(axes, [self.position, self.velocity, self.acceleration().ok()?]) }
 }
 
 /// Change to a local orbital frame, if it exists.

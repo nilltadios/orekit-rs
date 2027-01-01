@@ -30,7 +30,7 @@ impl Orbit {
 
     /// The elements of an orbit; `None` if it has none.
     pub fn of(orbit: &crate::orbits::Orbit) -> Option<Self> {
-        let orbit = orbit.convert(Variables::Equinoctial(Anomaly::Mean))?;
+        let orbit = orbit.convert(Variables::Equinoctial(Anomaly::Mean)).ok()?;
         Some(Self(Equinoctial::new(orbit.values, orbit.variables.angle()?)))
     }
 
@@ -39,7 +39,7 @@ impl Orbit {
     /// As a mean orbit comes back from Orekit's search for it: in the variables of the osculating one, which rounds it if these are position and velocity.
     pub fn through(self, variables: Variables, mu: f64) -> Option<crate::orbits::Orbit> {
         let Equinoctial { a, ex, ey, hx, hy, longitude, kind } = self.0;
-        crate::orbits::Orbit::new(Variables::Equinoctial(kind), [a, ex, ey, hx, hy, longitude], mu)?.convert(variables)
+        crate::orbits::Orbit::new(Variables::Equinoctial(kind), [a, ex, ey, hx, hy, longitude], mu).ok()?.convert(variables).ok()
     }
 
     /// With the mean longitude.
@@ -180,7 +180,7 @@ impl<'a> Averaged<'a> {
         Box::new(move |date, state, now| {
             let v = variables::<N>(state);
             let to = |kind| smooth::argument(Origin::Longitude, Anomaly::Mean, v[5], v[1], v[2], kind);
-            let (true, Some(eccentric), Some(true_)) = (Auxiliary::of(state).is_elliptic(), to(Anomaly::Eccentric), to(Anomaly::True)) else { return (Partials::nothing(count, f64::NAN), true) };
+            let (true, Ok(eccentric), Ok(true_)) = (Auxiliary::of(state).is_elliptic(), to(Anomaly::Eccentric), to(Anomaly::True)) else { return (Partials::nothing(count, f64::NAN), true) };
             let theta = turn(&Auxiliary::new(v), turning.axes(date));
             let mut sum = Partials::nothing(count, 0.0);
             for ((angle, terms), &of) in terms.iter().zip(&sources) {
@@ -198,7 +198,7 @@ impl<'a> Averaged<'a> {
     /// as Orekit takes them from the Keplerian elements. `None` if it is not an ellipse.
     pub(crate) fn osculating<const N: usize>(&mut self, date: Epoch, mean: [Gradient<N>; 5], e: Gradient<N>, longitudes: [Gradient<N>; 3], mass: f64) -> Option<[Gradient<N>; 6]> {
         let ([a, ex, ey, hx, hy], [l, _, true_]) = (mean, longitudes);
-        let mut all = [a, ex, ey, hx, hy, smooth::argument(Origin::Longitude, Anomaly::True, true_, ex, ey, Anomaly::Mean)?];
+        let mut all = [a, ex, ey, hx, hy, smooth::argument(Origin::Longitude, Anomaly::True, true_, ex, ey, Anomaly::Mean).ok()?];
         if !self.restart(date, &[a.v, ex.v, ey.v, hx.v, hy.v, l.v, mass], true) { return None; }
         let x = Auxiliary { e, ..Auxiliary::new([a, ex, ey, hx, hy, l]) };
         let theta = turn(&x, self.forces.turning().axes(date));
@@ -212,7 +212,7 @@ impl<'a> Averaged<'a> {
     /// Osculating equinoctial elements with the mean longitude argument for mean ones with the true longitude argument, by the zonal terms alone. `None` if one of the two is not an ellipse.
     pub(crate) fn osculating_by_zonal<T: Term + smooth::Settling>(&mut self, date: Epoch, [a, ex, ey, hx, hy, true_]: [T; 6]) -> Option<[T; 6]> {
         let to = |kind| smooth::argument(Origin::Longitude, Anomaly::True, true_, ex, ey, kind);
-        let longitudes = [to(Anomaly::Mean)?, to(Anomaly::Eccentric)?, true_];
+        let longitudes = [to(Anomaly::Mean).ok()?, to(Anomaly::Eccentric).ok()?, true_];
         let mut all = [a, ex, ey, hx, hy, longitudes[0]];
         let [a, k, h, q, p, l] = all.map(T::value);
         if !self.restart(date, &[a, k, h, q, p, l, 0.0], true) { return None; }

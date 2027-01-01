@@ -21,9 +21,9 @@ pub struct Elements<T> { teme: Frame, bstar: T, spans: FieldSpans<(FieldSgp4<T>,
 impl<T: Scalar> FieldTle<T> {
     /// Mean elements as those of a two-body orbit around the Earth of the model.
     pub fn from_orbit(mean: &FieldOrbit<T>, bstar: T) -> Option<Self> {
-        let orbit = mean.convert(Variables::Keplerian(Anomaly::Mean))?;
+        let orbit = mean.convert(Variables::Keplerian(Anomaly::Mean)).ok()?;
         let [_, e, i, pa, raan, _] = orbit.elements().values;
-        Some(Self { at: orbit.at, mean_motion: orbit.mean_motion(), e, i, pa, raan, mean_anomaly: orbit.angle(Anomaly::Mean)?, bstar }.normalized())
+        Some(Self { at: orbit.at, mean_motion: orbit.mean_motion(), e, i, pa, raan, mean_anomaly: orbit.angle(Anomaly::Mean).ok()?, bstar }.normalized())
     }
 
     /// The elements for which the model gives this orbit at its date, found step by step without drag. The search ends by the values alone, so that the derivatives can be behind.
@@ -31,7 +31,7 @@ impl<T: Scalar> FieldTle<T> {
         let FieldPath::Orbit(orbit, _) = path else { return Err(Error::Path) };
         if orbit.semi_major_axis().value() < Tle::RADIUS { return Err(Rejected::BelowReferenceRadius.into()); }
         let there = path.stamped_in(tree, teme)?;
-        let start = FieldOrbit::from_place(Variables::Keplerian(Anomaly::Mean), there.place, there.at, T::from(MU)).ok_or(Error::Orbit)?;
+        let start = FieldOrbit::from_place(Variables::Keplerian(Anomaly::Mean), there.place, there.at, T::from(MU)).ok().ok_or(Error::Orbit)?;
         let mean = settle(&start, Tle::SEARCH.tolerance, Tle::SEARCH.limit, |mean| {
             osculating(&FieldSgp4::new(Self::from_orbit(mean, T::ZERO).ok_or(Error::Orbit)?, tree.plain().utc()), &mean.at, T::ZERO)
         })?;
@@ -41,7 +41,7 @@ impl<T: Scalar> FieldTle<T> {
 
 pub(crate) fn osculating<T: Scalar>(model: &FieldSgp4<T>, at: &FieldEpoch<T>, bstar: T) -> Result<FieldOrbit<T>, Error> {
     let place = model.at(at, bstar).map_err(|_| Rejected::TooEccentric)?;
-    FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(MU)).ok_or(Error::Orbit)
+    FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(MU)).ok().ok_or(Error::Orbit)
 }
 
 impl<T: Scalar> Elements<T> {

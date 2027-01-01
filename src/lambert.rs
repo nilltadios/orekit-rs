@@ -214,7 +214,7 @@ impl Lambert {
 pub fn jacobian(mu: f64, position: Vector3, velocity: Vector3, dt: f64) -> Option<[[f64; 8]; 6]> {
     let (p, v) = (Triple::variables(5, position), Triple::variables(1, velocity));
     let dt = Gradient::<8>::variable(4, dt) - Gradient::variable(0, 0.0);
-    let (p2, v2) = kepler_ahead_by(p, v, Gradient::from(mu), |n| n * dt)?;
+    let (p2, v2) = kepler_ahead_by(p, v, Gradient::from(mu), |n| n * dt).ok()?;
     let unit = |k: usize| from_fn(|i| if i == k { 1.0 } else { 0.0 });
     let known = [unit(0), p.0[0].d, p.0[1].d, p.0[2].d, unit(4), p2.0[0].d, p2.0[1].d, p2.0[2].d];
     let inverse = Lu::new(known, SINGULAR)?.solve(from_fn(unit));

@@ -57,7 +57,7 @@ impl Path for Way<'_> {
     fn motion(&self, date: Epoch) -> [Vector3; 3] {
         let sky = Sky::new(date);
         let orbit = self.flight.faced(date, &mut self.cursor.borrow_mut(), ToInertial::Moving(&|frame| to_inertial(frame, &sky, self.scene, date)));
-        orbit.and_then(|o| Some([o.position, o.velocity, o.acceleration()?])).unwrap_or([Place::NOWHERE.p; 3])
+        orbit.and_then(|o| Some([o.position, o.velocity, o.acceleration().ok()?])).unwrap_or([Place::NOWHERE.p; 3])
     }
     // several flights one after the other tell their position alone
     fn moves_whole(&self) -> bool { !matches!(self.flight.theory(), Theory::Joined(_)) }
@@ -194,12 +194,12 @@ impl Effect {
         match *self {
             Self::Restart | Self::Impulse { aim: Aim::Chaser { .. }, .. } => Some(*old),
             Self::Add { position, velocity, mass } => {
-                let orbit = Orbit::from_motion(Variables::Cartesian, orbit.position + position, orbit.velocity + velocity, Vector3::ZERO, orbit.mu)?;
+                let orbit = Orbit::from_motion(Variables::Cartesian, orbit.position + position, orbit.velocity + velocity, Vector3::ZERO, orbit.mu).ok()?;
                 Some(State { orbit, mass: old.mass + mass, ..*old })
             }
             Self::Impulse { attitude, .. } => {
                 // Orekit shifts the orbit to its own date, which can fail for a hyperbola, and then asks for all of its motion
-                let now = || { let o = orbit.shifted(0.0)?; o.acceleration()?; Some(Place::from(&o)) };
+                let now = || { let o = orbit.shifted(0.0).ok()?; o.acceleration().ok()?; Some(Place::from(&o)) };
                 let (delta_v, mass) = self.kick(view.turned_by(attitude, now)?, view, Some(orbit.mu), old.mass, forward)?;
                 Some(State { orbit: orbit.after_impulse(delta_v)?, mass, ..*old })
             }

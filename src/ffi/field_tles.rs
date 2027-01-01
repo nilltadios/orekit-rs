@@ -48,7 +48,7 @@ pub unsafe extern "C" fn orekit_rs_field_tles(ctx: &Context, tree: &Growing, tem
             write(elements.lines(&given, given.revolution, first, utc), one);
             let at = FieldEpoch::from(date).shifted_by(x.next::<T>());
             let place = FieldPlace::new(x.vector(), x.vector());
-            let found = FieldOrbit::from_place(Variables::Cartesian, place, at, T::from(crate::tle::MU)).and_then(|orbit| {
+            let found = FieldOrbit::from_place(Variables::Cartesian, place, at, T::from(crate::tle::MU)).ok().and_then(|orbit| {
                 FieldTle::from_osculating(&tree, teme, &FieldPath::Orbit(orbit, teme), T::from(given.bstar)).ok()
             });
             match found {

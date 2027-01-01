@@ -78,15 +78,15 @@ pub fn place(dates: &[Epoch], places: impl Fn(usize) -> Option<Place>, date: Epo
 pub fn orbit(dates: &[Epoch], orbits: &[Orbit], date: Epoch, derivatives: usize) -> Option<Orbit> {
     let &Orbit { variables, mu, .. } = orbits.first()?;
     if variables == Variables::Cartesian {
-        let [p, v, a] = place(dates, |i| Some([orbits[i].position, orbits[i].velocity, orbits[i].acceleration()?]), date, derivatives)?;
-        return Orbit::from_motion(variables, p, v, a, mu);
+        let [p, v, a] = place(dates, |i| Some([orbits[i].position, orbits[i].velocity, orbits[i].acceleration().ok()?]), date, derivatives)?;
+        return Orbit::from_motion(variables, p, v, a, mu).ok();
     }
     let with_rates = orbits.iter().all(|o| o.forced);
     let mut previous = [0.0; 6];
     let [values, rates] = hermite(dates, date, usize::from(with_rates), |i| {
-        let o = orbits[i].convert(variables)?;
+        let o = orbits[i].convert(variables).ok()?;
         let (mut y, mut d) = (o.values, o.rates);
-        (y[5], d[5]) = o.angle(Anomaly::Mean)?;
+        (y[5], d[5]) = o.angle(Anomaly::Mean).ok()?;
         if i > 0 {
             // angles go on from the sample before
             let ahead = previous[5] + o.mean_motion() * dates[i].since(dates[i - 1]);
@@ -97,7 +97,7 @@ pub fn orbit(dates: &[Epoch], orbits: &[Orbit], date: Epoch, derivatives: usize)
         previous = y;
         Some([y, d, [0.0; 6]])
     })?;
-    Orbit::with_rates(variables.with_angle(Anomaly::Mean), values, rates, mu)
+    Orbit::with_rates(variables.with_angle(Anomaly::Mean), values, rates, mu).ok()
 }
 
 /// Interpolates attitudes, all samples being used.

@@ -59,9 +59,9 @@ impl Way for Forced<'_, '_, '_> {
 
     fn arrive(&mut self, velocity: Vector3) -> Result<Option<[Vector3; 2]>, Failure> {
         let (forces, variables, [start, end]) = (self.forces, self.variables, self.correction.dates);
-        let y = variables.from_cartesian(&self.correction.state(velocity), forces.mu).ok_or(Failure::Singular)?;
+        let y = variables.from_cartesian(&self.correction.state(velocity), forces.mu).ok().ok_or(Failure::Singular)?;
         let first = if variables == Variables::Cartesian { IDENTITY } else {
-            self.jacobian = variables.jacobian_from_cartesian(self.correction.positions[0], velocity, forces.mu).ok_or(Failure::Singular)?;
+            self.jacobian = variables.jacobian_from_cartesian(self.correction.positions[0], velocity, forces.mu).ok().ok_or(Failure::Singular)?;
             inverted(Some(self.jacobian))?
         };
         if start == end {
@@ -72,13 +72,13 @@ impl Way for Forced<'_, '_, '_> {
         let last = |y: &State, t: crate::propagation::Tangent| (self.end, self.matrix) = (*y, t.matrix());
         let outcome = propagate_watching_with_partials(forces, variables, start, &y, &first, &[], end, self.steps, &[], |_, _, _| {}, last, self.watching.as_deref_mut())?;
         if outcome.t != end.since(start) { return Ok(None); }
-        variables.to_cartesian(&self.end, forces.mu).map(|y| Some(motion(&y))).ok_or(Failure::Singular)
+        variables.to_cartesian(&self.end, forces.mu).map(|y| Some(motion(&y))).ok().ok_or(Failure::Singular)
     }
 
     fn matrix(&self) -> Result<Matrix6, Failure> {
         if self.variables == Variables::Cartesian { return Ok(self.matrix); }
         let [start, end] = self.correction.dates;
-        let last = if start == end { IDENTITY } else { inverted(self.variables.jacobian(&self.end, self.forces.mu))? };
+        let last = if start == end { IDENTITY } else { inverted(self.variables.jacobian(&self.end, self.forces.mu).ok())? };
         Ok(multiply(&multiply(&last, &self.matrix), &self.jacobian))
     }
 }
@@ -132,7 +132,7 @@ impl Way for Modelled<'_, '_> {
     fn turn(&mut self, velocity: Vector3) -> Result<(), Lost> {
         if self.nowhere() { return Ok(()); }
         let ([date, _], [position, _]) = (self.correction.dates, self.correction.positions);
-        let orbit = Orbit::from_motion(Variables::Cartesian, position, velocity, Vector3::ZERO, self.mu).ok_or(Lost::Singular)?;
+        let orbit = Orbit::from_motion(Variables::Cartesian, position, velocity, Vector3::ZERO, self.mu).ok().ok_or(Lost::Singular)?;
         self.flight.reset_initial(&Place { date, orbit, mass: self.correction.mass }, Some(self.scene.earth)).map_err(Lost::Refused)
     }
 }

@@ -106,10 +106,10 @@ impl<'l, T: Scalar> Model<'l, T> {
         match (self.variables, &state.path) {
             (None, FieldPath::Free(place)) => { let place = place.stamped.place; y.extend(place.position.0); y.extend(place.velocity.0); }
             (Some(variables), FieldPath::Orbit(orbit, _)) => {
-                let orbit = orbit.convert(variables).ok_or(Error::Orbit)?;
+                let orbit = orbit.convert(variables).ok().ok_or(Error::Orbit)?;
                 match variables.angle() {
-                    None => { let place = orbit.place().ok_or(Error::Orbit)?; y.extend(place.position.0); y.extend(place.velocity.0); }
-                    Some(kind) => y.extend(orbit.elements().with_angle(kind).ok_or(Error::Orbit)?.values),
+                    None => { let place = orbit.place().ok().ok_or(Error::Orbit)?; y.extend(place.position.0); y.extend(place.velocity.0); }
+                    Some(kind) => y.extend(orbit.elements().with_angle(kind).ok().ok_or(Error::Orbit)?.values),
                 }
             }
             _ => return Err(Error::Path),
@@ -170,7 +170,7 @@ impl<'l, T: Scalar> Model<'l, T> {
                 let elements = FieldElements { variables, values: std::array::from_fn(|i| y[i]) };
                 let mu = self.mu;
                 let orbit = match rates { None => FieldOrbit::new(elements, at, mu), Some(r) => FieldOrbit::with_rates(elements, std::array::from_fn(|i| r[i]), at, mu) };
-                FieldPath::Orbit(orbit.ok_or(Error::Orbit)?, frame)
+                FieldPath::Orbit(orbit.ok().ok_or(Error::Orbit)?, frame)
             }
         })
     }
@@ -198,7 +198,7 @@ impl<'l, T: Scalar> Model<'l, T> {
         let mut main = match (&self.averaging, &state.path) { (Some(averaging), FieldPath::Orbit(..)) => averaging.rates(tree, law, state)?, _ => [T::ZERO; 6] };
         let mut flow = T::ZERO;
         let mut jacobian: [[T; 6]; 6] = std::array::from_fn(|i| std::array::from_fn(|j| if i == j { T::ONE } else { T::ZERO }));
-        if self.needs_jacobian() && let (Some(kind), Some(orbit)) = (self.variables.and_then(Variables::angle), state.orbit()) { jacobian = orbit.jacobian(kind).ok_or(Error::Orbit)?; }
+        if self.needs_jacobian() && let (Some(kind), Some(orbit)) = (self.variables.and_then(Variables::angle), state.orbit()) { jacobian = orbit.jacobian(kind).ok().ok_or(Error::Orbit)?; }
         for force in &self.forces {
             let Some(push) = force.push(tree, state)? else { continue };
             let [x, y, z] = push.acceleration.0;
@@ -209,7 +209,7 @@ impl<'l, T: Scalar> Model<'l, T> {
             }
         }
         match (&state.path, self.variables) {
-            (FieldPath::Orbit(orbit, _), Some(variables)) => if self.centered { orbit.add_kepler_rates(variables.angle().unwrap_or(Anomaly::True), self.mu, &mut main).ok_or(Error::Orbit)?; },
+            (FieldPath::Orbit(orbit, _), Some(variables)) => if self.centered { orbit.add_kepler_rates(variables.angle().unwrap_or(Anomaly::True), self.mu, &mut main).ok().ok_or(Error::Orbit)?; },
             (FieldPath::Free(place), _) => {
                 let place = place.stamped.place;
                 if self.centered && self.mu.value() > 0.0 {

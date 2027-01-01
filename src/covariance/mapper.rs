@@ -24,8 +24,8 @@ pub fn map(covariance: &Matrix6, about: Representation, (start, from): (Epoch, &
     let with_kind = |v: Variables| match kind { Some(kind) => Some(v.with_angle(kind)), None => (v == Variables::Cartesian).then_some(v) };
     let dt = end.since(start);
     let first = convert_at(covariance, from, about, Inertial(from.variables))?;
-    let moved = transform_covariance(&from.transition(dt)?, &first);
-    let ahead = from.shifted(dt)?;
+    let moved = transform_covariance(&from.transition(dt).ok()?, &first);
+    let ahead = from.shifted(dt).ok()?;
     let axes = if let Local(axes) = about { axes } else { BETWEEN };
     let there = convert_at(&moved, &ahead, Inertial(with_kind(to.variables)?), cartesian)?;
     let local = convert_at(&there, &ahead, cartesian, Local(axes))?;
@@ -61,8 +61,8 @@ pub fn map_in<L: LocalFrame + Copy + PartialEq + From<Lof>>(tree: &Tree<'_>, cov
     let dt = to.date.since(from.date);
     let (first, now) = change_frame(tree, covariance, from.date, from.orbit, from.frame, about, At(from.frame, Cartesian))?;
     let first = change_type(tree, &first, from.orbit, now, from.orbit.variables)?;
-    let moved = transform_covariance(&from.orbit.transition(dt)?, &first);
-    let ahead = from.orbit.shifted(dt)?;
+    let moved = transform_covariance(&from.orbit.transition(dt).ok()?, &first);
+    let ahead = from.orbit.shifted(dt).ok()?;
     let (there, axes) = (At(to.frame, Cartesian), if let Local(axes) = about { axes } else { BETWEEN.into() });
     let moved = change_type::<L>(tree, &moved, &ahead, At(to.frame, with_kind(to.orbit.variables)?), Cartesian)?;
     let (local, _) = change_frame_dated(tree, &moved, to.date, (from.date.shifted(dt), &ahead), from.frame, there, Local(axes))?;

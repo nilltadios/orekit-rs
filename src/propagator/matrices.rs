@@ -92,7 +92,7 @@ impl Numerically {
     fn turning(&self, state: &State) -> Result<Matrix6, Error> {
         let (Path::Orbit(orbit), Some(variables)) = (&state.path, self.variables) else { return Ok(IDENTITY) };
         if orbit.variables == Variables::Cartesian { return Ok(IDENTITY); }
-        orbit.jacobian(variables).ok_or(Error::Model(state.date))
+        orbit.jacobian(variables).ok().ok_or(Error::Model(state.date))
     }
 }
 
@@ -128,7 +128,7 @@ pub(super) fn column_by_place(state: &State, variables: Option<Variables>, first
 
 /// The columns of the matrix by which elements change with position and velocity.
 fn turned(orbit: &crate::orbits::Orbit, variables: Option<Variables>, state: &State) -> Result<Matrix6, Error> {
-    let rows = orbit.jacobian(variables.unwrap_or(Variables::Cartesian)).ok_or(Error::Model(state.date))?;
+    let rows = orbit.jacobian(variables.unwrap_or(Variables::Cartesian)).ok().ok_or(Error::Model(state.date))?;
     Ok(std::array::from_fn(|j| std::array::from_fn(|i| rows[i][j])))
 }
 

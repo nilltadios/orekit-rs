@@ -73,7 +73,7 @@ impl Correction<'_> {
             }
             Self::ClockFlattening { mu, c20, radius } => {
                 let End { position, velocity, .. } = ends[ends.len() - 2];
-                let k = Keplerian::from_state(position, velocity, *mu, Anomaly::True)?;
+                let k = Keplerian::from_state(position, velocity, *mu, Anomaly::True).ok()?;
                 let tilt = sin(k.i);
                 less(1.5 * c20 * radius * radius / (C * C) * mean_motion(k.a, *mu) * sin(2.0 * (k.anomaly + k.perigee)) * tilt * tilt)
             }

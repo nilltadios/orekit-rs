@@ -2,6 +2,7 @@
 use super::elements::north;
 use super::FieldOrbit;
 use crate::coordinates::Triple;
+use crate::errors::{Error, Hipparchus};
 use crate::math::scalar::Scalar;
 use crate::orbits::Anomaly;
 use crate::propagation::Variables;
@@ -19,9 +20,9 @@ fn momentum_slopes_back<T: Scalar>(Triple([x, y, z]): Triple<T>) -> [Triple<T>; 
 
 impl<T: Scalar> FieldOrbit<T> {
     /// Derivatives of the elements with this kind of angle by position and velocity, one row for each element; for Cartesian variables, of these themselves.
-    /// `None` if Kepler's equation cannot be solved.
-    pub fn jacobian(&self, kind: Anomaly) -> Option<[[T; 6]; 6]> {
-        let [p, v] = if self.variables == Variables::Cartesian { return Some(identity()) } else { self.motion()? };
+    /// Kepler's equation may have no solution.
+    pub fn jacobian(&self, kind: Anomaly) -> Result<[[T; 6]; 6], Error> {
+        let [p, v] = if self.variables == Variables::Cartesian { return Ok(identity()) } else { self.motion()? };
         let open = !self.is_elliptical();
         let mut rows = match self.variables {
             Variables::Circular(_) => self.circular_rows(p, v),
@@ -29,7 +30,7 @@ impl<T: Scalar> FieldOrbit<T> {
             _ if open => self.hyperbolic_rows(p, v),
             _ => self.elliptic_rows(p, v),
         };
-        if kind == Anomaly::Mean { return Some(rows); }
+        if kind == Anomaly::Mean { return Ok(rows); }
         let [_, ex, ey, ..] = self.values;
         let eccentric = self.angle(Anomaly::Eccentric)?;
         if let Variables::Keplerian(_) = self.variables {
@@ -37,16 +38,16 @@ impl<T: Scalar> FieldOrbit<T> {
             let (s, c) = if open { (Scalar::sinh(eccentric), Scalar::cosh(eccentric)) } else { eccentric.sin_cos() };
             let near = if open { e * c - 1.0 } else { -e * c + 1.0 }.inverse();
             rows[5] = from_fn(|j| { let x = s * rows[1][j]; near * if open { rows[5][j] - x } else { rows[5][j] + x } });
-            if kind == Anomaly::Eccentric { return Some(rows); }
+            if kind == Anomaly::Eccentric { return Ok(rows); }
             let (width, near) = if open { ((e.square() - 1.0).sqrt(), near) } else { ((-e.square() + 1.0).sqrt(), (-(e * c) + 1.0).inverse()) };
             let (slope, by_e) = (width * near, s * near / width);
             rows[5] = from_fn(|j| { let (x, y) = (slope * rows[5][j], by_e * rows[1][j]); if open { x - y } else { x + y } });
-            return Some(rows);
+            return Ok(rows);
         }
         let (s, c) = eccentric.sin_cos();
         let near = T::ONE / (T::ONE - ex * c - ey * s);
         rows[5] = from_fn(|j| near * (rows[5][j] + s * rows[1][j] - c * rows[2][j]));
-        if kind == Anomaly::Eccentric { return Some(rows); }
+        if kind == Anomaly::Eccentric { return Ok(rows); }
         let circular = matches!(self.variables, Variables::Circular(_));
         let (es, ec) = (ex * s - ey * c, ex * c + ey * s);
         let e2 = if circular { ex * ex + ey * ey } else { ex.square() + ey.square() };
@@ -58,7 +59,7 @@ impl<T: Scalar> FieldOrbit<T> {
         let by_ey = (ey * es / width + ex - c * more) / t;
         let slope = (t + (ec * more - e2)) / t;
         rows[5] = from_fn(|j| slope * rows[5][j] + by_ex * rows[1][j] + by_ey * rows[2][j]);
-        Some(rows)
+        Ok(rows)
     }
 
     /// Keplerian elements of an ellipse with the mean anomaly.
@@ -176,7 +177,7 @@ impl<T: Scalar> FieldOrbit<T> {
 
     /// Equinoctial elements with the mean longitude argument.
     #[inline(never)]
-    fn equinoctial_rows(&self, p: Triple<T>, v: Triple<T>) -> Option<Rows<T>> {
+    fn equinoctial_rows(&self, p: Triple<T>, v: Triple<T>) -> Result<Rows<T>, Error> {
         let ([a, ex, ey, hx, hy, _], mu) = (self.values, self.mu);
         let r2 = p.norm_sq();
         let r3 = r2.sqrt() * r2;
@@ -186,9 +187,9 @@ impl<T: Scalar> FieldOrbit<T> {
         let beta = T::ONE / (width + 1.0);
         let ratio = width * beta;
         let (hx2, hy2, hxhy) = (hx.square(), hy.square(), hx * hy);
-        let f = Triple([hx2 - hy2 + 1.0, hxhy * 2.0, hy * -2.0]).unit()?;
-        let g = Triple([hxhy * 2.0, hy2 + 1.0 - hx2, hx * 2.0]).unit()?;
-        let w = p.cross(v).unit()?;
+        let f = Triple([hx2 - hy2 + 1.0, hxhy * 2.0, hy * -2.0]).unit().ok_or(Hipparchus::CannotNormalizeAZeroNormVector)?;
+        let g = Triple([hxhy * 2.0, hy2 + 1.0 - hx2, hx * 2.0]).unit().ok_or(Hipparchus::CannotNormalizeAZeroNormVector)?;
+        let w = p.cross(v).unit().ok_or(Hipparchus::CannotNormalizeAZeroNormVector)?;
         let (x, y, dx, dy) = (p.dot(f), p.dot(g), v.dot(f), v.dot(g));
         let c1 = a / (sma * width);
         let c2 = a * sma * beta / r3;
@@ -204,7 +205,7 @@ impl<T: Scalar> FieldOrbit<T> {
         let ey_v = Triple::sum([(dx * 2.0 * y - x * dy) / mu, -x * dx / mu, ex * d3 / width], [f, g, w]);
         let h = (hx2 + 1.0 + hy2) / (sma * 2.0 * width);
         let l = -ratio / sma;
-        Some([row(a_p.by(T::ONE), a_v.by(T::ONE)), row(Triple::sum([ex * d1, -ey * d2, width / sma], [p, w, by_ey]), ex_v.by(T::ONE)),
+        Ok([row(a_p.by(T::ONE), a_v.by(T::ONE)), row(Triple::sum([ex * d1, -ey * d2, width / sma], [p, w, by_ey]), ex_v.by(T::ONE)),
             row(Triple::sum([ey * d1, ex * d2, -width / sma], [p, w, by_ex]), ey_v.by(T::ONE)), row(w.by(-h * dx), w.by(h * x)), row(w.by(-h * dy), w.by(h * y)),
             row(Triple::sum([-T::ONE / sma, d2, l * ex, l * ey], [v, w, by_ex, by_ey]), Triple::sum([T::from(-2.0) / sma, ex * beta, -ey * beta, d3], [p, ey_v, ex_v, w]))])
     }

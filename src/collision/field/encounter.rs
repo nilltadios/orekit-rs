@@ -186,8 +186,8 @@ impl<T: Scalar> FieldStateCovariance<T> {
                 }
                 let out_angle = target.angle().unwrap_or(Anomaly::Mean);
                 let in_angle = in_vars.angle().unwrap_or(Anomaly::Mean);
-                let d_o_d_c = orbit.convert(target)?.jacobian(out_angle)?;
-                let d_c_d_i = orbit.convert(in_vars)?.jacobian_by_elements(in_angle)?;
+                let d_o_d_c = orbit.convert(target).ok()?.jacobian(out_angle).ok()?;
+                let d_c_d_i = orbit.convert(in_vars).ok()?.jacobian_by_elements(in_angle).ok()?;
                 let d_o_d_i = mat_mul(&d_o_d_c, &d_c_d_i);
                 let output = transform_covariance(&d_o_d_i, &self.matrix);
                 Some(Self::in_inertial(output, self.epoch, target))
@@ -202,16 +202,16 @@ impl<T: Scalar> FieldStateCovariance<T> {
                 if lof_in == lof_out {
                     return Some(*self);
                 }
-                let jac = lof_in.field_transform_to(lof_out, &orbit.place()?)?.kinematic().jacobian();
+                let jac = lof_in.field_transform_to(lof_out, &orbit.place().ok()?)?.kinematic().jacobian();
                 Some(Self::in_lof(transform_covariance(&jac, &self.matrix), self.epoch, lof_out))
             }
             FieldCovarianceFrame::Encounter(enc_in) => {
-                let jac = enc_in.transform_to_lof(lof_out, orbit.place()?)?.kinematic().jacobian();
+                let jac = enc_in.transform_to_lof(lof_out, orbit.place().ok()?)?.kinematic().jacobian();
                 Some(Self::in_lof(transform_covariance(&jac, &self.matrix), self.epoch, lof_out))
             }
             FieldCovarianceFrame::Inertial(_) => {
                 let cartesian = self.change_type(orbit, Variables::Cartesian)?.matrix;
-                let jac = lof_out.field_transform(&orbit.place()?)?.kinematic().jacobian();
+                let jac = lof_out.field_transform(&orbit.place().ok()?)?.kinematic().jacobian();
                 Some(Self::in_lof(transform_covariance(&jac, &cartesian), self.epoch, lof_out))
             }
         }
@@ -225,17 +225,17 @@ impl<T: Scalar> FieldStateCovariance<T> {
         match self.frame {
             FieldCovarianceFrame::Encounter(_) if same => Some(*self),
             FieldCovarianceFrame::Local(lof_in) => {
-                let jac = enc_out.transform_from_lof(lof_in, orbit.place()?)?.kinematic().jacobian();
+                let jac = enc_out.transform_from_lof(lof_in, orbit.place().ok()?)?.kinematic().jacobian();
                 Some(Self::in_encounter(transform_covariance(&jac, &self.matrix), self.epoch, enc_out))
             }
             FieldCovarianceFrame::Encounter(enc_in) => {
-                let pv = orbit.place()?;
+                let pv = orbit.place().ok()?;
                 let jac = enc_in.transform_to_inertial(pv)?.then(&enc_out.transform_from_inertial(pv)?).kinematic().jacobian();
                 Some(Self::in_encounter(transform_covariance(&jac, &self.matrix), self.epoch, enc_out))
             }
             FieldCovarianceFrame::Inertial(_) => {
                 let cartesian = self.change_type(orbit, Variables::Cartesian)?.matrix;
-                let jac = enc_out.transform_from_inertial(orbit.place()?)?.kinematic().jacobian();
+                let jac = enc_out.transform_from_inertial(orbit.place().ok()?)?.kinematic().jacobian();
                 Some(Self::in_encounter(transform_covariance(&jac, &cartesian), self.epoch, enc_out))
             }
         }
@@ -250,11 +250,11 @@ impl<T: Scalar> FieldStateCovariance<T> {
         match self.frame {
             FieldCovarianceFrame::Inertial(_) => Some(*self),
             FieldCovarianceFrame::Local(lof_in) => {
-                let jac = lof_in.field_transform(&orbit.place()?).map(|t| t.inverse())?.kinematic().jacobian();
+                let jac = lof_in.field_transform(&orbit.place().ok()?).map(|t| t.inverse())?.kinematic().jacobian();
                 Some(Self::in_inertial(transform_covariance(&jac, &self.matrix), self.epoch, Variables::Cartesian))
             }
             FieldCovarianceFrame::Encounter(enc_in) => {
-                let jac = enc_in.transform_to_inertial(orbit.place()?)?.kinematic().jacobian();
+                let jac = enc_in.transform_to_inertial(orbit.place().ok()?)?.kinematic().jacobian();
                 Some(Self::in_inertial(transform_covariance(&jac, &self.matrix), self.epoch, Variables::Cartesian))
             }
         }
@@ -295,7 +295,7 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
         if !reference.at.is_close_to(&other.at, tca_tolerance) {
             return None;
         }
-        let other_pv = other.place()?;
+        let other_pv = other.place().ok()?;
         let tca = reference.at;
         let encounter_frame = FieldEncounterLof::new(plane, other_pv);
         Some(Self {
@@ -334,8 +334,8 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
         let conj = Conjunction::from_message(cdm, earth)?;
         let make_orbit = |i: usize| -> Option<FieldOrbit<T>> {
             let p = conj.places[i];
-            let orbit = Orbit::new(Variables::Cartesian, [p.position.x, p.position.y, p.position.z, p.velocity.x, p.velocity.y, p.velocity.z], attractions[i])?;
-            FieldOrbit::fixed(&orbit, tca)
+            let orbit = Orbit::new(Variables::Cartesian, [p.position.x, p.position.y, p.position.z, p.velocity.x, p.velocity.y, p.velocity.z], attractions[i]).ok()?;
+            FieldOrbit::fixed(&orbit, tca).ok()
         };
         let ref_orbit = make_orbit(0).ok_or("invalid primary orbit")?;
         let other_orbit = make_orbit(1).ok_or("invalid secondary orbit")?;
@@ -348,17 +348,17 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
 
     /// `computeOtherRelativeToReferencePVInReferenceInertial()`.
     pub fn relative_pv(&self) -> Option<FieldPlace<T>> {
-        let ref_pv = self.reference.place()?;
-        let other_pv = same_frame_only_pv(self.other.place()?, self.reference.at.has_zero_field());
+        let ref_pv = self.reference.place().ok()?;
+        let other_pv = same_frame_only_pv(self.other.place().ok()?, self.reference.at.has_zero_field());
         Some(FieldPlace::new(other_pv.position - ref_pv.position, other_pv.velocity - ref_pv.velocity))
     }
 
     fn ref_inertial_to_tnw(&self) -> Option<FieldTransform<T>> {
-        Lof { axes: Axes::Tnw, inertial: false }.field_transform(&self.reference.place()?)
+        Lof { axes: Axes::Tnw, inertial: false }.field_transform(&self.reference.place().ok()?)
     }
 
     fn ref_tnw_to_encounter(&self) -> Option<FieldTransform<T>> {
-        self.encounter_frame.transform_from_lof(Lof { axes: Axes::Tnw, inertial: true }, self.reference.place()?)
+        self.encounter_frame.transform_from_lof(Lof { axes: Axes::Tnw, inertial: true }, self.reference.place().ok()?)
     }
 
     /// `computeReferenceInertialToCollisionPlaneProjectionMatrix()`.
@@ -405,7 +405,7 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
 
     /// `computeOtherPositionInCollisionPlane()`.
     pub fn other_position_in_plane(&self) -> Option<[T; 2]> {
-        let other_in_ref = same_frame_position(self.other.position()?, self.other.at.has_zero_field());
+        let other_in_ref = same_frame_position(self.other.position().ok()?, self.other.at.has_zero_field());
         let in_tnw = self.ref_inertial_to_tnw()?.at_rest().position(other_in_ref);
         let in_enc = self.ref_tnw_to_encounter()?.at_rest().position(in_tnw);
         Some(self.encounter_frame.project_vector(in_enc))
@@ -439,8 +439,8 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
 
     /// `computeMissDistance()`.
     pub fn miss_distance(&self) -> Option<T> {
-        let ref_p = self.reference.position()?;
-        let other_p = same_frame_position(self.other.position()?, self.other.at.has_zero_field());
+        let ref_p = self.reference.position().ok()?;
+        let other_p = same_frame_position(self.other.position().ok()?, self.other.at.has_zero_field());
         Some((other_p - ref_p).norm())
     }
 
@@ -521,8 +521,8 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
         if !self.reference.at.is_close_to(&self.other.at, DEFAULT_TCA_TOLERANCE) {
             return None;
         }
-        let (_, reference) = self.reference.plain()?;
-        let (_, other) = self.other.plain()?;
+        let (_, reference) = self.reference.plain().ok()?;
+        let (_, other) = self.other.plain().ok()?;
         let view = self.plain_view(&reference, &other).map(|(covariance, seen)| View { covariance, seen });
         let relative = Place {
             position: other.position - reference.position,
@@ -537,7 +537,7 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
     fn plain_view(&self, reference: &Orbit, other: &Orbit) -> Option<([[f64; 3]; 3], [f64; 2])> {
         const CARTESIAN: Representation = Representation::Inertial(Variables::Cartesian);
         let (c1, c2) = (self.reference_covariance.plain_matrix(), self.other_covariance.plain_matrix());
-        let place = Place { position: reference.position, velocity: reference.velocity, acceleration: reference.acceleration()? };
+        let place = Place { position: reference.position, velocity: reference.velocity, acceleration: reference.acceleration().ok()? };
         let to_tnw = place.transform(TNW, reference.mu);
 
         let mut combined = match self.reference_covariance.frame {
@@ -564,7 +564,7 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
 
 /// The first satellite, and how the default encounter frame lies in its local orbital frame.
 fn plain_turn(reference: &Orbit, other: &Orbit) -> Option<(Place, Turn)> {
-    let place = Place { position: reference.position, velocity: reference.velocity, acceleration: reference.acceleration()? };
+    let place = Place { position: reference.position, velocity: reference.velocity, acceleration: reference.acceleration().ok()? };
     let to_plane = encounter_transform(Plane::Default, [other.position, other.velocity], [reference.position, reference.velocity])?;
     Some((place, Turn { change: place.transform(TNW, reference.mu).inverse().then(&to_plane), axes: [0, 1, 2] }))
 }

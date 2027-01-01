@@ -32,7 +32,7 @@ impl<const N: usize> Ellipse<N> {
         Self { a, e: [a * (f * c + g * s) / r, a * (f * s - g * c) / r], h, longitude: s.atan2(c), kind: Anomaly::True, mu, rates: None }
     }
 
-    pub fn angle(&self, kind: Anomaly) -> Option<Gradient<N>> { argument(Origin::Longitude, self.kind, self.longitude, self.e[0], self.e[1], kind) }
+    pub fn angle(&self, kind: Anomaly) -> Option<Gradient<N>> { argument(Origin::Longitude, self.kind, self.longitude, self.e[0], self.e[1], kind).ok() }
 
     /// Two-body motion.
     pub fn shifted(self, dt: Gradient<N>) -> Option<Self> {
