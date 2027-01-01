@@ -65,7 +65,7 @@ impl<'a> Days<'a> {
         let year = Date::from_j2000_day(day as i32).year;
         self.year = 1996 + (year - 1996) / 4 * 4;
         // midnight in Moscow is 21:00 UTC
-        let midnight = |year| DateTime::new(year - 1, 12, 31, 21, 0, 0.0).map_or(Epoch(TimeOffset::NAN), |t| Scale::Utc(self.utc).to_epoch(&t));
+        let midnight = |year| DateTime::new(year - 1, 12, 31, 21, 0, 0.0).ok().map_or(Epoch(TimeOffset::NAN), |t| Scale::Utc(self.utc).to_epoch(&t));
         (self.start, self.next) = (midnight(self.year), midnight(self.year + 4));
     }
 

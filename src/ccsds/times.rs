@@ -128,7 +128,7 @@ impl<'u> Clock<'u> {
     /// A date as a message has it: calendar and time of the day, or, if the time system has an origin, a number of seconds.
     pub fn read(&self, text: &str) -> Outcome<Epoch> {
         if let Some(origin) = self.origin && !text.contains('T') { return self.count(origin, text); }
-        let (date, from_utc) = DateTime::parse(text).ok_or_else(|| format!("wrong date {text}"))?;
+        let (date, from_utc) = DateTime::parse(text).ok().ok_or_else(|| format!("wrong date {text}"))?;
         Ok(self.with(|scale| scale.to_epoch_from(&date, from_utc)).unwrap_or_else(|(utc, origin, counter)| {
             let naive = Scale::Tai.to_epoch_from(&date, from_utc);
             let first = Scale::Utc(utc).to_date_time(origin);

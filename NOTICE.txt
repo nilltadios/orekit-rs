@@ -2,4 +2,9 @@ orekit-rs
 Rust port of parts of Orekit (Copyright 2002-2026 CS GROUP) and of Hipparchus
 (Copyright the Hipparchus project and The Apache Software Foundation), both under
 the Apache License 2.0. The code here is modified from the originals: it is
-rewritten in Rust. Orekit's own notice is kept in NOTICE-orekit.txt.
+rewritten in Rust. Their own notices are kept in NOTICE-orekit.txt
+and NOTICE-hipparchus.txt.
+
+The texts of errors and their translations in src/errors/translations are files of
+Orekit and Hipparchus, unchanged; the lists of messages in src/errors/orekit.rs and
+src/errors/hipparchus.rs are made from theirs.

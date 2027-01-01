@@ -105,7 +105,7 @@ impl Iirv {
         for v in &vectors {
             if v.day_of_year < last { year += 1; }
             last = v.day_of_year;
-            let start = Date::new(year, 1, 1).ok_or("a year that is not supported")?;
+            let start = Date::new(year, 1, 1).ok().ok_or("a year that is not supported")?;
             let date = Date::from_j2000_day(start.j2000_day() + v.day_of_year as i32 - 1);
             if date.year != year { return Err(format!("{year} has no day {}", v.day_of_year)); }
             let date = Scale::Utc(utc).to_epoch(&DateTime { date, hour: v.hour, minute: v.minute, second: v.second });
@@ -124,7 +124,7 @@ impl Iirv {
         let first = points.first().ok_or("a message without vectors")?;
         let vectors = points.iter().enumerate().map(|(i, p)| {
             let t = Scale::Utc(utc).to_date_time(p.date);
-            let day_of_year = t.date.j2000_day() - Date::new(t.date.year, 1, 1).ok_or("a year that is not supported")?.j2000_day() + 1;
+            let day_of_year = t.date.j2000_day() - Date::new(t.date.year, 1, 1).ok().ok_or("a year that is not supported")?.j2000_day() + 1;
             let vector = Vector { sequence: i as i64, day_of_year: day_of_year as i64, hour: t.hour, minute: t.minute, second: t.second,
                 position: p.state[0].map(round), velocity: p.state[1], satellite };
             let [first, second, third, fourth, fifth, last] = &lines(&settings, &vector, true);

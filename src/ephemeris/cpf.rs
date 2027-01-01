@@ -132,7 +132,7 @@ impl CpfHeader {
         self.version = f[2].parse().ok()?;
         self.source = f[3].to_string();
         for (p, f) in self.production.iter_mut().zip(&f[4..8]) { *p = f.parse().ok()?; }
-        Date::new(self.production[0].clamp(-LAST, LAST), self.production[1], self.production[2])?;
+        Date::new(self.production[0].clamp(-LAST, LAST), self.production[1], self.production[2]).ok()?;
         self.sequence = f[8].parse().ok()?;
         if self.version == 2 { self.sub_daily_sequence = f[9].parse().ok()?; }
         self.name = f[if self.version == 2 { 10 } else { 9 }].to_string();
@@ -144,7 +144,7 @@ impl CpfHeader {
         for (n, f) in n.iter_mut().zip(&f[4..]).take(if self.version == 2 { 19 } else { 18 }) { *n = f.parse().ok()?; }
         let date = |d: &[i32]| {
             if d[0].abs() > LAST { return None; }
-            Some(Scale::Utc(utc).to_epoch(&DateTime::new(d[0], d[1], d[2], d[3], d[4], d[5] as f64)?))
+            Some(Scale::Utc(utc).to_epoch(&DateTime::new(d[0], d[1], d[2], d[3], d[4], d[5] as f64).ok()?))
         };
         [self.ilrs_id, self.sic, self.norad_id] = [1, 2, 3].map(|i| f[i].to_string());
         self.span = Some([date(&n[..6])?, date(&n[6..12])?]);

@@ -130,7 +130,7 @@ impl Days {
                 let number = |a: usize, b: usize| as_java(&line[a..b]);
                 let int = |a: usize, b: usize| line[a..b].parse::<i32>().ok();
                 let (year, month, day) = (int(0, 4)?, int(5, 7)?, int(8, 10)?);
-                let date = Date::new(year, month, day);
+                let date = Date::new(year, month, day).ok();
                 impossible = date.is_none();
                 let date = date?;
                 let date = Scale::Utc(utc).to_epoch(&DateTime { date, hour: 0, minute: 0, second: TimeOffset::ZERO });

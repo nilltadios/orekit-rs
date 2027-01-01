@@ -8,6 +8,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 
 | Part | Rust | Checked against Java by |
 |---|---|---|
+| What went wrong: all messages of Orekit and Hipparchus with the numbers, names and dates in them, as `getMessage` writes them, in English and the other languages that Orekit has (Catalan, Danish, French, Galician, German, Greek, Italian, Norwegian, Romanian, Spanish) | `src/errors` | `ErrorsParity` |
 | Elementary functions (`FastMath`), vectors, rotations | `src/math` | `MathParity` |
 | TAI, TT, TDB, TCG, TCB, GPS, BeiDou, UTC, UT1, GMST; calendar | `src/time` | `TimeParity`, `FrameParity` |
 | Weeks and days of the year, names of months, dates as text with any number of decimals and in any zone (ISO 8601, RFC 3339), the dates of Java and Unix, intervals of time, clock readings some time later, angles in degrees, minutes and seconds | `src/time/calendar.rs`, `src/time/text.rs`, `src/math/sexagesimal.rs` | `CalendarParity` |
@@ -458,7 +459,7 @@ Java grows its heap while memory is free, so its default figures overstate what 
 ## Generated files
 
 `src/math/tables.rs`, `src/frames/series.rs`, `src/frames/tables.rs`, `src/tides/tables.rs`, `src/displacement/tables.rs`, `src/troposphere/tables.rs`,
-`src/ionosphere/tables.rs`, `src/atmosphere/dtm_tables.rs` and `src/propagation/dp853.rs` come from the `tools/gen*` scripts. The
-last needs the Hipparchus sources: `tools/fetch-hipparchus-sources.sh <folder>`.
+`src/ionosphere/tables.rs`, `src/atmosphere/dtm_tables.rs`, `src/errors/orekit.rs`, `src/errors/hipparchus.rs`, `src/errors/translations` and
+`src/propagation/dp853.rs` come from the `tools/gen*` scripts. The last needs the Hipparchus sources: `tools/fetch-hipparchus-sources.sh <folder>`.
 
 Licensed under Apache 2.0, like Orekit and Hipparchus; see `LICENSE.txt` and the `NOTICE` files.

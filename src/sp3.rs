@@ -299,7 +299,7 @@ impl Clock<'_> {
     pub fn epoch(&self, ([year, month, day, hour, minute], second): Calendar) -> Option<Epoch> {
         let (scale, offset) = self.scale()?;
         if !(0..24).contains(&hour) || !(0..60).contains(&minute) || !(0.0..61.0).contains(&second) { return None; }
-        let date = if day == 0 { Date::from_j2000_day(Date::new(year, month, 1)?.j2000_day() - 1) } else { Date::new(year, month, day)? };
+        let date = if day == 0 { Date::from_j2000_day(Date::new(year, month, 1).ok()?.j2000_day() - 1) } else { Date::new(year, month, day).ok()? };
         let epoch = scale.to_epoch(&DateTime { date, hour, minute, second: TimeOffset::from_f64(second) });
         Some(epoch.shifted_exact(TimeOffset::new(offset, 0)))
     }
@@ -323,7 +323,7 @@ impl Clock<'_> {
         if hour > 23 {
             hour = 0;
             try_date(([year, month, day, hour, minute], second));
-            let next = Date::from_j2000_day(Date::new(year, month, day.max(1))?.j2000_day() + (day > 0) as i32);
+            let next = Date::from_j2000_day(Date::new(year, month, day.max(1)).ok()?.j2000_day() + (day > 0) as i32);
             date = [next.year, next.month, next.day];
         }
         try_date(([date[0], date[1], date[2], hour, minute], second));

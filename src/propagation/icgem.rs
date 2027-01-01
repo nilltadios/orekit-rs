@@ -189,7 +189,7 @@ fn has_room(degree: usize, order: usize, bytes: usize, missing: bool) -> bool { 
 /// yyyymmdd (meaning noon) or yyyymmdd.hhmm, in terrestrial time.
 fn date(s: &str) -> Option<Epoch> {
     let ([year, month, day], time) = date_numbers(s)?;
-    let day = Date::new(year, month, day)?;
+    let day = Date::new(year, month, day).ok()?;
     let [hour, minute] = time?;
     // 60 minutes occur, but nothing after the end of the day
     if !(0..=24 * 60).contains(&(hour as i64 * 60 + minute as i64)) { return None; }
@@ -204,7 +204,7 @@ fn date_numbers(s: &str) -> Option<([i32; 3], Option<[i32; 2]>)> {
 }
 
 /// Whether the numbers of a date are none of the calendar or the day. Orekit ends with such a date and reads no other file, which it does after any other mistake.
-fn is_impossible(s: &str) -> bool { date_numbers(s).is_some_and(|(day, time)| Date::new(day[0], day[1], day[2]).is_none() || time.is_some() && date(s).is_none()) }
+fn is_impossible(s: &str) -> bool { date_numbers(s).is_some_and(|(day, time)| Date::new(day[0], day[1], day[2]).ok().is_none() || time.is_some() && date(s).is_none()) }
 
 impl GravityFile {
     /// Reads coefficients up to `degree` and `order`, or as many as the file has.

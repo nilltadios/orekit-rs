@@ -815,6 +815,28 @@ Propagators from builders have the same matrices as others (`PropagatorBuilderPa
 - `ShortSeries` gives velocities and accelerations with Orekit's bits only in frames that do not turn against EME2000, because Orekit differentiates the change of frame together with the series.
 - Dates of Java are durations since 1970 (`Epoch::from_unix`, `unix_milliseconds`, `unix_nanoseconds`), refused where Orekit refuses them (finding F472), and with days before 1582-10-15 as Orekit counts them (finding F476).
 
+## Errors
+
+Where Orekit throws one of its exceptions, the port gives an `errors::Error`: which of Orekit's messages it is, and the numbers, names and dates that belong to it. `errors::Orekit` and `errors::Hipparchus` are the lists of all
+messages, made from the Java classes by `tools/gen_messages.sh`.
+
+- An `Error` is as large as a pointer, and what belongs to it is only put together where something failed. The text is made when it is asked for: `to_string()` is English with dates in TAI, `text(language, utc)` is Orekit's
+  `getMessage(Locale)`. With leap seconds dates are in UTC, as `AbsoluteDate.toString` writes them with data; without, in TAI, as it does without data.
+- The class of Java's exception is not kept, since the message says more, and neither is the exception that caused it: where Orekit passes on the text of a cause (`SIMPLE_MESSAGE`), the port has that text.
+- `errors::Own` has what is none of Orekit's: `Refused` where Orekit does something that the port does not, `Unchecked` where Java ends with an exception that says nothing of use (`NullPointerException`, an index out of
+  range), and `Told` for what functions of the caller say.
+- Several checks at once: the one that Orekit makes first decides, so checks stand in Orekit's order.
+- Readers do not know the name of their file. They leave a place for it (`Part::File`), which `Error::in_file(name)` fills. What only the port refuses, because Orekit would lose or make up data, is an error of its own with the line.
+- A reader has one place where an error gets its line: the functions below it say with `None` that the line is not as it should be, which is Orekit's `UNABLE_TO_PARSE_LINE_IN_FILE`, or leave another error in the `Reading` (`fail`).
+- Loops that run often keep their small errors (`propagation::Failure` and others, which are copied in a register) and have a `From` for `Error`, so that `?` and `to_string()` work with both.
+
+What stays an `Option`:
+
+- Questions whose answer can be nothing, where Orekit gives `null`, an empty `Optional` or a number that is none: no event, no crossing with the ground, no value in the file, an element of an orbit that has none.
+- Functions inside of loops and grids that write NaN where there is no result.
+- Functions that fail in only one way that says nothing more than their name, and where Java fails without a message (an index, a number that is not finite).
+- Names and numbers of the interface (`from_id`), which Orekit has not.
+
 ## Code without results
 
 This is the counterpart of what is ported in the packages `files`, `gnss`, `propagation.analytical.gnss`, `estimation`, `time`, `frames`, `bodies`, `data`, `errors`, `models`, `ssa`, `control`, `geometry`, `compiler` and `annotation`.

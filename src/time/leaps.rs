@@ -52,7 +52,7 @@ impl Utc {
             } else { year = if values[3] == NONE { from } else { values[3] }; }
             let month = MONTHS.iter().position(|m| *m == values[1]).map_or(0, |m| m as i32 + 1);
             let [Ok(from), Ok(day), Ok(offset)] = [from, values[2].trim(), values[values.len() - 1]].map(str::parse::<i32>) else { return Err(format!("line {n}: cannot read {line}")) };
-            add(&mut models, n, Date::new(from, month, day).ok_or_else(|| how.end(n, format!("cannot read {line}")))?, |date| whole_seconds(date, offset))?;
+            add(&mut models, n, Date::new(from, month, day).ok().ok_or_else(|| how.end(n, format!("cannot read {line}")))?, |date| whole_seconds(date, offset))?;
         }
         if models.is_empty() { Err("there are no leap seconds".into()) } else { Self::from_models(&models, how) }
     }
@@ -122,7 +122,7 @@ fn table(text: &str, pattern: &[Part], how: &mut Reading) -> Result<Utc, String>
         let error = || format!("line {n}: {}", wrong());
         let month = CAPITALS.iter().position(|m| *m == v[1]).map_or(0, |m| m as i32 + 1);
         let (Ok(year), Ok(day)) = (v[0].parse(), v[2].parse()) else { return Err(error()) };
-        let date = Date::new(year, month, day).ok_or_else(|| how.end(n, wrong()))?;
+        let date = Date::new(year, month, day).ok().ok_or_else(|| how.end(n, wrong()))?;
         let [julian, reference] = [v[3], v[5]].map(|x| x.parse::<f64>().unwrap_or(f64::NAN));
         if (julian.ceil() as i32).checked_sub(2_400_001) != Some(date.mjd()) { return Err(error()); }
         let (Some(offset), Some(drift)) = (TimeOffset::parse_any(v[4]), TimeOffset::parse_any(v[6])) else { return Err(error()) };

@@ -50,7 +50,7 @@ impl Header {
         let words: Vec<&str> = line.split(' ').filter(|w| !w.is_empty()).collect();
         let whole = |k: usize| words[k].split('.').next()?.parse::<i32>().ok();
         let (day, columns) = match self.layout { Layout::Unknown => return false, Layout::WithRates => (4, 21), _ => (3, 16) };
-        let date = || Date::new(whole(0)?, whole(1)?, whole(2)?).filter(|_| (day == 3 || whole(3).is_some_and(|h| h < 24)) && whole(day).is_some());
+        let date = || Date::new(whole(0)?, whole(1)?, whole(2)?).ok().filter(|_| (day == 3 || whole(3).is_some_and(|h| h < 24)) && whole(day).is_some());
         words.len() == columns && self.fits(line) && date().is_none()
     }
 
@@ -73,7 +73,7 @@ impl Header {
         if self.layout == Layout::Unknown || words.len() != columns { return None; }
         let values: Vec<f64> = words[dates..].iter().map(|w| w.contains('.').then(|| w.parse().ok()).flatten()).collect::<Option<_>>()?;
         let day = words[dates - 1].split('.').next()?.parse::<i32>().ok()?;
-        let Some(date) = Date::new(whole(0)?, whole(1)?, whole(2)?).filter(|d| d.mjd() == day) else { return Some(Err(())) };
+        let Some(date) = Date::new(whole(0)?, whole(1)?, whole(2)?).ok().filter(|d| d.mjd() == day) else { return Some(Err(())) };
         let time = DateTime { date, hour: if rates { whole(3)? } else { 0 }, minute: 0, second: TimeOffset::ZERO };
         let epoch = Scale::Utc(utc).to_epoch(&time);
         let (x, y, ut1_utc) = (values[0] * ARC_SECOND, values[1] * ARC_SECOND, values[2]);

@@ -1,4 +1,5 @@
 use super::TimeOffset;
+use crate::errors::{Error, Orekit, Part};
 
 /// Calendar date: proleptic Julian before year 1, Julian to 1582-10-04, Gregorian from 1582-10-15.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,10 +28,10 @@ impl Era {
 
 impl Date {
     /// Validates the date against the calendar in force at that time.
-    pub fn new(year: i32, month: i32, day: i32) -> Option<Self> {
-        if !(1..=12).contains(&month) || !(1..=31).contains(&day) { return None; }
+    pub fn new(year: i32, month: i32, day: i32) -> Result<Self, Error> {
+        if !(1..=12).contains(&month) { return Err(Error::new(Orekit::NonExistentMonth, [month.into()])); }
         let d = Self { year, month, day };
-        (Self::from_j2000_day(d.j2000_day()) == d).then_some(d)
+        if (1..=31).contains(&day) && Self::from_j2000_day(d.j2000_day()) == d { Ok(d) } else { Err(Error::new(Orekit::NonExistentYearMonthDay, [year, month, day].map(Part::from))) }
     }
 
     pub fn from_mjd(mjd: i32) -> Self { Self::from_j2000_day(mjd.wrapping_sub(MJD_TO_J2000)) }
@@ -75,9 +76,9 @@ impl Date {
     pub fn mjd(self) -> i32 { self.j2000_day().wrapping_add(MJD_TO_J2000) }
 
     /// From the number of a day in its year, which begins with 1.
-    pub fn from_day_of_year(year: i32, day: i32) -> Option<Self> {
-        let date = Self::from_j2000_day(Self::year_end(year.wrapping_sub(1)).checked_add(day)?);
-        (day > 0 && date.year == year).then_some(date)
+    pub fn from_day_of_year(year: i32, day: i32) -> Result<Self, Error> {
+        let date = Self::year_end(year.wrapping_sub(1)).checked_add(day).map(Self::from_j2000_day);
+        date.filter(|date| day > 0 && date.year == year).ok_or_else(|| Error::new(Orekit::NonExistentDayNumberInYear, [day, year].map(Part::from)))
     }
 
     pub fn day_of_year(self) -> i32 { self.j2000_day().wrapping_sub(Self::year_end(self.year.wrapping_sub(1))) }
@@ -92,9 +93,9 @@ impl Date {
     }
 
     /// From a week and a day in it, which begins with 1 for Monday.
-    pub fn from_week(year: i32, week: i32, day: i32) -> Option<Self> {
+    pub fn from_week(year: i32, week: i32, day: i32) -> Result<Self, Error> {
         let date = Self::from_j2000_day(Self::first_monday(year).wrapping_add(week.wrapping_mul(7).wrapping_add(day).wrapping_sub(8)));
-        (week == date.week() && day == date.day_of_week()).then_some(date)
+        if week == date.week() && day == date.day_of_week() { Ok(date) } else { Err(Error::new(Orekit::NonExistentWeekDate, [year, week, day].map(Part::from))) }
     }
 
     /// The number of the week, which may belong to the year before or after.
@@ -119,11 +120,19 @@ impl Date {
 pub struct DateTime { pub date: Date, pub hour: i32, pub minute: i32, pub second: TimeOffset }
 
 impl DateTime {
-    pub fn new(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: f64) -> Option<Self> {
+    /// Seconds that are no number are refused.
+    pub fn new(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: f64) -> Result<Self, Error> {
         let second = TimeOffset::from_f64(second);
-        let valid = (0..24).contains(&hour) && (0..60).contains(&minute)
-            && second.is_finite() && (0..62).contains(&second.seconds);
-        valid.then_some(Self { date: Date::new(year, month, day)?, hour, minute, second })
+        let date = Date::new(year, month, day)?;
+        Self::check_time(hour, minute, second)?;
+        if second.is_nan() { return Err(Error::refused("a date without seconds")); }
+        Ok(Self { date, hour, minute, second })
+    }
+
+    /// Whether a day has such a time.
+    pub(crate) fn check_time(hour: i32, minute: i32, second: TimeOffset) -> Result<(), Error> {
+        if (0..24).contains(&hour) && (0..60).contains(&minute) && (second.is_nan() || (0..62).contains(&second.seconds)) { return Ok(()); }
+        Err(Error::new(Orekit::NonExistentHmsTime, [hour.into(), minute.into(), second.to_f64().into()]))
     }
 
     /// This time, or the next full minute if the seconds would be rounded up to it when they are given with so many decimals.

@@ -1,7 +1,7 @@
 //! Calendars, texts of dates and what else is done with them.
 use super::ccsds::Text;
 use super::crd::Lines;
-use super::{scale, Context};
+use super::{errors, scale, Context};
 use crate::gnss::{Calendar, GnssDate};
 use crate::math::sexagesimal::Sexagesimal;
 use crate::time::{duration_text, month_name, parse_month, zone_text, Date, DateTime, Epoch, FieldEpoch, Interpolation, Interval, Moving, TimeOffset, Unit};
@@ -38,7 +38,7 @@ fn answer(ctx: &Context, name: &str, q: &[&str], out: &mut Lines) -> Option<()> 
         "calendar" | "week" | "day of year" => {
             let (year, a) = (whole(0)?, whole(1)?);
             let date = match name { "calendar" => Date::new(year, a, whole(2)?), "week" => Date::from_week(year, a, whole(2)?), _ => Date::from_day_of_year(year, a) };
-            if let Some(d) = date { out.text(d.j2000_day()); }
+            match date { Ok(d) => { out.text(d.j2000_day()); } Err(e) => errors::keep(e) }
         }
         "month" => if let Some(m) = parse_month(q.first()?) { out.text(m).text(month_name(m)?); },
         "date" => {

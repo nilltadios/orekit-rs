@@ -112,7 +112,7 @@ pub(super) fn almanac(ctx: &Context, c: &mut Reader) -> Option<Option<glonass::A
     let utc = &ctx.earth.utc;
     let dut1 = |date| ctx.earth.eop.at(date).ut1_utc;
     let node = if c.flag()? { Ok(c.date()?) } else {
-        let day = Date::new(c.int()? as i32, c.int()? as i32, c.int()? as i32);
+        let day = Date::new(c.int()? as i32, c.int()? as i32, c.int()? as i32).ok();
         let id = c.int()? as i32;
         Err((day, if id == 10 { Scale::Glonass(utc) } else { scale(ctx, id, &dut1)? }))
     };
@@ -155,7 +155,7 @@ pub unsafe extern "C" fn orekit_rs_glonass_almanacs(ctx: &Context, n: usize, alm
     let utc = &ctx.earth.utc;
     for (k, a) in almanacs.iter().enumerate() {
         let [year, month, day, _] = a.day;
-        let almanac = Date::new(year, month, day).and_then(|day| glonass::Almanac::new(day, a.seconds, a.values, utc));
+        let almanac = Date::new(year, month, day).ok().and_then(|day| glonass::Almanac::new(day, a.seconds, a.values, utc));
         for (i, &date) in dates.iter().enumerate() { out[k * m + i] = almanac.map_or([NOTHING; 3], |a| seen(a.state(date, utc), transforms, i)); }
     }
 }

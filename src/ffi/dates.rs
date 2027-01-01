@@ -1,6 +1,7 @@
 //! Histories of TAI-UTC, binary time codes and `.Z` files.
 use super::ccsds::Text;
 use super::crd::Lines;
+use super::errors::said;
 use super::Context;
 use crate::compress::uncompress;
 use crate::reading::Reading;
@@ -37,9 +38,9 @@ pub unsafe extern "C" fn orekit_rs_time_code(ctx: &Context, kind: i32, preamble:
         0 => unsegmented(preamble, time, epoch.copied()),
         1 => day_segmented(preamble[0], time, epoch.map(|e| Date::from_mjd(e.0.seconds as i32)), utc),
         2 => calendar_segmented(preamble[0], time, utc),
-        _ => std::str::from_utf8(time).ok().and_then(DateTime::parse).map(|(t, from_utc)| Scale::Utc(utc).to_epoch_from(&t, from_utc)).ok_or("wrong date".into()),
+        _ => DateTime::parse(&String::from_utf8_lossy(time)).map(|(t, from_utc)| Scale::Utc(utc).to_epoch_from(&t, from_utc)),
     };
-    Box::into_raw(Box::new(instant.map(|t| { let mut out = Lines::default(); out.date(t); out.0 })))
+    Box::into_raw(Box::new(instant.map(|t| { let mut out = Lines::default(); out.date(t); out.0 }).map_err(said)))
 }
 
 /// The content of a `.Z` file, cut to `room` bytes. Returns its whole length, or -1 with the reason in `out`, followed by a zero.

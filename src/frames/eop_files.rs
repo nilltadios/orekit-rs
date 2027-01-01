@@ -266,7 +266,7 @@ impl File<'_, '_> {
         let Some((n, line, words)) = lines.find_map(|(n, line)| Some((n, line, matched(&pattern, line)?))) else { return Ok(()) };
         let wrong = |how: &mut Reading| how.end(n, format!("wrong date: {line}"));
         let (Ok(day), Ok(year), Ok(week)) = (words[0].parse::<i32>(), words[2].parse::<i32>(), words[4].parse::<i32>()) else { return Err(wrong(how)) };
-        let date = Date::new(year, month(words[1], n, how)?, day).ok_or_else(|| wrong(how))?;
+        let date = Date::new(year, month(words[1], n, how)?, day).ok().ok_or_else(|| wrong(how))?;
         self.all.published = self.origin(date.mjd());
         let volume = words[3].to_ascii_uppercase();
         if roman(year - 1987) != volume {
@@ -275,7 +275,7 @@ impl File<'_, '_> {
         }
         // the week belongs to the year of its Thursday
         let monday = date.mjd() - (date.mjd() + 2).rem_euclid(7);
-        let first = |mjd: i32| Date::new(Date::from_mjd(mjd).year, 1, 1).map_or(0, Date::mjd);
+        let first = |mjd: i32| Date::new(Date::from_mjd(mjd).year, 1, 1).ok().map_or(0, Date::mjd);
         let (of_thursday, new_year) = ((monday + 3 - first(monday + 3)) / 7 + 1, first(date.mjd()));
         let shifted = (new_year + 2).rem_euclid(7) == 3 && week == of_thursday - 1 || of_thursday == 1 && week == 53;
         if week == of_thursday || shifted { Ok(()) } else { Err(format!("line {n}: the number does not belong to the week: {line}")) }
@@ -335,7 +335,7 @@ impl File<'_, '_> {
         let (n, words) = seek(&mut lines, |line| matched(&date, line.trim_end_matches(' ')))?;
         let (day, name, year) = (words[0], words[1], words[2]);
         let month = month(&name[..3], n, how)?;
-        let published = Date::new(year.parse().unwrap_or(0), month, day.parse().unwrap_or(0)).ok_or_else(|| how.end(n, "wrong date of publication"))?.mjd();
+        let published = Date::new(year.parse().unwrap_or(0), month, day.parse().unwrap_or(0)).ok().ok_or_else(|| how.end(n, "wrong date of publication"))?.mjd();
         let (_, old) = seek(&mut lines, |line| section(line, '1').map(|title| title.starts_with("EARTH ")))?;
         if old { self.smoothed(&mut lines, published, how) } else { self.final_values(&mut lines, published, how) }
     }
@@ -381,7 +381,7 @@ impl File<'_, '_> {
         for (n, l) in lines.by_ref() {
             at = n;
             if let Some((date, mjd, values)) = date_and_day(&pattern, l, n, how)? {
-                let known = Date::new(date[0], date[1], date[2]).ok_or_else(|| how.end(n, format!("wrong date: {l}")))?;
+                let known = Date::new(date[0], date[1], date[2]).ok().ok_or_else(|| how.end(n, format!("wrong date: {l}")))?;
                 if known.mjd() != mjd { return Err(format!("line {n}: day {mjd} has the date {date:?}")); }
                 days.insert(mjd, (values, f64::NAN));
             } else if ends_final_values(l) { break; }
@@ -506,12 +506,12 @@ impl Day {
     fn set(&mut self, name: &str, text: &str, finals: bool, rapid: bool) -> Option<()> {
         let whole = || text.parse::<i32>().ok();
         match name {
-            "dateYear" if !finals => self.date = Some(Date::new(whole()?, 1, 1)?),
-            "dateMonth" if !finals => self.date = Some(Date::new(self.date?.year, whole()?, 1)?),
-            "dateDay" if !finals => self.date = Some(Date::new(self.date?.year, self.date?.month, whole()?)?),
+            "dateYear" if !finals => self.date = Some(Date::new(whole()?, 1, 1).ok()?),
+            "dateMonth" if !finals => self.date = Some(Date::new(self.date?.year, whole()?, 1).ok()?),
+            "dateDay" if !finals => self.date = Some(Date::new(self.date?.year, self.date?.month, whole()?).ok()?),
             "date" if finals => {
                 let mut parts = text.split('-').map(|p| p.parse().ok());
-                self.date = Some(Date::new(parts.next()??, parts.next()??, parts.next()??)?);
+                self.date = Some(Date::new(parts.next()??, parts.next()??, parts.next()??).ok()?);
             }
             "MJD" => (self.mjd, self.at) = (whole()?, Some(self.date?)),
             _ => {
@@ -555,7 +555,7 @@ impl File<'_, '_> {
             let mut date = [0; 4];
             for (d, i) in date.iter_mut().zip(days) { *d = field(i).parse().map_err(|_| how.end(n, wrong()))?; }
             let mjd = date[0];
-            let known = Date::new(date[1], date[2], date[3]).ok_or_else(|| how.end(n, wrong()))?;
+            let known = Date::new(date[1], date[2], date[3]).ok().ok_or_else(|| how.end(n, wrong()))?;
             if known.mjd() != mjd { return Err(format!("line {n}: {}", wrong())); }
             let mut number = |i: Option<usize>, unit: f64| match i.map_or("", field) { "" => Ok(f64::NAN), t => as_java(t).map(|v| v * unit).ok_or_else(|| how.end(n, wrong())) };
             let entry = EopEntry {

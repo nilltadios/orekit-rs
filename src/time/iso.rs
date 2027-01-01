@@ -1,5 +1,6 @@
 //! ISO 8601 dates and times, in the forms Orekit accepts.
 use super::{Date, DateTime, TimeOffset};
+use crate::errors::{Error, Orekit};
 
 /// Years beyond this do not fit the day count.
 const MAX_YEAR: i32 = 5_800_000;
@@ -7,12 +8,13 @@ const MAX_YEAR: i32 = 5_800_000;
 impl DateTime {
     /// Reads a date alone or with a time after `T`: calendar dates, days of the year or weeks, with or without
     /// separators. The second value is the written offset from UTC in minutes.
-    pub fn parse(text: &str) -> Option<(Self, i32)> {
+    pub fn parse(text: &str) -> Result<(Self, i32), Error> {
         let (date, time) = match text.find('T') { Some(i) if i > 0 => (&text[..i], Some(&text[i + 1..])), _ => (text, None) };
         let date = parse_date(date)?;
-        let Some(time) = time else { return Some((Self { date, hour: 0, minute: 0, second: TimeOffset::ZERO }, 0)) };
-        let (hour, minute, second, from_utc) = parse_time(time.as_bytes())?;
-        (hour < 24 && minute < 60 && second.seconds < 62).then_some((Self { date, hour, minute, second }, from_utc))
+        let Some(time) = time else { return Ok((Self { date, hour: 0, minute: 0, second: TimeOffset::ZERO }, 0)) };
+        let (hour, minute, second, from_utc) = parse_time(time.as_bytes()).ok_or_else(|| Error::new(Orekit::NonExistentTime, [time.into()]))?;
+        Self::check_time(hour, minute, second)?;
+        Ok((Self { date, hour, minute, second }, from_utc))
     }
 }
 
@@ -22,24 +24,31 @@ fn digits(text: &[u8], n: usize) -> Option<i32> {
     text.iter().try_fold(0, |v: i32, c| if c.is_ascii_digit() { v.checked_mul(10)?.checked_add((c - b'0') as i32) } else { None })
 }
 
-fn parse_date(text: &str) -> Option<Date> {
+fn parse_date(text: &str) -> Result<Date, Error> {
+    let year = text.trim_start_matches('-').split('-').next().unwrap_or("");
+    if year.len() > 4 && year.bytes().all(|c| c.is_ascii_digit()) && year.parse::<i32>().map_or(true, |y| y > MAX_YEAR) { return Err(Error::refused(format!("a date beyond the year {MAX_YEAR}"))); }
+    form_of_date(text).unwrap_or_else(|| Err(Error::new(Orekit::NonExistentDate, [text.into()])))
+}
+
+/// The date, if the text has one of its forms.
+fn form_of_date(text: &str) -> Option<Result<Date, Error>> {
     let (sign, body) = text.strip_prefix('-').map_or((1, text), |b| (-1, b));
     let b = body.as_bytes();
     let year = |t: &[u8]| digits(t, t.len()).filter(|&y| !t.is_empty() && y <= MAX_YEAR).map(|y| sign * y);
     let Some(dash) = b.iter().position(|&c| c == b'-') else {
         let (y, rest) = b.split_at_checked(4)?;
-        return match rest {
+        return Some(match rest {
             [b'W', w @ .., d] => Date::from_week(year(y)?, digits(w, 2)?, digits(&[*d], 1)?),
             _ if rest.len() == 4 => Date::new(year(y)?, digits(&rest[..2], 2)?, digits(&rest[2..], 2)?),
             _ => Date::from_day_of_year(year(y)?, digits(rest, 3)?),
-        };
+        });
     };
     let year = year(&b[..dash])?;
-    match &b[dash + 1..] {
+    Some(match &b[dash + 1..] {
         [b'W', w @ .., b'-', d] => Date::from_week(year, digits(w, 2)?, digits(&[*d], 1)?),
         [m1, m2, b'-', d @ ..] => Date::new(year, digits(&[*m1, *m2], 2)?, digits(d, 2)?),
         day => Date::from_day_of_year(year, digits(day, 3)?),
-    }
+    })
 }
 
 /// Hour, minute, second and offset from UTC in minutes.
@@ -84,10 +93,10 @@ mod tests {
     fn forms_of_a_date() {
         let want = Date { year: 2003, month: 1, day: 1 };
         for text in ["2003-01-01", "20030101", "2003-001", "2003001", "2003-W01-3", "2003W013"] {
-            assert_eq!(DateTime::parse(text).map(|t| t.0.date), Some(want), "{text}");
+            assert_eq!(DateTime::parse(text).map(|t| t.0.date), Ok(want), "{text}");
         }
         for text in ["", "T", "2003-02-29", "2003-1-01", "2003-366", "2003-000", "2003-W53-1", "2003-W01-8", "W", "-", "é", "2003é01", "99999999999-01-01"] {
-            assert_eq!(DateTime::parse(text), None, "{text}");
+            assert_eq!(DateTime::parse(text).ok(), None, "{text}");
         }
     }
 

@@ -175,7 +175,7 @@ impl Crd {
                 pass.station.format = f.text(1).filter(|t| t.eq_ignore_ascii_case("CRD"))?;
                 pass.station.version = f.whole(2)?;
                 for (i, p) in pass.station.production.iter_mut().enumerate() { *p = f.whole(3 + i)?; }
-                Date::new(pass.station.production[0].clamp(-9999, 9999), pass.station.production[1], pass.station.production[2])?;
+                Date::new(pass.station.production[0].clamp(-9999, 9999), pass.station.production[1], pass.station.production[2]).ok()?;
             }
             "H2" => {
                 pass.station.name = f.text(1)?;
@@ -187,8 +187,8 @@ impl Crd {
             "H4" => {
                 let mut n = [0; 21];
                 for (i, n) in n.iter_mut().enumerate() { *n = f.whole(1 + i)?; }
-                let date = |d: &[i32]| if d[0].abs() > 9999 { None } else { Some(Scale::Utc(utc).to_epoch(&DateTime::new(d[0], d[1], d[2], d[3], d[4], d[5] as f64)?)) };
-                *day = Date::new(n[1], n[2], n[3])?;
+                let date = |d: &[i32]| if d[0].abs() > 9999 { None } else { Some(Scale::Utc(utc).to_epoch(&DateTime::new(d[0], d[1], d[2], d[3], d[4], d[5] as f64).ok()?)) };
+                *day = Date::new(n[1], n[2], n[3]).ok()?;
                 let end = if n[8] == -1 { None } else { Some(date(&n[7..13])?) };
                 if !(0..=4).contains(&n[19]) { return None; }
                 pass.session = Session { data: n[0], start: Some(date(&n[1..7])?), end, release: n[13], corrected: std::array::from_fn(|i| n[14 + i] == 1), range: n[19], quality: n[20] };

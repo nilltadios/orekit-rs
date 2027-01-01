@@ -52,7 +52,7 @@ impl Table {
     }
 }
 
-fn noon(year: i32, month: i32, day: i32) -> Option<Epoch> { Some(Scale::Tt.to_epoch(&DateTime { date: Date::new(year, month, day)?, hour: 12, minute: 0, second: TimeOffset::ZERO })) }
+fn noon(year: i32, month: i32, day: i32) -> Option<Epoch> { Some(Scale::Tt.to_epoch(&DateTime { date: Date::new(year, month, day).ok()?, hour: 12, minute: 0, second: TimeOffset::ZERO })) }
 
 impl GravityFile {
     /// Reads coefficients up to `degree` and `order`, or as many as the file has.

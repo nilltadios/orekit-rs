@@ -96,7 +96,7 @@ impl ItrfVersions {
             let parts: Vec<&str> = s.split('-').collect();
             let [year, month, day] = parts[..] else { return None };
             if [year, month, day].map(str::len) != [4, 2, 2] || parts.iter().any(|p| !p.bytes().all(|c| c.is_ascii_digit())) { return None; }
-            Some(Date::new(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)?.mjd())
+            Some(Date::new(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?).ok()?.mjd())
         };
         let version = |s: &str| {
             let year = s.get(..4).filter(|p| p.eq_ignore_ascii_case("itrf")).and(s.get(4..))?;

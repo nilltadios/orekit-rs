@@ -1,0 +1,53 @@
+//! The errors and their texts, for the C interface. A function that fails keeps its error here with `keep`, and Java asks for it afterwards on the same thread.
+use super::gnss_files::give;
+use super::{slice, Context};
+use crate::errors::{Error, Hipparchus, Language, Message, Orekit, Part};
+use crate::time::{Epoch, TimeOffset};
+use std::cell::RefCell;
+
+thread_local! { static LAST: RefCell<Option<Error>> = const { RefCell::new(None) }; }
+
+/// Keeps an error for `orekit_rs_last_error`.
+pub(super) fn keep(error: impl Into<Error>) { LAST.set(Some(error.into())); }
+
+/// The text of an error, which is kept for `orekit_rs_last_error`.
+pub(super) fn said(error: Error) -> String {
+    let text = error.to_string();
+    keep(error);
+    text
+}
+
+/// Writes the name of the last error that was kept on this thread, a tab and its text with this name for the file, cut to `room` bytes, and forgets it. Returns the length of the whole text, or -1 if there
+/// is no error. The language is a number in the order of `Language`; dates are in UTC with a context.
+/// # Safety
+/// `file` must point to `len` bytes and `out` to `room`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_last_error(language: i32, ctx: Option<&Context>, file: *const u8, len: usize, out: *mut u8, room: usize) -> i64 {
+    let (Some(error), Some(&language)) = (LAST.take(), Language::all().get(language as usize)) else { return -1 };
+    let error = error.in_file(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(file, len) }));
+    unsafe { give(&format!("{}\t{}", error.message().name(), error.text(language, ctx.map(|c| &c.earth.utc))), out, room) }
+}
+
+fn part(code: &str) -> Option<Part> {
+    let (kind, rest) = code.split_at_checked(1)?;
+    Some(match kind {
+        "w" => Part::Whole(rest.parse().ok()?),
+        "n" => Part::Number(f64::from_bits(rest.parse::<i64>().ok()? as u64)),
+        "d" => { let (seconds, attos) = rest.split_once(' ')?; Part::Date(Epoch(TimeOffset { seconds: seconds.parse().ok()?, attos: attos.parse().ok()? })) }
+        _ => rest.into(),
+    })
+}
+
+/// Writes the text of message `index` of Orekit, or of Hipparchus if `orekit` is false, with parts given as texts: w and a whole number, n and the bits of a number, d, the seconds and attoseconds of a date, or
+/// t and a text, each with a byte 1 after it. Returns as `orekit_rs_last_error`.
+/// # Safety
+/// `parts` must point to `len` bytes and `out` to `room`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_error_text(orekit: bool, index: usize, language: i32, ctx: Option<&Context>, parts: *const u8, len: usize, out: *mut u8, room: usize) -> i64 {
+    let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(parts, len) });
+    let message = if orekit { Orekit::all().nth(index).map(Message::from) } else { Hipparchus::all().nth(index).map(Message::from) };
+    let (Some(message), Some(&language)) = (message, Language::all().get(language as usize)) else { return -1 };
+    let Some(parts) = text.split_terminator('\u{1}').map(part).collect::<Option<Vec<_>>>() else { return -1 };
+    let error = Error::with(message, parts);
+    unsafe { give(&format!("{}\t{}", message.name(), error.text(language, ctx.map(|c| &c.earth.utc))), out, room) }
+}

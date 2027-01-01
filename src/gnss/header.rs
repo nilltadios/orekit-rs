@@ -166,7 +166,7 @@ impl<'a> FileScale<'a> {
 
     /// A calendar date, which has to exist; no date at all without seconds, as in Orekit.
     pub fn calendar(self, [year, month, day, hour, minute]: [i32; 5], second: f64) -> Option<Epoch> {
-        let date = DateTime::new(year, month, day, hour, minute, if second.is_nan() { 0.0 } else { second })?;
+        let date = DateTime::new(year, month, day, hour, minute, if second.is_nan() { 0.0 } else { second }).ok()?;
         // Orekit cannot convert a time from GLONASS that is no number
         if second.is_nan() { if let Self::Glonass(_) = self { None } else { Some(Epoch(TimeOffset::NAN)) } } else { self.epoch(&date) }
     }
@@ -213,7 +213,7 @@ impl Program {
         let [hour, minute, second] = written_time(time).unwrap_or([0; 3]);
         if hour > 23 || minute > 59 || second > 61 { return None; }
         let Some([year, month, day]) = written_day(day)? else { return Some(program) };
-        let calendar = DateTime { date: Date::new(year, month, day)?, hour, minute, second: TimeOffset::new(second as i64, 0) };
+        let calendar = DateTime { date: Date::new(year, month, day).ok()?, hour, minute, second: TimeOffset::new(second as i64, 0) };
         program.calendar = Some(calendar);
         program.date = Some(FileScale::any(if zone.is_empty() { "UTC" } else { zone }, utc)?.epoch(&calendar)?);
         Some(program)

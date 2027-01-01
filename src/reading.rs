@@ -11,6 +11,7 @@
 //! assert!(AntennaFile::read(&text, &mut reading).unwrap().antennas.is_empty());
 //! assert_eq!(reading.problems()[0].to_string(), "line 1: the file ends within an antenna");
 //! ```
+use crate::errors::{Error, Orekit, Part};
 use std::borrow::Cow;
 
 /// Something that was lost, skipped or made up.
@@ -30,6 +31,8 @@ impl std::fmt::Display for Problem {
 pub struct Reading {
     lenient: bool,
     problems: Vec<Problem>,
+    /// The error that a line has, for the one who knows the line.
+    error: Option<Error>,
     /// The line being read, for readers that count here.
     line: u32,
     /// Whether the last problem is an error either way.
@@ -38,6 +41,8 @@ pub struct Reading {
     ends: bool,
     /// Whether the rest of the file is not looked at, so that it does not matter if it is damaged.
     enough: bool,
+    /// Whether the last error is about a line, and not about the end of the file.
+    in_line: bool,
 }
 
 impl Reading {
@@ -78,6 +83,46 @@ impl Reading {
         self.refused = true;
         self.problems.push(Problem { line, what: what.into() });
         Noted
+    }
+
+    /// Ends the reading with an error, which [`Self::error`] gives.
+    #[cold]
+    pub(crate) fn fail<T>(&mut self, error: impl Into<Error>) -> Option<T> {
+        self.error = Some(error.into());
+        None
+    }
+
+    /// Ends the reading where Java does so without a message of Orekit.
+    #[cold]
+    pub(crate) fn fail_unchecked<T>(&mut self, what: impl Into<Cow<'static, str>>) -> Option<T> { self.fail(Error::unchecked(what)) }
+
+    /// What a part of a line gives, or the end of the reading.
+    pub(crate) fn part<T>(&mut self, part: Result<T, Error>) -> Option<T> { part.map_or_else(|e| self.fail(e), Some) }
+
+    /// The error of a line that could not be read: the one that was left here, the damage for which it is refused, or else Orekit's for a line that is not as it should be.
+    #[cold]
+    pub(crate) fn error(&mut self, line: usize, text: &str) -> Error {
+        self.in_line = true;
+        self.left().unwrap_or_else(|| Error::new(Orekit::UnableToParseLineInFile, [line.into(), Part::File, text.into()]))
+    }
+
+    /// The error that was left here, or the damage for which the file is refused.
+    #[cold]
+    pub(crate) fn left(&mut self) -> Option<Error> {
+        let damage = || self.problems.last().filter(|_| !self.lenient).map(|p| Error::damaged(p.to_string()));
+        self.error.take().or_else(damage)
+    }
+
+    /// Like [`Self::note`], with the error.
+    pub(crate) fn lost(&mut self, line: usize, what: impl Into<Cow<'static, str>>) -> Result<(), Error> {
+        self.note(line as u32, what).map_err(|_| { self.in_line = line > 0; Error::damaged(self.problems.last().map_or(String::new(), Problem::to_string)) })
+    }
+
+    /// An error that in Java is not an `OrekitException`, which ends a search for files.
+    pub(crate) fn stop(&mut self, error: impl Into<Error>) -> Error {
+        self.ends = true;
+        self.in_line = true;
+        error.into()
     }
 
     /// Like [`Self::note`], for readers whose errors are texts.

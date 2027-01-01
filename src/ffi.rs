@@ -52,6 +52,7 @@ mod earth_models;
 mod elements;
 mod environment;
 mod ephemeris;
+mod errors;
 mod escorts;
 mod estimation;
 mod events;
@@ -131,7 +132,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 196;
+pub const ABI_VERSION: i32 = 200;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -262,7 +263,7 @@ pub unsafe extern "C" fn orekit_rs_from_calendar(ctx: &Context, id: i32, n: usiz
     let Some(s) = scale(ctx, id, &dut1) else { return 1 };
     let (c, o) = unsafe { (slice::from_raw_parts(cal, 7 * n), slice::from_raw_parts_mut(out, 2 * n)) };
     for (c, o) in c.chunks_exact(7).zip(o.chunks_exact_mut(2)) {
-        let Some(date) = Date::new(c[0] as i32, c[1] as i32, c[2] as i32) else { return 2 };
+        let Ok(date) = Date::new(c[0] as i32, c[1] as i32, c[2] as i32).map_err(errors::keep) else { return 2 };
         let t = DateTime { date, hour: c[3] as i32, minute: c[4] as i32, second: TimeOffset { seconds: c[5], attos: c[6] } };
         let e = s.to_epoch(&t).0;
         o.copy_from_slice(&[e.seconds, e.attos]);

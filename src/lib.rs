@@ -23,6 +23,7 @@ pub mod displacement;
 pub mod dsst;
 pub mod ellipsoid;
 pub mod ephemeris;
+pub mod errors;
 pub mod estimation;
 pub mod events;
 pub mod ffi;

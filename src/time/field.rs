@@ -1,5 +1,6 @@
 //! Dates with derivatives, as Orekit's `FieldAbsoluteDate`: the base of everything that is computed with derivatives by the date or by parameters it depends on.
 use super::{codes, Date, DateTime, Epoch, FieldScale, Scale, TimeOffset, Unit, JULIAN_DAY, JULIAN_YEAR};
+use crate::errors::Error;
 use crate::math::vector::linear_combination;
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
 use std::cmp::Ordering;
@@ -72,7 +73,7 @@ impl<T: Scalar> FieldEpoch<T> {
     }
 
     /// From an unsegmented binary time code; see [`codes::unsegmented`]. An epoch agreed on keeps its derivatives.
-    pub fn from_unsegmented(preamble: [u8; 2], time: &[u8], epoch: Option<Self>) -> Result<Self, String> {
+    pub fn from_unsegmented(preamble: [u8; 2], time: &[u8], epoch: Option<Self>) -> Result<Self, Error> {
         let date = codes::unsegmented(preamble, time, epoch.map(|e| e.date))?;
         Ok(Self { date, shift: epoch.filter(|_| preamble[0] & 0x70 == 0x20).map_or(T::ZERO, |e| e.shift) })
     }

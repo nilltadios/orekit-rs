@@ -251,7 +251,7 @@ impl Reader<'_> {
                 h.time.push(TimeCorrection { kind: "GPUT".into(), date: Some(date), offset: [real(3, 19)?, real(22, 19)?], satellite: String::new(), utc: 0 });
             }
             ("CORR TO SYSTEM TIME", 2) => {
-                let day = DateTime::new(integer(0, 6)?, integer(6, 6)?, integer(12, 6)?, 0, 0, 0.0)?;
+                let day = DateTime::new(integer(0, 6)?, integer(6, 6)?, integer(12, 6)?, 0, 0, 0.0).ok()?;
                 h.time.push(TimeCorrection { kind: "GLUT".into(), date: FileScale::Glonass(self.utc).epoch(&day), offset: [real(21, 19)?, 0.0], satellite: String::new(), utc: 0 });
             }
             ("IONOSPHERIC CORR", 3) => {
@@ -344,7 +344,7 @@ impl Reader<'_> {
             let year = part(0)?;
             let scale = if shift == 1 { Scale::Utc(self.utc) } else { Scale::Gps };
             let second = real(line, 17, 5)?;
-            let date = DateTime::new(year.checked_add(if year >= 80 { 1900 } else { 2000 })?, part(1)?, part(2)?, part(3)?, part(4)?, if second.is_nan() { 0.0 } else { second })?;
+            let date = DateTime::new(year.checked_add(if year >= 80 { 1900 } else { 2000 })?, part(1)?, part(2)?, part(3)?, part(4)?, if second.is_nan() { 0.0 } else { second }).ok()?;
             if second.is_nan() { self.how.note(self.number, "a date without seconds").ok()?; }
             let date = if second.is_nan() { Epoch(TimeOffset::NAN) } else { scale.to_epoch(&date) };
             return self.message(family, message, integer(line, 0, 2)?, date, [real(line, 22, 19)?, real(line, 41, 19)?, real_unless(shift == 1, line, 60)?]);
@@ -528,7 +528,7 @@ impl Reader<'_> {
 /// Date with a year of four digits, and whole seconds.
 fn date_time(line: &str) -> Option<DateTime> {
     let part = |start| integer(line, start, 2);
-    DateTime::new(integer(line, 4, 4)?, part(9)?, part(12)?, part(15)?, part(18)?, part(21)? as f64)
+    DateTime::new(integer(line, 4, 4)?, part(9)?, part(12)?, part(15)?, part(18)?, part(21)? as f64).ok()
 }
 
 /// The third number of the first line, which old GLONASS files use for something Orekit does not read.

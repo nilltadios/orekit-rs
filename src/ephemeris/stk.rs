@@ -165,5 +165,5 @@ fn scenario_epoch(text: &str, utc: &Utc) -> Option<Epoch> {
     if words.next().is_some() || !fraction.bytes().all(|c| c.is_ascii_digit()) { return None; }
     digits(whole, 2)?;
     let month = MONTHS.iter().position(|m| *m == month)? as i32 + 1;
-    Some(Scale::Utc(utc).to_epoch(&DateTime::new(digits(year, 4)?, month, digits(day, 2)?, digits(hour, 2)?, digits(minute, 2)?, number(second)?)?))
+    Some(Scale::Utc(utc).to_epoch(&DateTime::new(digits(year, 4)?, month, digits(day, 2)?, digits(hour, 2)?, digits(minute, 2)?, number(second)?).ok()?))
 }

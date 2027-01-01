@@ -93,7 +93,7 @@ impl Indexed {
                 let f = words(line);
                 let (year, day) = (f.get(1)?.parse::<i32>().ok()?, f.get(2)?.parse::<i32>().ok()?);
                 if !(1900..2200).contains(&year) || !(1..=366).contains(&day) { how.at_line(i + 1, TOO_FAR).ok()?; }
-                let first = Date::new(year, 1, 1);
+                let first = Date::new(year, 1, 1).ok();
                 impossible = first.is_none();
                 let start = at(utc, first?, 0).shifted(day.wrapping_sub(1) as f64 * DAY);
                 for hour in 0..24 {
