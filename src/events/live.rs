@@ -384,3 +384,23 @@ impl Interval {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Asked again for the same date, a history keeps the value from before it.
+    #[test]
+    fn the_value_before_a_date() {
+        for forward in [true, false] {
+            let (mut history, mut before) = (History::new(forward), f64::NAN);
+            let at = |t: f64| Epoch::J2000.shifted(if forward { t } else { -t });
+            history.enabled(&mut before, at(0.0), 1.0, true);
+            assert_eq!(before, 1.0);
+            history.enabled(&mut before, at(0.0), 2.0, true);
+            assert_eq!(before, 1.0);
+            history.enabled(&mut before, at(5.0), 3.0, true);
+            assert_eq!(before, 3.0);
+        }
+    }
+}

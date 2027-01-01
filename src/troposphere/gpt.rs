@@ -340,3 +340,21 @@ impl Columns {
         Some(node)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Orekit refuses a grid with a single latitude, but not one with two.
+    #[test]
+    fn grids_with_few_latitudes() {
+        let models: String = ["p", "T", "Q", "dT"].iter().map(|m| format!(" {m}:a0 A1 B1 A2 B2")).collect();
+        let text = |latitudes: &[f64]| {
+            let mut text = format!("% lat lon{models} undu Hs a_h:a0 A1 B1 A2 B2 a_w:a0 A1 B1 A2 B2\n");
+            for latitude in latitudes { for longitude in [0.0, 180.0] { text += &format!("{latitude} {longitude}{} 1.0 2.0{}\n", " 1.5".repeat(20), " 0.5".repeat(10)); } }
+            text
+        };
+        assert_eq!(Gpt::parse(&text(&[45.0, -45.0]), Seasonal::Gpt2).map(|g| (g.latitudes.n, g.longitudes.n)).ok(), Some((2, 2)));
+        assert_eq!(Gpt::parse(&text(&[45.0]), Seasonal::Gpt2).err(), Some(0));
+    }
+}

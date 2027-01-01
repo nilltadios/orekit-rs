@@ -102,3 +102,24 @@ fn around<E: Elements>(p: Vector3, v: Vector3, mu: f64, kind: Anomaly, dt: f64) 
         orbit.jacobian(Anomaly::Mean, mu, p, v).matrix()
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The argument also moves since the mean motion has changed, in the order of the operations of Orekit.
+    #[test]
+    fn a_small_impulse_moves_the_satellite_on() {
+        let (p, v, mu) = (Vector3::new(7.1e6, 1.2e5, -3.0e5), Vector3::new(310.0, 6.9e3, 2.9e3), 3.986004415e14);
+        for k in 1..40 {
+            let impulse = SmallImpulse::new(Epoch::J2000, p, v, mu, Changed::Equinoctial, Vector3::new(0.1, 0.02 * k as f64, -0.03), 300.0).unwrap();
+            let (date, y) = (Epoch::J2000.shifted(977.3 * k as f64), [p.x, p.y, p.z, v.x, v.y, v.z, 500.0]);
+            let before = impulse.variables.from_cartesian(&y, mu).unwrap();
+            let after = impulse.changed(date, &y).unwrap();
+            let by: [f64; 6] = from_fn(|i| impulse.along(&impulse.by_velocity[i]));
+            let moved = impulse.drift * by[0];
+            assert_eq!(after[5], before[5] + (by[5] + moved * date.since(impulse.date)));
+            assert_eq!(after[0], before[0] + by[0]);
+        }
+    }
+}

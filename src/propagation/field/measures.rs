@@ -571,4 +571,11 @@ mod tests {
         assert_eq!([greater(a, b), greater(b, a), greater(a, c), greater(c, a)].map(|x| x.d), [3.0, 2.0, 2.0, 2.0]);
         assert!(greater(f64::NAN, 1.0).is_nan());
     }
+
+    /// As in `EventDetectionSettings` of Orekit.
+    #[test]
+    fn usual_settings_of_a_detector() {
+        let detector = Detector::<f64>::new(Measure::date(Epoch::J2000));
+        assert!(matches!(detector.interval, Interval::Constant(600.0)) && detector.threshold == 1.0e-6 && detector.max_calls == 100);
+    }
 }

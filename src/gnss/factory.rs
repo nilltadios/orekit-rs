@@ -175,3 +175,14 @@ fn elements_in((p, v): (Vector3, Vector3), orbit: &Orbit) -> Option<[f64; 6]> {
     let mean = k.angle(Anomaly::Mean)?.0;
     Some(from_fn(|i| if i == 5 { mean } else { k.values[i] }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_factory_has_no_satellite() {
+        let factory = Factory::new(System::Gps, Message::Lnav, Calendar::Gps, Inertial::Gcrf, None);
+        assert_eq!((factory.message.prn, factory.message.issue, factory.message.tgd), (0, 0, 0.0));
+    }
+}

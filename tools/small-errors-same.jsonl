@@ -90,3 +90,5 @@
 ["src/propagation/field/forces.rs", "duration >= 0.0", "duration > 0.0", "A burn of no duration starts and ends at the same date, so the order of both does not matter."]
 ["src/three_body/motion.rs", "(i - 7).is_multiple_of(7)", "(i + 7).is_multiple_of(7)", "i - 7 and i + 7 differ by 14, so both or none are multiples of 7."]
 ["src/propagator/formula.rs", "self.own.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: if a <= b { [a, b] } else", "self.own.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: if a < b { [a, b] } else", "Where both dates are the same, either order is the same span."]
+["src/dsst/zonal.rs", "(middle..=most.min(top - 1)).flat_map(|s|", "(middle..=most.min(top)).flat_map(|s|", "For s = top there is no n from s + 1 to top, so the longer range adds nothing."]
+["src/dsst/field.rs", "{ 0.0 }).collect()).collect();", "{ 1.0 }).collect()).collect();", "Coefficients of a higher order than the field has are never read: all loops go over m up to the order only."]

@@ -404,4 +404,15 @@ mod tests {
         let at = |t: f64| Seconds(t);
         assert!(at(1.0).serves(at(1.0f64.next_up())) && !at(1.0).serves(at(1.0f64.next_up().next_up())));
     }
+
+    /// A step that is just as long as allowed stays as it is, with its derivatives.
+    #[test]
+    fn the_longest_step_keeps_its_derivatives() {
+        use crate::math::scalar::Derivative1;
+        let control = Control { min: 1.0, max: 10.0, absolute: Vec::new(), relative: Vec::new(), first: None };
+        for (h, limited) in [(10.0, (10.0, 3.0)), (10.5, (10.0, 0.0)), (-10.0, (-10.0, 3.0)), (-10.5, (-10.0, 0.0)), (1.0, (1.0, 3.0)), (0.5, (1.0, 0.0))] {
+            let found = control.limit(Derivative1 { v: h, d: 3.0 }, true, true).unwrap();
+            assert_eq!((found.v, found.d), limited, "{h}");
+        }
+    }
 }

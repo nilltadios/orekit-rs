@@ -347,4 +347,14 @@ mod tests {
             assert!(cost.of(Vector3::new(v[0], v[1], v[2])).is_nan());
         }
     }
+
+    /// As `EventDetectionSettings` of Orekit has it.
+    #[test]
+    fn how_an_impulse_is_searched() {
+        let w = Watch { max_check: 60.0, threshold: 1e-3, max_calls: 7, increasing: Some(true) };
+        let of = |trigger| Impulse { trigger, aim: Vector3::PLUS_I.into(), isp: 300.0, cost: Cost::Norm, attitude: None, own: false }.event();
+        let [e, node] = [of(Trigger::Date(Epoch::J2000)), of(Trigger::Node(w))];
+        assert_eq!((e.max_check, e.max_calls), (1.0e10, 100));
+        assert_eq!((node.max_check, node.threshold, node.max_calls), (60.0, 1e-3, 7));
+    }
 }
