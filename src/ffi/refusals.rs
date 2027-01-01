@@ -10,6 +10,10 @@ use crate::orbits::{Anomaly, Orbit};
 use crate::propagation::Variables;
 use crate::time::{Epoch, TimeOffset};
 
+mod covariances;
+mod encounters;
+mod ways;
+
 /// The words of a question after its name.
 pub(super) struct Words<'a>(std::str::Split<'a, char>);
 
@@ -55,6 +59,17 @@ fn answer(ctx: &Context, name: &str, mut q: Words) -> Result<(), Error> {
             field_orbit(FieldOrbit::from_place(variables, FieldPlace { position, velocity, acceleration }, Epoch::J2000.into(), mu)?, q)
         }
         "clock" | "ellipsoid" | "air" | "body" | "magnetic field" => super::refusals_earth::answer(ctx, name, q),
+        "encounter" => encounters::plain(q),
+        "field encounter" => encounters::field(q),
+        "covariance" => covariances::changed(q, &ctx.earth.utc, false),
+        "field covariance" => covariances::changed(q, &ctx.earth.utc, true),
+        "between" => covariances::between(q),
+        "path" => ways::path(q, false),
+        "field path" => ways::path(q, true),
+        "impulses" => ways::impulses(q, false),
+        "field impulses" => ways::impulses(q, true),
+        "around" => ways::around(q, false),
+        "field around" => ways::around(q, true),
         "form of two lines" | "two lines" | "elements in lines" | "propagated lines" => super::refusals_tle::answer(ctx, name, q),
         "mask" | "dates" | "dates with derivatives" | "ellipse" | "polygon" | "ball" | "change" | "old value" => super::refusals_events::answer(name, q),
         "message frame" | "message change" | "designator" => super::refusals_messages::answer(ctx, name, q),

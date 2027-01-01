@@ -7,7 +7,8 @@ pub use encounter::{
     DEFAULT_TCA_TOLERANCE, DEFAULT_ZERO_THRESHOLD,
 };
 
-use super::Method;
+use super::{from_0_to_1, Method};
+use crate::errors::{Error, Hipparchus};
 use crate::math::fast;
 use crate::math::field_lu::FieldLu;
 use crate::math::gradient::Real;
@@ -32,13 +33,9 @@ const PATERA_EQUALITY_THRESHOLD: f64 = 1e-1;
 pub struct FieldProbability<T> { pub value: T, pub lower: T, pub upper: T }
 
 impl<T: Scalar> FieldProbability<T> {
-    fn checked(value: T, lower: T, upper: T) -> Option<Self> {
-        let outside = |v: f64| v < 0.0 || v > 1.0;
-        if outside(value.value()) || outside(lower.value()) || outside(upper.value()) {
-            None
-        } else {
-            Some(Self { value, lower, upper })
-        }
+    fn checked(value: T, lower: T, upper: T) -> Result<Self, Error> {
+        for v in [value, lower, upper] { from_0_to_1(v.value())?; }
+        Ok(Self { value, lower, upper })
     }
 }
 
@@ -46,6 +43,9 @@ impl<T: Scalar> FieldProbability<T> {
 /// position of the other object as seen from the reference (m), standard deviations (m), and combined radius (m).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldEncounter<T> { pub x: T, pub y: T, pub sigma_x: T, pub sigma_y: T, pub radius: T }
+
+/// Hipparchus stops its search after so many steps.
+fn erf<T: Scalar>(x: T) -> Result<T, Error> { field_erf(x).ok_or_else(|| Error::new(Hipparchus::MaxCountExceeded, [10_000.into()])) }
 
 /// Which quadrature rule a [`FieldIntegrator`] uses, matching Hipparchus' `Field*Integrator` classes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,12 +80,19 @@ impl FieldIntegrator {
     pub const DEFAULT_ABSOLUTE_ACCURACY: f64 = 1.0e-15;
     pub const DEFAULT_MIN_ITERATIONS: i32 = 3;
 
-    /// `None` if the iteration bounds are invalid for `kind`.
-    pub fn new(kind: IntegratorKind, relative_accuracy: f64, absolute_accuracy: f64, min_iterations: i32, max_iterations: i32) -> Option<Self> {
-        if min_iterations <= 0 || max_iterations <= min_iterations || max_iterations > kind.max_iterations() {
-            return None;
-        }
-        Some(Self { kind, relative_accuracy, absolute_accuracy, min_iterations, max_iterations })
+    /// An error if the iteration bounds are invalid for `kind`.
+    pub fn new(kind: IntegratorKind, relative_accuracy: f64, absolute_accuracy: f64, min_iterations: i32, max_iterations: i32) -> Result<Self, Error> {
+        let new = Self { kind, relative_accuracy, absolute_accuracy, min_iterations, max_iterations };
+        new.check()?;
+        Ok(new)
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        let (min, max, most) = (self.min_iterations, self.max_iterations, self.kind.max_iterations());
+        if min <= 0 { return Err(Error::new(Hipparchus::NumberTooSmallBoundExcluded, [min.into(), 0.into()])); }
+        if max <= min { return Err(Error::new(Hipparchus::NumberTooSmallBoundExcluded, [max.into(), min.into()])); }
+        if max > most { return Err(Error::new(Hipparchus::NumberTooLargeBoundExcluded, [max.into(), most.into()])); }
+        Ok(())
     }
 
     pub const fn trapezoid() -> Self {
@@ -105,19 +112,16 @@ impl FieldIntegrator {
     }
 
     /// Integrates `f` from `lower` to `upper` using at most `max_eval` evaluations.
-    /// `None` if the bounds, iteration counts or evaluation budget fail.
-    pub fn integrate<T: Scalar>(&self, max_eval: i32, f: impl Fn(T) -> T, lower: T, upper: T) -> Option<T> {
-        if self.min_iterations <= 0 || self.max_iterations <= self.min_iterations || self.max_iterations > self.kind.max_iterations() {
-            return None;
-        }
-        if lower.value() >= upper.value() || max_eval < 0 {
-            return None;
-        }
+    /// An error if the bounds or iteration counts are not possible, or more evaluations or iterations are needed.
+    pub fn integrate<T: Scalar>(&self, max_eval: i32, f: impl Fn(T) -> T, lower: T, upper: T) -> Result<T, Error> {
+        self.check()?;
+        if lower.value() >= upper.value() { return Err(Error::new(Hipparchus::EndpointsNotAnInterval, [lower.value().into(), upper.value().into(), "false".into()])); }
+        if max_eval < 0 { return Err(Error::new(Hipparchus::NumberTooSmall, [max_eval.into(), 0.into()])); }
         let mut evals = Counter::new(max_eval);
         let mut iters = Counter::new(self.max_iterations);
-        let mut eval = |x: T| -> Option<T> {
+        let mut eval = |x: T| -> Result<T, Error> {
             evals.increment()?;
-            Some(f(x))
+            Ok(f(x))
         };
         let converged = |old: T, cur: T| -> bool {
             let delta = Real::abs(cur - old).value();
@@ -133,7 +137,7 @@ impl FieldIntegrator {
                     let i = iters.count;
                     let t = trapezoid_stage(&mut s, &mut eval, lower, upper, i)?;
                     if i >= self.min_iterations && converged(oldt, t) {
-                        return Some(t);
+                        return Ok(t);
                     }
                     oldt = t;
                     iters.increment()?;
@@ -143,7 +147,8 @@ impl FieldIntegrator {
                 // In Hipparchus' FieldSimpsonIntegrator, minimalIterationCount == 1 calls stage(1) before stage(0),
                 // hitting a NullPointerException on uninitialized s.
                 if self.min_iterations == 1 {
-                    return None;
+                    eval(lower + (upper - lower) * 0.5)?;
+                    return Err(Error::unchecked("Simpson's rule after one iteration"));
                 }
                 let mut trap_s = T::ZERO;
                 let mut olds = T::ZERO;
@@ -153,7 +158,7 @@ impl FieldIntegrator {
                     iters.increment()?;
                     let s = (t * 4.0 - oldt) / 3.0;
                     if iters.count >= self.min_iterations && converged(olds, s) {
-                        return Some(s);
+                        return Ok(s);
                     }
                     olds = s;
                     oldt = t;
@@ -176,7 +181,7 @@ impl FieldIntegrator {
                     }
                     let t = (oldt + sum * spacing) * 0.5;
                     if i >= self.min_iterations && converged(oldt, t) {
-                        return Some(t);
+                        return Ok(t);
                     }
                     oldt = t;
                 }
@@ -200,7 +205,7 @@ impl FieldIntegrator {
                     }
                     let s = current_row[i as usize];
                     if i >= self.min_iterations && converged(olds, s) {
-                        return Some(s);
+                        return Ok(s);
                     }
                     olds = s;
                 }
@@ -213,19 +218,19 @@ struct Counter { count: i32, max: i32 }
 
 impl Counter {
     fn new(max: i32) -> Self { Self { count: 0, max } }
-    fn increment(&mut self) -> Option<()> {
-        if self.count > self.max - 1 { return None; }
+    fn increment(&mut self) -> Result<(), Error> {
+        if self.count > self.max - 1 { return Err(Error::new(Hipparchus::MaxCountExceeded, [self.max.into()])); }
         self.count += 1;
-        Some(())
+        Ok(())
     }
 }
 
-fn trapezoid_stage<T: Scalar>(s: &mut T, eval: &mut impl FnMut(T) -> Option<T>, min: T, max: T, n: i32) -> Option<T> {
+fn trapezoid_stage<T: Scalar>(s: &mut T, eval: &mut impl FnMut(T) -> Result<T, Error>, min: T, max: T, n: i32) -> Result<T, Error> {
     if n == 0 {
         let f_min = eval(min)?;
         let f_max = eval(max)?;
         *s = (max - min) * 0.5 * (f_min + f_max);
-        Some(*s)
+        Ok(*s)
     } else {
         let np = 1i64 << (n - 1);
         let mut sum = T::ZERO;
@@ -236,14 +241,14 @@ fn trapezoid_stage<T: Scalar>(s: &mut T, eval: &mut impl FnMut(T) -> Option<T>, 
             x = x + spacing;
         }
         *s = (*s + sum * spacing) * 0.5;
-        Some(*s)
+        Ok(*s)
     }
 }
 
 impl<T: Scalar> FieldEncounter<T> {
     /// Probability of collision by `method` with Orekit's default settings.
-    /// `None` where Orekit throws (singular covariance, integration failure, or value/bounds outside [0, 1]).
-    pub fn probability(&self, method: Method) -> Option<FieldProbability<T>> {
+    /// An error for a singular covariance, if the integration fails, or if value or bounds are outside [0, 1].
+    pub fn probability(&self, method: Method) -> Result<FieldProbability<T>, Error> {
         match method {
             Method::Alfano2005 => self.alfano(),
             Method::Alfriend1999 => self.alfriend(),
@@ -255,14 +260,14 @@ impl<T: Scalar> FieldEncounter<T> {
     }
 
     /// Squared Mahalanobis distance `FieldShortTermEncounter2DDefinition.computeSquaredMahalanobisDistance(xm, ym, sigmaX, sigmaY)`.
-    /// `None` if the diagonal covariance matrix is singular in `FieldLUDecomposition`.
-    pub fn squared_distance(&self) -> Option<T> {
+    /// An error if the diagonal covariance matrix is singular in `FieldLUDecomposition`.
+    pub fn squared_distance(&self) -> Result<T, Error> {
         let lu = self.covariance_lu()?;
-        Some(self.mahalanobis_from_lu(&lu))
+        Ok(self.mahalanobis_from_lu(&lu))
     }
 
-    fn covariance_lu(&self) -> Option<FieldLu<T, 2>> {
-        FieldLu::new([[self.sigma_x * self.sigma_x, T::ZERO], [T::ZERO, self.sigma_y * self.sigma_y]])
+    fn covariance_lu(&self) -> Result<FieldLu<T, 2>, Error> {
+        Ok(FieldLu::new([[self.sigma_x * self.sigma_x, T::ZERO], [T::ZERO, self.sigma_y * self.sigma_y]]).ok_or(Hipparchus::SingularMatrix)?)
     }
 
     fn mahalanobis_from_lu(&self, lu: &FieldLu<T, 2>) -> T {
@@ -275,7 +280,7 @@ impl<T: Scalar> FieldEncounter<T> {
     }
 
     /// `Chan1997.compute(T, T, T, T, T)`.
-    pub fn chan(&self) -> Option<FieldProbability<T>> {
+    pub fn chan(&self) -> Result<FieldProbability<T>, Error> {
         let Self { x: xm, y: ym, sigma_x, sigma_y, radius } = *self;
         let u = radius.powi(2) / (sigma_x * sigma_y);
         let v = (xm / sigma_x).powi(2) + (ym / sigma_y).powi(2);
@@ -308,7 +313,7 @@ impl<T: Scalar> FieldEncounter<T> {
     }
 
     /// `Alfriend1999.compute(T, T, T, T, T)`.
-    pub fn alfriend(&self) -> Option<FieldProbability<T>> {
+    pub fn alfriend(&self) -> Result<FieldProbability<T>, Error> {
         let lu = self.covariance_lu()?;
         let d2 = self.mahalanobis_from_lu(&lu);
         let det = lu.determinant();
@@ -317,7 +322,7 @@ impl<T: Scalar> FieldEncounter<T> {
     }
 
     /// `Alfriend1999Max.compute(T, T, T, T, T)`.
-    pub fn alfriend_max(&self) -> Option<FieldProbability<T>> {
+    pub fn alfriend_max(&self) -> Result<FieldProbability<T>, Error> {
         let lu = self.covariance_lu()?;
         let d2 = self.mahalanobis_from_lu(&lu);
         let det = lu.determinant();
@@ -326,7 +331,7 @@ impl<T: Scalar> FieldEncounter<T> {
     }
 
     /// `Laas2015(accuracy, max_terms).compute(T, T, T, T, T)`.
-    pub fn laas(&self, accuracy: f64, max_terms: i32) -> Option<FieldProbability<T>> {
+    pub fn laas(&self, accuracy: f64, max_terms: i32) -> Result<FieldProbability<T>, Error> {
         let Self { x: xm, y: ym, sigma_x, sigma_y, radius } = *self;
 
         let xm_sq = xm.square();
@@ -455,7 +460,7 @@ impl<T: Scalar> FieldEncounter<T> {
     }
 
     /// `Alfano2005.compute(T, T, T, T, T)`.
-    pub fn alfano(&self) -> Option<FieldProbability<T>> {
+    pub fn alfano(&self) -> Result<FieldProbability<T>, Error> {
         let Self { x: xm, y: ym, sigma_x, sigma_y, radius } = *self;
 
         let m = alfano_order_m(xm.value(), ym.value(), sigma_x.value(), sigma_y.value(), radius.value());
@@ -465,13 +470,13 @@ impl<T: Scalar> FieldEncounter<T> {
         let root_two_sy = sigma_y * 2.0f64.sqrt();
         let r_sq = radius.square();
 
-        let recurrent = |x: T| -> Option<T> {
+        let recurrent = |x: T| -> Result<T, Error> {
             let r2_minus_x2_sqrt = (r_sq - x.square()).sqrt();
             let x_minus_xm = x - xm;
             let x_plus_xm = x + xm;
-            let e1 = field_erf((r2_minus_x2_sqrt - ym) / root_two_sy)?;
-            let e2 = field_erf((-(r2_minus_x2_sqrt + ym)) / root_two_sy)?;
-            Some((e1 - e2) * ((x_minus_xm.square() / minus_two_sx_sq).exp() + (x_plus_xm.square() / minus_two_sx_sq).exp()))
+            let e1 = erf((r2_minus_x2_sqrt - ym) / root_two_sy)?;
+            let e2 = erf((-(r2_minus_x2_sqrt + ym)) / root_two_sy)?;
+            Ok((e1 - e2) * ((x_minus_xm.square() / minus_two_sx_sq).exp() + (x_plus_xm.square() / minus_two_sx_sq).exp()))
         };
 
         let m0 = recurrent(x0)? * 2.0;
@@ -483,7 +488,7 @@ impl<T: Scalar> FieldEncounter<T> {
         }
 
         let other_term = (xm.square() / (sigma_x * sigma_x * -2.0)).exp()
-            * (field_erf((radius - ym) / root_two_sy)? - field_erf((-(radius + ym)) / root_two_sy)?);
+            * (erf((radius - ym) / root_two_sy)? - erf((-(radius + ym)) / root_two_sy)?);
         let m_even = (m_even_sum + other_term) * 2.0;
 
         let mut m_odd_sum = T::ZERO;
@@ -499,12 +504,12 @@ impl<T: Scalar> FieldEncounter<T> {
     }
 
     /// `Patera2005.compute(T, T, T, T, T, customIntegrator, customMaxNbOfEval)` with a [`FieldIntegrator`].
-    pub fn patera_with(&self, integrator: FieldIntegrator, max_eval: i32) -> Option<FieldProbability<T>> {
+    pub fn patera_with(&self, integrator: FieldIntegrator, max_eval: i32) -> Result<FieldProbability<T>, Error> {
         self.patera(|f, lo, hi| integrator.integrate(max_eval, f, lo, hi))
     }
 
     /// `Patera2005` with an arbitrary integrator from `0` to `2*pi`.
-    pub fn patera(&self, integrate: impl Fn(&dyn Fn(T) -> T, T, T) -> Option<T>) -> Option<FieldProbability<T>> {
+    pub fn patera(&self, integrate: impl Fn(&dyn Fn(T) -> T, T, T) -> Result<T, Error>) -> Result<FieldProbability<T>, Error> {
         let Self { x: xm, y: ym, sigma_x, sigma_y, radius } = *self;
         let two_pi = T::from(TAU);
         let miss_distance = (xm.square() + ym.square()).sqrt().value();
@@ -613,13 +618,13 @@ mod tests {
             FieldIntegrator::new(IntegratorKind::MidPoint, 1e-4, 1e-15, 3, 64).unwrap(),
             FieldIntegrator::romberg(),
         ] {
-            let p1 = e1.patera_with(integrator, PATERA_MAX_EVAL).unwrap_or_else(|| panic!("{integrator:?}")).value;
-            let p2 = e2.patera_with(integrator, PATERA_MAX_EVAL).unwrap_or_else(|| panic!("{integrator:?}")).value;
+            let p1 = e1.patera_with(integrator, PATERA_MAX_EVAL).unwrap_or_else(|e| panic!("{integrator:?}: {e}")).value;
+            let p2 = e2.patera_with(integrator, PATERA_MAX_EVAL).unwrap_or_else(|e| panic!("{integrator:?}: {e}")).value;
             assert!((p1.v - ref_p.v).abs() < 1e-4 && (p1.d - ref_p.d).abs() < 1e-4, "{integrator:?}");
             assert!((p2.v - p1.v).abs() < 1e-12 && (p2.d - p1.d).abs() < 1e-12, "{integrator:?}");
         }
         // Simpson with min_iterations == 1 fails just like Hipparchus FieldSimpsonIntegrator.
         let s1 = FieldIntegrator::new(IntegratorKind::Simpson, 1e-6, 1e-15, 1, 64).unwrap();
-        assert!(e1.patera_with(s1, PATERA_MAX_EVAL).is_none());
+        assert!(e1.patera_with(s1, PATERA_MAX_EVAL).is_err());
     }
 }

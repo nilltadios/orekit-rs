@@ -50,7 +50,7 @@ public final class WalkerParity {
             String about = rust + " from " + orbit.getType() + " " + kept + " " + Arrays.toString(elements);
             // the first slot of Orekit is the reference itself
             regular.add(new Case(about, attempt(() -> flat(new WalkerConstellation(t, p, f, pattern).buildRegularSlots(orbit).stream().flatMap(List::stream).skip(1).map(s -> numbers(s.getOrbit(), kept)).toArray())),
-                attempt(() -> flat(rust.build(new Slot(0, 0), orbit, kept, IntStream.range(1, t).mapToObj(k -> new Slot(k / (t / p), k % (t / p))).toList()).stream().map(WalkerParity::numbers).toArray()))));
+                found(() -> flat(rust.build(new Slot(0, 0), orbit, kept, IntStream.range(1, t).mapToObj(k -> new Slot(k / (t / p), k % (t / p))).toList()).stream().map(WalkerParity::numbers).toArray()))));
             int plane = r.nextInt(p), other = r.nextInt(p);
             double satellite = r.nextInt(4) * 0.5, wanted = 6 * r.nextDouble();
             WalkerConstellation orekit;
@@ -64,17 +64,35 @@ public final class WalkerParity {
             spare.add(new Case(about, attempt(() -> {
                 var slot = orekit.buildSlot(orekit.buildReferenceSlot(orbit), plane, satellite);
                 return flat(numbers(known, kept), numbers(orekit.buildSlot(slot, other, wanted).getOrbit(), now));
-            }), attempt(() -> flat(numbers(rust.build(new Slot(0, 0), orbit, kept, List.of(new Slot(plane, satellite))).get(0)),
+            }), found(() -> flat(numbers(rust.build(new Slot(0, 0), orbit, kept, List.of(new Slot(plane, satellite))).get(0)),
                 numbers(rust.build(new Slot(plane, satellite), known, now, List.of(new Slot(other, wanted))).get(0))))));
         }
         compare("regular slots", regular);
         compare("slots next to others", spare);
+        System.out.println(RustErrors.compared());
         System.out.println(BodyFramesParity.failures == 0 ? "ALL BIT-IDENTICAL" : BodyFramesParity.failures + " VALUES DIFFER");
     }
 
+    /** Why Orekit has no orbits at the last attempt. */
+    private static Exception thrown;
+
     /** What both sides refuse is a single number; Rust gives not numbers where there is no orbit. */
     static double[] attempt(java.util.concurrent.Callable<double[]> call) {
-        double[] x = TessellationParity.orRefusal(call);
-        return Arrays.stream(x).anyMatch(Double::isNaN) ? new double[] {1} : x;
+        thrown = null;
+        try { return orOne(call.call()); } catch (Exception e) { thrown = e; return new double[] {1}; }
     }
+
+    /** The same by Rust after Orekit's attempt; another number if the reason is another one. */
+    static double[] found(java.util.concurrent.Callable<double[]> call) {
+        String difference = null;
+        double[] x = {1};
+        try {
+            x = call.call();
+            if (thrown != null && Arrays.stream(x).anyMatch(Double::isNaN)) difference = RustErrors.difference(RustErrors.line(thrown), RustErrors.noted(null).values().stream().findFirst().orElse(null));
+        } catch (Exception e) { if (thrown != null) difference = RustErrors.difference(thrown, null, true); }
+        if (difference != null) System.out.println(difference);
+        return difference != null ? new double[] {2} : orOne(x);
+    }
+
+    private static double[] orOne(double[] x) { return Arrays.stream(x).anyMatch(Double::isNaN) ? new double[] {1} : x; }
 }

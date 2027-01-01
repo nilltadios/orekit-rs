@@ -5,6 +5,7 @@ use crate::math::gradient::Gradient;
 use crate::math::matrix::dot;
 use crate::math::Vector3;
 use crate::propagation::dp853::{A, C};
+use crate::errors::Hipparchus;
 use crate::propagation::{Failure, Steps};
 use crate::time::Epoch;
 use std::array::from_fn;
@@ -98,11 +99,14 @@ impl Shooting {
             let scaled = end[i] * unit;
             Gradient { v: scaled.v - wanted[i] * unit, ..scaled }
         });
-        let lu = Lu::new(miss.map(|m| m.d), self.singular).ok_or(Failure::Singular)?;
+        let lu = Lu::new(miss.map(|m| m.d), self.singular).ok_or_else(singular)?;
         let solved = lu.solve(miss.map(|m| [-m.v]));
         Ok(from_fn(|i| solved[i][0] * self.scales[i] * self.factor.abs()))
     }
 }
+
+#[cold]
+fn singular() -> Failure { Failure::Because(Hipparchus::SingularMatrix.into()) }
 
 /// A path along given steps, with derivatives.
 struct Course<'a, const N: usize, D> { dynamics: &'a D, start: Epoch }
@@ -169,7 +173,7 @@ impl<const N: usize, D: Model> Course<'_, N, D> {
         let mut rows: [[f64; M]; M] = from_fn(|i| from_fn(|j| if i == j { 1.0 } else { 0.0 }));
         let units = rows;
         rows[N] = self.dynamics.engine().switch(switch, &later).d;
-        let inverse = Lu::new(rows, 0.0).ok_or(Failure::Singular)?.solve(units);
+        let inverse = Lu::new(rows, 0.0).ok_or_else(singular)?.solve(units);
         Ok(from_fn(|i| {
             let row: [f64; M] = from_fn(|k| y[i].d.get(k).copied().unwrap_or(before[i].v - after[i].v));
             Gradient { v: y[i].v, d: from_fn(|j| dot(&row, &inverse.map(|r| r[j]))) }

@@ -436,6 +436,7 @@ public final class FreeMotionParity {
     }
 
     static void report() {
+        System.out.println("  " + RustErrors.compared());
         System.out.println(BodyFramesParity.failures == 0 ? "ALL BIT-IDENTICAL" : BodyFramesParity.failures + " VALUES DIFFER");
         System.exit(BodyFramesParity.failures == 0 ? 0 : 1);
     }

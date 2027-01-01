@@ -912,6 +912,7 @@ public final class FieldEncounterParity {
                     MemorySegment.copy(so, JAVA_DOUBLE, 0, got, 0, got.length);
                 }
 
+                RustErrors.Error told = rc == 0 ? null : RustErrors.last(ctx, f.name());
                 Frame[] inertial = new Frame[2];
                 FieldShortTermEncounter2DDefinition<T> def;
                 try {
@@ -926,6 +927,8 @@ public final class FieldEncounterParity {
                     def = helper.definition(kind, m, r1, r2, PLANES[planeCode]);
                 } catch (RuntimeException x) {
                     if (rc == 0) { if (bad++ < 5) System.out.println("  CDM " + kind.name + " " + f.name() + ": only Orekit refuses it: " + x); }
+                    String difference = RustErrors.difference(RustErrors.why(x), told);
+                    if (difference != null && bad++ < 5) System.out.println("  CDM " + kind.name + " " + f.name() + ": " + difference);
                     continue;
                 }
                 if (inertial[0] != inertial[1]) {

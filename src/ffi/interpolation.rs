@@ -140,7 +140,7 @@ pub(super) fn between(step: i32, nodes: &Use, orbit: &Use) -> Option<covariance:
 
 /// Interpolates between the covariances of `n` orbits at `m` dates. `step` is -1 for Hermite interpolation, -2 to blend with
 /// the quadratic step, or `k` to blend with the step of order `2k + 1`. Returns how many dates failed, whose results are not
-/// numbers, or -1 for bad arguments.
+/// numbers and whose errors are noted, or -1 for bad arguments.
 /// # Safety
 /// All pointers must hold as many values as said.
 #[unsafe(no_mangle)]
@@ -150,8 +150,9 @@ pub unsafe extern "C" fn orekit_rs_interpolate_covariances(n: usize, dates: *con
     let Some(orbits) = (unsafe { orbits(rows, n) }) else { return -1 };
     let (dates, covariances, at) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts(covariances, n), slice::from_raw_parts(at, m)) };
     let mut failed = 0;
+    forget();
     for (i, &date) in at.iter().enumerate() {
-        let found = interpolator.at(dates, &orbits, covariances, date, from, to).map(|(o, c)| (Row::of(&o), c));
+        let found = interpolator.at(dates, &orbits, covariances, date, from, to).map_err(|e| note(i, e)).ok().map(|(o, c)| (Row::of(&o), c));
         if found.is_none() { failed += 1; }
         let (row, c) = found.unwrap_or((NO_ROW, [[f64::NAN; 6]; 6]));
         unsafe { orbits_out.add(i).write(row); out.add(i).write(c); }
@@ -174,9 +175,11 @@ pub unsafe extern "C" fn orekit_rs_map_covariances(n: usize, dates: *const Epoch
     let kind = |r: Representation| if let Representation::Inertial(v) = r { v.angle().map_or(0, id) } else { 0 };
     angles[0] = kind(about);
     let (first, mut known) = (all[0], 1);
-    follow(&first, about, dates, &orbits, |c, about| {
+    forget();
+    let done = follow(&first, about, dates, &orbits, |c, about| {
         (all[known], angles[known]) = (c, kind(about));
         known += 1;
     });
+    if let Err(e) = done { note(known, e); }
     known as i64
 }

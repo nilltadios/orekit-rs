@@ -1,18 +1,17 @@
-//! The circular restricted three-body problem for the C interface. A status is 0 for success, 1 if the motion could not be followed, 2 if it does not
-//! cross the plane y = 0, 3 if the equations are singular, 4 if there are not enough variables.
+//! The circular restricted three-body problem for the C interface. A status is 0 for success, 1 for an error, which is kept.
 use super::bodies::{center, flat, frame, FrameOf};
+use super::errors::kept;
 use crate::bodies::{Ephemeris, Moment};
+use crate::errors::Error;
 use crate::math::eigen::{decompose, Complex, Eigen, EPSILON};
 use crate::math::matrix::Matrix6;
 use crate::math::Vector3;
 use crate::propagation::{Failure, Steps};
-use crate::three_body::{earth_moon_distance, jupiter_distance, potential, propagate, Error, Kind, Near, Orbit, Patch, Richardson, Shooting, System, WithTransition, MOON_DISTANCE};
+use crate::three_body::{earth_moon_distance, jupiter_distance, potential, propagate, Kind, Near, Orbit, Patch, Richardson, Shooting, System, WithTransition, MOON_DISTANCE};
 use crate::time::Epoch;
 use super::slice;
 
-pub(super) fn status(result: Result<(), Error>) -> i32 {
-    match result { Ok(()) => 0, Err(Error::Lost(_)) => 1, Err(Error::NoCrossing) => 2, Err(Error::Singular) => 3, Err(Error::Unsolvable) => 4 }
-}
+fn status(result: Result<(), impl Into<Error>>) -> i32 { if kept(result).is_some() { 0 } else { 1 } }
 
 /// Smallest and largest step, seven absolute and seven relative tolerances.
 type Limits = [f64; 16];
@@ -28,7 +27,7 @@ pub extern "C" fn orekit_rs_three_body_distance(pair: i32, year: i32) -> f64 {
 /// Describes two bodies, `gm` being the gravitational coefficient of the larger one. Returns -1 if there are no Lagrange points.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_three_body_system(gm: f64, mu: f64, distance: f64, out: &mut System) -> i32 {
-    match System::new(gm, mu, distance) { Some(system) => { *out = system; 0 } None => -1 }
+    match kept(System::new(gm, mu, distance)) { Some(system) => { *out = system; 0 } None => -1 }
 }
 
 /// The potential at `n` positions, then its derivatives by x, y, z, xx, xy, yy, xz, yz, zz.
@@ -78,19 +77,19 @@ pub extern "C" fn orekit_rs_three_body_correct(system: &System, planar: i32, orb
     status(orbit.corrected(system, kind).map(|o| *orbit = o))
 }
 
-/// Position and velocity a small step along the stable or unstable manifold. Returns -1 if there is none.
+/// Position and velocity a small step along the stable or unstable manifold. Returns a status.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_three_body_manifold(system: &System, state: &WithTransition, stable: i32, out: &mut [Vector3; 2]) -> i32 {
-    match Orbit::manifold(system, state, stable != 0) { Some(to) => { *out = to; 0 } None => -1 }
+    status(Orbit::manifold(system, state, stable != 0).map(|to| *out = to))
 }
 
-/// Eigenvalues of a matrix given by rows, then its eigenvectors, each number as its real and imaginary part. Returns -1 if there are none.
+/// Eigenvalues of a matrix given by rows, then its eigenvectors, each number as its real and imaginary part. Returns a status.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_eigen(matrix: &Matrix6, out: &mut [Complex; 42]) -> i32 {
-    let Some(Eigen { values, vectors }) = decompose(matrix, EPSILON) else { return -1 };
-    out[..6].copy_from_slice(&values);
-    out[6..].copy_from_slice(vectors.as_flattened());
-    0
+    status(decompose(matrix, EPSILON).map(|Eigen { values, vectors }| {
+        out[..6].copy_from_slice(&values);
+        out[6..].copy_from_slice(vectors.as_flattened());
+    }))
 }
 
 /// Where a motion ends.
@@ -120,7 +119,7 @@ pub unsafe extern "C" fn orekit_rs_three_body_propagate(mu: f64, limits: &Limits
         }
         Ok(())
     };
-    status(run().map_err(Error::Lost))
+    status(run())
 }
 
 /// A constraint for a component of a patch.

@@ -5,6 +5,7 @@
 //! `FieldCustomMotion`, `FieldCWNaturalCircumnavigation`, and
 //! `FieldCoEllipticNaturalCircumnavigation`.
 use crate::coordinates::{FieldPlace, FieldRotation, StampedPlace, Triple};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::frames::Chain;
 use crate::lof::Lof;
 use crate::math::fast;
@@ -18,6 +19,7 @@ use crate::relative::field::{
     CW_LOF, YA_LOF,
 };
 use crate::time::FieldEpoch;
+use super::paths::positive;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// Standard gravity constant matching Orekit's `Constants.G0_STANDARD_GRAVITY` (m/s^2).
@@ -80,14 +82,14 @@ impl<T: Scalar> FieldRelativeProviderKind<T> {
         }
     }
 
-    pub fn extract_chaser_pvt(&self, target_state: &FieldOrbit<T>) -> Option<StampedPlace<T>> {
+    pub fn extract_chaser_pvt(&self, target_state: &FieldOrbit<T>) -> Result<StampedPlace<T>, Error> {
         match self {
-            Self::ClohessyWiltshire(p) => Some(p.extract_chaser_pvt(target_state)),
+            Self::ClohessyWiltshire(p) => Ok(p.extract_chaser_pvt(target_state)),
             Self::YamanakaAnkersen(p) => p.extract_chaser_pvt(target_state),
         }
     }
 
-    pub fn extract_chaser_pvt_inertial(&self, target_state: &FieldOrbit<T>) -> Option<StampedPlace<T>> {
+    pub fn extract_chaser_pvt_inertial(&self, target_state: &FieldOrbit<T>) -> Result<StampedPlace<T>, Error> {
         match self {
             Self::ClohessyWiltshire(p) => p.extract_chaser_pvt_inertial(target_state),
             Self::YamanakaAnkersen(p) => p.extract_chaser_pvt_inertial(target_state),
@@ -130,7 +132,7 @@ impl<T: Scalar> FieldRelativeManeuver<T> {
         &self,
         provider: &mut FieldRelativeProviderKind<T>,
         old_state: &FieldOrbit<T>,
-    ) -> Option<StampedPlace<T>> {
+    ) -> Result<StampedPlace<T>, Error> {
         let chaser = provider.extract_chaser_pvt(old_state)?;
         let sign = if self.forward { 1.0 } else { -1.0 };
         let [vx, vy, vz] = chaser.place.velocity.0;
@@ -143,11 +145,11 @@ impl<T: Scalar> FieldRelativeManeuver<T> {
             }
             FieldRelativeProviderKind::YamanakaAnkersen(p) => {
                 p.set_initial_chaser_lof(updated);
-                let nu = old_state.convert(Variables::Keplerian(Anomaly::True)).ok()?.angle(Anomaly::True).ok()?;
+                let nu = old_state.convert(Variables::Keplerian(Anomaly::True))?.angle(Anomaly::True)?;
                 p.set_target_true_anomaly(nu)?;
             }
         }
-        Some(updated)
+        Ok(updated)
     }
 }
 
@@ -158,13 +160,13 @@ pub fn waypoints_in_lof<T: Scalar>(
     from_lof: Lof,
     output_lof: Lof,
     target_orbit: &FieldOrbit<T>,
-) -> Option<Vec<StampedPlace<T>>> {
+) -> Result<Vec<StampedPlace<T>>, Error> {
     let mut out = Vec::with_capacity(waypoints.len());
     for w in waypoints {
-        let pv_target = target_orbit.place_at(&w.at).ok()?.place;
+        let pv_target = target_orbit.place_at(&w.at)?.place;
         out.push(from_lof.field_place_in(output_lof, &pv_target, w.place)?.at(w.at));
     }
-    Some(out)
+    Ok(out)
 }
 
 /// Circular forced relative motion in `QSW`, matching Orekit's `FieldCircularMotion`.
@@ -183,7 +185,7 @@ pub struct FieldCircularMotion<T> {
 }
 
 impl<T: Scalar> FieldCircularMotion<T> {
-    /// Validates parameters and constructs a circular forced motion (`None` where Orekit throws).
+    /// Validates parameters and constructs a circular forced motion (an error where Orekit throws).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         start_date: FieldEpoch<T>,
@@ -196,15 +198,12 @@ impl<T: Scalar> FieldCircularMotion<T> {
         number_of_revolutions: i32,
         start_angle: T,
         retrograde: bool,
-    ) -> Option<Self> {
-        if radius.value() <= 0.0
-            || orbit_duration.value() <= 0.0
-            || points_on_orbit < 1
-            || number_of_revolutions < 1
-        {
-            return None;
-        }
-        Some(Self {
+    ) -> Result<Self, Error> {
+        positive(radius.value())?;
+        positive(orbit_duration.value())?;
+        positive(points_on_orbit)?;
+        positive(number_of_revolutions)?;
+        Ok(Self {
             start_date,
             center_offset,
             radius,
@@ -231,24 +230,24 @@ impl<T: Scalar> FieldCircularMotion<T> {
     }
 
     /// Rotation applied to the in-plane circle in QSW, matching `FieldCircularMotion.rotationInLof`.
-    pub fn rotation_in_lof(point_inclination: T, point_raan: T) -> Option<FieldRotation<T>> {
+    pub fn rotation_in_lof(point_inclination: T, point_raan: T) -> Result<FieldRotation<T>, Error> {
         let v_bar = Triple::fixed(Vector3::PLUS_J);
         let local_vertical = Triple::fixed(Vector3::PLUS_K);
         let inclination_rotation = FieldRotation::from_axis_angle(
             v_bar.times(-1.0),
             point_inclination,
             Convention::VectorOperator,
-        ).ok()?;
+        )?;
         let raan_rotation = FieldRotation::from_axis_angle(
             local_vertical,
             point_raan,
             Convention::VectorOperator,
-        ).ok()?;
-        Some(raan_rotation.compose(inclination_rotation, Convention::VectorOperator))
+        )?;
+        Ok(raan_rotation.compose(inclination_rotation, Convention::VectorOperator))
     }
 
     /// Waypoints in `QSW`, matching `FieldCircularMotion.waypoints()`.
-    pub fn waypoints(&self) -> Option<Vec<StampedPlace<T>>> {
+    pub fn waypoints(&self) -> Result<Vec<StampedPlace<T>>, Error> {
         let n = self.points_on_orbit as usize;
         let angle_step = T::from(PI) * 2.0 / (self.points_on_orbit as f64);
         let time_step = self.orbit_duration / (self.points_on_orbit as f64);
@@ -281,10 +280,10 @@ impl<T: Scalar> FieldCircularMotion<T> {
             }
             waypoints.extend(rev_points);
         }
-        Some(waypoints)
+        Ok(waypoints)
     }
 
-    pub fn waypoints_in(&self, output_lof: Lof, target_orbit: &FieldOrbit<T>) -> Option<Vec<StampedPlace<T>>> {
+    pub fn waypoints_in(&self, output_lof: Lof, target_orbit: &FieldOrbit<T>) -> Result<Vec<StampedPlace<T>>, Error> {
         waypoints_in_lof(&self.waypoints()?, self.lof(), output_lof, target_orbit)
     }
 }
@@ -299,17 +298,15 @@ pub struct FieldLinearMotion<T> {
 }
 
 impl<T: Scalar> FieldLinearMotion<T> {
-    /// Validates parameters (`number_of_points >= 1`), returning `None` where Orekit throws.
+    /// Validates parameters (`number_of_points >= 1`), an error where Orekit throws.
     pub fn new(
         initial_pvt: StampedPlace<T>,
         number_of_points: i32,
         final_pvt: StampedPlace<T>,
         lof: Lof,
-    ) -> Option<Self> {
-        if number_of_points < 1 {
-            return None;
-        }
-        Some(Self { initial_pvt, number_of_points, final_pvt, lof })
+    ) -> Result<Self, Error> {
+        positive(number_of_points)?;
+        Ok(Self { initial_pvt, number_of_points, final_pvt, lof })
     }
 
     pub const fn lof(&self) -> Lof {
@@ -334,7 +331,7 @@ impl<T: Scalar> FieldLinearMotion<T> {
         list
     }
 
-    pub fn waypoints_in(&self, output_lof: Lof, target_orbit: &FieldOrbit<T>) -> Option<Vec<StampedPlace<T>>> {
+    pub fn waypoints_in(&self, output_lof: Lof, target_orbit: &FieldOrbit<T>) -> Result<Vec<StampedPlace<T>>, Error> {
         waypoints_in_lof(&self.waypoints(), self.lof, output_lof, target_orbit)
     }
 }
@@ -362,7 +359,7 @@ impl<T: Scalar> FieldTearDropMotion<T> {
         maneuver_distance: T,
         number_of_orbits: i32,
         injection_date: FieldEpoch<T>,
-    ) -> Option<Self> {
+    ) -> Result<Self, Error> {
         Self::with_settings(
             target_mean_motion,
             turn_around_distance,
@@ -382,13 +379,17 @@ impl<T: Scalar> FieldTearDropMotion<T> {
         injection_date: FieldEpoch<T>,
         tolerance: f64,
         max_iterations: i32,
-    ) -> Option<Self> {
+    ) -> Result<Self, Error> {
         let turn_r = turn_around_distance.value();
         let man_r = maneuver_distance.value();
-        if man_r == 0.0 || number_of_orbits < 1 || (turn_r * man_r > 0.0 && turn_r.abs() >= man_r.abs()) {
-            return None;
+        if man_r == 0.0 {
+            return Err(Orekit::NullTeardropManeuverDistance.into());
         }
-        Some(Self {
+        positive(number_of_orbits)?;
+        if turn_r * man_r > 0.0 && turn_r.abs() >= man_r.abs() {
+            return Err(Error::new(Orekit::InvalidTeardropTurnAroundDistance, [turn_r.into(), man_r.into()]));
+        }
+        Ok(Self {
             target_mean_motion,
             turn_around_distance,
             maneuver_distance,
@@ -459,31 +460,31 @@ impl<T: Scalar> FieldTearDropMotion<T> {
     }
 
     /// Computes duration of one teardrop orbit (s), matching `FieldTearDropMotion.computeRelativeOrbitalPeriod`.
-    pub fn compute_relative_orbital_period(&self) -> Option<T> {
+    pub fn compute_relative_orbital_period(&self) -> Result<T, Error> {
         let x_target = self.turn_around_distance / self.maneuver_distance;
         let mut a = Self::seed(x_target);
         for _ in 0..self.max_iterations {
             let step = Self::function(a, x_target) / Self::derivative(a);
             a = a - step;
             if step.value().abs() <= self.tolerance {
-                return Some(a / self.target_mean_motion);
+                return Ok(a / self.target_mean_motion);
             }
         }
-        None
+        Err(Error::new(Hipparchus::MaxCountExceeded, [self.max_iterations.into()]))
     }
 
     /// Waypoints in `QSW`, matching `FieldTearDropMotion.waypoints()`.
-    pub fn waypoints(&self) -> Option<Vec<StampedPlace<T>>> {
+    pub fn waypoints(&self) -> Result<Vec<StampedPlace<T>>, Error> {
         let period = self.compute_relative_orbital_period()?;
         let pv = FieldPlace::new(Triple([self.maneuver_distance, T::ZERO, T::ZERO]), Triple::ZERO);
         let mut waypoints = Vec::with_capacity((self.number_of_orbits + 1) as usize);
         for i in 0..=self.number_of_orbits {
             waypoints.push(pv.at(self.injection_date.shifted_by(period * (i as f64))));
         }
-        Some(waypoints)
+        Ok(waypoints)
     }
 
-    pub fn waypoints_in(&self, output_lof: Lof, target_orbit: &FieldOrbit<T>) -> Option<Vec<StampedPlace<T>>> {
+    pub fn waypoints_in(&self, output_lof: Lof, target_orbit: &FieldOrbit<T>) -> Result<Vec<StampedPlace<T>>, Error> {
         waypoints_in_lof(&self.waypoints()?, self.lof(), output_lof, target_orbit)
     }
 }
@@ -512,7 +513,7 @@ impl<T: Scalar> FieldCustomMotion<T> {
             .collect()
     }
 
-    pub fn waypoints_in(&self, output_lof: Lof, target_orbit: &FieldOrbit<T>) -> Option<Vec<StampedPlace<T>>> {
+    pub fn waypoints_in(&self, output_lof: Lof, target_orbit: &FieldOrbit<T>) -> Result<Vec<StampedPlace<T>>, Error> {
         waypoints_in_lof(&self.waypoints(), self.lof, output_lof, target_orbit)
     }
 }
@@ -527,15 +528,15 @@ pub struct FieldNaturalCircumnavigation<T> {
 }
 
 impl<T: Scalar> FieldNaturalCircumnavigation<T> {
-    fn from_orbits(target_orbit: FieldOrbit<T>, chaser_orbit: FieldOrbit<T>) -> Option<Self> {
+    fn from_orbits(target_orbit: FieldOrbit<T>, chaser_orbit: FieldOrbit<T>) -> Result<Self, Error> {
         let injection_date = chaser_orbit.at;
-        let target_pv = target_orbit.place_at(&injection_date).ok()?.place;
-        let chaser_pv = chaser_orbit.place().ok()?;
+        let target_pv = target_orbit.place_at(&injection_date)?.place;
+        let chaser_pv = chaser_orbit.place()?;
         let relative_chaser_pvt = CW_LOF
-            .field_transform(&target_pv).ok()?
+            .field_transform(&target_pv)?
             .apply(chaser_pv)
             .at(injection_date);
-        Some(Self { target_orbit, chaser_orbit, relative_chaser_pvt })
+        Ok(Self { target_orbit, chaser_orbit, relative_chaser_pvt })
     }
 
     /// Clohessy-Wiltshire natural circumnavigation (`FieldCWNaturalCircumnavigation`).
@@ -548,7 +549,7 @@ impl<T: Scalar> FieldNaturalCircumnavigation<T> {
         start_date: FieldEpoch<T>,
         distance_along_v_bar: T,
         inclination: T,
-    ) -> Option<Self> {
+    ) -> Result<Self, Error> {
         let r_bar = Triple::fixed(Vector3::PLUS_I);
         let v_bar = Triple::fixed(Vector3::PLUS_J);
         let injection_position = scale_v(v_bar, -distance_along_v_bar);
@@ -556,17 +557,17 @@ impl<T: Scalar> FieldNaturalCircumnavigation<T> {
 
         let mut velocity_after_man = scale_v(r_bar, -delta_v);
         if inclination.value() != 0.0 {
-            let rotation = FieldRotation::from_axis_angle(v_bar, inclination, Convention::VectorOperator).ok()?;
+            let rotation = FieldRotation::from_axis_angle(v_bar, inclination, Convention::VectorOperator)?;
             velocity_after_man = scale_v(rotation.apply(velocity_after_man), Scalar::cos(inclination).inverse());
         }
 
         let relative_chaser_pvt = FieldPlace::new(injection_position, velocity_after_man).at(start_date);
-        let target_pv = target_orbit.place_at(&start_date).ok()?.place;
+        let target_pv = target_orbit.place_at(&start_date)?.place;
         let inertial_place = CW_LOF
-            .field_transform(&target_pv).ok()?
+            .field_transform(&target_pv)?
             .inverse()
             .apply(relative_chaser_pvt.place);
-        let chaser_orbit = FieldOrbit::from_place(Variables::Cartesian, inertial_place, start_date, target_orbit.mu).ok()?;
+        let chaser_orbit = FieldOrbit::from_place(Variables::Cartesian, inertial_place, start_date, target_orbit.mu)?;
         Self::from_orbits(target_orbit, chaser_orbit)
     }
 
@@ -579,12 +580,12 @@ impl<T: Scalar> FieldNaturalCircumnavigation<T> {
         v_bar_offset: T,
         drift_per_orbit: T,
         x_plane_i_vector_phase: T,
-    ) -> Option<Self> {
+    ) -> Result<Self, Error> {
         if !matches!(target_orbit.variables, Variables::Keplerian(_)) {
-            return None;
+            return Err(Error::refused("a target without Keplerian elements"));
         }
         let [a, e, inc, pa, raan, _] = target_orbit.values;
-        let true_anomaly = target_orbit.angle(Anomaly::True).ok()?;
+        let true_anomaly = target_orbit.angle(Anomaly::True)?;
 
         let delta_a = (-drift_per_orbit) / (3.0 * PI);
         let chaser_a = a + delta_a;
@@ -649,7 +650,7 @@ impl<T: Scalar> FieldNaturalCircumnavigation<T> {
             },
             target_orbit.at,
             target_orbit.mu,
-        ).ok()?;
+        )?;
         Self::from_orbits(target_orbit, chaser_orbit)
     }
 
@@ -659,10 +660,10 @@ impl<T: Scalar> FieldNaturalCircumnavigation<T> {
 
     /// Chaser PVT relative to target in `output_lof` at the injection date,
     /// matching `FieldAbstractNaturalCircumnavigation.getChaserRelativePVCoordinates`.
-    pub fn chaser_relative_pv(&self, output_lof: Lof) -> Option<StampedPlace<T>> {
+    pub fn chaser_relative_pv(&self, output_lof: Lof) -> Result<StampedPlace<T>, Error> {
         let injection_date = self.relative_chaser_pvt.at;
-        let target_pv = self.target_orbit.place_at(&injection_date).ok()?.place;
-        Some(
+        let target_pv = self.target_orbit.place_at(&injection_date)?.place;
+        Ok(
             CW_LOF
                 .field_place_in(output_lof, &target_pv, self.relative_chaser_pvt.place)?
                 .at(injection_date),
@@ -693,10 +694,10 @@ pub fn forced_maneuvers<T: Scalar>(
     provider: &mut FieldRelativeProviderKind<T>,
     waypoints: &[StampedPlace<T>],
     waypoints_lof: Lof,
-) -> Option<Vec<FieldRelativeManeuver<T>>> {
-    let first = *waypoints.first()?;
+) -> Result<Vec<FieldRelativeManeuver<T>>, Error> {
+    let first = *waypoints.first().ok_or_else(|| Error::unchecked("no waypoints"))?;
     let first_date = first.at;
-    let pv_target = target_orbit.place_at(&first_date).ok()?.place;
+    let pv_target = target_orbit.place_at(&first_date)?.place;
     let position_in = waypoints_lof
         .field_place_in(lof_in, &pv_target, FieldPlace::new(first.place.position, Triple::ZERO))?
         .position;
@@ -721,35 +722,36 @@ pub fn forced_maneuvers<T: Scalar>(
         maneuvers.push(FieldRelativeManeuver::single_date(waypoints[i].at, delta_v, theory_kind));
         velocity_before_maneuver = vf;
     }
-    Some(maneuvers)
+    Ok(maneuvers)
 }
 
 /// Converts relative maneuvers into inertial impulse maneuvers, matching
 /// `FieldRelativeManeuverComputer.convertToImpulseManeuver`.
 ///
-/// Returns `None` if `pseudo_inertial` is false, or if any maneuver does not carry exactly one
+/// An error if `frame`, of which the number is only handed on, is not `pseudo_inertial`, or if any maneuver does not carry exactly one
 /// trigger date, or if transforming to inertial fails.
 pub fn convert_to_impulse_maneuver<T: Scalar>(
     maneuvers: &[FieldRelativeManeuver<T>],
+    frame: &str,
     pseudo_inertial: bool,
     frame_id: i32,
     target: &FieldOrbit<T>,
     isp: T,
-) -> Option<Vec<FieldInertialImpulse<T>>> {
+) -> Result<Vec<FieldInertialImpulse<T>>, Error> {
     if !pseudo_inertial {
-        return None;
+        return Err(Error::new(Orekit::NonPseudoInertialFrame, [frame.into()]));
     }
     let mut impulses = Vec::with_capacity(maneuvers.len());
     for m in maneuvers {
         if m.trigger_dates.len() != 1 {
-            return None;
+            return Err(Error::new(Orekit::MultiDateRelativeManeuverTrigger, [m.trigger_dates.len().into()]));
         }
         let date = m.trigger_dates[0];
-        let target_pv = target.place_at(&date).ok()?.place;
+        let target_pv = target.place_at(&date)?.place;
         let delta_v = m
             .theory
             .lof()
-            .field_transform(&target_pv).ok()?
+            .field_transform(&target_pv)?
             .inverse()
             .at_rest()
             .vector(m.delta_v);
@@ -761,7 +763,7 @@ pub fn convert_to_impulse_maneuver<T: Scalar>(
             frame_id,
         });
     }
-    Some(impulses)
+    Ok(impulses)
 }
 
 #[cfg(test)]
@@ -814,7 +816,7 @@ mod tests {
         assert!((reached.place.position - wps[1].place.position).norm().v < 1e-8);
 
         // Convert to inertial impulse and check v_exhaust = isp * g0
-        let imp = convert_to_impulse_maneuver(&mans, true, 0, &target, G::variable(0, 300.0)).unwrap();
+        let imp = convert_to_impulse_maneuver(&mans, "GCRF", true, 0, &target, G::variable(0, 300.0)).unwrap();
         assert_eq!(imp.len(), 4);
         assert!((imp[0].v_exhaust.v - 300.0 * G0_STANDARD_GRAVITY).abs() < 1e-12);
         assert!((imp[0].v_exhaust.d[0] - G0_STANDARD_GRAVITY).abs() < 1e-12);

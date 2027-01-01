@@ -65,7 +65,19 @@ public final class RelativeMotionParity {
     static LOFType axes() { return c.random.nextInt(3) == 0 ? LOFType.QSW : LOFS[c.random.nextInt(LOFS.length)]; }
 
     /** Orekit's answer, or NaN where it refuses. */
-    static double[] attempt(int n, Supplier<double[]> f) { try { return f.get(); } catch (RuntimeException e) { return nan(n); } }
+    static double[] attempt(int n, Supplier<double[]> f) {
+        why = null;
+        try { return f.get(); } catch (RuntimeException e) { why = e; return nan(n); }
+    }
+
+    /** What the last {@link #attempt} has caught. */
+    private static RuntimeException why;
+
+    /** Compares an exception of Orekit, if there is one, with the error that Rust has kept in a call just before. */
+    static void judge(RuntimeException java, String what) {
+        String unlike = java == null ? null : RustErrors.difference(java, null, "", false);
+        if (unlike != null && c.failures++ < 40) System.out.println(what + ": " + unlike);
+    }
 
     static AbstractRelativeProvider provider(Theory theory, Orbit target, TimeStampedPVCoordinates start, boolean inertial) {
         if (theory == Theory.CLOHESSY_WILTSHIRE) return inertial ? new ClohessyWiltshireProvider(target, start, target.getFrame()) : new ClohessyWiltshireProvider(target, start);
@@ -98,7 +110,12 @@ public final class RelativeMotionParity {
             AbstractRelativeProvider java;
             Chaser rust;
             // Kepler's equation may have no solution that Orekit finds
-            try { java = provider(theory, target, start, inertial); } catch (RuntimeException e) { continue; }
+            try { java = provider(theory, target, start, inertial); } catch (RuntimeException e) {
+                try { new Chaser(theory, target, start, inertial); } catch (IllegalArgumentException x) { judge(e, "a chaser that is not there"); continue; }
+                c.failures++;
+                System.out.println("a chaser that Orekit refuses: " + target + " " + start + " " + e);
+                continue;
+            }
             rust = new Chaser(theory, target, start, inertial);
             rows.add(values(java.getInitialChaserPVTLof()), values(rust.start()));
             for (int pass = 0; pass < 2; pass++) {
@@ -172,7 +189,11 @@ public final class RelativeMotionParity {
                         : YamanakaAnkersenRendezVous.computeRendezVous(from, to, axes, target);
                     return join(v.getInitialVelocity().toArray(), v.getTerminalVelocity().toArray());
                 });
-                if (Double.isNaN(want[0])) refused++;
+                if (Double.isNaN(want[0])) {
+                    refused++;
+                    RuntimeException java = why;
+                    if (RustRelativeMotion.rendezvous(theory, target, axes, List.of(from, to), 1).getFirst().leaving().isNaN()) judge(java, "a way between two places");
+                }
                 rows.add(want, join(got.get(i).leaving().toArray(), got.get(i).arriving().toArray()));
             }
         }
@@ -220,8 +241,9 @@ public final class RelativeMotionParity {
             }
         }
         List<TimeStampedPVCoordinates> want, got;
-        try { motion[0] = java.get(); want = motion[0].waypoints(); } catch (RuntimeException e) { want = null; }
-        try { got = rust.get(); } catch (IllegalArgumentException e) { got = null; }
+        RuntimeException refused = null;
+        try { motion[0] = java.get(); want = motion[0].waypoints(); } catch (RuntimeException e) { want = null; refused = e; }
+        try { got = rust.get(); } catch (IllegalArgumentException e) { got = null; judge(refused, "waypoints"); }
         rows.add(want == null ? NONE : dated(want), got == null ? NONE : dated(got));
         return want;
     }
@@ -235,7 +257,10 @@ public final class RelativeMotionParity {
             List<TimeStampedPVCoordinates> waypoints = path(k, target, motion, places);
             if (waypoints == null) { refused++; continue; }
             LOFType axes = (LOFType) motion[0].getLOF(), other = axes();
-            turned.add(attempt(8 * waypoints.size(), () -> dated(motion[0].waypoints(other, target))), attempt(8 * waypoints.size(), () -> dated(RustRelativeMotion.turn(target, axes, other, waypoints))));
+            double[] elsewhere = attempt(8 * waypoints.size(), () -> dated(motion[0].waypoints(other, target)));
+            RuntimeException first = why;
+            turned.add(elsewhere, attempt(8 * waypoints.size(), () -> dated(RustRelativeMotion.turn(target, axes, other, waypoints))));
+            if (why != null) judge(first, "waypoints in other axes");
             Theory theory = Theory.values()[c.random.nextInt(2)];
             RPOTheory java = theory == Theory.CLOHESSY_WILTSHIRE ? new CWTheory(new ClohessyWiltshireProvider(target)) : new YATheory(new YamanakaAnkersenProvider(target));
             Vector3D velocity = vector(5);
@@ -246,7 +271,9 @@ public final class RelativeMotionParity {
                 for (int i = 0; i < all.length; i++) all[i] = join(maneuvers.get(i).getDeltaV().toArray(), impulse(inertial.get(i)));
                 return join(all);
             });
+            RuntimeException second = why;
             double[] got = attempt(6, () -> join(RustRelativeMotion.maneuvers(theory, target, waypoints, axes, velocity, other).stream().map(i -> join(i.relative().toArray(), i.inertial().toArray())).toArray(double[][]::new)));
+            if (why != null) judge(second, "impulses along waypoints");
             if (Double.isNaN(want[0])) unreachable++;
             impulses.add(want, got);
         }
@@ -278,6 +305,7 @@ public final class RelativeMotionParity {
                 rust = () -> RustRelativeMotion.coelliptic(t, b, across, along, drift, phase);
             }
             double[] want = attempt(18, () -> { var j = java.get(); return join(elements(j.getChaserOrbit()), values(j.getChaserOrbit().getPVCoordinates()), attempt(6, () -> values(j.getChaserRelativePVCoordinates(axes)))); });
+            RuntimeException first = Double.isNaN(want[0]) ? why : null;
             double[] got = attempt(18, () -> {
                 Orbit o = rust.get();
                 return join(elements(o), values(o.getPVCoordinates()), attempt(6, () -> {
@@ -285,6 +313,7 @@ public final class RelativeMotionParity {
                     return values(RustRelativeMotion.turn(target, LOFType.QSW, axes, List.of(near)).getFirst());
                 }));
             });
+            if (Double.isNaN(got[0])) judge(first, "an orbit around the target");
             if (Double.isNaN(want[0])) refused++; else if (Double.isNaN(want[6])) undefined++;
             rows.add(want, got);
         }
@@ -299,6 +328,7 @@ public final class RelativeMotionParity {
         for (Theory theory : Theory.values()) { chasers(theory, n); rendezvous(theory, n); }
         paths(n / 10);
         around(n / 10);
+        System.out.println(RustErrors.compared());
         System.out.println(c.failures == 0 ? "ALL BIT-IDENTICAL" : c.failures + " VALUES DIFFER");
         System.exit(c.failures == 0 ? 0 : 1);
     }

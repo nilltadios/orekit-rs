@@ -83,6 +83,9 @@ public final class RefusalsParity {
         Map<String, java.util.function.BiConsumer<Part, Integer>> parts = new LinkedHashMap<>();
         RefusedOrbits.add(parts);
         RefusedEarth.add(parts);
+        RefusedEncounters.add(parts);
+        RefusedWays.add(parts);
+        RefusedCovariances.add(parts);
         RefusedTles.add(parts);
         RefusedEvents.add(parts);
         RefusedMessages.add(parts);

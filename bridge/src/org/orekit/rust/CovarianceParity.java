@@ -191,6 +191,7 @@ public final class CovarianceParity {
             orbits.propagated(4 * rounds, 2);
         }
         failures += InterpolationParity.failures + BodyFramesParity.failures;
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

@@ -20,7 +20,7 @@ public final class RustRelativeMotion {
     private static final MethodHandle RENDEZVOUS = Native.bind("orekit_rs_rendezvous", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle MANEUVERS = Native.bind("orekit_rs_relative_maneuvers", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle CIRCLE = Native.bind("orekit_rs_circular_motion", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS));
-    private static final MethodHandle LINE = Native.bind("orekit_rs_linear_motion", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_LONG, ADDRESS));
+    private static final MethodHandle LINE = Native.bind("orekit_rs_linear_motion", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS));
     private static final MethodHandle DROP = Native.bind("orekit_rs_tear_drop", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
     private static final MethodHandle TURN = Native.bind("orekit_rs_relative_axes", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle AROUND = Native.bind("orekit_rs_circumnavigation", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
@@ -226,7 +226,7 @@ public final class RustRelativeMotion {
         try (Arena a = Arena.ofConfined()) {
             long n = (long) Math.max(points, 0) * Math.max(revolutions, 0) + 1;
             MemorySegment out = a.allocate(STATE * n, 8);
-            status((int) CIRCLE.invokeExact(epoch(a, date), a.allocateFrom(JAVA_DOUBLE, center.getX(), center.getY(), center.getZ(), radius, inclination, node, period, start), Math.max(points, 0), Math.max(revolutions, 0),
+            status((int) CIRCLE.invokeExact(epoch(a, date), a.allocateFrom(JAVA_DOUBLE, center.getX(), center.getY(), center.getZ(), radius, inclination, node, period, start), points, revolutions,
                 retrograde ? 1 : 0, n, out));
             return read(out);
         } catch (Throwable t) { throw wrap(t); }
@@ -237,7 +237,7 @@ public final class RustRelativeMotion {
         try (Arena a = Arena.ofConfined()) {
             long n = Math.max(count, 2);
             MemorySegment out = a.allocate(STATE * n, 8);
-            status((int) LINE.invokeExact(starts(a, List.of(first, last)), (long) Math.max(count, 0), n, out));
+            status((int) LINE.invokeExact(starts(a, List.of(first, last)), count, n, out));
             return read(out);
         } catch (Throwable t) { throw wrap(t); }
     }
@@ -246,7 +246,7 @@ public final class RustRelativeMotion {
     public static List<TimeStampedPVCoordinates> drops(double meanMotion, double turn, double maneuver, int count, AbsoluteDate date, double tolerance, int iterations) {
         try (Arena a = Arena.ofConfined()) {
             MemorySegment out = a.allocate(STATE * (Math.max(count, 0) + 1), 8);
-            status((int) DROP.invokeExact(epoch(a, date), a.allocateFrom(JAVA_DOUBLE, meanMotion, turn, maneuver, tolerance), Math.max(count, 0), iterations, a.allocate(8, 8), out));
+            status((int) DROP.invokeExact(epoch(a, date), a.allocateFrom(JAVA_DOUBLE, meanMotion, turn, maneuver, tolerance), count, iterations, a.allocate(8, 8), out));
             return read(out);
         } catch (Throwable t) { throw wrap(t); }
     }

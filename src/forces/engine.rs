@@ -1,6 +1,7 @@
 //! Engines that start and stop when something happens, with a thrust that may change (`Maneuver`).
 use super::Spans;
 use crate::attitude::Attitude;
+use crate::errors::Error;
 use crate::events::{Detector, Driven, Measure};
 use crate::math::{Rotation, Vector3};
 use crate::propagation::{Action, Cost, Event, Parameter, G0};
@@ -96,15 +97,15 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// `attitude` replaces that of the satellite during the burns. `None` if the dates of a profile make no sense.
-    pub fn new(trigger: Trigger, thrust: Thrust, attitude: Option<Attitude>) -> Option<Self> {
+    /// `attitude` replaces that of the satellite during the burns. An error if the dates of a profile make no sense.
+    pub fn new(trigger: Trigger, thrust: Thrust, attitude: Option<Attitude>) -> Result<Self, Error> {
         let (mut detectors, between, dates) = match trigger {
             Trigger::While(d) => (vec![d], false, None),
             Trigger::Between(start, stop) => (vec![start, stop], true, None),
             Trigger::Dates(dates) => (vec![dates.detector()], false, Some(dates)),
         };
         if let Thrust::Profile { segments, .. } = &thrust { detectors.push(segments.detector()?); }
-        Some(Self { thrust, attitude, detectors, between, name: None, burn_name: None, shared: Vec::new(), dates })
+        Ok(Self { thrust, attitude, detectors, between, name: None, burn_name: None, shared: Vec::new(), dates })
     }
 
     /// With names, maybe empty ones, for its parameters: that of the propulsion model comes before those of the thrust, and that of `DateBasedManeuverTriggers` before those of the dates. A parameter

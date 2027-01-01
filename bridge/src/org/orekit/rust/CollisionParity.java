@@ -128,6 +128,7 @@ public final class CollisionParity {
             double radius = Math.pow(10, 3 * r.nextDouble() - 0.5);
             try (message) {
                 RustCollision.Message got = RustCollision.encounter(CcsdsParity.ctx, message, plane, radius, ShortTermEncounter2DPOCMethod.DEFAULT_ZERO_THRESHOLD, 50000);
+                RustErrors.Error told = got == null ? RustErrors.last(CcsdsParity.ctx, f.name()) : null;
                 Frame[] inertial = new Frame[2];
                 ShortTermEncounter2DDefinition e;
                 try {
@@ -141,6 +142,8 @@ public final class CollisionParity {
                     e = new Own().definition(m, radius, plane);
                 } catch (RuntimeException x) {
                     if (got != null) { System.out.println("  " + f.name() + ": only Orekit refuses it, " + x); bad++; } else refused++;
+                    String difference = RustErrors.difference(RustErrors.why(x), told);
+                    if (difference != null) { System.out.println("  " + f.name() + ": " + difference); bad++; }
                     continue;
                 }
                 if (inertial[0] != inertial[1]) { if (got != null) bad++; else mixed++; continue; }
@@ -237,6 +240,7 @@ public final class CollisionParity {
             CcsdsParity.ctx = ctx;
             failures += messages(n);
         }
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

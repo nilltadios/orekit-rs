@@ -76,6 +76,7 @@ fn inertial<T: Scalar>(change: &FieldTransform<T>, p: Triple<T>, v: Triple<T>) -
 impl<T: Scalar> FieldEquations<'_, T> {
     /// The control for a position, velocity, mass and their adjoint variables. An error if a frame is not defined, or there is no direction for a thrust.
     pub fn control(&self, date: &FieldEpoch<T>, [p, v]: [Triple<T>; 2], mass: T, [by_position, along]: [Triple<T>; 2], by_mass: T) -> Result<FieldControl<T>, Error> {
+        if let Cost::QuadraticFuel { weight, .. } | Cost::BarrierFuel { weight, .. } = self.cost { Cost::QuadraticFuel { thrust: 0.0, weight: weight.value() }.check()?; }
         let engine = Engine { cost: self.cost, flow: self.flow(), mass, along, by_mass };
         let thrust = engine.thrust()?;
         let size = thrust.norm();

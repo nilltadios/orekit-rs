@@ -1,6 +1,7 @@
 //! Multiple shooting: points on an orbit are moved until the arcs between them join, as `CR3BPMultipleShooter` does it.
 use super::orbits::{between_dates, state};
-use super::{propagate, transition, with_transition, Error};
+use super::{propagate, transition, with_transition};
+use crate::errors::{Error, Hipparchus};
 use crate::math::matrix::{by_transposed, dot, dot_in_blocks, solve_by_lu, transposed};
 use crate::math::Vector3;
 use crate::propagation::{Outcome, Steps};
@@ -39,11 +40,15 @@ pub struct Shooting<'a> {
 /// Whether Hipparchus keeps a matrix of this size in blocks, which has its own order of sums.
 fn in_blocks(rows: usize, columns: usize) -> bool { rows * columns > 4096 }
 
+/// Orekit looks for it in a list that has no such place.
+#[cold]
+pub(crate) fn no_component() -> Error { Error::unchecked("there is no such point or component") }
+
 /// The smallest change that would make up for what is missing if all were linear, given the slopes by rows.
 pub(crate) fn least_change(slopes: &[Vec<f64>], mut missing: Vec<f64>) -> Result<Vec<f64>, Error> {
-    if slopes.is_empty() || slopes[0].is_empty() { return Err(Error::Unsolvable); }
+    if slopes.is_empty() || slopes[0].is_empty() { return Err(Error::unchecked("nothing can be changed")); }
     let dot = if in_blocks(slopes.len(), slopes[0].len()) { dot_in_blocks } else { dot };
-    if !solve_by_lu(&mut by_transposed(slopes, slopes, dot), &mut missing) { return Err(Error::Singular); }
+    if !solve_by_lu(&mut by_transposed(slopes, slopes, dot), &mut missing) { return Err(Error::new(Hipparchus::NanAppearingDuringIntegration, [f64::NAN.into()])); }
     Ok(transposed(slopes).into_iter().map(|column| dot(&column, &missing)).collect())
 }
 
@@ -61,22 +66,22 @@ pub(crate) fn in_order(wanted: &[(usize, usize, f64)]) -> Vec<(usize, f64)> {
 
 impl Shooting<'_> {
     /// Moves the patches and their dates; the first date stays. As in Orekit they come back as they are after the last iteration, close enough or not.
-    /// Singular equations are an error here, while Orekit goes on with what is not a number.
+    /// Singular equations are an error here, while Orekit goes on with what is not a number until the next integration refuses that.
     pub fn correct(&self, patches: &mut [Patch]) -> Result<(), Error> {
-        if patches.len() < 2 || self.steps.len() < patches.len() - 1 { return Err(Error::Unsolvable); }
+        if patches.len() < 2 || self.steps.len() < patches.len() - 1 { return Err(Error::unchecked("there are not enough points or arcs")); }
         let arcs = patches.len() - 1;
         let mut free = vec![true; 6 * patches.len()];
         for &(patch, component) in self.fixed {
-            if patch >= patches.len() || component >= 6 { return Err(Error::Unsolvable); }
+            if patch >= patches.len() || component >= 6 { return Err(no_component()); }
             free[6 * patch + component] = false;
         }
-        if self.wanted.iter().any(|&(patch, component, _)| patch >= patches.len() || component >= 6) { return Err(Error::Unsolvable); }
+        if self.wanted.iter().any(|&(patch, component, _)| patch >= patches.len() || component >= 6) { return Err(no_component()); }
         let wanted = in_order(self.wanted);
         let mut times: Vec<f64> = patches.windows(2).map(|p| p[1].date.since(p[0].date)).collect();
         for _ in 0..self.iterations {
             let follow = |(i, patch): (usize, &Patch)| {
                 let start = with_transition(&state([patch.position, patch.velocity]));
-                propagate(self.mu, &start, between_dates(times[i]), false, &self.steps[i], &[], |_, _| ()).map_err(Error::Lost)
+                propagate(self.mu, &start, between_dates(times[i]), false, &self.steps[i], &[], |_, _| ())
             };
             let ends = patches[..arcs].iter().enumerate().map(follow).collect::<Result<Vec<_>, _>>()?;
             let missing = self.missing(patches, &ends, &wanted);
@@ -123,14 +128,14 @@ impl Shooting<'_> {
         // Orekit mixes up numbers of components and of columns below if some are fixed (F169 in docs/UPSTREAM-FINDINGS.md)
         let mut row = 6 * arcs;
         if self.closed {
-            let last = count.checked_sub(6).ok_or(Error::Unsolvable)?;
+            let last = count.checked_sub(6).ok_or_else(no_component)?;
             for (first, sign) in [(0, -1.0), (last, 1.0)] {
                 for (column, i) in (0..6).filter(|i| free[first + i]).enumerate() { out[row + i][first + column] = sign; }
             }
             row += 6;
         }
         for (k, &(key, _)) in wanted.iter().enumerate() {
-            if key >= count { return Err(Error::Unsolvable); }
+            if key >= count { return Err(no_component()); }
             out[row + k][key] = 1.0;
         }
         Ok(out)
@@ -149,12 +154,12 @@ mod tests {
     fn rejects_invalid_inputs() {
         let steps = [Steps { min: 1e-6, max: 1.0, absolute: [1e-10; 7], relative: [1e-10; 7] }];
         let base = Shooting { mu: 0.012, steps: &steps, fixed: &[], wanted: &[], closed: false, tolerance: 1e-8, iterations: 1 };
-        assert_eq!(base.correct(&mut []), Err(Error::Unsolvable));
-        assert_eq!(base.correct(&mut [patch(0.0)]), Err(Error::Unsolvable));
+        assert!(base.correct(&mut []).is_err());
+        assert!(base.correct(&mut [patch(0.0)]).is_err());
         let mut two = [patch(0.0), patch(1.0)];
         let bad_fixed = Shooting { fixed: &[(0, 6)], ..base.clone() };
-        assert_eq!(bad_fixed.correct(&mut two), Err(Error::Unsolvable));
+        assert_eq!(bad_fixed.correct(&mut two), Err(no_component()));
         let bad_wanted = Shooting { wanted: &[(2, 0, 0.0)], ..base };
-        assert_eq!(bad_wanted.correct(&mut two), Err(Error::Unsolvable));
+        assert_eq!(bad_wanted.correct(&mut two), Err(no_component()));
     }
 }

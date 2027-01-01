@@ -1,9 +1,10 @@
 //! Halo and Lyapunov orbits: starting values, their correction until the orbit closes, and the way onto their manifolds.
 use super::{propagate, transition, with_transition, Richardson, State, System, WithTransition};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::math::eigen::{decompose, EPSILON};
 use crate::math::matrix::Matrix6;
 use crate::math::Vector3;
-use crate::propagation::{Failure, Outcome, Steps};
+use crate::propagation::{Outcome, Steps};
 use crate::time::TimeOffset;
 
 /// The mass (kg) that Orekit gives a spacecraft of which nothing else is known. It has a part in the size of the first step.
@@ -11,18 +12,6 @@ pub(super) const MASS: f64 = 1000.0;
 
 const ITERATIONS: u32 = 30;
 const STEPS: Steps<7> = Steps { min: 1e-12, max: 0.001, absolute: [1e-5, 1e-5, 1e-5, 1e-5, 1e-5, 1e-5, 1e-6], relative: [0.0; 7] };
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Error {
-    /// The motion could not be followed.
-    Lost(Failure),
-    /// The motion does not cross the plane y = 0 within the period.
-    NoCrossing,
-    /// The equations have no solution.
-    Singular,
-    /// There are not enough variables for the constraints.
-    Unsolvable,
-}
 
 /// How to correct an orbit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,8 +51,8 @@ impl Orbit {
         let mut orbit = *self;
         for _ in 0..ITERATIONS {
             let start = with_transition(&state([orbit.position, orbit.velocity]));
-            let end = propagate(system.mu, &start, between_dates(self.period), true, &STEPS, &[], |_, _| ()).map_err(Error::Lost)?;
-            if end.events.is_empty() { return Err(Error::NoCrossing); }
+            let end = propagate(system.mu, &start, between_dates(self.period), true, &STEPS, &[], |_, _| ())?;
+            if end.events.is_empty() { return Err(Orekit::TrajectoryNotCrossingXzplane.into()); }
             orbit.period = 2.0 * between_dates(end.t);
             if !orbit.improve(&end, kind) { break; }
         }
@@ -95,15 +84,15 @@ impl Orbit {
     }
 
     /// Position and velocity a small step away from a state on an orbit along an eigenvector of its derivatives over one period: the second one for the
-    /// `stable` manifold, else the first. `None` if there are none.
-    pub fn manifold(system: &System, y: &WithTransition, stable: bool) -> Option<[Vector3; 2]> { leave(system, y, &transition(y), stable) }
+    /// `stable` manifold, else the first. An error if there are none.
+    pub fn manifold(system: &System, y: &WithTransition, stable: bool) -> Result<[Vector3; 2], Error> { leave(system, y, &transition(y), stable) }
 }
 
-fn leave(system: &System, y: &WithTransition, phi: &Matrix6, stable: bool) -> Option<[Vector3; 2]> {
+fn leave(system: &System, y: &WithTransition, phi: &Matrix6, stable: bool) -> Result<[Vector3; 2], Error> {
     let size = system.speed * 1e2 / system.distance;
     let vector = decompose(phi, EPSILON)?.vectors[stable as usize].map(|c| c.re);
     let norm = vector.iter().fold(0.0, |sum, c| sum + c * c).sqrt();
-    if norm == 0.0 { return None; }
+    if norm == 0.0 { return Err(Hipparchus::ZeroNorm.into()); }
     let [x, y1, z, vx, vy, vz] = vector.map(|c| c / norm);
-    Some([Vector3::new(y[0], y[1], y[2]) + Vector3::new(x, y1, z).scale(size), Vector3::new(y[3], y[4], y[5]) + Vector3::new(vx, vy, vz).scale(size)])
+    Ok([Vector3::new(y[0], y[1], y[2]) + Vector3::new(x, y1, z).scale(size), Vector3::new(y[3], y[4], y[5]) + Vector3::new(vx, vy, vz).scale(size)])
 }

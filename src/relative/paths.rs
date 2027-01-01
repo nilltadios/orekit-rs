@@ -1,5 +1,6 @@
 //! Ways around a target: places to visit one after the other, and orbits that stay close to it by themselves.
 use super::{between, State, Target};
+use crate::errors::{Error, Hipparchus, Orekit, Part};
 use crate::lof::{Axes, Lof};
 use crate::math::fast::{acos, asin, cos, hypot, normalize_angle, sin, sin_cos, TWO_PI};
 use crate::math::{Convention, Rotation, Vector3};
@@ -11,19 +12,22 @@ const QSW: Lof = Lof { axes: Axes::Qsw, inertial: false };
 
 fn waypoint(date: Epoch, position: Vector3) -> State { State { date, position, velocity: Vector3::ZERO } }
 
-/// Moves waypoints from one frame around the target to another. `None` if the axes are not defined.
-pub fn in_frame(from: Lof, to: Lof, target: &Target, waypoints: &mut [State]) -> Option<()> {
+/// Moves waypoints from one frame around the target to another. An error if the axes are not defined.
+pub fn in_frame(from: Lof, to: Lof, target: &Target, waypoints: &mut [State]) -> Result<(), Error> {
     for w in waypoints { *w = between(from, to, &target.at(w.date)?, *w)?; }
-    Some(())
+    Ok(())
 }
 
-/// Places on a straight line, at equal steps. The ends keep their velocities. `None` for no places at all.
-pub fn linear(first: State, last: State, count: usize) -> Option<Vec<State>> {
-    if count < 1 { return None; }
-    let steps = count.saturating_sub(1) as f64;
+/// Orekit's message for numbers that have to be above zero.
+pub(super) fn positive(x: impl Into<Part> + PartialOrd + Default) -> Result<(), Error> { if x <= Default::default() { Err(Error::new(Orekit::NotStrictlyPositive, [x.into()])) } else { Ok(()) } }
+
+/// Places on a straight line, at equal steps. The ends keep their velocities. An error for no places at all.
+pub fn linear(first: State, last: State, count: i32) -> Result<Vec<State>, Error> {
+    positive(count)?;
+    let steps = (count - 1) as f64;
     let (time, hop) = (last.date.since(first.date) / steps, (last.position - first.position).scale(1.0 / steps));
-    let between = (1..count.saturating_sub(1)).map(|i| waypoint(first.date.shifted(i as f64 * time), first.position + hop.scale(i as f64)));
-    Some(std::iter::once(first).chain(between).chain([last]).collect())
+    let between = (1..count - 1).map(|i| waypoint(first.date.shifted(i as f64 * time), first.position + hop.scale(i as f64)));
+    Ok(std::iter::once(first).chain(between).chain([last]).collect())
 }
 
 /// A circle around a place in the axes QSW, which a chaser follows in many short hops.
@@ -34,13 +38,16 @@ pub struct Circle {
     pub period: f64,
     /// Angle of the first point.
     pub start: f64,
-    pub points: u32, pub revolutions: u32, pub retrograde: bool,
+    pub points: i32, pub revolutions: i32, pub retrograde: bool,
 }
 
 impl Circle {
-    /// `points` on each revolution, and the first one again at the end. `None` without points or revolutions, or if the radius or the period is not above zero.
-    pub fn waypoints(&self, date: Epoch) -> Option<Vec<State>> {
-        if self.radius <= 0.0 || self.period <= 0.0 || self.points < 1 || self.revolutions < 1 { return None; }
+    /// `points` on each revolution, and the first one again at the end. An error without points or revolutions, or if the radius or the period is not above zero.
+    pub fn waypoints(&self, date: Epoch) -> Result<Vec<State>, Error> {
+        positive(self.radius)?;
+        positive(self.period)?;
+        positive(self.points)?;
+        positive(self.revolutions)?;
         let tilt = Rotation::from_axis_angle(-Vector3::PLUS_J, self.inclination, Convention::VectorOperator);
         let rotation = Rotation::from_axis_angle(Vector3::PLUS_K, self.node, Convention::VectorOperator).compose(tilt, Convention::VectorOperator);
         let (angle, time) = (TWO_PI / self.points as f64, self.period / self.points as f64);
@@ -52,18 +59,20 @@ impl Circle {
         if self.retrograde { places.reverse(); }
         let first: Vec<_> = places.into_iter().enumerate().map(|(i, p)| waypoint(date.shifted(time * i as f64), p)).collect();
         let more = (1..self.revolutions).flat_map(|i| first[1..].iter().map(move |w| waypoint(w.date.shifted(i as f64 * self.period), w.position)));
-        Some(first.iter().copied().chain(more).collect())
+        Ok(first.iter().copied().chain(more).collect())
     }
 }
 
 /// Drops along the radius: from `maneuver` the chaser flies to `turn` and comes back by itself, where an impulse sends it on the same way again.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TearDrop { pub mean_motion: f64, pub turn: f64, pub maneuver: f64, pub tolerance: f64, pub count: u32, pub iterations: u32 }
+pub struct TearDrop { pub mean_motion: f64, pub turn: f64, pub maneuver: f64, pub tolerance: f64, pub count: i32, pub iterations: u32 }
 
 impl TearDrop {
-    /// Time for one drop (s); `None` if there is no such drop or it is not found.
-    pub fn period(&self) -> Option<f64> {
-        if self.maneuver == 0.0 || self.count < 1 || self.turn * self.maneuver > 0.0 && self.turn.abs() >= self.maneuver.abs() { return None; }
+    /// Time for one drop (s); an error if there is no such drop or it is not found.
+    pub fn period(&self) -> Result<f64, Error> {
+        if self.maneuver == 0.0 { return Err(Orekit::NullTeardropManeuverDistance.into()); }
+        positive(self.count)?;
+        if self.turn * self.maneuver > 0.0 && self.turn.abs() >= self.maneuver.abs() { return Err(Error::new(Orekit::InvalidTeardropTurnAroundDistance, [self.turn.into(), self.maneuver.into()])); }
         let x = self.turn / self.maneuver;
         let mut a = guess(x);
         for _ in 0..self.iterations {
@@ -72,14 +81,14 @@ impl TearDrop {
             let (rate, rate_below) = (3.0 - 4.0 * c, -c - 1.5 * a * s);
             let step = (above / below - x) / ((rate * below - above * rate_below) / (below * below));
             a -= step;
-            if step.abs() <= self.tolerance { return Some(a / self.mean_motion); }
+            if step.abs() <= self.tolerance { return Ok(a / self.mean_motion); }
         }
-        None
+        Err(Error::new(Hipparchus::MaxCountExceeded, [self.iterations.into()]))
     }
 
-    pub fn waypoints(&self, date: Epoch) -> Option<Vec<State>> {
+    pub fn waypoints(&self, date: Epoch) -> Result<Vec<State>, Error> {
         let period = self.period()?;
-        Some((0..=self.count).map(|i| waypoint(date.shifted(i as f64 * period), Vector3::new(self.maneuver, 0.0, 0.0))).collect())
+        Ok((0..=self.count).map(|i| waypoint(date.shifted(i as f64 * period), Vector3::new(self.maneuver, 0.0, 0.0))).collect())
     }
 }
 
@@ -106,14 +115,14 @@ fn guess(ratio: f64) -> f64 {
 
 /// Position and velocity of a chaser that flies around the target once per orbit, on an ellipse twice as long as high, in the inertial frame. It starts at a distance
 /// behind the target; the way around may be inclined to the orbit.
-pub fn football(target: &Target, date: Epoch, distance: f64, inclination: f64) -> Option<(Vector3, Vector3)> {
+pub fn football(target: &Target, date: Epoch, distance: f64, inclination: f64) -> Result<(Vector3, Vector3), Error> {
     let speed = distance / 2.0 * target.mean_motion();
     let mut velocity = Vector3::ZERO + Vector3::PLUS_I.scale(-speed);
     if inclination != 0.0 {
         velocity = Rotation::from_axis_angle(Vector3::PLUS_J, inclination, Convention::VectorOperator).apply(velocity).scale(1.0 / sin_cos(inclination).1);
     }
     let [p, v, a] = target.at(date)?.state();
-    Some(QSW.transform(p, v, a).inverse().position_velocity(Vector3::PLUS_J.scale(-distance), velocity))
+    Ok(QSW.transform(p, v, a).inverse().position_velocity(Vector3::PLUS_J.scale(-distance), velocity))
 }
 
 /// Orbit of a chaser with the same perigee direction as the target: `[b, across, along, drift, phase]` are half of the height of its way around the target, the distance across the

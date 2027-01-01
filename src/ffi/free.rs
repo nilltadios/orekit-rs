@@ -2,7 +2,7 @@
 use super::bodies::{center, frame, FrameOf};
 use super::control::{corrected, CorrectedRow, Correcting};
 use super::maneuvers::{collect, Maneuver};
-use super::three_body::{status, Constraint};
+use super::three_body::Constraint;
 use super::tides::TideModels;
 use super::errors::{keep, kept};
 use super::events::{hand_over, EventRow, Grids, Watched, Watcher};
@@ -180,13 +180,13 @@ pub unsafe extern "C" fn orekit_rs_free_correct(ctx: &Context, set: &Settings, f
     let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
     let result = how.between([job.start, job.end], [Vector3::new(x, y, z), *target], mass).solve_free(&free, Vector3::new(vx, vy, vz), &steps, watching.as_mut());
     if let Err(Failure::NoDerivatives) = result { return -5; }
-    *out = corrected(result);
+    *out = corrected(result.map_err(keep));
     0
 }
 
 /// Moves `n + 1` patches until the `n` arcs between them join; each arc has its own settings, motion and job, as in `orekit_rs_free_propagate`.
 /// Jobs give tolerances, areas and coefficients and the span for interpolation. States and dates come from the patches. `fixed` constraints keep a component as it
-/// is, or the date if the component is -1; the others ask for a value. Returns 0, 1 if the motion could not be followed, 3 if the equations are singular, 4 if there are not enough variables, -1
+/// is, or the date if the component is -1; the others ask for a value. Returns 0, 1 for an error, which is kept, -1
 /// for settings that do not fit, -4 for less common forces that are not understood or -5 if Orekit's derivatives are not known here.
 /// # Safety
 /// The pointers must point to as many items as the number before them says, `patches` to one more than `n`.
@@ -212,5 +212,5 @@ pub unsafe extern "C" fn orekit_rs_free_shoot(ctx: &Context, n: usize, settings:
     let fixed: Vec<_> = fixed.iter().filter(|c| c.component >= 0).map(|c| (c.patch as usize, c.component as usize)).collect();
     let wanted: Vec<_> = wanted.iter().map(|c| (c.patch as usize, c.component as usize, c.value)).collect();
     let shooting = Shooting { arcs: &arcs, fixed: &fixed, fixed_dates: &dates, wanted: &wanted, length: units[0], time: units[1], tolerance, iterations: iterations.max(0) as u32 };
-    match shooting.correct(unsafe { slice::from_raw_parts_mut(patches, n + 1) }) { Err(crate::three_body::Error::Lost(Failure::NoDerivatives)) => -5, result => status(result) }
+    match shooting.correct(unsafe { slice::from_raw_parts_mut(patches, n + 1) }) { Ok(()) => 0, Err(Failure::NoDerivatives) => -5, Err(why) => { keep(why); 1 } }
 }

@@ -54,6 +54,14 @@ public final class ThreeBodyParity {
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
 
+    /** A case where both sides may refuse, whose errors are compared too. */
+    static Case both(String about, Callable<double[]> orekit, Callable<double[]> rust) {
+        Throwable[] why = {null};
+        double[] want = orRefusal(() -> { try { return orekit.call(); } catch (Exception e) { why[0] = e; throw e; } });
+        double[] got = orRefusal(() -> { try { return rust.call(); } catch (Unsolved e) { if (why[0] != null && RustErrors.failed(why[0])[0] != 1) return new double[] {2}; throw e; } });
+        return new Case(about, want, got);
+    }
+
     static void compare(String name, List<Case> cases) {
         double[][] rust = cases.stream().map(Case::rust).toArray(double[][]::new);
         long bad = 0, refused = 0;
@@ -111,7 +119,7 @@ public final class ThreeBodyParity {
             Motion m = b.rust.propagate(steps, partials, false, start(pv, mass), time, times);
             return flat(partials ? m.state() : Arrays.copyOf(Arrays.copyOf(m.state(), 7), 43), Arrays.copyOfRange(m.slope(), 3, 6), flat((Object[]) m.sampled()));
         };
-        return new Case(pv + " for " + time, orRefusal(orekit), orRefusal(rust));
+        return both(pv + " for " + time, orekit, rust);
     }
 
     static double[] start(PVCoordinates pv, double mass) { return RustThreeBody.withTransition(pv, mass); }
@@ -137,7 +145,7 @@ public final class ThreeBodyParity {
             double[] end = b.rust.propagate(COARSE, true, false, start(o.pv(), 1000), o.period()).state();
             return flat(o, b.rust.manifold(end, false), b.rust.manifold(end, true));
         };
-        return new Case(point + " " + kind + " " + size + " in " + b.orekit.getName(), orRefusal(orekit), orRefusal(rust));
+        return both(point + " " + kind + " " + size + " in " + b.orekit.getName(), orekit, rust);
     }
 
     /** Arcs of a halo orbit that are moved until they join, with small changes wanted for some components. */
@@ -169,7 +177,7 @@ public final class ThreeBodyParity {
             return result(shooter.compute().stream().map(s -> new TimeStampedPVCoordinates(s.getDate(), s.getPosition(), s.getVelocity())).toList(), date);
         };
         Callable<double[]> rust = () -> result(b.rust.shoot(patches, Collections.nCopies(arcs, steps), fixed, wanted, closed, 1e-10, 4), date);
-        return new Case(arcs + " arcs, " + fixed.size() + " fixed, " + wanted.size() + " wanted, closed " + closed, orRefusal(orekit), orRefusal(rust));
+        return both(arcs + " arcs, " + fixed.size() + " fixed, " + wanted.size() + " wanted, closed " + closed, orekit, rust);
     }
 
     static double[] result(List<TimeStampedPVCoordinates> patches, AbsoluteDate from) {
@@ -197,12 +205,16 @@ public final class ThreeBodyParity {
         }
         List<Both> systems = new ArrayList<>(usual);
         CelestialBody sun = CelestialBodyFactory.getSun(), jupiter = CelestialBodyFactory.getJupiter();
+        int bad = 0;
         for (int i = 0; i < n; i++) {
             double mu = 0.5 * Math.pow(10, -7 * r.nextDouble()), distance = Math.pow(10, 7 + 5 * r.nextDouble());
             CR3BPSystem orekit = null;
             RustThreeBody rust = null;
-            try { orekit = new CR3BPSystem(sun, jupiter, distance, mu); } catch (org.hipparchus.exception.MathRuntimeException e) { }
-            try { rust = new RustThreeBody(sun.getGM(), mu, distance); } catch (IllegalArgumentException e) { }
+            Throwable why = null;
+            // there is no mass ratio like these
+            if (i % 50 == 49) mu = List.of(-mu, 1 + mu, 0.0, 1.0, Double.NaN, 0.5 + mu).get(r.nextInt(6));
+            try { orekit = new CR3BPSystem(sun, jupiter, distance, mu); } catch (org.hipparchus.exception.MathRuntimeException e) { why = e; }
+            try { rust = new RustThreeBody(sun.getGM(), mu, distance); } catch (Unsolved e) { if (why != null && RustErrors.failed(why)[0] != 1) bad++; }
             if (orekit != null && rust != null) systems.add(new Both(orekit, rust, Center.SUN, Center.JUPITER));
             else cases.add(new Case("mass ratio " + mu, orekit == null ? new double[1] : new double[22], rust == null ? new double[1] : new double[22]));
         }
@@ -212,6 +224,7 @@ public final class ThreeBodyParity {
             cases.add(new Case("mass ratio " + s.getMassRatio(), flat(s.getMassRatio(), s.getDdim(), s.getVdim(), s.getTdim(), points, s.getGamma(LagrangianPoints.L1), s.getGamma(LagrangianPoints.L2),
                 s.getGamma(LagrangianPoints.L3)), b.rust.values));
         }
+        if (bad > 0) cases.add(new Case(bad + " other errors", new double[1], new double[2]));
         compare("systems and Lagrange points", cases);
 
         cases.clear();
@@ -280,10 +293,10 @@ public final class ThreeBodyParity {
             }
             // few entries of very different sizes, which can need more than thirty steps, or have no end
             if (i >= 4 * n) for (double[] row : m) for (int k = 0; k < 6; k++) row[k] = r.nextInt(3) == 0 ? (r.nextBoolean() ? 1 : -1) * Math.pow(10, 8 * r.nextInt(-1, 2)) : 0;
-            cases.add(new Case(Arrays.deepToString(m), orRefusal(() -> {
+            cases.add(both(Arrays.deepToString(m), () -> {
                 var e = new EigenDecompositionNonSymmetric(new Array2DRowRealMatrix(m));
                 return IntStream.range(0, 42).mapToObj(k -> k < 6 ? e.getEigenvalue(k) : e.getEigenvector(k / 6 - 1).getEntry(k % 6)).flatMapToDouble(c -> DoubleStream.of(c.getRealPart(), c.getImaginaryPart())).toArray();
-            }), orRefusal(() -> RustThreeBody.eigen(flat((Object[]) m)))));
+            }, () -> RustThreeBody.eigen(flat((Object[]) m))));
         }
         compare("eigenvalues and eigenvectors", cases);
 
@@ -321,6 +334,7 @@ public final class ThreeBodyParity {
         for (var part : List.of(Map.entry("motion with and without derivatives", motions), Map.entry("corrected orbits and their manifolds", orbits), Map.entry("multiple shooting", shots))) {
             compare(part.getKey(), part.getValue().parallelStream().map(c -> { try { return c.call(); } catch (Exception e) { throw new IllegalStateException(e); } }).toList());
         }
+        System.out.println(RustErrors.compared());
         System.out.println(BodyFramesParity.failures == 0 ? "ALL BIT-IDENTICAL" : BodyFramesParity.failures + " VALUES DIFFER");
         System.exit(BodyFramesParity.failures == 0 ? 0 : 1);
     }

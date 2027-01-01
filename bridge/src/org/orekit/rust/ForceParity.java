@@ -13,6 +13,7 @@ import org.orekit.attitudes.*;
 import org.orekit.bodies.*;
 import org.orekit.data.DataSource;
 import org.orekit.errors.OrekitException;
+import org.orekit.errors.OrekitIllegalArgumentException;
 import org.orekit.forces.*;
 import org.orekit.forces.drag.*;
 import org.orekit.forces.empirical.*;
@@ -496,6 +497,7 @@ public final class ForceParity {
                 in[i] = values(there, mass);
                 later.add(new SpacecraftState(there).withMass(mass));
             }
+            var reasons = new RustErrors.Reasons();
             var got = RustForces.small(set, o.getDate(), o.getPVCoordinates(), o.getMu(), attitude.getRotation(), dv, isp, dates, in);
             for (int i = 0; i < states; i++) {
                 double[] want = ElementsParity.nan(7);
@@ -504,6 +506,7 @@ public final class ForceParity {
                     want = ManeuverParity.result(java.apply(later.get(i)));
                     java.getJacobian(later.get(i).getOrbit(), PositionAngleType.values()[r.nextInt(3)], by);
                 } catch (OrekitException | MathRuntimeException e) {
+                    reasons.add(Double.isNaN(want[0]) ? i : states + i, e);
                     // what was written until then means nothing
                     for (double[] row : by) Arrays.fill(row, Double.NaN);
                     failed++;
@@ -511,6 +514,19 @@ public final class ForceParity {
                 for (int j = 0; j < 7; j++) if (!MathParity.same(want[j], got.states()[i][j])) bad[0]++;
                 for (int j = 0; j < 6; j++) for (int k = 0; k < 4; k++) if (!MathParity.same(by[j][k], got.derivatives()[i][j][k])) bad[1]++;
             }
+            bad[0] += reasons.compare("small impulse " + c + " in " + set + " elements", ctx);
+        }
+        if (set != OrbitParamsType.KEPLERIAN) for (int c = 0; c < 50; c++) {
+            // these elements cannot describe a hyperbola
+            var p = new PVCoordinates(direction(r).scalarMultiply(uniform(r, 7e6, 4e7)), direction(r).scalarMultiply(uniform(r, 1.2e4, 2e4)));
+            var s = new SpacecraftState(new CartesianOrbit(p, GCRF, DATE, Constants.EIGEN5C_EARTH_MU));
+            Vector3D dv = direction(r);
+            RuntimeException none = null;
+            boolean refused = false;
+            try { new SmallManeuverAnalyticalModel(s, set, dv, 300); } catch (OrekitException | OrekitIllegalArgumentException e) { none = e; }
+            try { RustForces.small(set, DATE, p, Constants.EIGEN5C_EARTH_MU, s.getAttitude().getRotation(), dv, 300, List.of(), new double[0][]); } catch (IllegalArgumentException e) { refused = true; }
+            String difference = (none != null) != refused ? "only one side refuses it" : refused ? RustErrors.difference(none, ctx, true) : null;
+            if (difference != null) { bad[0]++; System.out.println("  small impulse on a hyperbola in " + set + " elements: " + difference); }
         }
         report("small impulse in " + set + " elements", bad[0], 7L * states * (cases + 1), String.format(" (%d fail in Orekit)", failed));
         report("small impulse in " + set + " elements, derivatives", bad[1], 24L * states * (cases + 1), "");
@@ -745,6 +761,7 @@ public final class ForceParity {
                 Runtime.getRuntime().halt(1);
             }
         }
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

@@ -1,9 +1,10 @@
 //! Equations at one date, for an orbit or absolute coordinates in a frame of a tree.
-use super::{newtonian, third_body, vector, Cost, Dynamics, Method, Model, Oblateness, State};
+use super::{newtonian, no_direction, third_body, vector, Cost, Dynamics, Method, Model, Oblateness, State};
 use crate::frames::{Frame, FullTransform, Level, StaticTransform, Tree};
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::Vector3;
+use crate::errors::{Error, Orekit};
 use crate::propagation::{inertial, inertial_partials, Failure, Steps};
 use crate::time::Epoch;
 
@@ -35,11 +36,15 @@ fn attraction(p: Vector3, gm: f64) -> Vector3 {
 }
 
 impl<'a> Equations<'a> {
-    /// As in CartesianAdjointInertialTerm, refuse a reference frame which is not pseudo-inertial.
-    pub fn new(tree: &'a Tree<'a>, frame: Frame, terms: &'a [Term], cost: Cost, flow: f64) -> Option<Self> {
-        if terms.iter().any(|term| matches!(term, Term::Inertial(from) if !tree.is_inertial(*from))) { return None; }
+    /// Like Orekit's constructors, refuse a reference frame which is not pseudo-inertial, and a bad weight of the cost.
+    pub fn new(tree: &'a Tree<'a>, frame: Frame, terms: &'a [Term], cost: Cost, flow: f64) -> Result<Self, Error> {
+        for term in terms {
+            let Term::Inertial(from) = *term else { continue };
+            if !tree.is_inertial(from) { return Err(Error::new(Orekit::NonPseudoInertialFrameNotSuitableAsReferenceForInertialForces, [tree.name(from).into()])); }
+        }
+        cost.check()?;
         let engine = Dynamics { mu: 0.0, bodies: None, oblateness: None, cost, flow, detection: (600.0, 1e-6, 100) };
-        Some(Self { tree, frame, terms, engine, method: Method::DormandPrince853 })
+        Ok(Self { tree, frame, terms, engine, method: Method::DormandPrince853 })
     }
 
     /// The fixed methods take their step from Steps::max. The default is Dormand-Prince 8(5,3).
@@ -61,32 +66,23 @@ impl<'a> Equations<'a> {
     }
 
     // CelestialBody.getPosition transforms the raw position from the parent. Transforming zero from the body differs in the last bits.
-    fn position(&self, body: Frame, date: Epoch) -> Option<Vector3> {
+    fn position(&self, body: Frame, date: Epoch) -> Result<Vector3, Error> {
         let (parent, p) = match self.tree.parent(body) {
             Some(parent) => (parent, -self.tree.step::<StaticTransform>(body, date).translation),
             None => (body, Vector3::ZERO),
         };
         let at = self.tree.position(parent, self.frame, date, p);
-        (!at.x.is_nan()).then_some(at)
+        if at.x.is_nan() { Err(self.tree.fault(body, self.frame, date)) } else { Ok(at) }
     }
 
-    // Normalizing zero throws in Hipparchus. Fuel costs ask for a direction only while thrusting.
-    fn needs_direction(&self, y: &State) -> bool {
-        match self.engine.cost {
-            Cost::EnergyWithoutMass => false,
-            Cost::Fuel { .. } | Cost::QuadraticFuel { .. } => self.engine.switch_function(0, y) > 0.0,
-            _ => true,
-        }
-    }
-
-    /// State, mass and adjoint rates. None for an undefined frame change or thrust direction.
-    pub fn rates(&self, date: Epoch, y: &State) -> Option<State> {
+    /// State, mass and adjoint rates. An error for an undefined frame change or thrust direction.
+    pub fn rates(&self, date: Epoch, y: &State) -> Result<State, Error> {
         self.evaluate(date, y, false)
     }
 
-    fn evaluate(&self, date: Epoch, y: &State, propagating: bool) -> Option<State> {
+    fn evaluate(&self, date: Epoch, y: &State, propagating: bool) -> Result<State, Error> {
         let (p, v, along) = (Vector3::from(vector(y, 0)), Vector3::from(vector(y, 3)), vector(y, 10));
-        if along.norm() == 0.0 && self.needs_direction(y) { return None; }
+        if self.engine.lacks_direction(y) { return Err(no_direction()); }
         let mut a = Vector3::ZERO;
         let mut central = None;
         let mut position = Triple([0.0; 3]);
@@ -106,7 +102,7 @@ impl<'a> Equations<'a> {
                 }
                 Term::J2 { axes, gm, radius, j2 } => {
                     let change = self.tree.transform::<StaticTransform>(self.frame, axes, date);
-                    if change.is_undefined() { return None; }
+                    if change.is_undefined() { return Err(self.tree.fault(self.frame, axes, date)); }
                     let q = change.rotation;
                     let rotation = Some([q.q0, q.q1, q.q2, q.q3]);
                     let shifted = Triple::from(change.translation + p);
@@ -115,7 +111,7 @@ impl<'a> Equations<'a> {
                 }
                 Term::Inertial(from) => {
                     let change = self.tree.transform::<FullTransform>(from, self.frame, date);
-                    if change.is_undefined() { return None; }
+                    if change.is_undefined() { return Err(self.tree.fault(from, self.frame, date)); }
                     let Triple([x, y, z]) = inertial_partials(&change, p, v);
                     let [lx, ly, lz] = along.0;
                     let pull = |i: usize| -(x.d[i] * lx + y.d[i] * ly + z.d[i] * lz);
@@ -134,18 +130,18 @@ impl<'a> Equations<'a> {
         let a = a + Vector3::from(push);
         let [px, py, pz] = position.0;
         let [vx, vy, vz] = velocity;
-        Some([v.x, v.y, v.z, a.x, a.y, a.z, 0.0 + lost, px, py, pz, vx, vy, vz, mass])
+        Ok([v.x, v.y, v.z, a.x, a.y, a.z, 0.0 + lost, px, py, pz, vx, vy, vz, mass])
     }
 
     /// As in Dynamics::hamiltonian, use the state in the force terms.
-    pub fn hamiltonian(&self, date: Epoch, y: &State) -> Option<f64> { self.sum(date, y, 0) }
+    pub fn hamiltonian(&self, date: Epoch, y: &State) -> Result<f64, Error> { self.sum(date, y, 0) }
 
     /// CartesianAdjointDerivativesProvider.evaluateHamiltonian takes the adjoint variables for the state in every force term (F155).
-    pub fn provider_hamiltonian(&self, date: Epoch, y: &State) -> Option<f64> { self.sum(date, y, 7) }
+    pub fn provider_hamiltonian(&self, date: Epoch, y: &State) -> Result<f64, Error> { self.sum(date, y, 7) }
 
-    fn sum(&self, date: Epoch, y: &State, first: usize) -> Option<f64> {
+    fn sum(&self, date: Epoch, y: &State, first: usize) -> Result<f64, Error> {
         let (p, v) = (Vector3::from(vector(y, first)), Vector3::from(vector(y, first + 3)));
-        if vector(y, 10).norm() == 0.0 && self.needs_direction(y) { return None; }
+        if self.engine.lacks_direction(y) { return Err(no_direction()); }
         let mut h = y[7] * y[3] + y[8] * y[4] + y[9] * y[5];
         for &term in self.terms {
             let a = match term {
@@ -157,21 +153,21 @@ impl<'a> Equations<'a> {
                 }
                 Term::J2 { axes, gm, radius, j2 } => {
                     let change = self.tree.transform::<StaticTransform>(self.frame, axes, date);
-                    if change.is_undefined() { return None; }
+                    if change.is_undefined() { return Err(self.tree.fault(self.frame, axes, date)); }
                     let field = Oblateness { j2, radius, earth: None };
                     let local: Triple<f64> = change.position(p).into();
                     change.rotation.apply_inverse(Triple(field.acceleration(gm, None, local.0, true)).into())
                 }
                 Term::Inertial(from) => {
                     let change = self.tree.transform::<FullTransform>(from, self.frame, date);
-                    if change.is_undefined() { return None; }
+                    if change.is_undefined() { return Err(self.tree.fault(from, self.frame, date)); }
                     inertial(&change, p, v)
                 }
             };
             h += a.x * y[10] + a.y * y[11] + a.z * y[12];
         }
         if self.engine.with_mass() { h -= y[13] * self.engine.flow() * self.engine.push(y).0.norm() * y[6]; }
-        Some(h - self.engine.running_cost(y))
+        Ok(h - self.engine.running_cost(y))
     }
 }
 
@@ -182,14 +178,14 @@ impl Model for Equations<'_> {
         if self.tree.is_inertial(self.frame) { return Ok(()); }
         // The fixed step builders construct a CartesianOrbit even from absolute coordinates (F411).
         if matches!(self.method, Method::Midpoint | Method::ClassicalRungeKutta | Method::Luther) {
-            return Err(Failure::Frame("fixed step builder requires an inertial frame"));
+            return Err(self.tree.turning(self.frame).into());
         }
         if !self.terms.iter().any(|t| matches!(t, Term::Inertial(_))) {
-            return Err(Failure::Frame("missing inertial forces"));
+            return Err(Error::new(Orekit::InertialForceModelMissing, [self.tree.name(self.frame).into()]).into());
         }
         Ok(())
     }
-    fn nominal(&self, date: Epoch, y: &State) -> Option<State> { self.evaluate(date, y, true) }
+    fn nominal(&self, date: Epoch, y: &State) -> Result<State, Error> { self.evaluate(date, y, true) }
 
     // Replay for Newton's method. Dates and frames are fixed when varying the initial adjoint variables.
     fn varied<const N: usize>(&self, date: Epoch, y: &State<Gradient<N>>) -> State<Gradient<N>> {
@@ -205,7 +201,7 @@ impl Model for Equations<'_> {
                     (p.scale(-(r2 * r2.sqrt()).under(gm)), newtonian(p, along, gm))
                 }
                 Term::Single { body, gm } | Term::Third { body, gm } => {
-                    let Some(at) = self.position(body, date) else { return [Gradient::constant(f64::NAN); 14] };
+                    let Ok(at) = self.position(body, date) else { return [Gradient::constant(f64::NAN); 14] };
                     let body = Triple::from(at);
                     let a = if matches!(term, Term::Single { .. }) {
                         let to_body = body - p;
@@ -316,9 +312,9 @@ mod tests {
         let start = Epoch::J2000;
         let run = |method, terms: &[Term]| Equations::new(&tree, frame, terms, Cost::EnergyWithoutMass, 0.).unwrap()
             .with_method(method).propagate(start, &STATE, start.shifted(-1.), &STEPS, &[], |_, _| {});
-        assert!(matches!(run(Method::DormandPrince54, &[]), Err(Failure::Frame(_))));
+        assert!(matches!(run(Method::DormandPrince54, &[]), Err(Failure::Because(why)) if why.is(Orekit::InertialForceModelMissing)));
         let forces = [Term::Inertial(Tree::GCRF)];
-        assert!(matches!(run(Method::Luther, &forces), Err(Failure::Frame(_))));
+        assert!(matches!(run(Method::Luther, &forces), Err(Failure::Because(why)) if why.is(Orekit::NonPseudoInertialFrame)));
         assert!(run(Method::DormandPrince54, &forces).is_ok());
     }
 
@@ -329,12 +325,12 @@ mod tests {
         change.turn.rate = Vector3::new(0., 0., 2.);
         let frame = tree.fixed(Tree::GCRF, change, "turning", false);
         let cost = Cost::EnergyWithoutMass;
-        assert!(Equations::new(&tree, Tree::GCRF, &[Term::Inertial(frame)], cost, 0.).is_none());
+        assert!(Equations::new(&tree, Tree::GCRF, &[Term::Inertial(frame)], cost, 0.).is_err());
         let equations = Equations::new(&tree, frame, &[Term::Inertial(Tree::GCRF)], cost, 0.).unwrap();
         let rates = equations.rates(Epoch::J2000, &STATE).unwrap();
         assert_eq!(rates, [4., 5., 6., 26., -5., 4., 0., -8., -12., 0., 11., -10., -3., 0.]);
-        assert_eq!(equations.hamiltonian(Epoch::J2000, &STATE), Some(41.5));
-        assert_eq!(equations.provider_hamiltonian(Epoch::J2000, &STATE), Some(49.5));
+        assert_eq!(equations.hamiltonian(Epoch::J2000, &STATE), Ok(41.5));
+        assert_eq!(equations.provider_hamiltonian(Epoch::J2000, &STATE), Ok(49.5));
     }
 
     #[test]
@@ -345,8 +341,8 @@ mod tests {
         let mut zero = STATE;
         zero[10..13].fill(0.);
         let fuel = Equations::new(&tree, Tree::GCRF, &[], Cost::Fuel { thrust: 1. }, 0.).unwrap();
-        assert!(fuel.rates(Epoch::J2000, &zero).is_some());
+        assert!(fuel.rates(Epoch::J2000, &zero).is_ok());
         let time = Equations::new(&tree, Tree::GCRF, &[], Cost::Duration { thrust: 1. }, 0.).unwrap();
-        assert!(time.rates(Epoch::J2000, &zero).is_none());
+        assert!(time.rates(Epoch::J2000, &zero).is_err());
     }
 }

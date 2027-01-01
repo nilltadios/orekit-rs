@@ -4,6 +4,7 @@ use super::bodies::{write, SIZE};
 use super::ccsds::ellipsoid;
 use super::covariance::{representation, Kind};
 use super::ephemeris::{copy_text, Kind as EphemerisKind};
+use super::errors::{forget, note};
 use super::interpolation::Row;
 use super::tree::{text, Growing};
 use super::Context;
@@ -142,7 +143,7 @@ pub unsafe extern "C" fn orekit_rs_names_covariance(names: &Names<'static>, tree
     let home = tree.frames[home as usize];
     match names.reference(&mut tree.tree, &name) {
         Err(e) => tree.refuse(e),
-        Ok(from) => match change_frame(&tree.tree, &matrix, *date, &orbit, home, from, to) { Some((c, _)) => { *out = c; 0 } None => tree.fail("the covariance cannot be converted") },
+        Ok(from) => match change_frame(&tree.tree, &matrix, *date, &orbit, home, from, to) { Ok((c, _)) => { *out = c; 0 } Err(e) => tree.refuse(e) },
     }
 }
 
@@ -154,7 +155,7 @@ unsafe fn reference(tree: &Growing, frame: i32, kind: &Kind) -> Option<Reference
 }
 
 /// Brings `n` covariances from one frame, or local orbital frame, to another, each with its date and with its orbit in the frame `home`. Whether they are Cartesian afterwards goes
-/// to `cartesian`. Those that cannot be converted become NaN.
+/// to `cartesian`. Those that cannot be converted become NaN, and their errors are noted.
 /// # Safety
 /// `dates`, `orbits` and `covariances` must point to `n` items.
 #[unsafe(no_mangle)]
@@ -164,8 +165,9 @@ pub unsafe extern "C" fn orekit_rs_tree_covariances(tree: &mut Growing, n: usize
     let (dates, orbits, all) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts(orbits, n), slice::from_raw_parts_mut(covariances, n)) };
     let (Some(from), Some(to)) = (unsafe { reference(tree, from, about) }, unsafe { reference(tree, to, wanted) }) else { return tree.fail("unknown frame") };
     let home = tree.frames[home as usize];
-    for ((c, orbit), &date) in all.iter_mut().zip(orbits).zip(dates) {
-        let changed = orbit.orbit().and_then(|orbit| change_frame(&tree.tree, c, date, &orbit, home, from, to));
+    forget();
+    for (i, ((c, orbit), &date)) in all.iter_mut().zip(orbits).zip(dates).enumerate() {
+        let changed = orbit.made().and_then(|orbit| change_frame(&tree.tree, c, date, &orbit, home, from, to)).map_err(|e| note(i, e)).ok();
         *cartesian = changed.is_none_or(|(_, r)| matches!(r, Reference::Local(_) | Reference::Frame(_, crate::propagation::Variables::Cartesian))) as i32;
         *c = changed.map_or([[f64::NAN; 6]; 6], |c| c.0);
     }

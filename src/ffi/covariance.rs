@@ -42,7 +42,7 @@ pub unsafe extern "C" fn orekit_rs_covariances(n: usize, places: *const [Vector3
     }
     let mut failed = 0;
     for (c, &[position, velocity, acceleration]) in all.iter_mut().zip(places) {
-        *c = convert(c, &Place { position, velocity, acceleration }, mu, from, to).unwrap_or_else(|| { failed += 1; [[f64::NAN; 6]; 6] });
+        *c = convert(c, &Place { position, velocity, acceleration }, mu, from, to).unwrap_or_else(|_| { failed += 1; [[f64::NAN; 6]; 6] });
     }
     failed
 }

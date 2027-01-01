@@ -1,5 +1,6 @@
 //! Probabilities of collision.
 use super::covariance::{representation, Kind};
+use super::errors::keep;
 use super::Context;
 use crate::ccsds::File;
 use crate::collision::{trapezoid, Conjunction, Encounter, Method, Passage, Plane, Satellite};
@@ -23,10 +24,10 @@ pub unsafe extern "C" fn orekit_rs_collisions(mu: f64, plane: i32, first: &Kind,
     let plane = side(plane);
     for (pair, out) in unsafe { slice::from_raw_parts(pairs, n).iter().zip(slice::from_raw_parts_mut(out, n)) } {
         out.fill(f64::NAN);
-        let Some(e) = Encounter::new(mu, pair.satellites([first, second]), pair.radius, plane) else { continue };
+        let Ok(e) = Encounter::new(mu, pair.satellites([first, second]), pair.radius, plane) else { continue };
         out[..4].copy_from_slice(&[e.x, e.y, e.sigma_x, e.sigma_y]);
         for (method, out) in [Method::Alfano2005, Method::Alfriend1999, Method::Alfriend1999Max, Method::Chan1997, Method::Laas2015, Method::Patera2005].into_iter().zip(out[4..].chunks_mut(3)) {
-            if let Some(p) = e.probability(method) { out.copy_from_slice(&[p.value, p.lower, p.upper]); }
+            if let Ok(p) = e.probability(method) { out.copy_from_slice(&[p.value, p.lower, p.upper]); }
         }
     }
     0
@@ -53,7 +54,7 @@ pub unsafe extern "C" fn orekit_rs_encounters(mu: f64, plane: i32, first: &Kind,
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn orekit_rs_ccsds_encounter(ctx: &Context, file: &File, plane: i32, radius: f64, zero: f64, evaluations: u32, out: &mut [f64; 14], states: &mut [[Vector3; 2]; 2]) -> i32 {
     let File::Cdm(cdm) = file else { return -1 };
-    let Ok(c) = Conjunction::from_message(cdm, &ctx.earth) else { return -1 };
+    let Ok(c) = Conjunction::from_message(cdm, &ctx.earth).map_err(keep) else { return -1 };
     *out = numbers(c.passage(side(plane)), radius, zero, evaluations);
     *states = c.places.map(|p| [p.position, p.velocity]);
     0
@@ -63,14 +64,14 @@ fn side(plane: i32) -> Plane { if plane == 0 { Plane::Default } else { Plane::Va
 
 fn numbers(p: Passage, radius: f64, zero: f64, evaluations: u32) -> [f64; 14] {
     let mut out = [f64::NAN; 14];
-    if let Some(e) = p.encounter(radius, zero) {
+    if let Ok(e) = p.encounter(radius, zero) {
         out[..4].copy_from_slice(&[e.x, e.y, e.sigma_x, e.sigma_y]);
-        if let Some(p) = e.patera(|f| trapezoid(f, evaluations)) { out[7] = p.value; }
+        if let Ok(p) = e.patera(|f| trapezoid(f, evaluations)) { out[7] = p.value; }
     }
     out[4] = p.miss_distance();
-    out[8..].copy_from_slice(p.projection().as_flattened());
-    if let Some(d) = p.squared_distance(zero) { out[5] = d; }
-    if let Some(t) = p.duration(radius) { out[6] = t; }
+    if let Ok(m) = p.projection() { out[8..].copy_from_slice(m.as_flattened()); }
+    if let Ok(d) = p.squared_distance(zero) { out[5] = d; }
+    if let Ok(t) = p.duration(radius) { out[6] = t; }
     out
 }
 

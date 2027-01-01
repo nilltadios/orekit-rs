@@ -53,18 +53,18 @@ impl Orbit {
         Self { position, velocity, own, mu, acceleration: Vector3::ZERO }
     }
 
-    fn keplerian(&self) -> Option<Keplerian> {
-        if let Own::Keplerian(k) = self.own { Some(k) } else { Keplerian::from_cartesian_orbit(self.position, self.velocity, self.mu, Anomaly::Eccentric).ok() }
+    fn keplerian(&self) -> Result<Keplerian, Error> {
+        if let Own::Keplerian(k) = self.own { Ok(k) } else { Keplerian::from_cartesian_orbit(self.position, self.velocity, self.mu, Anomaly::Eccentric) }
     }
 
-    fn circular(&self) -> Option<Circular> {
-        match self.own {
-            Own::Cartesian(None) => Circular::from_cartesian_orbit(self.position, self.velocity, self.mu, Anomaly::True).ok(),
-            Own::Cartesian(Some(q)) => Some(Circular::from_equinoctial(&q, Vector3::PLUS_K.angle(self.position.cross(self.velocity)), Anomaly::True)),
-            Own::Keplerian(k) => Some(Circular::from_keplerian(&k, Anomaly::True)),
-            Own::Circular(c) => Some(c),
-            Own::Equinoctial(q) => Some(Circular::from(&q)),
-        }
+    fn circular(&self) -> Result<Circular, Error> {
+        Ok(match self.own {
+            Own::Cartesian(None) => Circular::from_cartesian_orbit(self.position, self.velocity, self.mu, Anomaly::True)?,
+            Own::Cartesian(Some(q)) => Circular::from_equinoctial(&q, Vector3::PLUS_K.angle(self.position.cross(self.velocity)), Anomaly::True),
+            Own::Keplerian(k) => Circular::from_keplerian(&k, Anomaly::True),
+            Own::Circular(c) => c,
+            Own::Equinoctial(q) => Circular::from(&q),
+        })
     }
 
     /// The same orbit `dt` seconds later in two-body motion.
@@ -81,27 +81,27 @@ impl Orbit {
 
     fn start(&self, date: Epoch) -> Start { Start { date, position: self.position, velocity: self.velocity, mu: self.mu } }
 
-    fn convert(&self, covariance: &Matrix6, from: Representation, to: Representation) -> Option<Matrix6> { convert_at(covariance, self, from, to) }
+    fn convert(&self, covariance: &Matrix6, from: Representation, to: Representation) -> Result<Matrix6, Error> { convert_at(covariance, self, from, to) }
 }
 
 impl Site for Orbit {
-    fn transform(&self, axes: Lof) -> Option<Transform> {
-        Some(Place { position: self.position, velocity: self.velocity, acceleration: self.acceleration }.transform(axes, self.mu))
+    fn transform(&self, axes: Lof) -> Result<Transform, Error> {
+        Place { position: self.position, velocity: self.velocity, acceleration: self.acceleration }.transform(axes, self.mu)
     }
 
-    fn jacobian(&self, variables: Variables) -> Option<Matrix6> {
+    fn jacobian(&self, variables: Variables) -> Result<Matrix6, Error> {
         fn converted<E: Elements>(e: E, mu: f64, kind: Anomaly) -> Matrix6 {
             let (p, v) = e.position_velocity(mu);
             e.jacobian(kind, mu, p, v).matrix()
         }
         let (p, v, mu) = (self.position, self.velocity, self.mu);
-        Some(match (self.own, variables) {
+        Ok(match (self.own, variables) {
             (_, Variables::Cartesian) => IDENTITY,
             (Own::Keplerian(k), Variables::Keplerian(kind)) => k.jacobian(kind, mu, p, v).matrix(),
             (Own::Circular(c), Variables::Circular(kind)) => c.jacobian(kind, mu, p, v).matrix(),
             (Own::Equinoctial(q), Variables::Equinoctial(kind)) => q.jacobian(kind, mu, p, v).matrix(),
             (Own::Cartesian(Some(q)), Variables::Equinoctial(kind)) => converted(q, mu, kind),
-            (Own::Cartesian(None), _) | (_, Variables::Keplerian(_)) => variables.jacobian_from_cartesian(p, v, mu).ok()?,
+            (Own::Cartesian(None), _) | (_, Variables::Keplerian(_)) => variables.jacobian_from_cartesian(p, v, mu)?,
             (_, Variables::Circular(kind)) => converted(self.circular()?, mu, kind),
             (Own::Keplerian(k), Variables::Equinoctial(kind)) => converted(Equinoctial::from_keplerian(&k, Anomaly::True), mu, kind),
             (Own::Circular(c), Variables::Equinoctial(kind)) => converted(Equinoctial::from(&c), mu, kind),
@@ -112,13 +112,13 @@ impl Site for Orbit {
 /// Covariances at dates, NaN where there is no orbit or no state transition matrix. A propagator in Orekit asks its harvester only for dates for which it has an orbit.
 fn carry(r: Reference, start: &Orbit, dates: &[Epoch], orbit: impl Fn(Epoch) -> Option<Orbit>, matrices: impl FnOnce(&[Epoch], &mut [Rows<6>]) -> Result<(), Error>,
     out: &mut [Matrix6]) -> Result<(), Error> {
-    let first = start.convert(r.covariance, r.about, CARTESIAN);
+    let first = start.convert(r.covariance, r.about, CARTESIAN).ok();
     let there: Vec<_> = dates.iter().enumerate().filter_map(|(i, &date)| Some((i, date, orbit(date)?))).collect();
     let mut transitions = vec![[[0.0; 6]; 6]; there.len()];
     matrices(&there.iter().map(|x| x.1).collect::<Vec<_>>(), &mut transitions)?;
     out.fill([[f64::NAN; 6]; 6]);
     for ((i, _, orbit), transition) in there.iter().zip(&transitions) {
-        let now = || orbit.convert(&orbit.convert(&propagate(&first?, transition), CARTESIAN, r.about)?, r.about, r.to);
+        let now = || orbit.convert(&orbit.convert(&propagate(&first?, transition), CARTESIAN, r.about).ok()?, r.about, r.to).ok();
         if let Some(covariance) = now() { out[*i] = covariance; }
     }
     Ok(())
@@ -133,7 +133,7 @@ pub fn kepler(r: Reference, start: &Orbit, date: Epoch, dates: &[Epoch], out: &m
 
 #[allow(clippy::too_many_arguments)]
 pub fn brouwer_lyddane(r: Reference, field: &Zonal, m2: f64, osculating: bool, start: &Orbit, date: Epoch, dates: &[Epoch], out: &mut [Matrix6]) -> Result<(), Error> {
-    let k = start.keplerian().ok_or_else(|| Error::told("no Keplerian elements"))?;
+    let k = start.keplerian()?;
     let model = if osculating { BrouwerLyddane::from_osculating(date, k, start.mu, field, m2, BrouwerLyddane::SEARCH) } else { BrouwerLyddane::from_mean(date, k, field, m2) }?;
     let turns = r.turns();
     let orbit = |t: Epoch| {
@@ -146,7 +146,7 @@ pub fn brouwer_lyddane(r: Reference, field: &Zonal, m2: f64, osculating: bool, s
 }
 
 pub fn eckstein_hechler(r: Reference, field: &Zonal, osculating: bool, start: &Orbit, date: Epoch, dates: &[Epoch], out: &mut [Matrix6]) -> Result<(), Error> {
-    let c = start.circular().ok_or_else(|| Error::told("no circular elements"))?;
+    let c = start.circular()?;
     let c = analytical::Circular::new(c.elements(), c.kind);
     let model = if osculating { EcksteinHechler::from_osculating(date, c, field, EcksteinHechler::SEARCH) } else { EcksteinHechler::from_mean(date, c, field) }?;
     let turns = r.turns();
@@ -171,10 +171,10 @@ pub fn gnss(r: Reference, message: &Broadcast, frame: Inertial, earth: &Earth, d
         let ((p, v), mu) = (state(message, date), message.system.mu());
         let (p, v) = frame.from_earth(earth, date).position_velocity(p, v);
         let acceleration = if turns { satellite.whole_motion_at(date, &frame.from_earth_full(earth, date))[2] } else { Vector3::ZERO };
-        Some(Orbit { own: Own::Keplerian(Keplerian::from_state(p, v, mu, Anomaly::Eccentric).ok()?), acceleration, ..Orbit::cartesian(p, v, mu) })
+        Ok::<_, Error>(Orbit { own: Own::Keplerian(Keplerian::from_state(p, v, mu, Anomaly::Eccentric)?), acceleration, ..Orbit::cartesian(p, v, mu) })
     };
-    let start = orbit(message.toe.date).ok_or_else(|| Error::told("no Keplerian elements"))?;
-    carry(r, &start, dates, orbit, |dates, m| gnss::partials::matrices(message, frame, earth, dates, m), out)
+    let start = orbit(message.toe.date)?;
+    carry(r, &start, dates, |date| orbit(date).ok(), |dates, m| gnss::partials::matrices(message, frame, earth, dates, m), out)
 }
 
 fn state<M: Model>(model: &M, date: Epoch) -> (Vector3, Vector3) {

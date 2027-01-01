@@ -155,18 +155,23 @@ final class OrbitCovariances implements AutoCloseable {
     static { Arrays.fill(NONE, Double.NaN); }
 
     /** A covariance of Orekit as numbers, and in words what it is about. */
-    record Told(double[] numbers, String about, Frame frame) {
+    record Told(double[] numbers, String about, Frame frame, RuntimeException why) {
         static Told of(Supplier<StateCovariance> make) {
             try {
                 StateCovariance c = make.get();
                 double[] numbers = InterpolationParity.flat(c.getMatrix());
-                return new Told(numbers, c.getLOF() != null ? "null null" : words(c.getOrbitParamsType(), c.getPositionAngleType()), c.getFrame());
-            } catch (RuntimeException e) { return new Told(NONE, "none", null); }
+                return new Told(numbers, c.getLOF() != null ? "null null" : words(c.getOrbitParamsType(), c.getPositionAngleType()), c.getFrame(), null);
+            } catch (RuntimeException e) { return new Told(NONE, "none", null, e); }
         }
         static String words(OrbitParamsType type, PositionAngleType angle) { return type + " " + (type == OrbitParamsType.CARTESIAN ? null : angle); }
-        void compare(Scene s, Count count, Answers answers, String what, Changed got) {
+        void compare(Scene s, Count count, Answers answers, String what, Changed got) { compare(s, count, answers, what, got, RustErrors.noted(null), 0); }
+        /** Also why neither side has anything, if it is known: Rust's reason is at this place of what the call noted. */
+        void compare(Scene s, Count count, Answers answers, String what, Changed got, Map<Integer, String> noted, int place) {
             count.compare(what, numbers, InterpolationParity.flat(got.covariance()));
-            if (about.equals("none")) return;
+            if (why != null) {
+                if (noted.containsKey(place)) { count.why(0, why); count.reasons(what, noted.get(place)); }
+                return;
+            }
             answers.add(about, words(got.type(), got.angle()), what);
             answers.add(frame == null ? "none" : frame, s.known(got.frame()), what + ", frame");
         }
@@ -273,11 +278,13 @@ final class OrbitCovariances implements AutoCloseable {
                 MatricesHarvester harvester = p.setupMatricesComputation("stm", null, null);
                 // not among those of the propagator, which would end the propagation where Orekit refuses the covariance
                 StateCovarianceMatrixProvider provider;
+                RuntimeException refused = null;
                 try {
                     provider = new StateCovarianceMatrixProvider("covariance", "stm", harvester, about.covariance(m, first.getDate()));
                     provider.init(start, first.getDate());
-                } catch (RuntimeException e) { provider = null; }
+                } catch (RuntimeException e) { provider = null; refused = e; }
                 var ready = provider;
+                var unready = refused;
                 List<SpacecraftState> states = new ArrayList<>();
                 List<RealMatrix> transitions = new ArrayList<>();
                 double span = model == Model.DSST ? 3e5 : 5e3;
@@ -293,16 +300,17 @@ final class OrbitCovariances implements AutoCloseable {
                 try { rows = states.stream().map(at -> row(at.getOrbit())).toList(); } catch (RuntimeException e) { left++; continue; }
                 Changed[] got = RustOrbitCovariances.propagated(s.tree, home.rust(), first.getDate(), row(first), harvester.getOrbitParamsType(), harvester.getPositionAngleType(), about.rust, m, dates, rows,
                     transitions.toArray(RealMatrix[]::new));
+                Map<Integer, String> noted = RustErrors.noted(null);
                 for (int k = 0; k < count; k++) {
                     SpacecraftState at = states.get(k);
                     String what = model + " " + i + "." + k + ", " + about + ", " + at.getOrbit() + " in " + home.orekit() + " at " + at.getDate();
-                    Supplier<StateCovariance> found = () -> { if (ready == null) throw new IllegalStateException(); return ready.getStateCovariance(at); };
+                    Supplier<StateCovariance> found = () -> { if (ready == null) throw unready; return ready.getStateCovariance(at); };
                     if (at.getPosition().isNaN()) {
                         // a covariance of position and velocity does not need the orbit, and Orekit gives one; the port may give none without a state, but no other one
                         lost++;
                         if (Double.isNaN(got[k].covariance().getEntry(0, 0))) continue;
                     }
-                    Told.of(found).compare(s, here, answers, what, got[k]);
+                    Told.of(found).compare(s, here, answers, what, got[k], noted, k);
                     if (Double.isNaN(got[k].covariance().getEntry(0, 0)) || to.lof != null) continue;
                     // in the frame of the orbits, or in the same local one
                     About now = got[k].type() == null ? about.rust : new About(new Representation(got[k].type(), got[k].angle() == null ? PositionAngleType.TRUE : got[k].angle()), home.rust(), null);
@@ -343,6 +351,7 @@ final class OrbitCovariances implements AutoCloseable {
                 AbstractStateCovarianceInterpolator orekit = blend ? blender(step, interpolator, wanted) : hermite(nodes, interpolator, wanted);
                 List<AbsoluteDate> dates = t.wanted(r, 4);
                 RustOrbitCovariances.Uncertain[] got = RustOrbitCovariances.between(s.tree, t.dates, t.rows(), s.home.rust(), m, from.rust, in.rust(), to.rust, step, nodes, path, dates);
+                Map<Integer, String> noted = RustErrors.noted(null);
                 for (int k = 0; k < dates.size(); k++) {
                     AbsoluteDate date = dates.get(k);
                     Orbit[] there = new Orbit[1];
@@ -352,7 +361,7 @@ final class OrbitCovariances implements AutoCloseable {
                         there[0] = found.getFirst();
                         return found.getSecond();
                     });
-                    told.compare(s, count, answers, what, got[k].covariance());
+                    told.compare(s, count, answers, what, got[k].covariance(), noted, k);
                     if (there[0] != null) count.compare(what + ", orbit", InterpolationParity.numbers(there[0]), InterpolationParity.numbers(got[k].orbit()));
                 }
             }
@@ -394,6 +403,7 @@ final class OrbitCovariances implements AutoCloseable {
                 rows.add(b.row());
             }
             Changed[] got = RustOrbitCovariances.follow(s.tree, t.dates, rows, Arrays.stream(in).mapToInt(Pair::rust).toArray(), m, about.rust);
+            Map<Integer, String> noted = RustErrors.noted(null);
             LinearKeplerianCovarianceHandler handler;
             boolean[] lost = new boolean[1];
             try {
@@ -408,8 +418,9 @@ final class OrbitCovariances implements AutoCloseable {
                     along.handleStep(state);
                     return along.getStatesCovariances().getLast();
                 });
+                int place = lost[0] ? 0 : k;
                 lost[0] |= Double.isNaN(told.numbers[0]);
-                told.compare(s, count, answers, i + "." + k + ", " + about + ", " + orbits[k - 1] + " in " + in[k - 1].orekit() + " to " + orbits[k] + " in " + in[k].orekit(), got[k]);
+                told.compare(s, count, answers, i + "." + k + ", " + about + ", " + orbits[k - 1] + " in " + in[k - 1].orekit() + " to " + orbits[k] + " in " + in[k].orekit(), got[k], noted, place);
             }
         }
         count.report("covariances along a trajectory in any frame");

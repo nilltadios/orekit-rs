@@ -11,7 +11,7 @@ use super::{integrate, laws, third_body, Failure, Forces, Motion, Outcome, Param
 use crate::attitude::Attitude;
 use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
 use crate::ccsds::Motion as Turn;
-use crate::errors::{Error, Orekit};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::events::Watching;
 use crate::forces::Force;
 use crate::frames::{Chain, Frame, FullTransform, StaticTransform, Tree};
@@ -136,11 +136,14 @@ impl<'a> Free<'a> {
         Some((*shape, earth))
     }
 
-    /// Whether there is no attitude at a state: axes that follow the orbit have no direction, for example in a motion straight away from the centre, and
+    /// Why there is no attitude at a state, if there is none: axes that follow the orbit have no direction, for example in a motion straight away from the centre, and
     /// there is no way to the frame of a law at a date for which the ephemeris has no data.
-    fn unturned(&self, date: Epoch, p: Vector3, v: Vector3) -> bool {
-        let (Some(seen), Some(law)) = (self.others.seen, self.law()) else { return false };
-        match law { Attitude::Local(..) => seen.rotation(law, date, p, v, || Rotation::IDENTITY).q0.is_nan(), _ => seen.lost(law, date) }
+    fn unturned(&self, date: Epoch, p: Vector3, v: Vector3) -> Option<Error> {
+        let (seen, law) = (self.others.seen?, self.law()?);
+        match law {
+            Attitude::Local(..) => seen.rotation(law, date, p, v, || Rotation::IDENTITY).q0.is_nan().then(|| Hipparchus::CannotNormalizeAZeroNormVector.into()),
+            _ => seen.lost(law, date).then(|| seen.fault(date)),
+        }
     }
 
     /// Whether Orekit cannot differentiate the attitude of the satellite at a position, which it does for all forces but those that go by the position

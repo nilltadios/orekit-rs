@@ -294,6 +294,17 @@ impl Seen<'_> {
     /// Whether there is no way to the frame of a law, since the ephemeris ends before a date.
     pub(super) fn lost(&self, law: &Attitude, date: Epoch) -> bool { !self.same(law) && self.still(date).translation.x.is_nan() }
 
+    /// Why there is none.
+    #[cold]
+    pub(super) fn fault(&self, date: Epoch) -> Error {
+        let known = match (self.world, self.frame, self.laws) {
+            (World::Tree(tree, ..), Node::Tree(from), Node::Tree(to)) => Some(tree.fault(from, to, date)),
+            (World::Bodies(ephemeris), ..) => [self.frame, self.laws].into_iter().find_map(|n| if let Node::Body(f) = n { ephemeris.fault_of(f, Moment::new(date)) } else { None }),
+            _ => None,
+        };
+        known.unwrap_or_else(|| Error::refused("there is no way to the frame of the attitude at this date"))
+    }
+
     /// To the frame of the laws. Orekit composes accelerations too, and rounds velocities in another way without them.
     fn whole(&self, date: Epoch) -> Transform { self.way::<FullTransform>(self.frame, self.laws, date, Spin::IDENTITY, &[]).into() }
     fn still(&self, date: Epoch) -> StaticTransform { self.way(self.frame, self.laws, date, Spin::IDENTITY, &[]) }

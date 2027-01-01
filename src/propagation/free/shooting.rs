@@ -1,8 +1,9 @@
 //! Multiple shooting: points on a trajectory and their dates are moved until the arcs between them join, as `MultipleShooter` does it.
 use super::{propagate_free_with_epoch, Free};
+use crate::errors::Error;
 use crate::math::Vector3;
 use crate::propagation::{Failure, Outcome, Steps};
-use crate::three_body::{in_order, least_change, Error};
+use crate::three_body::{in_order, least_change, no_component};
 use crate::time::Epoch;
 
 /// The mass (kg) that Orekit gives a spacecraft of which nothing else is known.
@@ -44,26 +45,26 @@ pub struct Shooting<'a> {
 impl Shooting<'_> {
     /// Moves the patches, of which there is one more than arcs, and their dates. As in Orekit they come back as they are after the last iteration, close enough or not. Singular equations are
     /// an error here, while Orekit goes on with what is not a number.
-    pub fn correct(&self, patches: &mut [Patch]) -> Result<(), Error> {
-        if patches.len() < 2 || self.arcs.len() != patches.len() - 1 { return Err(Error::Unsolvable); }
+    pub fn correct(&self, patches: &mut [Patch]) -> Result<(), Failure> {
+        if patches.len() < 2 || self.arcs.len() != patches.len() - 1 { return Err(Error::unchecked("there are not enough points or arcs").into()); }
         let mut free = vec![true; 6 * patches.len()];
         for &(patch, component) in self.fixed {
-            if patch >= patches.len() || component >= 6 { return Err(Error::Unsolvable); }
+            if patch >= patches.len() || component >= 6 { return Err(no_component().into()); }
             free[6 * patch + component] = false;
         }
         let mut dated = vec![true; patches.len()];
         for &patch in self.fixed_dates {
-            if patch >= patches.len() { return Err(Error::Unsolvable); }
+            if patch >= patches.len() { return Err(no_component().into()); }
             dated[patch] = false;
         }
-        if self.wanted.iter().any(|&(patch, component, _)| patch >= patches.len() || component >= 6) { return Err(Error::Unsolvable); }
+        if self.wanted.iter().any(|&(patch, component, _)| patch >= patches.len() || component >= 6) { return Err(no_component().into()); }
         let wanted = in_order(self.wanted);
         let speed = self.length / self.time;
         let mut times: Vec<f64> = patches.windows(2).map(|p| p[1].date.since(p[0].date)).collect();
         for _ in 0..self.iterations {
             let follow = |((arc, patch), time): ((&super::Arc, &Patch), &f64)| {
                 let [x, y, z, vx, vy, vz] = patch.components();
-                propagate_free_with_epoch(arc.motion, patch.date, &[x, y, z, vx, vy, vz, patch.mass], patch.date.shifted(*time), &arc.steps, &[], |_, _| ()).map_err(Error::Lost)
+                propagate_free_with_epoch(arc.motion, patch.date, &[x, y, z, vx, vy, vz, patch.mass], patch.date.shifted(*time), &arc.steps, &[], |_, _| ())
             };
             let ends = self.arcs.iter().zip(&*patches).zip(&times).map(follow).collect::<Result<Vec<_>, _>>()?;
             let missing = self.missing(patches, &ends, &times, &wanted);
@@ -83,7 +84,7 @@ impl Shooting<'_> {
                 patch.mass = MASS;
             }
             // Orekit finds the attitude at each of them, the last one with the law of the last arc
-            if patches.iter().enumerate().any(|(i, p)| self.arcs[i.min(self.arcs.len() - 1)].motion.unturned(p.date, p.position, p.velocity)) { return Err(Error::Lost(Failure::NotANumber(0.0))); }
+            if let Some(why) = patches.iter().enumerate().find_map(|(i, p)| self.arcs[i.min(self.arcs.len() - 1)].motion.unturned(p.date, p.position, p.velocity)) { return Err(why.into()); }
         }
         Ok(())
     }
@@ -129,7 +130,7 @@ impl Shooting<'_> {
         }
         // Orekit mixes up numbers of components and of columns here if some are fixed (F169 in docs/UPSTREAM-FINDINGS.md)
         for (k, &(key, _)) in wanted.iter().enumerate() {
-            if key >= count { return Err(Error::Unsolvable); }
+            if key >= count { return Err(no_component()); }
             out[7 * arcs + k][key] = 1.0;
         }
         Ok(out)
@@ -153,12 +154,12 @@ mod tests {
         let steps = Steps { min: 1e-3, max: 100.0, absolute: [1e-3; 7], relative: [0.0; 7] };
         let arcs = [Arc { motion: &free, steps }];
         let base = Shooting { arcs: &arcs, fixed: &[], fixed_dates: &[], wanted: &[], length: 1e6, time: 1e3, tolerance: 1e-8, iterations: 1 };
-        assert_eq!(base.correct(&mut []), Err(Error::Unsolvable));
-        assert_eq!(base.correct(&mut [patch(0.0)]), Err(Error::Unsolvable));
+        assert!(base.correct(&mut []).is_err());
+        assert!(base.correct(&mut [patch(0.0)]).is_err());
         let mut two = [patch(0.0), patch(10.0)];
-        assert_eq!(Shooting { arcs: &[], ..base.clone() }.correct(&mut two), Err(Error::Unsolvable));
-        assert_eq!(Shooting { fixed: &[(0, 6)], ..base.clone() }.correct(&mut two), Err(Error::Unsolvable));
-        assert_eq!(Shooting { fixed_dates: &[2], ..base.clone() }.correct(&mut two), Err(Error::Unsolvable));
-        assert_eq!(Shooting { wanted: &[(2, 0, 0.0)], ..base }.correct(&mut two), Err(Error::Unsolvable));
+        assert!(Shooting { arcs: &[], ..base.clone() }.correct(&mut two).is_err());
+        assert_eq!(Shooting { fixed: &[(0, 6)], ..base.clone() }.correct(&mut two), Err(no_component().into()));
+        assert_eq!(Shooting { fixed_dates: &[2], ..base.clone() }.correct(&mut two), Err(no_component().into()));
+        assert_eq!(Shooting { wanted: &[(2, 0, 0.0)], ..base }.correct(&mut two), Err(no_component().into()));
     }
 }

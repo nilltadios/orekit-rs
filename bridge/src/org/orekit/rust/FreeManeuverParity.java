@@ -293,6 +293,7 @@ public final class FreeManeuverParity {
 
     public static void main(String[] args) throws Throwable {
         long bad = run(args);
+        System.out.println("  " + RustErrors.compared());
         System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " VALUES DIFFER");
         System.exit(bad == 0 ? 0 : 1);
     }

@@ -5,6 +5,7 @@ use super::{slice, Context};
 use crate::errors::{Error, Hipparchus, Language, Message, Orekit, Part};
 use crate::time::{Epoch, TimeOffset, Utc};
 use std::cell::RefCell;
+use std::sync::{Mutex, PoisonError};
 
 thread_local! {
     static LAST: RefCell<Option<Error>> = const { RefCell::new(None) };
@@ -25,6 +26,17 @@ pub(super) fn note(place: usize, error: impl Into<Error>) { NOTED.with_borrow_mu
 
 /// Forgets those of an earlier call.
 pub(super) fn forget() { NOTED.with_borrow_mut(Vec::clear); }
+
+/// What several threads of a call note.
+#[derive(Default)]
+pub(super) struct Notes(Mutex<Vec<(usize, Error)>>);
+
+impl Notes {
+    pub fn add(&self, place: usize, error: impl Into<Error>) { self.0.lock().unwrap_or_else(PoisonError::into_inner).push((place, error.into())); }
+
+    /// Hands them over to the thread of the call, for `orekit_rs_noted`.
+    pub fn tell(self) { NOTED.set(self.0.into_inner().unwrap_or_else(PoisonError::into_inner)); }
+}
 
 /// The errors that the last call on this thread noted, which are forgotten then: a line for each with its place, a bar and what `line` gives. Dates are in UTC with a context. The text is freed with
 /// the functions for texts of `orekit_rs_calendar`.

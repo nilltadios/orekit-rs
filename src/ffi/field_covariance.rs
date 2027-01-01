@@ -38,7 +38,7 @@ pub unsafe extern "C" fn orekit_rs_field_covariance_frames(tree: &Growing, kind:
             let dt: T = x.next();
             let [from, to] = about[i].map(|about| reference(growing, about));
             let orbit = state.as_ref().and_then(|state| match &state.path { FieldPath::Orbit(orbit, frame) => Some((orbit, *frame)), FieldPath::Free(_) => None });
-            match orbit.and_then(|(orbit, home)| field_change_frame(&tree, &covariance, orbit, home, from, to)) {
+            match orbit.and_then(|(orbit, home)| field_change_frame(&tree, &covariance, orbit, home, from, to).ok()) {
                 Some((matrix, about)) => {
                     let code = match about {
                         Reference::Frame(frame, variables) => [growing.frames.iter().position(|&f| f == frame).expect("a known frame") as f64, f64::from(u8::from(variables == Variables::Cartesian))],
@@ -49,7 +49,7 @@ pub unsafe extern "C" fn orekit_rs_field_covariance_frames(tree: &Growing, kind:
                 }
                 None => r.nothing::<T>(2 + 36),
             }
-            match orbit.and_then(|(orbit, home)| field_shifted(&tree, &covariance, orbit, home, from, dt)) {
+            match orbit.and_then(|(orbit, home)| field_shifted(&tree, &covariance, orbit, home, from, dt).ok()) {
                 Some(matrix) => matrix.into_iter().for_each(|row| r.all(row)),
                 None => r.nothing::<T>(36),
             }

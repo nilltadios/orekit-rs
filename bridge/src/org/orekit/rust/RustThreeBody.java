@@ -33,10 +33,9 @@ public final class RustThreeBody {
     public record Motion(double time, double[] state, double[] slope, double[][] sampled) { }
     /** A component from 0 to 5 of a patch, to be kept or to get a value. */
     public record Constraint(int patch, int component, double value) { }
-    /** Thrown where Orekit throws. */
+    /** Thrown where Orekit throws; {@link RustErrors#last} has the error. */
     public static final class Unsolved extends RuntimeException {
-        public final int status;
-        Unsolved(int status) { super(List.of("the motion could not be followed", "no crossing of the plane", "singular equations", "not enough variables").get(status - 1)); this.status = status; }
+        Unsolved() { super("no result"); }
     }
 
     private static final MethodHandle DISTANCE = Native.bind("orekit_rs_three_body_distance", FunctionDescriptor.of(JAVA_DOUBLE, JAVA_INT, JAVA_INT));
@@ -63,7 +62,7 @@ public final class RustThreeBody {
     public RustThreeBody(double gm, double massRatio, double distance) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(176, 8);
-            if ((int) SYSTEM.invokeExact(gm, massRatio, distance, out) != 0) throw new IllegalArgumentException("no Lagrange points");
+            if ((int) SYSTEM.invokeExact(gm, massRatio, distance, out) != 0) throw new Unsolved();
             values = out.toArray(JAVA_DOUBLE);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
@@ -86,7 +85,7 @@ public final class RustThreeBody {
         return rows;
     }
     private static void check(int status) {
-        if (status > 0) throw new Unsolved(status);
+        if (status > 0) throw new Unsolved();
         if (status < 0) throw new IllegalArgumentException("unknown body, frame, point or component");
     }
 
@@ -143,7 +142,7 @@ public final class RustThreeBody {
     public static double[] eigen(double[] matrix) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(JAVA_DOUBLE, 84);
-            if ((int) EIGEN.invokeExact(arena.allocateFrom(JAVA_DOUBLE, matrix), out) != 0) throw new Unsolved(3);
+            check((int) EIGEN.invokeExact(arena.allocateFrom(JAVA_DOUBLE, matrix), out));
             return out.toArray(JAVA_DOUBLE);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }

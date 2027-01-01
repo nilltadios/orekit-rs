@@ -1,6 +1,7 @@
 //! 2D short-term encounter probability of collision, encounter frames, field LOF, field state covariance,
 //! and encounter definitions with derivatives, for the Java bridge.
 use super::fields::{for_kind, Numbers, Results, Row};
+use super::errors::keep;
 use super::Context;
 use crate::ccsds::File;
 use crate::collision::field::{
@@ -9,6 +10,7 @@ use crate::collision::field::{
 };
 use crate::collision::{Method, Plane};
 use crate::coordinates::FieldPlace;
+use crate::errors::Error;
 use crate::frames::FieldTransform;
 use crate::lof::Lof;
 use crate::math::special::field_erf;
@@ -102,62 +104,62 @@ pub extern "C" fn orekit_rs_field_encounter_count(what: i32) -> usize {
     ][what as usize]
 }
 
-fn put_probability<T: Row>(p: Option<FieldProbability<T>>, r: &mut Results) {
+fn put_probability<E, T: Row>(p: Result<FieldProbability<T>, E>, r: &mut Results) {
     match p {
-        Some(p) => r.all([T::ONE, p.value, p.lower, p.upper]),
-        None => {
+        Ok(p) => r.all([T::ONE, p.value, p.lower, p.upper]),
+        Err(_) => {
             r.put(T::ZERO);
             r.nothing::<T>(3);
         }
     }
 }
 
-fn put_one<T: Row>(x: Option<T>, r: &mut Results) {
+fn put_one<E, T: Row>(x: Result<T, E>, r: &mut Results) {
     match x {
-        Some(v) => r.all([T::ONE, v]),
-        None => {
+        Ok(v) => r.all([T::ONE, v]),
+        Err(_) => {
             r.put(T::ZERO);
             r.nothing::<T>(1);
         }
     }
 }
 
-fn put_arr<T: Row, const N: usize>(x: Option<[T; N]>, r: &mut Results) {
+fn put_arr<E, T: Row, const N: usize>(x: Result<[T; N], E>, r: &mut Results) {
     match x {
-        Some(v) => {
+        Ok(v) => {
             r.put(T::ONE);
             r.all(v);
         }
-        None => {
+        Err(_) => {
             r.put(T::ZERO);
             r.nothing::<T>(N);
         }
     }
 }
 
-fn put_mat<T: Row, const R: usize, const C: usize>(m: Option<[[T; C]; R]>, r: &mut Results) {
+fn put_mat<E, T: Row, const R: usize, const C: usize>(m: Result<[[T; C]; R], E>, r: &mut Results) {
     match m {
-        Some(v) => {
+        Ok(v) => {
             r.put(T::ONE);
             for row in v {
                 r.all(row);
             }
         }
-        None => {
+        Err(_) => {
             r.put(T::ZERO);
             r.nothing::<T>(R * C);
         }
     }
 }
 
-fn put_transform<T: Row>(t: Option<FieldTransform<T>>, r: &mut Results) {
+fn put_transform<E, T: Row>(t: Result<FieldTransform<T>, E>, r: &mut Results) {
     match t {
-        Some(t) => {
+        Ok(t) => {
             r.put(T::ONE);
             r.place(t.place);
             r.turn(t.turn);
         }
-        None => {
+        Err(_) => {
             r.put(T::ZERO);
             r.nothing::<T>(19);
         }
@@ -181,6 +183,12 @@ fn lof_of(code: i32) -> Option<Lof> {
     usize::try_from(code).ok().and_then(|k| Lof::ALL.get(k).copied())
 }
 
+fn unknown() -> Error { Error::told("no such variables, frame or integrator") }
+
+fn integrator_of(code: i32) -> Result<IntegratorKind, Error> {
+    usize::try_from(code).ok().and_then(|k| INTEGRATORS.get(k).copied()).ok_or_else(unknown)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_orbit<T: Row>(
     values: [T; 6],
@@ -191,18 +199,18 @@ fn build_orbit<T: Row>(
     way: i32,
     set: i32,
     angle: i32,
-) -> Option<FieldOrbit<T>> {
-    let variables = Variables::from_ids(set, angle)?;
+) -> Result<FieldOrbit<T>, Error> {
+    let variables = Variables::from_ids(set, angle).ok_or_else(unknown)?;
     let at = FieldEpoch::from(date).shifted_by(shift);
     let elements = FieldElements { variables, values };
     match way {
-        0 => FieldOrbit::new(elements, at, mu).ok(),
-        1 => FieldOrbit::with_rates(elements, rates, at, mu).ok(),
+        0 => FieldOrbit::new(elements, at, mu),
+        1 => FieldOrbit::with_rates(elements, rates, at, mu),
         _ => {
             let p = crate::coordinates::Triple([values[0], values[1], values[2]]);
             let v = crate::coordinates::Triple([values[3], values[4], values[5]]);
             let a = crate::coordinates::Triple([rates[3], rates[4], rates[5]]);
-            FieldOrbit::from_place(variables, FieldPlace { position: p, velocity: v, acceleration: a }, at, mu).ok()
+            FieldOrbit::from_place(variables, FieldPlace { position: p, velocity: v, acceleration: a }, at, mu)
         }
     }
 }
@@ -214,15 +222,15 @@ fn build_covariance<T: Row>(
     set_or_lof: i32,
     angle: i32,
     other: &FieldOrbit<T>,
-) -> Option<FieldStateCovariance<T>> {
+) -> Result<FieldStateCovariance<T>, Error> {
     if cov_kind == 0 {
-        let variables = Variables::from_ids(set_or_lof, angle)?;
-        Some(FieldStateCovariance::in_inertial(matrix, epoch, variables))
+        let variables = Variables::from_ids(set_or_lof, angle).ok_or_else(unknown)?;
+        Ok(FieldStateCovariance::in_inertial(matrix, epoch, variables))
     } else if cov_kind == 2 {
-        Some(FieldStateCovariance::in_encounter(matrix, epoch, FieldEncounterLof::new(plane_of(set_or_lof), other.place().ok()?)))
+        Ok(FieldStateCovariance::in_encounter(matrix, epoch, FieldEncounterLof::new(plane_of(set_or_lof), other.place()?)))
     } else {
-        let lof = lof_of(set_or_lof)?;
-        Some(FieldStateCovariance::in_lof(matrix, epoch, lof))
+        let lof = lof_of(set_or_lof).ok_or_else(unknown)?;
+        Ok(FieldStateCovariance::in_lof(matrix, epoch, lof))
     }
 }
 
@@ -260,9 +268,7 @@ pub unsafe extern "C" fn orekit_rs_field_collision_methods(
                 put_probability(e.probability(method), &mut r);
             }
             put_probability(e.laas(laas_acc, laas_terms), &mut r);
-            let patera = usize::try_from(int_kind)
-                .ok()
-                .and_then(|k| INTEGRATORS.get(k).copied())
+            let patera = integrator_of(int_kind)
                 .and_then(|k| FieldIntegrator::new(k, rel_acc, abs_acc, min_it, max_it))
                 .and_then(|integrator| e.patera_with(integrator, max_eval));
             put_probability(patera, &mut r);
@@ -305,7 +311,7 @@ pub unsafe extern "C" fn orekit_rs_field_erf(kind: i32, n: usize, x: *const f64,
         for (i, row) in out.chunks_exact_mut(2 * T::SIZE).enumerate() {
             let v = T::read(&x[i * T::SIZE..]);
             let mut r = Results(row);
-            put_one(field_erf(v), &mut r);
+            put_one(field_erf(v).ok_or(()), &mut r);
             r.end();
         }
     }
@@ -339,9 +345,9 @@ pub unsafe extern "C" fn orekit_rs_field_lof(
             let lof_b = lof_of(lof_b).expect("LOF B");
             let enc = FieldEncounterLof::new(plane_of(plane_code), other);
             let mut r = Results(row);
-            put_arr(lof_a.field_rotation(&origin).map(|q| q.0).ok(), &mut r);
-            put_transform(lof_a.field_transform(&origin).ok(), &mut r);
-            put_transform(lof_a.field_transform_to(lof_b, &origin).ok(), &mut r);
+            put_arr(lof_a.field_rotation(&origin).map(|q| q.0), &mut r);
+            put_transform(lof_a.field_transform(&origin), &mut r);
+            put_transform(lof_a.field_transform_to(lof_b, &origin), &mut r);
             put_arr(enc.rotation_from_inertial(origin).map(|q| q.0), &mut r);
             put_transform(enc.transform_from_inertial(origin), &mut r);
             put_transform(enc.transform_from_lof(lof_a, origin), &mut r);
@@ -393,9 +399,9 @@ pub unsafe extern "C" fn orekit_rs_field_covariance(
             let date = Epoch(TimeOffset { seconds: dates[i][0], attos: dates[i][1] });
             let [way, set, angle, src_kind, src_set_or_lof, src_angle, tgt_set, tgt_angle, tgt_lof, plane_code] = ints[i];
             let mut r = Results(row);
-            let Some(orbit) = build_orbit(values, rates, mu, date, shift, way, set, angle) else {
+            let Ok(orbit) = build_orbit(values, rates, mu, date, shift, way, set, angle) else {
                 for _ in 0..COV_RESULTS / 37 {
-                    put_mat::<T, 6, 6>(None, &mut r);
+                    put_mat::<(), T, 6, 6>(Err(()), &mut r);
                 }
                 r.end();
                 continue;
@@ -407,12 +413,12 @@ pub unsafe extern "C" fn orekit_rs_field_covariance(
             put_mat(cov.change_type(&orbit, target_vars).map(|c| c.matrix), &mut r);
             put_mat(cov.change_frame_to_lof(&orbit, target_lof).map(|c| c.matrix), &mut r);
             let in_enc = cov.change_frame_to_encounter(&orbit, enc, false);
-            put_mat(in_enc.map(|c| c.matrix), &mut r);
+            put_mat(in_enc.clone().map(|c| c.matrix), &mut r);
             put_mat(cov.change_frame_to_inertial(&orbit).map(|c| c.matrix), &mut r);
-            put_mat(in_enc.and_then(|c| c.change_frame_to_lof(&orbit, target_lof)).map(|c| c.matrix), &mut r);
+            put_mat(in_enc.clone().and_then(|c| c.change_frame_to_lof(&orbit, target_lof)).map(|c| c.matrix), &mut r);
             for (plane, same) in [(plane_code, true), (plane_code, false), (1 - plane_code, false)] {
                 let to = FieldEncounterLof::new(plane_of(plane), other_pv);
-                put_mat(in_enc.and_then(|c| c.change_frame_to_encounter(&orbit, to, same)).map(|c| c.matrix), &mut r);
+                put_mat(in_enc.clone().and_then(|c| c.change_frame_to_encounter(&orbit, to, same)).map(|c| c.matrix), &mut r);
             }
             r.end();
         }
@@ -425,7 +431,7 @@ fn read_encounter_def<T: Row>(
     dates: [[i64; 2]; 2],
     tca_tolerance: f64,
     ints: &[i32; ENC_INTS],
-) -> Option<FieldShortTermEncounter2D<T>> {
+) -> Result<FieldShortTermEncounter2D<T>, Error> {
     let ref_vals: [T; 6] = num.some();
     let ref_rates: [T; 6] = num.some();
     let ref_mu: T = num.next();
@@ -482,7 +488,7 @@ pub unsafe extern "C" fn orekit_rs_field_encounters(
             let p_ints = &ints[i];
             let [laas_terms, int_kind, min_it, max_it, max_eval] = [p_ints[13], p_ints[14], p_ints[15], p_ints[16], p_ints[17]];
             let mut r = Results(row);
-            let Some(def) = read_encounter_def::<T>(&mut Numbers(&x[i * given..][..given]), dates[i], tca_tol, p_ints) else {
+            let Ok(def) = read_encounter_def::<T>(&mut Numbers(&x[i * given..][..given]), dates[i], tca_tol, p_ints) else {
                 r.put(T::ZERO);
                 r.nothing::<T>(ENC_RESULTS - 1);
                 r.end();
@@ -506,9 +512,7 @@ pub unsafe extern "C" fn orekit_rs_field_encounters(
                 put_probability(def.probability(method, zero_tol), &mut r);
             }
             put_probability(def.laas(laas_acc, laas_terms, zero_tol), &mut r);
-            let patera = usize::try_from(int_kind)
-                .ok()
-                .and_then(|k| INTEGRATORS.get(k).copied())
+            let patera = integrator_of(int_kind)
                 .and_then(|k| FieldIntegrator::new(k, rel_acc, abs_acc, min_it, max_it))
                 .and_then(|integrator| def.patera_with(integrator, max_eval, zero_tol));
             put_probability(patera, &mut r);
@@ -550,25 +554,25 @@ pub unsafe extern "C" fn orekit_rs_field_encounter_to_plain(
             out[i] = [f64::NAN; 14];
             out[i][0] = 0.0;
             let [tca_tol, zero_tol, ..] = doubles[i];
-            let Some(def) = read_encounter_def::<T>(&mut Numbers(&x[i * given..][..given]), dates[i], tca_tol, &ints[i]) else {
+            let Ok(def) = read_encounter_def::<T>(&mut Numbers(&x[i * given..][..given]), dates[i], tca_tol, &ints[i]) else {
                 continue;
             };
-            let Some((passage, radius)) = def.to_encounter() else {
+            let Ok((passage, radius)) = def.to_encounter() else {
                 continue;
             };
             out[i][0] = 1.0;
-            if let Some(e) = passage.encounter(radius, zero_tol) {
+            if let Ok(e) = passage.encounter(radius, zero_tol) {
                 out[i][1] = e.x;
                 out[i][2] = e.y;
                 out[i][3] = e.sigma_x;
                 out[i][4] = e.sigma_y;
             }
             out[i][5] = passage.miss_distance();
-            out[i][8..].copy_from_slice(passage.projection().as_flattened());
-            if let Some(d2) = passage.squared_distance(zero_tol) {
+            out[i][8..].copy_from_slice(passage.projection().unwrap_or([[f64::NAN; 3]; 2]).as_flattened());
+            if let Ok(d2) = passage.squared_distance(zero_tol) {
                 out[i][6] = d2;
             }
-            if let Some(dur) = passage.duration(radius) {
+            if let Ok(dur) = passage.duration(radius) {
                 out[i][7] = dur;
             }
         }
@@ -663,7 +667,7 @@ pub unsafe extern "C" fn orekit_rs_field_cdm_encounter(
         let r2: T = num.next();
         let out = unsafe { slice::from_raw_parts_mut(out, CDM_RESULTS * T::SIZE) };
         let mut r = Results(out);
-        let Ok(def) = FieldShortTermEncounter2D::from_cdm(cdm, &ctx.earth, attractions, r1 + r2, plane) else {
+        let Ok(def) = FieldShortTermEncounter2D::from_cdm(cdm, &ctx.earth, attractions, r1 + r2, plane).map_err(keep) else {
             r.put(T::ZERO);
             r.nothing::<T>(CDM_RESULTS - 1);
             r.end();
@@ -678,9 +682,7 @@ pub unsafe extern "C" fn orekit_rs_field_cdm_encounter(
         for method in METHODS {
             put_probability(def.probability(method, zero), &mut r);
         }
-        let patera = usize::try_from(int_kind)
-            .ok()
-            .and_then(|k| INTEGRATORS.get(k).copied())
+        let patera = integrator_of(int_kind)
             .and_then(|k| FieldIntegrator::new(k, rel_acc, abs_acc, min_it, max_it))
             .and_then(|integrator| def.patera_with(integrator, max_eval, zero));
         put_probability(patera, &mut r);
@@ -708,8 +710,8 @@ pub unsafe extern "C" fn orekit_rs_field_cdm_method(
         let radius = T::read(unsafe { slice::from_raw_parts(radius, T::SIZE) });
         let out = unsafe { slice::from_raw_parts_mut(out, PROBABILITY * T::SIZE) };
         let mut r = Results(out);
-        let Ok(def) = FieldShortTermEncounter2D::from_cdm(cdm, &ctx.earth, [3.986004418e14; 2], radius, Plane::Default) else {
-            put_probability::<T>(None, &mut r);
+        let Ok(def) = FieldShortTermEncounter2D::from_cdm(cdm, &ctx.earth, [3.986004418e14; 2], radius, Plane::Default).map_err(keep) else {
+            put_probability::<(), T>(Err(()), &mut r);
             r.end();
             return -1;
         };

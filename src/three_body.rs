@@ -7,14 +7,15 @@ mod richardson;
 mod shooting;
 pub(crate) use motion::restricted;
 pub use motion::{potential, propagate, transition, with_transition, Potential, State, WithTransition};
-pub use orbits::{Error, Kind, Orbit};
+pub use orbits::{Kind, Orbit};
 pub use richardson::{Near, Richardson};
-pub(crate) use shooting::{in_order, least_change};
+pub(crate) use shooting::{in_order, least_change, no_component};
 pub use shooting::{Patch, Shooting};
 
 use crate::bodies::{BodyAxes, BodyFrame, Center, Ephemeris, Moment};
+use crate::errors::Error;
 use crate::math::fast::cbrt;
-use crate::math::roots::{solve_to, surround, Accuracy};
+use crate::math::roots::{find_ends, solve_to, Accuracy};
 use crate::math::Vector3;
 use crate::time::Epoch;
 use std::f64::consts::PI;
@@ -51,8 +52,8 @@ pub struct System {
 }
 
 impl System {
-    /// `gm` is the gravitational coefficient (m^3/s^2) of the larger body. `None` if a Lagrange point cannot be found.
-    pub fn new(gm: f64, mu: f64, distance: f64) -> Option<Self> {
+    /// `gm` is the gravitational coefficient (m^3/s^2) of the larger body. An error if a Lagrange point cannot be found.
+    pub fn new(gm: f64, mu: f64, distance: f64) -> Result<Self, Error> {
         let speed = (gm / distance).sqrt();
         // where the forces along the axis cancel
         let point = |start: f64, limits: (f64, f64), [larger, smaller]: [f64; 2]| {
@@ -60,8 +61,8 @@ impl System {
                 let (a, b) = (x + mu, x + mu - 1.0);
                 x * a * a * b * b + larger * ((1.0 - mu) * b * b) + smaller * (mu * a * a)
             };
-            let [low, high] = surround(f, start, [limits.0, limits.1], 1e-6, 10_000)?;
-            solve_to(f, (low, high), Accuracy { absolute: 1e-3, relative: 1e-14, value: 0.0 }, 10_000).ok()
+            let [low, high] = find_ends(f, start, [limits.0, limits.1], 1e-6, 10_000)?;
+            Ok::<_, Error>(solve_to(f, (low, high), Accuracy { absolute: 1e-3, relative: 1e-14, value: 0.0 }, 10_000)?)
         };
         let near = cbrt(mu / 3.0);
         let x1 = point(1.0 - near, (-mu, 1.0 - mu), [-1.0, 1.0])?;
@@ -69,12 +70,12 @@ impl System {
         let x3 = point(-(1.0 + 5.0 * mu / 12.0), (-2.0, -mu), [1.0, 1.0])?;
         let height = 3.0f64.sqrt() / 2.0;
         let on_axis = |x| Vector3::new(x, 0.0, 0.0);
-        Some(Self { mu, distance, speed, period: 2.0 * PI * distance / speed, gammas: [1.0 - mu - x1, x2 - (1.0 - mu), -mu - x3],
+        Ok(Self { mu, distance, speed, period: 2.0 * PI * distance / speed, gammas: [1.0 - mu - x1, x2 - (1.0 - mu), -mu - x3],
             points: [on_axis(x1), on_axis(x2), on_axis(x3), Vector3::new(0.5 - mu, height, 0.0), Vector3::new(0.5 - mu, -height, 0.0)] })
     }
 
     /// Two bodies of the solar system.
-    pub fn of(ephemeris: &Ephemeris, larger: Center, smaller: Center, distance: f64) -> Option<Self> {
+    pub fn of(ephemeris: &Ephemeris, larger: Center, smaller: Center, distance: f64) -> Result<Self, Error> {
         Self::new(ephemeris.gm_of(larger), ephemeris.mass_ratio(larger, smaller), distance)
     }
 

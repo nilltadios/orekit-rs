@@ -91,7 +91,7 @@ public final class EscortParity {
         return Stream.generate(() -> EventParity.satellite(r, motion, null, EventParity.epoch)).limit(2).toList();
     }
 
-    record Way(SpacecraftState end, List<List<double[]>> states, String error) { }
+    record Way(SpacecraftState end, List<List<double[]>> states, RuntimeException error) { }
 
     /** Orekit's propagation. A date on the way counts for the step that begins there, so that a chaser has its new velocity at the date of an impulse. */
     static Way java(AbstractPropagator p, List<Pursuer> chasers, List<Tied> ties, AbsoluteDate from, AbsoluteDate to, List<AbsoluteDate> dates, Count n) {
@@ -130,7 +130,7 @@ public final class EscortParity {
             if (ImpulseParity.cause(e) instanceof ImpulseParity.Endless endless) throw endless;
             if (!StateChangeParity.known(e) && !(e instanceof OrekitInternalError)) throw e;
             if (EventParity.ONE >= 0) e.printStackTrace(System.out);
-            return new Way(null, null, String.valueOf(e.getMessage()));
+            return new Way(null, null, e);
         }
     }
 
@@ -161,7 +161,7 @@ public final class EscortParity {
         return dates;
     }
 
-    static void compare(Way want, Carried got, List<Pursuer> chasers, List<Tied> ties, List<AbsoluteDate> dates, String story, Count n) {
+    static void compare(RustContext ctx, Way want, Carried got, List<Pursuer> chasers, List<Tied> ties, List<AbsoluteDate> dates, String story, Count n) {
         synchronized (n) {
             n.cases++;
             n.chasers += chasers.size();
@@ -171,7 +171,11 @@ public final class EscortParity {
         StringBuilder wrong = new StringBuilder();
         long values = 0;
         if (want.end == null || got == null) {
-            if (want.end == null && got == null) synchronized (n) { n.failed++; } else wrong.append("\n  java: ").append(want.end == null ? want.error : "fine").append(", rust: ").append(got == null ? "failed" : "fine");
+            if (want.end == null && got == null) {
+                synchronized (n) { n.failed++; }
+                String difference = RustErrors.difference(want.error, ctx, false);
+                if (difference != null) wrong.append("\n  ").append(difference);
+            } else wrong.append("\n  java: ").append(want.end == null ? want.error : "fine").append(", rust: ").append(got == null ? "failed" : "fine");
         } else {
             PVCoordinates pv = want.end.getPVCoordinates();
             double[] end = RelativeMotionParity.join(RelativeMotionParity.values(pv), new double[] {want.end.getMass()});
@@ -231,7 +235,7 @@ public final class EscortParity {
             got = RustRelativeMotion.escort(t.ctx(), settings, new RustPropagation.Job(from, o.getPVCoordinates(), mass, tol, to), plan, new Scene(t.ctx(), EventParity.earth, t.planets()).with(fleet.fleet()).with(Law.of(law)),
                 ties.stream().map(x -> x.asked.rust()).toList(), chasers.stream().map(Pursuer::rust).toList(), dates);
         }
-        compare(want, got, chasers, ties, dates, "case " + i + ", " + set + (forces ? ", all forces, " : ", ") + length + " s: ", n);
+        compare(t.ctx(), want, got, chasers, ties, dates, "case " + i + ", " + set + (forces ? ", all forces, " : ", ") + length + " s: ", n);
     }
 
     static void analytical(EventParity.Tools t, Model model, org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements<?> message, int i, SplittableRandom r, Count n) throws Exception {
@@ -254,7 +258,7 @@ public final class EscortParity {
             try (Arena arena = Arena.ofConfined(); EventParity.Models fleet = EventParity.Models.of(t.ctx(), arena, others)) {
                 got = RustRelativeMotion.escort(rust, new Scene(t.ctx(), EventParity.earth, t.planets()).with(fleet.fleet()).with(law), watches, from, to, chasers.stream().map(Pursuer::rust).toList(), dates);
             }
-            compare(want, got, chasers, ties, dates, "case " + i + ", from " + from.durationFrom(s.start()) + " to " + to.durationFrom(s.start()) + " s: ", n);
+            compare(t.ctx(), want, got, chasers, ties, dates, "case " + i + ", from " + from.durationFrom(s.start()) + " to " + to.durationFrom(s.start()) + " s: ", n);
         }
     }
 
@@ -289,6 +293,7 @@ public final class EscortParity {
                 all("on " + model, own, 100 * series + 10 + model.ordinal(), n, (i, r) -> analytical(t, model, messages.get(i), i, r, n));
             }
         }
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " PROPAGATIONS DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

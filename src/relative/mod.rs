@@ -8,10 +8,11 @@ mod paths;
 pub use escort::Escort;
 pub use paths::{coelliptic, football, in_frame, linear, Circle, TearDrop};
 
+use crate::errors::{Error, Hipparchus};
 use crate::lof::{Axes, Lof};
 use crate::math::fast::{cos, sin, sin_cos};
 use crate::math::{matrix, Vector3};
-use crate::orbits::{cartesian, mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian};
+use crate::orbits::{beyond_hyperbola, cartesian, mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian};
 use crate::propagation::Variables;
 use crate::time::Epoch;
 use std::array::from_fn;
@@ -24,21 +25,21 @@ pub enum Orbit { Cartesian(Vector3, Vector3), Keplerian(Keplerian), Circular(Cir
 pub struct Target { pub date: Epoch, pub mu: f64, pub orbit: Orbit }
 
 impl Target {
-    /// `None` if no such orbit exists. The six numbers are a position and velocity, or elements as in [`Elements::new`].
-    pub fn new(date: Epoch, mu: f64, set: i32, kind: Anomaly, x: [f64; 6]) -> Option<Self> {
-        fn elements<E: Elements>(x: [f64; 6], kind: Anomaly) -> Option<E> { Some(E::new(x, kind)).filter(|k| !k.refused()) }
+    /// An error if no such orbit exists. The six numbers are a position and velocity, or elements as in [`Elements::new`].
+    pub fn new(date: Epoch, mu: f64, set: i32, kind: Anomaly, x: [f64; 6]) -> Result<Self, Error> {
+        fn elements<E: Elements>(x: [f64; 6], kind: Anomaly) -> Result<E, Error> { let k = E::new(x, kind); k.check().map(|()| k) }
         let orbit = match set {
             0 => Orbit::Cartesian(Vector3::new(x[0], x[1], x[2]), Vector3::new(x[3], x[4], x[5])),
             1 => Orbit::Keplerian(elements(x, kind)?),
             2 => Orbit::Circular(elements(x, kind)?),
             3 => Orbit::Equinoctial(elements(x, kind)?),
-            _ => return None,
+            _ => return Err(Error::refused("unknown elements")),
         };
-        Some(Self { date, mu, orbit })
+        Ok(Self { date, mu, orbit })
     }
 
     /// Where a satellite is on its way.
-    pub fn of(orbit: &crate::orbits::Orbit, date: Epoch) -> Option<Self> {
+    pub fn of(orbit: &crate::orbits::Orbit, date: Epoch) -> Result<Self, Error> {
         let (set, kind) = match orbit.variables {
             Variables::Cartesian => (0, Anomaly::True),
             Variables::Keplerian(kind) => (1, kind),
@@ -48,16 +49,16 @@ impl Target {
         Self::new(date, orbit.mu, set, kind, orbit.values)
     }
 
-    /// The same orbit at another date. `None` if Kepler's equation cannot be solved.
-    pub fn at(&self, date: Epoch) -> Option<Self> {
+    /// The same orbit at another date. An error if Kepler's equation cannot be solved.
+    pub fn at(&self, date: Epoch) -> Result<Self, Error> {
         let (mu, dt) = (self.mu, date.since(self.date));
         let orbit = match self.orbit {
-            Orbit::Cartesian(p, v) => { let (p, v) = cartesian::shifted(p, v, mu, dt).ok()?; Orbit::Cartesian(p, v) }
+            Orbit::Cartesian(p, v) => { let (p, v) = cartesian::shifted(p, v, mu, dt)?; Orbit::Cartesian(p, v) }
             Orbit::Keplerian(k) => Orbit::Keplerian(k.shifted(mu, dt)),
             Orbit::Circular(k) => Orbit::Circular(k.shifted(mu, dt)),
             Orbit::Equinoctial(k) => Orbit::Equinoctial(k.shifted(mu, dt)),
         };
-        Some(Self { date, orbit, ..*self })
+        Ok(Self { date, orbit, ..*self })
     }
 
     /// Position, velocity and acceleration.
@@ -97,10 +98,10 @@ impl Target {
         }
     }
 
-    fn keplerian(&self) -> Option<Keplerian> {
-        if let Orbit::Keplerian(k) = self.orbit { return Some(k); }
+    fn keplerian(&self) -> Result<Keplerian, Error> {
+        if let Orbit::Keplerian(k) = self.orbit { return Ok(k); }
         let [p, v, _] = self.state();
-        Keplerian::from_cartesian_orbit(p, v, self.mu, Anomaly::True).ok()
+        Keplerian::from_cartesian_orbit(p, v, self.mu, Anomaly::True)
     }
 
     fn mean_motion(&self) -> f64 { mean_motion(self.a(), self.mu) }
@@ -144,12 +145,12 @@ impl Circular3 {
     fn position(&self, p: Vector3, v: Vector3) -> Vector3 { turn(&self.rr, p) + turn(&self.rv, v) }
 
     /// Velocities at the start and end of a way.
-    fn between(&self, p: Vector3, q: Vector3) -> Option<[Vector3; 2]> {
+    fn between(&self, p: Vector3, q: Vector3) -> Result<[Vector3; 2], Error> {
         let mut columns: [[f64; 3]; 3] = from_fn(|j| from_fn(|i| self.rv[i][j]));
         let mut inverse = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        if !matrix::solve(&mut columns, &mut inverse, 0.0) { return None; }
+        if !matrix::solve(&mut columns, &mut inverse, 0.0) { return Err(Hipparchus::SingularMatrix.into()); }
         let v = turn(&inverse, q - turn(&self.rr, p));
-        Some([v, self.velocity(p, v)])
+        Ok([v, self.velocity(p, v)])
     }
 }
 
@@ -196,7 +197,7 @@ impl Elliptic {
     }
 
     /// Velocities at the start and end of a way between two true anomalies.
-    fn between(&self, e: f64, [nu0, nu]: [f64; 2], p: Vector3, q: Vector3) -> Option<[Vector3; 2]> {
+    fn between(&self, e: f64, [nu0, nu]: [f64; 2], p: Vector3, q: Vector3) -> Result<[Vector3; 2], Error> {
         let (k2, [r0, s0], [r, s]) = (self.k2, self.start, self.end);
         let (k, k0, es, es0) = (k2 * r, k2 * r0, k2 * e * s, e * s0);
         let turn = sin(nu - nu0);
@@ -208,11 +209,11 @@ impl Elliptic {
         let d = product(&after, &product(&self.plane, &before));
         let [[d11, d12, d13, d14], [d21, d22, d23, d24], ..] = d;
         let determinant = d23 * d14 - d24 * d13;
-        if turn == 0.0 || determinant == 0.0 { return None; }
+        if turn == 0.0 || determinant == 0.0 { return Err(Hipparchus::SingularMatrix.into()); }
         let vx = (d14 * q.z + (d24 * d11 - d21 * d14) * p.x + (d24 * d12 - d22 * d14) * p.z - d24 * q.x) / determinant;
         let vz = (d23 * q.x - d13 * q.z + (d13 * d21 - d11 * d23) * p.x + (d13 * d22 - d12 * d23) * p.z) / determinant;
         let [_, _, end_x, end_z] = apply(&d, [p.x, p.z, vx, vz]);
-        Some([Vector3::new(vx, vy, vz), Vector3::new(end_x, end_y, end_z)])
+        Ok([Vector3::new(vx, vy, vz), Vector3::new(end_x, end_y, end_z)])
     }
 }
 
@@ -229,15 +230,15 @@ pub struct Chaser {
 impl Chaser {
     /// `target` should be at the date of `start` for [`Theory::YamanakaAnkersen`].
     pub fn new(theory: Theory, target: &Target, start: State) -> Self {
-        let hyperbola = target.keplerian().filter(|k| k.a <= 0.0);
+        let hyperbola = target.keplerian().ok().filter(|k| k.a <= 0.0);
         Self { theory, start, target: match theory { Theory::ClohessyWiltshire => target.mean_motion(), Theory::YamanakaAnkersen => target.true_anomaly() }, open: hyperbola.map_or(0.0, |k| k.e) }
     }
 
     /// From a state in the inertial frame of the target.
-    pub fn from_inertial(theory: Theory, target: &Target, start: State) -> Option<Self> {
+    pub fn from_inertial(theory: Theory, target: &Target, start: State) -> Result<Self, Error> {
         let [p, v, a] = target.at(start.date)?.state();
         let (position, velocity) = theory.frame().transform(p, v, a).position_velocity(start.position, start.velocity);
-        Some(Self::new(theory, target, State { position, velocity, ..start }))
+        Ok(Self::new(theory, target, State { position, velocity, ..start }))
     }
 
     /// Position and velocity in the axes of the theory, at the date of `target`.
@@ -256,35 +257,40 @@ impl Chaser {
         self.theory.frame().transform(q, w, a).inverse().position_velocity(p, v)
     }
 
-    /// The same chaser after an impulse at the date of `target`, in the axes of the theory. `None` for Yamanaka and Ankersen's theory if the target has gone
+    /// The same chaser after an impulse at the date of `target`, in the axes of the theory. An error for Yamanaka and Ankersen's theory if the target has gone
     /// to another orbit, and its first one, which Orekit keeps, has no place at the new anomaly.
-    pub fn after_impulse(&self, target: &Target, impulse: Vector3) -> Option<Self> {
+    pub fn after_impulse(&self, target: &Target, impulse: Vector3) -> Result<Self, Error> {
         let (position, velocity) = self.at(target);
         let anomaly = match self.theory { Theory::ClohessyWiltshire => self.target, Theory::YamanakaAnkersen => target.true_anomaly() };
-        if self.theory == Theory::YamanakaAnkersen && 1.0 + self.open * cos(anomaly) <= 0.0 { return None; }
-        Some(Self { start: State { date: target.date, position, velocity: velocity + impulse }, target: anomaly, ..*self })
+        if self.theory == Theory::YamanakaAnkersen && 1.0 + self.open * cos(anomaly) <= 0.0 { return Err(beyond_hyperbola(anomaly, self.open)); }
+        Ok(Self { start: State { date: target.date, position, velocity: velocity + impulse }, target: anomaly, ..*self })
     }
 }
 
-/// Moves a state from one frame around the target, which is at the same date, to another. `None` if the axes are not defined.
-fn between(from: Lof, to: Lof, target: &Target, s: State) -> Option<State> {
+/// Moves a state from one frame around the target, which is at the same date, to another. An error if the axes are not defined.
+fn between(from: Lof, to: Lof, target: &Target, s: State) -> Result<State, Error> {
     let [p, v, a] = target.state();
+    if s.position.x.is_nan() { return Err(Error::refused("a place that is not a number")); }
     // Orekit hands back what it is given, with the signs of zeros
-    if from == to { return (!s.position.x.is_nan()).then_some(s); }
+    if from == to { return Ok(s); }
     let (position, velocity) = from.to(to, p, v, a).position_velocity(s.position, s.velocity);
-    (!position.x.is_nan()).then_some(State { position, velocity, ..s })
+    if position.x.is_nan() { Err(Hipparchus::CannotNormalizeAZeroNormVector.into()) } else { Ok(State { position, velocity, ..s }) }
 }
 
-/// Velocities, in the axes of the theory, with which a chaser leaves the first place and arrives at the second one. The places are given in `frame`. `None`
+/// Velocities, in the axes of the theory, with which a chaser leaves the first place and arrives at the second one. The places are given in `frame`. An error
 /// if there is no way or more than one.
-pub fn rendezvous(theory: Theory, target: &Target, frame: Lof, ends: [State; 2]) -> Option<[Vector3; 2]> {
-    let targets = [target.at(ends[0].date)?, target.at(ends[1].date)?];
-    let [from, to] = [0, 1].map(|i| between(frame, theory.frame(), &targets[i], ends[i]));
-    let (from, to) = (from?, to?);
-    let time = to.date.since(from.date);
+pub fn rendezvous(theory: Theory, target: &Target, frame: Lof, ends: [State; 2]) -> Result<[Vector3; 2], Error> {
+    let time = ends[1].date.since(ends[0].date);
     match theory {
-        Theory::ClohessyWiltshire => Circular3::new(time, target.mean_motion()).between(from.position, to.position),
+        Theory::ClohessyWiltshire => {
+            // where the target is then only matters in other axes, so it may be one that cannot be followed
+            let moved = |s: State| if frame == theory.frame() { Ok(s) } else { between(frame, theory.frame(), &target.at(s.date)?, s) };
+            let (from, to) = (moved(ends[0])?, moved(ends[1])?);
+            Circular3::new(time, target.mean_motion()).between(from.position, to.position)
+        }
         Theory::YamanakaAnkersen => {
+            let targets = [target.at(ends[0].date)?, target.at(ends[1].date)?];
+            let (from, to) = (between(frame, theory.frame(), &targets[0], ends[0])?, between(frame, theory.frame(), &targets[1], ends[1])?);
             let last = targets[1].keplerian()?;
             let anomalies = targets.map(|t| t.true_anomaly());
             Elliptic::new(time, last.a, last.e, target.mu, anomalies[0], anomalies[1]).between(last.e, anomalies, from.position, to.position)
@@ -294,8 +300,8 @@ pub fn rendezvous(theory: Theory, target: &Target, frame: Lof, ends: [State; 2])
 
 /// Impulses at each waypoint but the last, in the axes of the theory, that lead a chaser along them. It comes with a `velocity` in a frame that may differ
 /// from that of the waypoints.
-pub fn maneuvers(theory: Theory, target: &Target, waypoints: &[State], frame: Lof, velocity: Vector3, velocity_frame: Lof) -> Option<Vec<Vector3>> {
-    let first = *waypoints.first()?;
+pub fn maneuvers(theory: Theory, target: &Target, waypoints: &[State], frame: Lof, velocity: Vector3, velocity_frame: Lof) -> Result<Vec<Vector3>, Error> {
+    let first = *waypoints.first().ok_or_else(|| Error::unchecked("no waypoints"))?;
     let start = target.at(first.date)?;
     let moved = between(frame, velocity_frame, &start, first)?;
     let mut before = between(velocity_frame, theory.frame(), &start, State { velocity, ..moved })?.velocity;
@@ -303,7 +309,7 @@ pub fn maneuvers(theory: Theory, target: &Target, waypoints: &[State], frame: Lo
         let [leaving, arriving] = rendezvous(theory, target, frame, [w[0], w[1]])?;
         let impulse = leaving - before;
         before = arriving;
-        Some(impulse)
+        Ok(impulse)
     }).collect()
 }
 

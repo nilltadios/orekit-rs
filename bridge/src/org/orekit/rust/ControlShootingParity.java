@@ -64,8 +64,11 @@ public final class ControlShootingParity {
     }
 
     static final class Results {
+        final RustContext ctx;
         int paths, refused, reached, failed, iterations;
         long bad;
+
+        Results(RustContext ctx) { this.ctx = ctx; }
 
         void compare(String label, double[] want, double[] got) {
             int wrong = differ(want, got);
@@ -101,6 +104,7 @@ public final class ControlShootingParity {
                 if (VERBOSE) System.out.println(label + " path refused " + e);
                 Arrays.setAll(path, j -> none());
                 refused++;
+                bad += RustErrors.Reasons.of(e).compare(label + " path", ctx);
             }
             paths++;
             compare(label + " path", path[0], actual.last());
@@ -115,14 +119,17 @@ public final class ControlShootingParity {
             var end = new AbsolutePVCoordinates(to.orekit(), p.end(), new AbsolutePVCoordinates(frame.orekit(), p.end(), pv(target)).getPVCoordinates(to.orekit()));
             var input = new Job(date, y, tolerance.getTolerances(new AbsolutePVCoordinates(frame.orekit(), start.getPVCoordinates(frame.orekit()))), p.end());
             Shot want;
+            RuntimeException refusal = null;
             try {
                 var result = solver(java, start, end, how).solve(y[6], initial, Arrays.copyOf(how.scales(), n));
                 want = new Shot(false, result.isConverged(), result.getIterationCount(), values(result.getInitialState()), values(result.getTerminalState()));
             } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) {
                 if (VERBOSE) System.out.println(label + " search refused " + e);
                 want = new Shot(true, false, 0, none(), none());
+                refusal = e;
             }
             Shot got = rust.shoot(from.rust(), to.rust(), how, List.of(input), List.of(end.getPVCoordinates())).getFirst();
+            if (refusal != null) bad += RustErrors.Reasons.of(refusal).compare(label + " search", ctx);
             if (want.failed()) failed++;
             if (want.converged()) reached++;
             iterations += want.iterations();
@@ -192,6 +199,7 @@ public final class ControlShootingParity {
                     bad += differ(values(shot.getInitialState()), got.start()) + differ(values(shot.getTerminalState()), got.end());
                 } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) {
                     if (!got.failed()) bad++;
+                    bad += RustErrors.Reasons.of(e).compare("orbital boundaries " + method + " " + k, w.ctx);
                 }
                 count++;
             }
@@ -209,7 +217,7 @@ public final class ControlShootingParity {
             if (!free) bad += boundaries(w, tree) + orbits(w, tree, lunar);
             for (Method method : Method.values()) {
                 var r = Seeds.random((free ? 733 : 713) + method.ordinal());
-                var results = new Results();
+                var results = new Results(w.ctx);
                 for (int mask = 0; mask < (free ? 16 : 32); mask++) {
                     Pair other = FrameTreeParity.hang(r, tree, earth, w.date, "moving " + mask);
                     Pair frame = (mask & 1) == 0 ? (mask == 2 ? moon : mask % 4 == 0 ? earth : lunar) : mask % 4 == 1 ? moon : other;
@@ -241,6 +249,7 @@ public final class ControlShootingParity {
     public static void main(String[] args) throws Exception {
         try (World w = new World()) {
             long bad = compare(w, args.length > 0 ? Integer.parseInt(args[0]) : 8, args.length > 1 && args[1].equals("free"));
+            System.out.println("  " + RustErrors.compared());
             System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " VALUES DIFFER");
             System.exit(bad == 0 ? 0 : 1);
         }

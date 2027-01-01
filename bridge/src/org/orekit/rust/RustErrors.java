@@ -94,11 +94,13 @@ public final class RustErrors {
      */
     static String difference(Throwable java, RustContext c, boolean strict) { return difference(java, c, FILE.get(), strict); }
 
-    static String difference(Throwable java, RustContext c, String file, boolean strict) {
-        Error want = of(java), got = last(c, file);
+    static String difference(Throwable java, RustContext c, String file, boolean strict) { return difference(of(java), java, last(c, file), strict); }
+
+    /** The same for errors that were taken before. {@code want} is null for an exception without a message of Orekit, {@code java}. */
+    static String difference(Error want, Object java, Error got, boolean strict) {
         if (got == null) { COMPARED.merge("no error is kept yet", 1, Integer::sum); return null; }
         boolean own = want != null && want.name.equals(OURS) || want == null && List.of("UNCHECKED", "REFUSED").contains(got.name);
-        boolean same = want != null && want.equals(got);
+        boolean same = want != null && want.name.equals(got.name) && nameless(want.text).equals(got.text);
         if (!same && !own && !(strict && List.of("DAMAGED", "REFUSED").contains(got.name))) {
             if (got.name.equals("TOLD")) { COMPARED.merge("not compared yet", 1, Integer::sum); return null; }
             String other = "other error" + "\n    Orekit " + (want == null ? java : want) + "\n    Rust   " + got;
@@ -111,6 +113,15 @@ public final class RustErrors {
 
     /** The first of the differences of each kind, by the names of the errors. */
     static final Map<String, String> OTHER = new ConcurrentSkipListMap<>();
+
+    /** The name and the text of any exception; {@code UNCHECKED} for one without a message of Orekit. */
+    static Error why(Throwable java) {
+        Error error = of(java);
+        return error == null ? new Error("UNCHECKED", java.toString()) : error;
+    }
+
+    /** What is different between two errors that were kept, if there are both. */
+    static String difference(Error java, Error rust) { return java == null || rust == null ? null : difference(java.name.equals("UNCHECKED") ? null : java, java.text, rust, false); }
 
     /** What a comparison has as numbers where both sides fail: 1, and 2 if the error of the last call is another one than that of Java, which is {@code null} if only Rust fails. */
     static double[] failed(Throwable java) {

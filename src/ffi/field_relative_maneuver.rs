@@ -232,15 +232,15 @@ fn eval_forced<T: Row>(
                 param_b,
                 start_angle,
                 flag != 0,
-            )?;
-            let wps = m.waypoints();
+            ).ok()?;
+            let wps = m.waypoints().ok();
             Some((m.lof(), None, wps))
         }
         1 => {
             let init_pvt = read_stamped::<T>(&mut num, payload_dates[0]);
             let final_pvt = read_stamped::<T>(&mut num, payload_dates[1]);
             let lof = lof_of(native_lof_code)?;
-            let m = FieldLinearMotion::new(init_pvt, param_a, final_pvt, lof)?;
+            let m = FieldLinearMotion::new(init_pvt, param_a, final_pvt, lof).ok()?;
             let wps = m.waypoints();
             Some((m.lof(), None, Some(wps)))
         }
@@ -251,11 +251,11 @@ fn eval_forced<T: Row>(
             let inj_shift: T = num.next();
             let tol: T = num.next();
             let inj_date = FieldEpoch::from(epoch_of(payload_dates[0])).shifted_by(inj_shift);
-            let m = FieldTearDropMotion::new(mm, turn, man, param_a, inj_date)?
+            let m = FieldTearDropMotion::new(mm, turn, man, param_a, inj_date).ok()?
                 .with_tolerance(tol.value())
                 .with_max_iterations(param_b);
-            let period = m.compute_relative_orbital_period();
-            let wps = m.waypoints();
+            let period = m.compute_relative_orbital_period().ok();
+            let wps = m.waypoints().ok();
             Some((m.lof(), period, wps))
         }
         3 => {
@@ -328,14 +328,14 @@ pub unsafe extern "C" fn orekit_rs_field_relative_maneuver(
                 if theory == 0 {
                     let prov = match init_mode {
                         0 => FieldClohessyWiltshireProvider::new(target, ch),
-                        1 => FieldClohessyWiltshireProvider::from_inertial(target, ch)?,
+                        1 => FieldClohessyWiltshireProvider::from_inertial(target, ch).ok()?,
                         _ => FieldClohessyWiltshireProvider::from_target(target),
                     };
                     Some(FieldRelativeProviderKind::ClohessyWiltshire(prov))
                 } else {
                     let prov = match init_mode {
                         0 => FieldYamanakaAnkersenProvider::new(target, ch),
-                        1 => FieldYamanakaAnkersenProvider::from_inertial(target, ch)?,
+                        1 => FieldYamanakaAnkersenProvider::from_inertial(target, ch).ok()?,
                         _ => FieldYamanakaAnkersenProvider::from_target(target),
                     };
                     Some(FieldRelativeProviderKind::YamanakaAnkersen(prov))
@@ -347,7 +347,7 @@ pub unsafe extern "C" fn orekit_rs_field_relative_maneuver(
                 let ms = man_state?;
                 let mut man = FieldRelativeManeuver::single_date(ms.at, Triple(dv), prov.kind());
                 man.init(&ms.at, &init_target_date);
-                let updated = man.reset_state(&mut prov, &ms)?;
+                let updated = man.reset_state(&mut prov, &ms).ok()?;
                 Some((man, prov, updated))
             })();
 
@@ -362,14 +362,14 @@ pub unsafe extern "C" fn orekit_rs_field_relative_maneuver(
                 put_orbit(prov.target_orbit(), &mut oi[3..=4], &mut od[1], &mut r);
 
                 if let Some(after) = after_state {
-                    if let Some(ex) = prov.extract_chaser_pvt(&after) {
+                    if let Ok(ex) = prov.extract_chaser_pvt(&after) {
                         oi[5] = 1;
                         put_stamped(ex, &mut od[2], &mut r);
                     } else {
                         oi[5] = 0;
                         put_stamped_nan::<T>(&mut od[2], &mut r);
                     }
-                    if let Some(ex) = prov.extract_chaser_pvt_inertial(&after) {
+                    if let Ok(ex) = prov.extract_chaser_pvt_inertial(&after) {
                         oi[6] = 1;
                         put_stamped(ex, &mut od[3], &mut r);
                     } else {
@@ -461,7 +461,7 @@ pub unsafe extern "C" fn orekit_rs_field_forced_motion(
                     }
                     let conv = target
                         .as_ref()
-                        .and_then(|t| lof_of(p[2]).and_then(|out_lof| waypoints_in_lof(&wps, native_lof, out_lof, t)));
+                        .and_then(|t| lof_of(p[2]).and_then(|out_lof| waypoints_in_lof(&wps, native_lof, out_lof, t).ok()));
                     if let Some(cwps) = conv {
                         oi[3] = 1;
                         for k in 0..MAX_WP {
@@ -573,7 +573,7 @@ pub unsafe extern "C" fn orekit_rs_field_maneuver_computer(
                 let lof_in = lof_of(p[1])?;
                 let (native_lof, _, wps_opt) = eval?;
                 let wps = wps_opt?;
-                forced_maneuvers(Triple(init_v), lof_in, target, prov, &wps, native_lof)
+                forced_maneuvers(Triple(init_v), lof_in, target, prov, &wps, native_lof).ok()
             })();
 
             // Always inspect provider's stored target orbit after forcedManeuvers (checks FieldYATheory side effect)
@@ -608,7 +608,7 @@ pub unsafe extern "C" fn orekit_rs_field_maneuver_computer(
                 }
                 let imp_opt = target
                     .as_ref()
-                    .and_then(|t| convert_to_impulse_maneuver(&mans, p[13] != 0, p[14], t, isp));
+                    .and_then(|t| convert_to_impulse_maneuver(&mans, "this frame", p[13] != 0, p[14], t, isp).ok());
                 if let Some(imps) = imp_opt {
                     oi[4] = 1;
                     oi[5] = imps.len() as i32;
@@ -689,9 +689,9 @@ pub unsafe extern "C" fn orekit_rs_field_natural_circumnavigation(
             let nat_opt = target.and_then(|t| {
                 if p[0] == 0 {
                     let start_date = FieldEpoch::from(epoch_of(d[1])).shifted_by(p0);
-                    FieldNaturalCircumnavigation::cw(t, start_date, p1, p2)
+                    FieldNaturalCircumnavigation::cw(t, start_date, p1, p2).ok()
                 } else {
-                    FieldNaturalCircumnavigation::coelliptic(t, p0, p1, p2, p3, p4)
+                    FieldNaturalCircumnavigation::coelliptic(t, p0, p1, p2, p3, p4).ok()
                 }
             });
 
@@ -699,7 +699,7 @@ pub unsafe extern "C" fn orekit_rs_field_natural_circumnavigation(
                 oi[0] = 1;
                 oi[3] = p[5];
                 put_orbit(nat.chaser_orbit(), &mut oi[1..=2], &mut od[0], &mut r);
-                let rel_opt = lof_of(p[1]).and_then(|out_lof| nat.chaser_relative_pv(out_lof));
+                let rel_opt = lof_of(p[1]).and_then(|out_lof| nat.chaser_relative_pv(out_lof).ok());
                 if let Some(rel) = rel_opt {
                     oi[4] = 1;
                     put_stamped(rel, &mut od[1], &mut r);

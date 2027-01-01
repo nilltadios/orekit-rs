@@ -10,8 +10,10 @@ pub struct Spans<T> { first: T, later: Vec<(Epoch, T)> }
 impl<T> Spans<T> {
     pub fn always(value: T) -> Self { Self { first: value, later: Vec::new() } }
 
-    /// `first`, and then the others, each from its date on; `None` if the dates are not in order.
-    pub fn new(first: T, later: Vec<(Epoch, T)>) -> Option<Self> { later.is_sorted_by(|a, b| a.0 < b.0).then_some(Self { first, later }) }
+    /// `first`, and then the others, each from its date on; an error if the dates are not in order.
+    pub fn new(first: T, later: Vec<(Epoch, T)>) -> Result<Self, Error> {
+        if later.is_sorted_by(|a, b| a.0 < b.0) { Ok(Self { first, later }) } else { Err(Error::refused("dates of changes that are not in order")) }
+    }
 
     /// All with their dates in order, of which that of the first does not matter. There must be one.
     pub(super) fn of(mut spans: impl Iterator<Item = (Epoch, T)>) -> Self { Self { first: spans.next().expect("one value for all dates").1, later: spans.collect() } }
@@ -24,7 +26,7 @@ impl<T> Spans<T> {
     pub fn values(&self) -> impl Iterator<Item = &T> { std::iter::once(&self.first).chain(self.later.iter().map(|s| &s.1)) }
 
     /// Finds the dates of the changes, as Orekit does to restart the integration there (`EventDetectorsProvider`).
-    pub fn detector(&self) -> Option<Detector> { corners(&self.dates()).ok() }
+    pub fn detector(&self) -> Result<Detector, Error> { corners(&self.dates()) }
 }
 
 /// Finds dates, which are in order.

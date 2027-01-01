@@ -15,6 +15,7 @@ use forces::Partials;
 
 use super::{integrate, Action, Event, Failure, Forces, Maneuvers, Motion, Occurrence, Outcome, Problem, Seen, Source, State, Steps, Sunlight, Variables, Work};
 use crate::bodies::{Body, Moment};
+use crate::errors::{Error, Hipparchus};
 use crate::events::{Limit, Path, Watching};
 use crate::forces::{Force, Ground, More, Satellite};
 use crate::frames::dual::Timed;
@@ -100,7 +101,8 @@ impl<const N: usize, const P: usize> Problem<N> for Variation<'_, '_, P> {
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
         self.partials.reset();
         let motion = self.motion.slope_along(t, orbit(y), &mut self.partials);
-        self.motion.left_range |= self.partials.inside || self.motion.free.is_some_and(|free| free.undifferentiable(Vector3::new(y[0], y[1], y[2]), self.partials.whole));
+        self.motion.left_range |= self.partials.inside;
+        if self.motion.free.is_some_and(|free| free.undifferentiable(Vector3::new(y[0], y[1], y[2]), self.partials.whole)) { self.motion.leaves(no_direction()); }
         let mut slope = [0.0; N];
         slope[..7].copy_from_slice(&motion);
         let factor = &self.partials.factor;
@@ -345,12 +347,13 @@ impl Problem<49> for EpochVariation<'_, '_> {
         }
         self.partials.reset();
         let motion = self.motion.slope_along(t, orbit(y), &mut self.partials);
-        self.motion.left_range |= self.partials.inside || self.motion.free.is_some_and(|free| free.undifferentiable(Vector3::new(y[0], y[1], y[2]), self.partials.whole));
+        self.motion.left_range |= self.partials.inside;
+        if self.motion.free.is_some_and(|free| free.undifferentiable(Vector3::new(y[0], y[1], y[2]), self.partials.whole)) { self.motion.leaves(no_direction()); }
         if let Some((shape, earth)) = self.centre {
             let satellite = crate::attitude::State { position: Vector3::new(y[0], y[1], y[2]), velocity: Vector3::new(y[3], y[4], y[5]), acceleration: Vector3::new(motion[3], motion[4], motion[5]) };
             let spin = self.motion.forces.to_earth_fixed(earth, self.motion.start.shifted(t), &mut self.motion.work);
             if !super::free::has_rates(shape, satellite, spin) {
-                self.motion.left_range = true;
+                self.motion.leaves(no_direction());
                 return [f64::NAN; 49];
             }
         }
@@ -481,16 +484,16 @@ fn run<const N: usize, const P: usize>(mut variation: Variation<P>, state: &Stat
     mut output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
     // Cartesian derivatives are integrated whatever the variables
     let (variables, mu, epoch) = (variation.motion.variables, variation.motion.forces.mu, variation.epoch);
-    let mut outside = false;
+    let mut outside = None;
     let outcome = integrate(&mut variation, &with_derivatives(state, first), end, &widened::<N>(steps), wanted, |i, y, _| match in_variables(variables, mu, epoch, y) {
-        Some(y) => output(i, orbit(&y), Tangent(&y[7..])),
-        None => outside = true,
+        Ok(y) => output(i, orbit(&y), Tangent(&y[7..])),
+        Err(why) => { outside.get_or_insert(why); }
     });
-    if outside { return Err(Failure::Singular); }
+    if let Some(why) = outside { return Err(why.into()); }
     if let Some(failure) = variation.motion.failure() { return Err(failure); }
     let Outcome { t, y, slope, calls, events, changes } = outcome?;
     if let Some(w) = &mut variation.motion.watching { w.end(t); }
-    let y = in_variables(variables, mu, epoch, &y).ok_or(Failure::Singular)?;
+    let y = in_variables(variables, mu, epoch, &y)?;
     last(orbit(&y), Tangent(&y[7..]));
     Ok(Outcome { t, y: *orbit(&y), slope: *orbit(&slope), calls, events, changes: changes.iter().map(|(e, y)| (*e, *orbit(y))).collect() })
 }
@@ -633,17 +636,21 @@ pub(super) fn widened<const N: usize>(steps: &Steps<7>) -> Steps<N> {
 }
 
 /// Turns derivatives of Cartesian coordinates into those of the variables, unless they are wanted as they are.
-fn in_variables<const N: usize>(variables: Variables, mu: f64, epoch: bool, y: &[f64; N]) -> Option<[f64; N]> {
-    if epoch || variables == Variables::Cartesian { return Some(*y); }
-    let jacobian = variables.jacobian(orbit(y), mu).ok()?;
+fn in_variables<const N: usize>(variables: Variables, mu: f64, epoch: bool, y: &[f64; N]) -> Result<[f64; N], Error> {
+    if epoch || variables == Variables::Cartesian { return Ok(*y); }
+    let jacobian = variables.jacobian(orbit(y), mu)?;
     let mut out = *y;
     for (from, width) in columns(N) {
         for (i, row) in jacobian.iter().enumerate() {
             for j in 0..width { out[from + i * width + j] = (0..6).fold(0.0, |sum, k| sum + row[k] * y[from + k * width + j]); }
         }
     }
-    Some(out)
+    Ok(out)
 }
+
+/// Where an attitude cannot be differentiated, though there is one.
+#[cold]
+fn no_direction() -> Error { Hipparchus::CannotNormalizeAZeroNormVector.into() }
 
 #[cfg(test)]
 mod tests {

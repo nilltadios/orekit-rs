@@ -5,10 +5,12 @@ use super::maneuvers::{collect, Maneuver};
 use super::{forces, Context, Job, Settings, Shared};
 use crate::bodies::{Body, Ephemeris};
 use crate::control::{Corrected, Correction, Cost, Dynamics, Equations, Method, Oblateness, Shooting, Shot, State, Term};
+use super::errors::{forget, keep, note, Notes};
+use crate::errors::Error;
 use crate::events::Watching;
 use crate::frames::Frame;
 use crate::math::Vector3;
-use crate::propagation::{Failure, Forces, Steps, Variables};
+use crate::propagation::{Forces, Steps, Variables};
 use crate::time::Epoch;
 use super::slice;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -31,14 +33,14 @@ pub struct ControlIn<'a> {
 struct Setup { bodies: Vec<(Body, f64)>, cost: Cost }
 
 impl ControlIn<'_> {
-    /// `None` for an unknown cost or a weight outside 0 to 1.
+    /// `None` for an unknown cost or a weight that is refused, whose error is kept.
     fn setup(&self) -> Option<Setup> {
         let (thrust, weight) = (self.thrust, self.weight);
         let cost = match self.cost {
             0 => Cost::Duration { thrust }, 1 => Cost::EnergyWithoutMass, 2 => Cost::Energy, 3 => Cost::BoundedEnergy { thrust }, 4 => Cost::Fuel { thrust },
-            5 | 6 if !(0.0..=1.0).contains(&weight) => return None,
             5 => Cost::QuadraticFuel { thrust, weight }, 6 => Cost::BarrierFuel { thrust, weight }, _ => return None,
         };
+        cost.check().map_err(keep).ok()?;
         let bodies = self.ephemeris.map_or(Vec::new(), |e| Body::ALL.into_iter().filter(|&b| self.bodies >> b as i32 & 1 != 0).map(|b| (b, e.gm(b))).collect());
         Some(Setup { bodies, cost })
     }
@@ -75,7 +77,7 @@ pub unsafe extern "C" fn orekit_rs_control_rates(ctx: &Context, set: &ControlIn,
 }
 
 /// Integrates `n` states. For each, `out` gets the state at the end and then at each of `dates` dates, which must go from its start towards its end; NaN if that fails or
-/// beyond its end. Returns the number of failures, or -1 for an unknown cost or a bad weight.
+/// beyond its end. Returns the number of failures, whose reasons are noted, or -1 for an unknown cost or a bad weight.
 /// # Safety
 /// `jobs` must point to `n` jobs, `epochs` to `dates` dates and `out` to `n * (dates + 1)` states.
 #[unsafe(no_mangle)]
@@ -83,18 +85,19 @@ pub unsafe extern "C" fn orekit_rs_control_paths(ctx: &Context, set: &ControlIn,
     let Some(setup) = set.setup() else { return -1 };
     let dynamics = set.dynamics(ctx, &setup);
     let (jobs, wanted) = unsafe { (slice::from_raw_parts(jobs, n), slice::from_raw_parts(epochs, dates)) };
-    let failed = AtomicI64::new(0);
-    let mut rows: Vec<(&ControlJob, &mut [State])> = jobs.iter().zip(unsafe { slice::from_raw_parts_mut(out, n * (dates + 1)) }.chunks_exact_mut(dates + 1)).collect();
-    let follow = |(job, row): &mut (&ControlJob, &mut [State])| {
+    let (failed, notes) = (AtomicI64::new(0), Notes::default());
+    let mut rows: Vec<(usize, (&ControlJob, &mut [State]))> = jobs.iter().zip(unsafe { slice::from_raw_parts_mut(out, n * (dates + 1)) }.chunks_exact_mut(dates + 1)).enumerate().collect();
+    let follow = |(i, (job, row)): &mut (usize, (&ControlJob, &mut [State]))| {
         row.fill([f64::NAN; 14]);
         let (last, sampled) = row.split_at_mut(1);
         match dynamics.propagate(job.start, &job.state, job.end, &set.steps(job), wanted, |i, y| sampled[i] = *y) {
             Ok(y) => last[0] = y,
-            Err(_) => { row.fill([f64::NAN; 14]); failed.fetch_add(1, Ordering::Relaxed); }
+            Err(why) => { notes.add(*i, why); row.fill([f64::NAN; 14]); failed.fetch_add(1, Ordering::Relaxed); }
         }
     };
     let share = n.div_ceil(set.threads.max(1) as usize).max(1);
     std::thread::scope(|s| for rows in rows.chunks_mut(share) { let follow = &follow; s.spawn(move || rows.iter_mut().for_each(follow)); });
+    notes.tell();
     failed.into_inner()
 }
 
@@ -114,10 +117,10 @@ impl ShootingIn {
     }
 }
 
-fn result(shot: Result<Shot, Failure>) -> ShotOut {
+fn result(shot: Result<Shot, ()>) -> ShotOut {
     match shot {
         Ok(s) => ShotOut { start: s.start, end: s.end, iterations: s.iterations, status: s.converged as i32 },
-        Err(_) => ShotOut { start: [f64::NAN; 14], end: [f64::NAN; 14], iterations: 0, status: 2 },
+        Err(()) => ShotOut { start: [f64::NAN; 14], end: [f64::NAN; 14], iterations: 0, status: 2 },
     }
 }
 
@@ -130,10 +133,12 @@ pub unsafe extern "C" fn orekit_rs_control_shoot(ctx: &Context, set: &ControlIn,
     let Some(setup) = set.setup() else { return 1 };
     let dynamics = set.dynamics(ctx, &setup);
     let (jobs, targets) = unsafe { (slice::from_raw_parts(jobs, n), slice::from_raw_parts(targets, n)) };
+    let notes = Notes::default();
     fill(unsafe { slice::from_raw_parts_mut(out, n) }, set.threads, |i| {
         let (job, [position, velocity]) = (&jobs[i], targets[i]);
-        result(how.search(job.end, [position, velocity]).solve(&dynamics, job.start, &job.state, &set.steps(job)))
+        result(how.search(job.end, [position, velocity]).solve(&dynamics, job.start, &job.state, &set.steps(job)).map_err(|why| notes.add(i, why)))
     });
+    notes.tell();
     0
 }
 
@@ -182,14 +187,16 @@ pub unsafe extern "C" fn orekit_rs_lambert_correct(ctx: &Context, set: &Settings
         },
         _ => None,
     };
+    let notes = Notes::default();
     fill(unsafe { slice::from_raw_parts_mut(out, n) }, set.threads, |i| {
         let job = &jobs[i];
         let [x, y, z, vx, vy, vz, mass] = job.state;
         let correction = how.between([job.start, job.end], [Vector3::new(x, y, z), targets[i]], mass);
         let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
         let mut watching = watched.as_ref().and_then(|(detectors, scene)| Watching::new(scene, None, detectors).ok());
-        corrected(correction.solve(&Forces { more: more.get(i).map(|o| &o.more), ..shared.forces(job, maneuvers.get(i)) }, variables, Vector3::new(vx, vy, vz), &steps, watching.as_mut()))
+        corrected(correction.solve(&Forces { more: more.get(i).map(|o| &o.more), ..shared.forces(job, maneuvers.get(i)) }, variables, Vector3::new(vx, vy, vz), &steps, watching.as_mut()).map_err(|why| notes.add(i, why)))
     });
+    notes.tell();
     0
 }
 
@@ -211,7 +218,7 @@ fn read_terms(tree: &super::tree::Growing, frame: i32, terms: &[TermIn]) -> Opti
 }
 
 /// Rates and both Hamiltonians. Only the cost and flow of the settings are used. Returns 1 for bad settings,
-/// 2 for an unknown term or frame or a non-inertial reference. NaNs mark a refused state.
+/// 2 for an unknown term or frame or a non-inertial reference. NaNs mark a refused state, whose reason is noted.
 /// # Safety
 /// `terms` points to `count` terms, `epochs`, `states` and `out` to `n` items each.
 #[unsafe(no_mangle)]
@@ -219,15 +226,15 @@ pub unsafe extern "C" fn orekit_rs_control_equations(tree: &super::tree::Growing
     n: usize, epochs: *const Epoch, states: *const State, out: *mut [f64; 16]) -> i32 {
     let Some(setup) = set.setup() else { return 1 };
     let Some((frame, terms)) = read_terms(tree, frame, unsafe { slice::from_raw_parts(terms, count) }) else { return 2 };
-    let Some(equations) = Equations::new(&tree.tree, frame, &terms, setup.cost, set.flow) else { return 2 };
+    let Ok(equations) = Equations::new(&tree.tree, frame, &terms, setup.cost, set.flow).map_err(keep) else { return 2 };
     let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n)) };
-    for ((&date, y), row) in epochs.iter().zip(states).zip(out) {
-        let Some(rates) = equations.rates(date, y) else { row.fill(f64::NAN); continue };
-        let Some(h) = equations.hamiltonian(date, y) else { row.fill(f64::NAN); continue };
-        let Some(provider) = equations.provider_hamiltonian(date, y) else { row.fill(f64::NAN); continue };
-        row[..14].copy_from_slice(&rates);
-        row[14] = h;
-        row[15] = provider;
+    forget();
+    for (i, ((&date, y), row)) in epochs.iter().zip(states).zip(out).enumerate() {
+        let all = || Ok::<_, Error>((equations.rates(date, y)?, equations.hamiltonian(date, y)?, equations.provider_hamiltonian(date, y)?));
+        match all() {
+            Ok((rates, h, provider)) => { row[..14].copy_from_slice(&rates); (row[14], row[15]) = (h, provider); }
+            Err(why) => { note(i, why); row.fill(f64::NAN); }
+        }
     }
     0
 }
@@ -242,31 +249,32 @@ pub unsafe extern "C" fn orekit_rs_control_transfer(tree: &super::tree::Growing,
     dates: usize, epochs: *const Epoch, paths: *mut State) -> i32 {
     let Some(setup) = set.setup() else { return 1 };
     let Some((frame, terms)) = read_terms(tree, frame, unsafe { slice::from_raw_parts(terms, count) }) else { return 2 };
-    let Some(equations) = Equations::new(&tree.tree, frame, &terms, setup.cost, set.flow) else { return 2 };
+    let Ok(equations) = Equations::new(&tree.tree, frame, &terms, setup.cost, set.flow).map_err(keep) else { return 2 };
     let method = match method {
         0 => Method::Midpoint, 1 => Method::ClassicalRungeKutta, 2 => Method::Luther,
         3 => Method::DormandPrince54, 4 => Method::DormandPrince853, _ => return 2,
     };
     let equations = equations.with_method(method).with_detection((set.max_check, set.threshold, set.max_calls));
     let jobs = unsafe { slice::from_raw_parts(jobs, n) };
+    forget();
     if let Some(how) = how {
         let (Some(&from), Some(&to)) = (tree.frames.get(start as usize), tree.frames.get(end as usize)) else { return 2 };
         let (targets, shots) = unsafe { (slice::from_raw_parts(targets, n), slice::from_raw_parts_mut(shots, n)) };
-        for ((job, &[p, v]), shot) in jobs.iter().zip(targets).zip(shots) {
+        for (i, ((job, &[p, v]), shot)) in jobs.iter().zip(targets).zip(shots).enumerate() {
             let mut state = job.state;
             let [x, y, z, vx, vy, vz, ..] = state;
             let [a, b] = equations.boundary(from, job.start, Vector3::new(x, y, z), Vector3::new(vx, vy, vz));
             state[..6].copy_from_slice(&[a.x, a.y, a.z, b.x, b.y, b.z]);
             let search = how.search(job.end, equations.boundary(to, job.end, p, v));
-            *shot = result(search.solve_in(&equations, job.start, &state, &set.steps(job)));
+            *shot = result(search.solve_in(&equations, job.start, &state, &set.steps(job)).map_err(|why| note(i, why)));
         }
     } else {
         let (wanted, paths) = unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(paths, n * (dates + 1))) };
-        for (job, row) in jobs.iter().zip(paths.chunks_exact_mut(dates + 1)) {
+        for (k, (job, row)) in jobs.iter().zip(paths.chunks_exact_mut(dates + 1)).enumerate() {
             row.fill([f64::NAN; 14]);
             match equations.propagate(job.start, &job.state, job.end, &set.steps(job), wanted, |i, y| row[i + 1] = *y) {
                 Ok(last) => row[0] = last,
-                Err(_) => row.fill([f64::NAN; 14]),
+                Err(why) => { note(k, why); row.fill([f64::NAN; 14]); }
             }
         }
     }

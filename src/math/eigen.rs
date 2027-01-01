@@ -1,6 +1,7 @@
 //! Eigenvalues and eigenvectors of a matrix that need not be symmetric: the same steps as Hipparchus' `EigenDecompositionNonSymmetric`, by way
 //! of its `HessenbergTransformer` and `SchurTransformer`.
 use super::fast::max;
+use crate::errors::{Error, Hipparchus};
 
 /// The relative size at which Hipparchus takes a number as zero here by default.
 pub const EPSILON: f64 = 1e-12;
@@ -39,8 +40,8 @@ fn divide(a: f64, b: f64, c: f64, d: f64) -> (f64, f64) {
     }
 }
 
-/// Decomposes `matrix`; `epsilon` is the relative size at which a number counts as zero. `None` for a matrix of zeros or without convergence.
-pub fn decompose<const N: usize>(matrix: &Square<N>, epsilon: f64) -> Option<Eigen<N>> {
+/// Decomposes `matrix`; `epsilon` is the relative size at which a number counts as zero. An error for a matrix of zeros or without convergence.
+pub fn decompose<const N: usize>(matrix: &Square<N>, epsilon: f64) -> Result<Eigen<N>, Error> {
     let (mut t, mut p) = hessenberg(matrix);
     schur(&mut t, &mut p, epsilon)?;
     let norm = (0..N).fold(0.0, |largest, j| max(largest, matrix.iter().fold(0.0, |sum, row| sum + row[j].abs())));
@@ -65,7 +66,7 @@ pub fn decompose<const N: usize>(matrix: &Square<N>, epsilon: f64) -> Option<Eig
         -1 => Complex { re: p[j][i - 1], im: -p[j][i] },
         _ => Complex { re: p[j][i], im: 0.0 },
     }));
-    Some(Eigen { values, vectors })
+    Ok(Eigen { values, vectors })
 }
 
 /// A matrix that is zero below its second diagonal, and the orthogonal one that leads to it.
@@ -113,7 +114,7 @@ fn size<const N: usize>(t: &Square<N>) -> f64 { (0..N).fold(0.0, |sum, i| t[i][i
 struct Shift { x: f64, y: f64, w: f64, total: f64 }
 
 /// Turns `t` into blocks of one or two on the diagonal with zeros below them.
-fn schur<const N: usize>(t: &mut Square<N>, p: &mut Square<N>, epsilon: f64) -> Option<()> {
+fn schur<const N: usize>(t: &mut Square<N>, p: &mut Square<N>, epsilon: f64) -> Result<(), Error> {
     let norm = size(t);
     let (mut shift, mut iteration, mut left) = (Shift::default(), 0, N);
     while left > 0 {
@@ -131,11 +132,11 @@ fn schur<const N: usize>(t: &mut Square<N>, p: &mut Square<N>, epsilon: f64) -> 
         } else {
             shift.renew(t, last, iteration);
             iteration += 1;
-            if iteration > MOST_ITERATIONS { return None; }
+            if iteration > MOST_ITERATIONS { return Err(Hipparchus::ConvergenceFailed.into()); }
             step(t, p, first, last, &mut shift, epsilon, norm);
         }
     }
-    Some(())
+    Ok(())
 }
 
 /// Separates two real eigenvalues.
@@ -239,9 +240,9 @@ fn step<const N: usize>(t: &mut Square<N>, vectors: &mut Square<N>, first: usize
 }
 
 /// Replaces the columns of `t` by its eigenvectors.
-fn substitute<const N: usize>(t: &mut Square<N>, values: &[Complex; N], epsilon: f64) -> Option<()> {
+fn substitute<const N: usize>(t: &mut Square<N>, values: &[Complex; N], epsilon: f64) -> Result<(), Error> {
     let norm = size(t);
-    if norm == 0.0 { return None; }
+    if norm == 0.0 { return Err(Hipparchus::ZeroNorm.into()); }
     let (mut r, mut s, mut z) = (0.0, 0.0, 0.0);
     for idx in (0..N).rev() {
         let Complex { re: p, im: q } = values[idx];
@@ -287,7 +288,7 @@ fn substitute<const N: usize>(t: &mut Square<N>, values: &[Complex; N], epsilon:
             }
         }
     }
-    Some(())
+    Ok(())
 }
 
 #[cfg(test)]
@@ -305,6 +306,6 @@ mod tests {
                 assert!((re - (l.re * v_i.re - l.im * v_i.im)).abs() < 1e-10 && (im - (l.re * v_i.im + l.im * v_i.re)).abs() < 1e-10);
             }
         }
-        assert!(decompose(&[[0.0; 6]; 6], EPSILON).is_none());
+        assert!(decompose(&[[0.0; 6]; 6], EPSILON).is_err());
     }
 }

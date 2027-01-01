@@ -202,7 +202,7 @@ public final class RustFreeMotion {
             }
             int status = (int) SHOOT.invokeExact(c.handle, (long) n, sets, free, jobs, s, (long) fixed.size(), RustThreeBody.write(arena, fixed), (long) wanted.size(), RustThreeBody.write(arena, wanted),
                 arena.allocateFrom(JAVA_DOUBLE, length, time), tolerance, iterations);
-            if (status > 0) throw new Lost(status == 1 ? "the motion could not be followed" : status == 3 ? "singular equations" : "not enough variables");
+            if (status > 0) throw new Lost("the motion could not be followed");
             if (status == -5) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
             if (status < 0) throw new IllegalArgumentException("unknown body, frame or component, or forces that do not fit the frame");
             List<Patch> out = new ArrayList<>();

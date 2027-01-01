@@ -25,7 +25,8 @@ use crate::bodies::{Body, Ephemeris, Moment};
 use crate::frames::Earth;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::{fast, Vector3};
-use crate::propagation::{integrate, Action, Event, Failure, Occurrence, Problem, Step, Steps};
+use crate::errors::{Error, Hipparchus, Orekit};
+use crate::propagation::{integrate, no_mass, Action, Event, Failure, Occurrence, Problem, Step, Steps};
 use crate::time::Epoch;
 use jet::{turn, Jet, Partial, Value};
 use std::array::from_fn;
@@ -51,6 +52,15 @@ pub enum Cost<T = f64> {
     BarrierFuel { thrust: T, weight: T },
 }
 
+impl<T: Into<f64> + Copy> Cost<T> {
+    /// Refuses a weight that Orekit does not take.
+    pub fn check(&self) -> Result<(), Error> {
+        let (Self::QuadraticFuel { weight, .. } | Self::BarrierFuel { weight, .. }) = *self else { return Ok(()) };
+        let weight: f64 = weight.into();
+        if weight < 0.0 || weight > 1.0 { Err(Error::new(Orekit::InvalidParameterRange, ["epsilon".into(), weight.into(), 0.into(), 1.into()])) } else { Ok(()) }
+    }
+}
+
 /// Second zonal harmonic of the central body.
 #[derive(Clone, Copy)]
 pub struct Oblateness<'a> {
@@ -73,6 +83,9 @@ pub struct Dynamics<'a> {
     /// Longest interval between checks for a change of the control (s), accuracy of its time (s), and number of evaluations for each.
     pub detection: (f64, f64, u32),
 }
+
+#[cold]
+fn no_direction() -> Error { Hipparchus::CannotNormalizeAZeroNormVector.into() }
 
 enum Push<T> { Off, Full, Part(T) }
 
@@ -110,6 +123,15 @@ impl Dynamics<'_> {
         let gain = self.gain(y);
         let gain = if let Cost::QuadraticFuel { weight, .. } = self.cost { gain / T::constant(weight) + T::constant(1.0) } else { gain };
         if let Cost::Fuel { .. } = self.cost { gain } else { gain - T::constant(if i == 0 { 0.0 } else { self.thrust() }) }
+    }
+
+    /// Whether the thrust has no direction though the cost asks for one, as the fuel costs do only while the engine is on.
+    fn lacks_direction(&self, y: &State) -> bool {
+        vector(y, 10).norm() == 0.0 && match self.cost {
+            Cost::EnergyWithoutMass => false,
+            Cost::Fuel { .. } | Cost::QuadraticFuel { .. } => self.switch_function(0, y) > 0.0,
+            _ => true,
+        }
     }
 
     /// One of the functions whose sign changes when the control does.
@@ -230,20 +252,21 @@ impl Dynamics<'_> {
 trait Model: Sized {
     fn engine(&self) -> &Dynamics<'_>;
     fn method(&self) -> Method;
-    fn nominal(&self, date: Epoch, y: &State) -> Option<State>;
+    fn nominal(&self, date: Epoch, y: &State) -> Result<State, Error>;
     fn varied<const N: usize>(&self, date: Epoch, y: &State<Gradient<N>>) -> State<Gradient<N>>;
     fn check_frame(&self) -> Result<(), Failure> { Ok(()) }
 
     fn path(&self, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[f64], mut output: impl FnMut(usize, &State)) -> Result<Path, Failure> {
+        self.engine().cost.check()?;
         self.check_frame()?;
         let widened = |v: &[f64; 7]| from_fn(|i| v.get(i).copied().unwrap_or(0.0));
         let steps = Steps { min: steps.min, max: steps.max, absolute: widened(&steps.absolute), relative: widened(&steps.relative) };
-        let mut flight = Flight { dynamics: self, start, begun: Vec::new(), empty: false };
+        let mut flight = Flight { dynamics: self, start, begun: Vec::new(), fault: None };
         if self.method() != Method::DormandPrince853 {
             return integration::follow(&mut flight, state, end.since(start), &steps, wanted, output);
         }
         let outcome = integrate(&mut flight, state, end.since(start), &steps, wanted, |i, y, _| output(i, y));
-        if flight.empty { return Err(Failure::Singular); }
+        if let Some(why) = flight.fault { return Err(why.into()); }
         let outcome = outcome?;
         // each step ends where the next one begins
         let mut ends = flight.begun;
@@ -256,7 +279,10 @@ trait Model: Sized {
 impl Model for Dynamics<'_> {
     fn engine(&self) -> &Dynamics<'_> { self }
     fn method(&self) -> Method { Method::DormandPrince853 }
-    fn nominal(&self, date: Epoch, y: &State) -> Option<State> { Some(self.rates(date, y)) }
+    fn nominal(&self, date: Epoch, y: &State) -> Result<State, Error> {
+        let rates = self.rates(date, y);
+        if rates[3].is_nan() && self.lacks_direction(y) { Err(no_direction()) } else { Ok(rates) }
+    }
     fn varied<const N: usize>(&self, date: Epoch, y: &State<Gradient<N>>) -> State<Gradient<N>> { self.slope(date, y) }
 }
 
@@ -264,18 +290,15 @@ impl Model for Dynamics<'_> {
 struct Path { last: State, ends: Vec<f64>, switches: Vec<Occurrence> }
 
 struct Flight<'a, D> { dynamics: &'a D, start: Epoch, begun: Vec<f64>,
-    /// Set when no mass was left.
-    empty: bool }
+    /// Why there was no slope, first.
+    fault: Option<Error> }
 
 impl<D: Model> Problem<14> for Flight<'_, D> {
     const CONTROLLED: usize = 7;
     const BESIDE: bool = true;
     fn slope(&mut self, t: f64, y: &State) -> State {
-        if y[6] <= 0.0 { self.empty = true; return [f64::NAN; 14]; }
-        match self.dynamics.nominal(self.start.shifted(t), y) {
-            Some(rates) => rates,
-            None => { self.empty = true; [f64::NAN; 14] }
-        }
+        let rates = if y[6] <= 0.0 { Err(no_mass(y[6])) } else { self.dynamics.nominal(self.start.shifted(t), y) };
+        rates.unwrap_or_else(|why| { self.fault.get_or_insert(why); [f64::NAN; 14] })
     }
     fn events(&self) -> Vec<Event> {
         let (max_check, threshold, max_calls) = self.dynamics.engine().detection;

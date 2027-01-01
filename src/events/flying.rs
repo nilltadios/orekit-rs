@@ -13,6 +13,7 @@ use crate::frames::{on_orbit, Frame as Seen, Mover, Path, Spin};
 use crate::gnss::partials::Inertial;
 use crate::math::fast::exp;
 use crate::math::{Rotation, Vector3};
+use crate::orbits::smooth::{no_argument, Origin};
 use crate::orbits::{Keplerian, Orbit};
 use crate::propagation::events::{walk, At, EventState, Lost, Occurrence, Track};
 use crate::propagation::{Action, Cost, Event, Variables, G0};
@@ -164,7 +165,10 @@ impl<'a> Course<'a> {
     #[cold]
     fn no_place(&self, k: usize) -> Error {
         let orbit = self.recent[k].as_ref().and_then(|r| r.state.as_ref()).map(|s| s.orbit);
-        orbit.and_then(|o| o.shifted(0.0).err()).unwrap_or_else(|| Error::refused("the orbit has no position"))
+        orbit.and_then(|o| o.shifted(0.0).err()).unwrap_or_else(|| {
+            let equinoctial = orbit.is_some_and(|o| matches!(o.variables, Variables::Equinoctial(_)));
+            no_argument(if equinoctial { Origin::Longitude } else { Origin::Latitude })
+        })
     }
 
     /// Changes the state at an event that has just occurred, and returns the date from which it holds.

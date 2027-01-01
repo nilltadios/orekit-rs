@@ -1,4 +1,5 @@
 //! Satellites on analytical models whose states change on the way.
+use super::errors::{forget, note};
 use crate::errors::{Error, Hipparchus};
 use super::control::{corrected, CorrectedRow, Correcting};
 use super::events::{grids, hand_over, EventRow, Reader, Watcher};
@@ -342,8 +343,9 @@ pub unsafe extern "C" fn orekit_rs_flights_correct(ctx: &Context, flights: &mut 
     let (orbits, exact) = (unsafe { watcher.others.orbits() }, None);
     let Some((code, scene)) = (unsafe { watcher.scene(&ctx.earth, &exact, &orbits) }) else { return 1 };
     let Some((watches, owned)) = read_watches(n, code, &scene) else { return 1 };
-    for (((flight, job), own), out) in flights.iter_mut().zip(jobs).zip(owned).zip(out) {
-        *out = corrected(how.between(job.dates, job.positions, job.mass).solve_flight(flight, job.mu, &scene, None, &watches[own], job.velocity));
+    forget();
+    for (i, (((flight, job), own), out)) in flights.iter_mut().zip(jobs).zip(owned).zip(out).enumerate() {
+        *out = corrected(how.between(job.dates, job.positions, job.mass).solve_flight(flight, job.mu, &scene, None, &watches[own], job.velocity).map_err(|why| note(i, why)));
     }
     0
 }

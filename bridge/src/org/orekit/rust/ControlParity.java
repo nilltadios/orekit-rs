@@ -220,6 +220,7 @@ public final class ControlParity {
             Setting s = new Setting(w, FORCES.get(i % 4), settings(w, FORCES.get(i % 4), kind, r, i > 3));
             List<Problem> all = IntStream.range(0, n).mapToObj(k -> draw(w, s.rust, r, k, longest)).toList();
             List<List<AbsoluteDate>> dates = all.stream().map(p -> r.doubles(SAMPLES).sorted().mapToObj(x -> p.orbit.getDate().shiftedBy(x * p.end.durationFrom(p.orbit.getDate()))).toList()).toList();
+            var reasons = new RustErrors.Reasons();
             double[][][] want = IntStream.range(0, n).parallel().mapToObj(k -> {
                 Problem p = all.get(k);
                 double[][] rows = new double[SAMPLES + 1][];
@@ -234,11 +235,13 @@ public final class ControlParity {
                     switches.addAndGet(logger.getLoggedEvents().size());
                 } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) {
                     refused.incrementAndGet();
+                    reasons.add(k, e);
                     Arrays.setAll(rows, j -> none());
                 }
                 return rows;
             }).toArray(double[][][]::new);
             List<RustControl.Path> together = RustControl.propagate(w.ctx, s.rust, all.stream().map(Problem::job).toList(), List.of());
+            bad += reasons.compare("path, " + kind + " " + i, w.ctx);
             for (int k = 0; k < n; k++) {
                 var got = RustControl.propagate(w.ctx, s.rust, List.of(all.get(k).job()), dates.get(k)).getFirst();
                 bad += differ(want[k][0], got.last()) + differ(want[k][0], together.get(k).last());
@@ -286,14 +289,16 @@ public final class ControlParity {
                 guesses.add(new Problem(from, guess, until, p.accuracy));
                 targets.add(new PVCoordinates(new Vector3D(end[0], end[1], end[2]), new Vector3D(end[3], end[4], end[5])));
             }
+            var reasons = new RustErrors.Reasons();
             Shot[] want = IntStream.range(0, n).parallel().mapToObj(k -> {
                 Problem p = guesses.get(k);
                 try {
                     var shot = s.shooting(p, targets.get(k), how).solve(p.state[6], s.adjoint(p.state), massless ? Arrays.copyOf(scales, 6) : scales);
                     return new Shot(false, shot.isConverged(), shot.getIterationCount(), values(shot.getInitialState()), values(shot.getTerminalState()));
-                } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) { return new Shot(true, false, 0, none(), none()); }
+                } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) { reasons.add(k, e); return new Shot(true, false, 0, none(), none()); }
             }).toArray(Shot[]::new);
             List<Shot> got = RustControl.shoot(w.ctx, s.rust, how, guesses.stream().map(Problem::job).toList(), targets);
+            bad += reasons.compare("shooting, " + kind + " " + i, w.ctx);
             for (int k = 0; k < n; k++) {
                 Shot x = want[k], y = got.get(k);
                 if (x.failed()) refused++; else tries += x.iterations();
@@ -333,6 +338,7 @@ public final class ControlParity {
                     var guess = new CartesianOrbit(new PVCoordinates(o.getPosition(), guesses.get(i)), GCRF, o.getDate(), mu);
                     jobs.add(new RustPropagation.Job(o.getDate(), guess.getPVCoordinates(), 500, ToleranceProvider.getDefaultToleranceProvider(1).getTolerances(o, type, angle), end));
                 }
+                var reasons = new RustErrors.Reasons();
                 Corrected[] want = IntStream.range(0, n).parallel().mapToObj(i -> {
                     try {
                         CartesianOrbit o = starts.get(i);
@@ -345,11 +351,12 @@ public final class ControlParity {
                         corrector.setMaxIter(most);
                         var v = corrector.solve(java, guesses.get(i));
                         return v == null ? new Corrected(false, null, null, most) : new Corrected(false, v.getInitialVelocity(), v.getTerminalVelocity(), corrector.getCurrentIter());
-                    } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) { return Corrected.FAILED; }
+                    } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) { reasons.add(i, e); return Corrected.FAILED; }
                 }).toArray(Corrected[]::new);
                 var set = RustPropagation.Settings.of(gravity, mu, false, 4);
                 set = new RustPropagation.Settings(gravity, w.planets, Set.of(RustEphemeris.Body.MOON), false, null, 4, mu, set.radius(), set.flattening(), 0.001, 1000, false, 4).integrating(type, angle, false);
                 List<Corrected> got = RustControl.correct(w.ctx, set, jobs, targets, new RustControl.Correcting(accuracy, org.hipparchus.util.Precision.EPSILON, most));
+                bad += reasons.compare("Lambert, " + type + " " + angle, w.ctx);
                 for (int i = 0; i < n; i++) {
                     Corrected x = want[i], y = got.get(i);
                     if (x.failed()) refused++; else if (x.initial() == null) missed++; else turns += x.iterations();
@@ -397,6 +404,7 @@ public final class ControlParity {
             for (OrbitParamsType t : OrbitParamsType.values()) if ("lambert".contains(only)) lambert(w, t, Math.max(6, cases / 20));
             if ("speed".contains(only)) speed(w);
         }
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

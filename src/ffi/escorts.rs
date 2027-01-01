@@ -1,5 +1,6 @@
 //! Chasers that are carried along a propagation of their target, for the C interface.
 use super::events::{Grids, Watcher};
+use super::errors::kept;
 use super::flights::read_watches;
 use super::maneuvers::{collect, Maneuver};
 use super::relative::ChaserIn;
@@ -61,14 +62,14 @@ pub unsafe extern "C" fn orekit_rs_escort_numerical(ctx: &Context, set: &Setting
     let (epochs, chasers) = unsafe { (escorts.epochs(), escorts.chasers()) };
     let mut states: Vec<Option<State>> = vec![None; epochs.len()];
     let mut run = || {
-        let y = variables.from_cartesian(&job.state, set.mu).ok().ok_or(Failure::Singular)?;
+        let y = variables.from_cartesian(&job.state, set.mu)?;
         let outcome = propagate_watching(&forces, variables, job.start, &y, job.end, &steps, epochs, |i, y| states[i] = Some(*y), watching.as_mut())?;
-        let all = maneuvers.first().map_or_else(|| Some(chasers.iter().map(|&c| Escort::new(c, job.end >= job.start)).collect()),
+        let all = maneuvers.first().map_or_else(|| Ok(chasers.iter().map(|&c| Escort::new(c, job.end >= job.start)).collect()),
             |m| Escort::numerical(&chasers, m, &outcome, variables, set.mu, job.start, job.end >= job.start));
-        Ok::<_, Failure>((all.ok_or(Failure::Singular)?, variables.to_cartesian(&outcome.y, set.mu).ok().ok_or(Failure::Singular)?))
+        Ok::<_, Failure>((all?, variables.to_cartesian(&outcome.y, set.mu)?))
     };
-    let Ok((all, end)) = run() else { return 1 };
-    let target = |(y, &date): (&Option<State>, &Epoch)| { let [a, b, c, d, e, f, _] = (*y)?; Target::of(&Orbit::accept(variables, [a, b, c, d, e, f], [0.0; 6], set.mu), date) };
+    let Some((all, end)) = kept(run()) else { return 1 };
+    let target = |(y, &date): (&Option<State>, &Epoch)| { let [a, b, c, d, e, f, _] = (*y)?; Target::of(&Orbit::accept(variables, [a, b, c, d, e, f], [0.0; 6], set.mu), date).ok() };
     let targets: Vec<_> = states.iter().zip(epochs).map(target).collect();
     unsafe { escorts.write(&all, &targets) };
     job.state = end;
@@ -85,15 +86,15 @@ pub unsafe extern "C" fn orekit_rs_escort_flight(ctx: &Context, flights: &mut Ve
     let Some((code, scene)) = (unsafe { watcher.scene(&ctx.earth, &exact, &orbits) }) else { return -1 };
     let (Some((watches, _)), Some(flight)) = (read_watches(1, code, &scene), flights.first_mut()) else { return -1 };
     let [from, to] = *span;
-    let Ok(flown) = fly(flight, &scene, None, &watches, Some(from), to, 0) else { return 1 };
+    let Some(flown) = kept(fly(flight, &scene, None, &watches, Some(from), to, 0)) else { return 1 };
     let chasers = unsafe { escorts.chasers() };
-    let Some(all) = Escort::analytical(&chasers, &watches, &flown, to >= from) else { return 1 };
+    let Some(all) = kept(Escort::analytical(&chasers, &watches, &flown, to >= from)) else { return 1 };
     let targets: Vec<_> = unsafe { escorts.epochs() }.iter().map(|&date| {
         // nothing after a stop
         let past = if to >= from { date > flown.end.date } else { date < flown.end.date };
         if past { return None; }
         let state = flight.at(date, &mut ResonanceCursor::default(), &|frame| frame.from_earth(&ctx.earth, date)).ok()?;
-        Target::of(&state.orbit, date)
+        Target::of(&state.orbit, date).ok()
     }).collect();
     unsafe { escorts.write(&all, &targets) };
     *end = flown.end.row();

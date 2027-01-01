@@ -1,7 +1,7 @@
 //! Interpolation between orbits, attitudes, masses and other values given at a few dates, as Orekit's
 //! `SpacecraftStateInterpolator` and the Hermite interpolators it uses. Everything is about one frame.
 use crate::ccsds::{Motion, Sample, MOST_CONDITIONS};
-use crate::errors::{Error, Hipparchus};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::math::fast::normalize_angle;
 use crate::math::hermite::Hermite;
 use crate::math::Vector3;
@@ -36,6 +36,12 @@ fn too_many() -> Error { Error::refused(format!("an interpolation with more than
 
 #[cold]
 fn lacking() -> Error { Error::refused("values are missing for some of the dates") }
+
+/// Orbits around bodies of different attraction do not belong together.
+pub(crate) fn same_attraction(orbits: &[Orbit]) -> Result<(), Error> {
+    let Some([a, b]) = orbits.array_windows().find(|[a, b]| a.mu != b.mu) else { return Ok(()) };
+    Err(Error::new(Orekit::OrbitsMusMismatch, [a.mu.into(), b.mu.into()]))
+}
 
 /// Why there is no motion between these samples.
 #[cold]
@@ -169,6 +175,8 @@ impl Interpolator {
             let (near, width) = (part(nodes)?, extra.len());
             for (k, x) in extra.iter_mut().enumerate() { *x = values(states, near.clone(), date, |i| states.extra.get(i * width + k).copied())?; }
         }
+        // of these, not only of those that are used
+        if let Path::Orbits(o) = states.path { same_attraction(o.get(all.clone()).ok_or_else(lacking)?)?; }
         let near = part(self.path)?;
         let dates = &states.dates[near.clone()];
         let path = match states.path {

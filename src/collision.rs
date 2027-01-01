@@ -3,14 +3,16 @@
 pub mod field;
 
 use crate::ccsds::{Cdm, Object, Value};
+use field::encounter::encounter_transform;
 use crate::covariance::{convert, Place, Representation};
-use crate::frames::{Earth, EarthFrame, ItrfVersion, Spin, Transform};
+use crate::errors::{Error, Hipparchus};
+use crate::frames::{Earth, EarthFrame, ItrfVersion, Transform};
 use crate::lof::{Axes, Lof};
 use crate::math::fast::{atan, exp, log, log10, pow, sin_cos};
 use crate::math::matrix::{solve_by_lu, transform_covariance, Matrix6};
 use crate::math::special::erf;
 use crate::math::vector::linear_combination;
-use crate::math::{Rotation, Vector3};
+use crate::math::Vector3;
 use crate::propagation::Variables;
 use crate::time::Epoch;
 use std::f64::consts::{E, FRAC_PI_2, PI, TAU};
@@ -58,13 +60,15 @@ pub enum Method {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Probability { pub value: f64, pub lower: f64, pub upper: f64 }
 
-/// Two satellites that pass each other, in axes of which two span the plane of the collision.
-#[derive(Clone, Copy, Debug)]
+/// Two satellites that pass each other, in axes of which two span the plane of the collision. What is not defined for them is an error when it is asked for.
+#[derive(Clone, Debug)]
 pub struct Passage {
-    /// `None` if the covariances cannot be used.
-    view: Option<View>,
+    /// Covariance of the relative position, with the two axes of the plane first.
+    covariance: Result<[[f64; 3]; 3], Error>,
+    /// Position of the second satellite in the plane.
+    seen: Result<[f64; 2], Error>,
     relative: Place,
-    projection: [[f64; 3]; 2],
+    projection: Result<[[f64; 3]; 2], Error>,
 }
 
 /// From the local orbital frame of the first satellite to axes of which two span the plane, and the numbers of these two and of the third.
@@ -74,81 +78,73 @@ struct Turn { change: Transform, axes: [usize; 3] }
 const TNW: Lof = Lof { axes: Axes::Tnw, inertial: true };
 
 impl Turn {
-    fn new(mu: f64, a: &Place, b: &Place, relative: &Place, plane: Plane) -> Self {
-        let (dp, dv) = (relative.position, relative.velocity);
-        let rotation = match plane {
-            Plane::Default => {
-                let z = dv.normalize();
-                Rotation::aligning([z.cross(dp), z], [Vector3::PLUS_J, Vector3::PLUS_K])
-            }
-            Plane::Valsecchi => Rotation::aligning([a.velocity.cross(b.velocity).normalize(), dv.normalize()], [Vector3::PLUS_I, Vector3::PLUS_J]),
-        };
-        let to_plane = Transform { translation: -a.position, velocity: Vector3::ZERO, spin: Spin { rotation, rate: Vector3::ZERO } };
-        Self { change: a.transform(TNW, mu).inverse().then(&to_plane), axes: match plane { Plane::Default => [0, 1, 2], Plane::Valsecchi => [0, 2, 1] } }
+    fn new(mu: f64, a: &Place, b: &Place, plane: Plane) -> Result<Self, Error> {
+        let change = a.transform(TNW, mu)?.inverse().then(&encounter_transform(plane, [b.position, b.velocity], [a.position, a.velocity])?);
+        Ok(Self { change, axes: match plane { Plane::Default => [0, 1, 2], Plane::Valsecchi => [0, 2, 1] } })
     }
 
-    fn projection(&self, mu: f64, a: &Place) -> [[f64; 3]; 2] {
-        let m = a.transform(Lof { inertial: false, ..TNW }, mu).then(&self.change).spin.rotation.matrix();
-        [m[self.axes[0]], m[self.axes[1]]].map(|row| row.map(|v| 0.0 + v))
+    fn projection(&self, mu: f64, a: &Place) -> Result<[[f64; 3]; 2], Error> {
+        let m = a.transform(Lof { inertial: false, ..TNW }, mu)?.then(&self.change).spin.rotation.matrix();
+        Ok([m[self.axes[0]], m[self.axes[1]]].map(|row| row.map(|v| 0.0 + v)))
     }
-}
 
-/// How the first satellite sees the second one.
-#[derive(Clone, Copy, Debug)]
-struct View {
-    /// Covariance of the relative position, with the two axes of the plane first.
-    covariance: [[f64; 3]; 3],
-    /// Position of the second satellite in the plane.
-    seen: [f64; 2],
-}
-
-impl View {
-    fn new(mu: f64, [first, second]: [Satellite; 2], Turn { change, axes }: &Turn) -> Option<Self> {
-        const CARTESIAN: Representation = Representation::Inertial(Variables::Cartesian);
-        let a = &first.place;
-        // Orekit takes a covariance in the inertial frame of the orbits as Cartesian even if it is about elements (F91 in
-        // docs/UPSTREAM-FINDINGS.md)
-        let inertial = match second.about {
-            Representation::Inertial(_) => *second.covariance,
-            about => convert(second.covariance, &second.place, mu, about, CARTESIAN)?,
-        };
-        let [mut combined, other] = [convert(first.covariance, a, mu, first.about, Representation::Local(TNW))?, convert(&inertial, a, mu, CARTESIAN, Representation::Local(TNW))?];
-        for (c, o) in combined.as_flattened_mut().iter_mut().zip(other.as_flattened()) { *c += o; }
-
-        let combined = transform_covariance(&change.jacobian(), &combined);
-        let seen = change.position(a.transform(Lof { inertial: false, ..TNW }, mu).position(second.place.position));
+    /// A position in the plane.
+    fn seen(&self, mu: f64, a: &Place, position: Vector3) -> Result<[f64; 2], Error> {
+        let seen = self.change.position(a.transform(Lof { inertial: false, ..TNW }, mu)?.position(position));
         let seen = [seen.x, seen.y, seen.z];
-        Some(Self { covariance: axes.map(|i| axes.map(|j| combined[i][j])), seen: [seen[axes[0]], seen[axes[1]]] })
+        Ok([seen[self.axes[0]], seen[self.axes[1]]])
     }
+}
+
+/// Covariance of the relative position. Orekit converts that of the first satellite before the other one, and asks for the plane last.
+fn combined(mu: f64, [first, second]: [Satellite; 2], turn: &Result<Turn, Error>) -> Result<[[f64; 3]; 3], Error> {
+    const CARTESIAN: Representation = Representation::Inertial(Variables::Cartesian);
+    let a = &first.place;
+    let mut combined = convert(first.covariance, a, mu, first.about, Representation::Local(TNW))?;
+    // Orekit takes a covariance in the inertial frame of the orbits as Cartesian even if it is about elements (F91 in
+    // docs/UPSTREAM-FINDINGS.md)
+    let inertial = match second.about {
+        Representation::Inertial(_) => *second.covariance,
+        about => convert(second.covariance, &second.place, mu, about, CARTESIAN)?,
+    };
+    let other = convert(&inertial, a, mu, CARTESIAN, Representation::Local(TNW))?;
+    for (c, o) in combined.as_flattened_mut().iter_mut().zip(other.as_flattened()) { *c += o; }
+    let Turn { change, axes } = turn.as_ref().map_err(Error::clone)?;
+    let combined = transform_covariance(&change.jacobian(), &combined);
+    Ok(axes.map(|i| axes.map(|j| combined[i][j])))
 }
 
 impl Passage {
-    /// Both satellites are in one inertial frame, `mu` is the attraction of the central body. Only the distance is known if the covariances cannot be used.
+    /// Both satellites are in one inertial frame, `mu` is the attraction of the central body.
     pub fn new(mu: f64, satellites: [Satellite; 2], plane: Plane) -> Self {
         let [a, b] = satellites.map(|s| s.place);
         let relative = Place { position: b.position - a.position, velocity: b.velocity - a.velocity, acceleration: Vector3::ZERO };
-        let turn = Turn::new(mu, &a, &b, &relative, plane);
-        Self { view: View::new(mu, satellites, &turn), relative, projection: turn.projection(mu, &a) }
+        let turn = Turn::new(mu, &a, &b, plane);
+        let covariance = combined(mu, satellites, &turn);
+        let seen = turn.clone().and_then(|t| t.seen(mu, &a, b.position));
+        Self { covariance, seen, relative, projection: turn.and_then(|t| t.projection(mu, &a)) }
     }
 
-    /// Takes vectors in the inertial frame of the satellites to the plane, without a turn to the principal axes.
-    pub fn projection(&self) -> [[f64; 3]; 2] { self.projection }
+    /// Takes vectors in the inertial frame of the satellites to the plane, without a turn to the principal axes. An error if there is no plane: without a relative velocity, or if it is
+    /// along the line between the satellites (`Default`) or along their velocities (`Valsecchi`).
+    pub fn projection(&self) -> Result<[[f64; 3]; 2], Error> { self.projection.clone() }
 
     /// The encounter along the principal axes, for satellites with this sum of radii (m). The axes are not turned if the covariance between those of the plane is up to `zero`.
-    pub fn encounter(&self, radius: f64, zero: f64) -> Option<Encounter> {
+    pub fn encounter(&self, radius: f64, zero: f64) -> Result<Encounter, Error> {
         let ([x, y], [small, large]) = self.principal(zero)?;
-        Some(Encounter { x, y, sigma_x: small.sqrt(), sigma_y: large.sqrt(), radius })
+        Ok(Encounter { x, y, sigma_x: small.sqrt(), sigma_y: large.sqrt(), radius })
     }
 
-    /// Square of the Mahalanobis distance of both satellites. `None` for variances below 1e-11 m^2.
-    pub fn squared_distance(&self, zero: f64) -> Option<f64> {
+    /// Square of the Mahalanobis distance of both satellites. An error for variances below 1e-11 m^2.
+    pub fn squared_distance(&self, zero: f64) -> Result<f64, Error> {
         let (seen, variances) = self.principal(zero)?;
         mahalanobis(seen, variances)
     }
 
     /// Position and variances along the principal axes.
-    fn principal(&self, zero: f64) -> Option<([f64; 2], [f64; 2])> {
-        let View { covariance: [[a, cross, _], [other, b, _], _], seen: [x, y] } = self.view?;
+    fn principal(&self, zero: f64) -> Result<([f64; 2], [f64; 2]), Error> {
+        let [x, y] = self.seen.clone()?;
+        let [[a, cross, _], [other, b, _], _] = self.covariance.clone()?;
         let angle = if cross.abs() > zero {
             let r = (b - a) / (2.0 * cross);
             let correlation = cross / (a * b).sqrt();
@@ -156,28 +152,29 @@ impl Passage {
             atan(r - sign * (1.0 + pow(r, 2.0)).sqrt())
         } else if a - b > 0.0 { FRAC_PI_2 } else { 0.0 };
         let (s, c) = sin_cos(angle);
-        Some(([0.0 + c * x + s * y, 0.0 + -s * x + c * y], eigenvalues([[a, cross], [other, b]])?))
+        Ok(([0.0 + c * x + s * y, 0.0 + -s * x + c * y], eigenvalues([[a, cross], [other, b]])?))
     }
 
     /// Distance of the satellites (m).
     pub fn miss_distance(&self) -> f64 { self.relative.position.norm() }
 
     /// How long the encounter lasts (s), by Coppola: the time that the error of the relative position (at 5.864 of [`std::f64::consts::SQRT_2`] standard deviations) and
-    /// the disk of the collision, with this radius (m), need to pass through the plane. `None` if the variances in the plane are below 1e-11 m^2 or the covariances cannot be used.
-    pub fn duration(&self, radius: f64) -> Option<f64> {
+    /// the disk of the collision, with this radius (m), need to pass through the plane. An error if the variances in the plane are below 1e-11 m^2 or the covariances cannot be used.
+    pub fn duration(&self, radius: f64) -> Result<f64, Error> {
         const REACH: f64 = 5.864;
-        let c = &self.view?.covariance;
+        let c = self.covariance.clone()?;
         let cross = [c[0][2], c[1][2]];
-        // the columns of the inverse
-        let [first, second] = [[1.0, 0.0], [0.0, 1.0]].map(|mut unit| {
+        // a column of the inverse, which may not be a number as with Hipparchus
+        let column = |mut unit: [f64; 2]| {
             let mut plane = [c[0][..2].to_vec(), c[1][..2].to_vec()];
-            (solve_by_lu(&mut plane, &mut unit) && plane[0][0].abs() >= SINGULAR && plane[1][1].abs() >= SINGULAR).then_some(unit)
-        });
+            solve_by_lu(&mut plane, &mut unit);
+            if plane[0][0].abs() < SINGULAR || plane[1][1].abs() < SINGULAR { Err(Error::from(Hipparchus::SingularMatrix)) } else { Ok(unit) }
+        };
         let dot = |a: [f64; 2], b: [f64; 2]| a[0] * b[0] + a[1] * b[1];
-        let slope = [dot(cross, first?), dot(cross, second?)];
+        let slope = [dot(cross, column([1.0, 0.0])?), dot(cross, column([0.0, 1.0])?)];
         let steep = dot(slope, slope);
         let sigma = (c[2][2] - dot(slope, cross)).sqrt();
-        Some((2.0 * 2f64.sqrt() * REACH * sigma + radius * ((1.0 + steep).sqrt() + steep.sqrt())) / self.relative.velocity.norm())
+        Ok((2.0 * 2f64.sqrt() * REACH * sigma + radius * ((1.0 + steep).sqrt() + steep.sqrt())) / self.relative.velocity.norm())
     }
 }
 
@@ -187,11 +184,12 @@ pub struct Conjunction { pub places: [Place; 2], pub covariances: [Matrix6; 2] }
 
 impl Conjunction {
     /// States in frames that turn with the Earth are turned to GCRF. Fails where Orekit does, and if both objects are in different inertial frames.
-    pub fn from_message(cdm: &Cdm, earth: &Earth) -> Result<Self, &'static str> {
-        let date = cdm.relative.date("TCA").ok_or("no time of closest approach")?;
-        let [first, second] = cdm.objects.as_slice() else { return Err("not two objects") };
+    pub fn from_message(cdm: &Cdm, earth: &Earth) -> Result<Self, Error> {
+        let missing = |what: &'static str| Error::unchecked(what);
+        let date = cdm.relative.date("TCA").ok_or_else(|| missing("no time of closest approach"))?;
+        let [first, second] = cdm.objects.as_slice() else { return Err(missing("not two objects")) };
         let ((a, first, c), (b, second, d)) = (state(first, date, earth)?, state(second, date, earth)?);
-        if a != b { return Err("objects in different inertial frames") }
+        if a != b { return Err(Error::refused("objects in different inertial frames")) }
         Ok(Self { places: [first, second], covariances: [c, d] })
     }
 
@@ -202,9 +200,9 @@ impl Conjunction {
 }
 
 /// The inertial frame of an object of a message, its state there and the covariance.
-fn state<'a>(object: &'a Object, date: Epoch, earth: &Earth) -> Result<(&'a str, Place, Matrix6), &'static str> {
+fn state<'a>(object: &'a Object, date: Epoch, earth: &Earth) -> Result<(&'a str, Place, Matrix6), Error> {
     let metadata = &object.metadata;
-    if let Some(Value::Center(center)) = metadata.get("ORBIT_CENTER") && !center.known { return Err("unknown center of the orbit") }
+    if let Some(Value::Center(center)) = metadata.get("ORBIT_CENTER") && !center.known { return Err(Error::unchecked("unknown center of the orbit")) }
     let name = metadata.frame("REF_FRAME").map(|f| f.name.as_str()).unwrap_or_default();
     // the inertial frame, and where the state comes from if that is another one
     let (inertial, turning) = match name {
@@ -216,22 +214,22 @@ fn state<'a>(object: &'a Object, date: Epoch, earth: &Earth) -> Result<(&'a str,
         "ITRF" | "FIXED_EARTH" | "WGS84" => ("GCRF", Some(EarthFrame::Realization(ItrfVersion::I2020))),
         _ => {
             let version = name.strip_prefix("ITRF").and_then(|year| ItrfVersion::from_year(year.parse().ok()?).ok());
-            ("GCRF", Some(EarthFrame::Realization(version.ok_or("unknown reference frame")?)))
+            ("GCRF", Some(EarthFrame::Realization(version.ok_or_else(|| Error::unchecked("unknown reference frame"))?)))
         }
     };
     let [p, v] = object.state().map(|[x, y, z]| Vector3::new(x, y, z));
     let (position, velocity) = turning.map_or((p, v), |frame| earth.transform(frame, EarthFrame::Gcrf, date).position_velocity(p, v));
-    let covariance = object.covariance().ok_or("no covariance")?;
+    let covariance = object.covariance().ok_or_else(|| Error::unchecked("no covariance"))?;
     Ok((inertial, Place { position, velocity, acceleration: Vector3::ZERO }, std::array::from_fn(|i| std::array::from_fn(|j| covariance[i][j]))))
 }
 
 /// What the methods below start from, which is also all that a method of one's own needs.
 impl Encounter {
-    /// Both satellites are in one inertial frame, `mu` is the attraction of the central body. `None` if the covariances cannot be used.
-    pub fn new(mu: f64, satellites: [Satellite; 2], radius: f64, plane: Plane) -> Option<Self> { Passage::new(mu, satellites, plane).encounter(radius, ZERO) }
+    /// Both satellites are in one inertial frame, `mu` is the attraction of the central body. An error if there is no plane or the covariances cannot be used.
+    pub fn new(mu: f64, satellites: [Satellite; 2], radius: f64, plane: Plane) -> Result<Self, Error> { Passage::new(mu, satellites, plane).encounter(radius, ZERO) }
 
-    /// `None` where Orekit finds no probability between 0 and 1.
-    pub fn probability(&self, method: Method) -> Option<Probability> {
+    /// An error where Orekit finds no probability between 0 and 1.
+    pub fn probability(&self, method: Method) -> Result<Probability, Error> {
         let only = |value: f64| Probability { value, lower: 0.0, upper: 0.0 };
         Probability::checked(match method {
             Method::Alfano2005 => only(self.alfano()),
@@ -243,13 +241,13 @@ impl Encounter {
         })
     }
 
-    /// The method Patera2005 with an integral over a full turn of one's own, which is `None` if it is not found.
-    pub fn patera(&self, turn: impl Fn(&dyn Fn(f64) -> f64) -> Option<f64>) -> Option<Probability> {
+    /// The method Patera2005 with an integral over a full turn of one's own.
+    pub fn patera(&self, turn: impl Fn(&dyn Fn(f64) -> f64) -> Result<f64, Error>) -> Result<Probability, Error> {
         Probability::checked(Probability { value: self.around(turn)?, lower: 0.0, upper: 0.0 })
     }
 
-    /// Square of the Mahalanobis distance of both satellites. `None` for variances below 1e-11 m^2.
-    pub fn squared_distance(&self) -> Option<f64> { mahalanobis([self.x, self.y], [self.sigma_x * self.sigma_x, self.sigma_y * self.sigma_y]) }
+    /// Square of the Mahalanobis distance of both satellites. An error for variances below 1e-11 m^2.
+    pub fn squared_distance(&self) -> Result<f64, Error> { mahalanobis([self.x, self.y], [self.sigma_x * self.sigma_x, self.sigma_y * self.sigma_y]) }
 
     fn determinant(&self) -> f64 {
         let (xx, yy) = (self.sigma_x * self.sigma_x, self.sigma_y * self.sigma_y);
@@ -360,7 +358,7 @@ impl Encounter {
         Probability { value: sum * exp(linear_combination([log(10.0), -p], [scale, r2])), lower, upper }
     }
 
-    fn around(&self, turn: impl Fn(&dyn Fn(f64) -> f64) -> Option<f64>) -> Option<f64> {
+    fn around(&self, turn: impl Fn(&dyn Fn(f64) -> f64) -> Result<f64, Error>) -> Result<f64, Error> {
         let Self { x, y, sigma_x, sigma_y: sigma, radius } = *self;
         let scale = sigma / sigma_x;
         // the edge of the disk where the covariance is a circle
@@ -375,10 +373,10 @@ impl Encounter {
                 let (r2, along) = edge(angle);
                 exp(-0.5 * r2 / sigma / sigma) * (radius * scale * along + scale * radius * radius) / r2
             })?;
-            return Some(if miss > radius { -around / TAU } else { 1.0 - around / TAU });
+            return Ok(if miss > radius { -around / TAU } else { 1.0 - around / TAU });
         }
         let factor = 1.0 / (2.0 * (sigma * sigma));
-        Some(turn(&|angle| {
+        Ok(turn(&|angle| {
             let (r2, along) = edge(angle);
             let q = factor * r2;
             radius * scale * (along + radius) * factor * (1.0 - q * (0.5 - q * (1.0 / 6.0 - q * (1.0 / 24.0 - q / 720.0))))
@@ -386,24 +384,27 @@ impl Encounter {
     }
 }
 
-fn mahalanobis([x, y]: [f64; 2], [xx, yy]: [f64; 2]) -> Option<f64> {
+fn mahalanobis([x, y]: [f64; 2], [xx, yy]: [f64; 2]) -> Result<f64, Error> {
     // the first one may not be NaN either: the search for a pivot passes over it
-    if xx.is_nan() || xx.abs() < SINGULAR || yy.abs() < SINGULAR { return None; }
-    Some(x * (1.0 / xx * x) + y * (1.0 / yy * y))
+    if xx.is_nan() || xx.abs() < SINGULAR || yy.abs() < SINGULAR { return Err(Hipparchus::SingularMatrix.into()); }
+    Ok(x * (1.0 / xx * x) + y * (1.0 / yy * y))
 }
 
 impl Probability {
-    fn checked(self) -> Option<Self> {
-        let outside = |v: f64| !(0.0..=1.0).contains(&v) && !v.is_nan();
-        if outside(self.value) || outside(self.lower) || outside(self.upper) { None } else { Some(self) }
+    fn checked(self) -> Result<Self, Error> {
+        for v in [self.value, self.lower, self.upper] { from_0_to_1(v)?; }
+        Ok(self)
     }
 }
+
+/// Passes what is not a number, as Hipparchus does.
+fn from_0_to_1(v: f64) -> Result<(), Error> { if !(0.0..=1.0).contains(&v) && !v.is_nan() { Err(Error::new(Hipparchus::OutOfRangeSimple, [v.into(), 0.0.into(), 1.0.into()])) } else { Ok(()) } }
 
 /// Smallest element that Hipparchus' `LUDecomposition` divides by.
 const SINGULAR: f64 = 1e-11;
 
-/// Integral over a full turn by the trapezoid rule, to 1e-6 of its value. `None` if that takes more than this number of evaluations.
-pub fn trapezoid(f: impl Fn(f64) -> f64, evaluations: u32) -> Option<f64> {
+/// Integral over a full turn by the trapezoid rule, to 1e-6 of its value. An error if that takes more than this number of evaluations.
+pub fn trapezoid(f: impl Fn(f64) -> f64, evaluations: u32) -> Result<f64, Error> {
     let mut last = 0.5 * TAU * (f(0.0) + f(TAU));
     for stage in 0..63 {
         let points = 1u64 << stage;
@@ -416,16 +417,17 @@ pub fn trapezoid(f: impl Fn(f64) -> f64, evaluations: u32) -> Option<f64> {
         }
         let next = 0.5 * (last + sum * spacing);
         let change = (next - last).abs();
-        if stage >= 4 && (change <= 1e-6 * (last.abs() + next.abs()) * 0.5 || change <= 1e-15) { return Some(next); }
+        if stage >= 4 && (change <= 1e-6 * (last.abs() + next.abs()) * 0.5 || change <= 1e-15) { return Ok(next); }
         last = next;
     }
-    None
+    Err(Error::new(Hipparchus::MaxCountExceeded, [evaluations.into()]))
 }
 
 /// Eigenvalues of a symmetric matrix, the smaller one first, by the QL method as in Hipparchus' `EigenDecompositionSymmetric`.
-fn eigenvalues([[a, b], [c, d]]: [[f64; 2]; 2]) -> Option<[f64; 2]> {
+fn eigenvalues([[a, b], [c, d]]: [[f64; 2]; 2]) -> Result<[f64; 2], Error> {
     const EPSILON: f64 = f64::EPSILON / 2.0;
-    if (b - c).abs() > b.abs().max(c.abs()) * 1e-8 { return None; }
+    const DIFFERENCE: f64 = 1e-8;
+    if (b - c).abs() > b.abs().max(c.abs()) * DIFFERENCE { return Err(Error::new(Hipparchus::NonSymmetricMatrix, [0.into(), 1.into(), DIFFERENCE.into()])); }
     // a Householder reflection, which does nothing but round here
     let (mut e, mut last) = (if b > 0.0 { -(b * b).sqrt() } else { (b * b).sqrt() }, d);
     if e != 0.0 {
@@ -443,7 +445,7 @@ fn eigenvalues([[a, b], [c, d]]: [[f64; 2]; 2]) -> Option<[f64; 2]> {
         let size = v[0].abs() + v[1].abs();
         if e.abs() + size == size { break; }
         // also ends for what is not a number
-        if step == 30 { return None; }
+        if step == 30 { return Err(Error::new(Hipparchus::ConvergenceFailed, [step.into()])); }
         let q = (v[1] - v[0]) / (2.0 * e);
         let t = (1.0 + q * q).sqrt();
         let q = v[1] - v[0] + e / if q < 0.0 { q - t } else { q + t };
@@ -464,7 +466,7 @@ fn eigenvalues([[a, b], [c, d]]: [[f64; 2]; 2]) -> Option<[f64; 2]> {
     }
     if v[1] <= v[0] { v.swap(0, 1); }
     let largest = v[0].abs().max(v[1].abs());
-    Some(v.map(|x| if x.abs() < EPSILON * largest { 0.0 } else { x }))
+    Ok(v.map(|x| if x.abs() < EPSILON * largest { 0.0 } else { x }))
 }
 
 #[cfg(test)]
@@ -506,22 +508,22 @@ mod tests {
         }
         let p = passage(100.0);
         assert!((p.miss_distance() - 10.0).abs() < 1e-9 && (p.squared_distance(ZERO).unwrap() - 0.5).abs() < 1e-9);
-        assert!(passage(1e-12).duration(5.0).is_none());
+        assert!(passage(1e-12).duration(5.0).is_err_and(|e| e.is(Hipparchus::SingularMatrix)));
     }
 
     #[test]
     fn an_integral_of_ones_own() {
         let e = Encounter { x: 10.0, y: 3.0, sigma_x: 50.0, sigma_y: 60.0, radius: 5.0 };
         // the middle of 1000 slices
-        let p = e.patera(|f| Some((0..1000).map(|i| f((f64::from(i) + 0.5) * TAU / 1000.0)).sum::<f64>() * TAU / 1000.0)).unwrap();
+        let p = e.patera(|f| Ok((0..1000).map(|i| f((f64::from(i) + 0.5) * TAU / 1000.0)).sum::<f64>() * TAU / 1000.0)).unwrap();
         assert!((p.value / e.probability(Method::Patera2005).unwrap().value - 1.0).abs() < 1e-6);
-        assert!(e.patera(|f| trapezoid(f, 30)).is_none());
+        assert!(e.patera(|f| trapezoid(f, 30)).is_err_and(|e| e.is(Hipparchus::MaxCountExceeded)));
     }
 
     #[test]
     fn eigenvalues_of_a_small_matrix() {
         let [a, b] = eigenvalues([[2.0, 1.0], [1.0, 2.0]]).unwrap();
         assert!((a - 1.0).abs() < 1e-14 && (b - 3.0).abs() < 1e-14);
-        assert!(eigenvalues([[1.0, 2.0], [3.0, 1.0]]).is_none());
+        assert!(eigenvalues([[1.0, 2.0], [3.0, 1.0]]).is_err_and(|e| e.is(Hipparchus::NonSymmetricMatrix)));
     }
 }

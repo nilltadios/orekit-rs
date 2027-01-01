@@ -102,7 +102,7 @@ impl Stored for Table {
 
     fn covariance(&self, date: Epoch) -> Result<Option<Matrix6>, Error> {
         let Some(c) = &self.covariances else { return Ok(None) };
-        Ok(Some(c.interpolator.at(&self.dates, &self.orbits, &c.matrices, date, c.from, c.to).ok_or_else(|| Error::told("no covariance"))?.1))
+        Ok(Some(c.interpolator.at(&self.dates, &self.orbits, &c.matrices, date, c.from, c.to)?.1))
     }
 }
 

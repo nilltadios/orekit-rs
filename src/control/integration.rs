@@ -89,17 +89,20 @@ pub(super) fn follow<D: Model>(flight: &mut Flight<D>, initial: &State, end: f64
     let mut events: Vec<_> = flight.events().into_iter().map(|e| EventState::new(e, forward, 0.)).collect();
     let mut wanted = wanted.iter().copied().enumerate().peekable();
     let mut t = 0.;
+    if end.abs() < 1000.0 * (end.abs().next_up() - end.abs()) { return Err(Failure::WayTooShort(end.abs())); }
     let mut first = flight.slope(t, initial);
     let mut h = if adaptive {
         let scale = from_fn(|i| steps.absolute[i] + steps.relative[i] * initial[i].abs());
         first_step(flight, 0.0, initial, &first, forward, steps, scale, 5.)
     } else { steps.max.copysign(end) };
+    if let Some(why) = flight.fault.take() { return Err(why.into()); }
     loop {
         if past(t + h) { h = end - t; }
+        if h.is_nan() { return Err(Failure::NotANumber(t + h)); }
         if !h.is_finite() || t + h == t { return Err(Failure::WayTooShort(h.abs())); }
         let from = (t, path.last);
         let (y, k) = step(method, t, h, &path.last, first, |t, y| flight.slope(t, y));
-        if flight.empty { return Err(Failure::Singular); }
+        if let Some(why) = flight.fault.take() { return Err(why.into()); }
         if y.iter().any(|a| a.is_nan()) { return Err(Failure::NotANumber(t + h)); }
         let mut next = h;
         if adaptive {
@@ -114,7 +117,7 @@ pub(super) fn follow<D: Model>(flight: &mut Flight<D>, initial: &State, end: f64
         }
         let to = (t + h, y);
         first = if adaptive { k[6] } else { flight.slope(to.0, &y) };
-        if flight.empty { return Err(Failure::Singular); }
+        if let Some(why) = flight.fault.take() { return Err(why.into()); }
         let mut arc = Arc { model: flight.dynamics, from, to, k: &k };
         let lost = |lost: Lost<f64>| Failure::Event(lost.at(), lost.error());
         if path.ends.is_empty() {

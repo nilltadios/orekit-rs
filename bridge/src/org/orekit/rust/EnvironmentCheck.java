@@ -150,6 +150,7 @@ final class EnvironmentCheck {
     }
 
     void finish() {
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER OR CHECKS FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }

@@ -295,6 +295,7 @@ public final class StoredParity {
             flights(world, n, start);
             chains(world, n, start);
         }
+        System.out.println("  " + RustErrors.compared());
         System.out.println(InterpolationParity.failures == 0 ? "ALL BIT-IDENTICAL" : InterpolationParity.failures + " VALUES DIFFER");
         System.exit(InterpolationParity.failures == 0 ? 0 : 1);
     }

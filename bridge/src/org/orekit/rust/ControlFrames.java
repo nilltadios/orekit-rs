@@ -111,11 +111,13 @@ final class ControlFrames {
                         dates.add(w.date.shiftedBy((k % 2 == 0 ? -1 : 1) * 1e6 * r.nextDouble()));
                     }
                     var result = RustControl.equations(tree, frame.rust(), s, pulls.stream().map(Pull::rust).toList(), dates, input);
+                    var reasons = new RustErrors.Reasons();
                     for (int k = 0; k < n; k++) {
                         double[] want;
                         try { want = expected(provider, pulls, frame.orekit(), dates.get(k), input.get(k)); }
                         catch (org.hipparchus.exception.MathRuntimeException e) {
                             if (e.getSpecifier() != org.hipparchus.geometry.LocalizedGeometryFormats.CANNOT_NORMALIZE_A_ZERO_NORM_VECTOR) throw e;
+                            reasons.add(k, e);
                             want = new double[16];
                             Arrays.fill(want, Double.NaN);
                             refused++;
@@ -129,13 +131,18 @@ final class ControlFrames {
                         }
                         states++;
                     }
+                    bad += reasons.compare("mask " + mask + " " + kind + " state", w.ctx);
                 }
             }
             // A body-fixed frame may be the frame of the state, but never the inertial reference.
-            try { new CartesianAdjointInertialTerm(moon.orekit()); bad++; } catch (org.orekit.errors.OrekitIllegalArgumentException expected) { }
+            RuntimeException refusal = null;
+            try { new CartesianAdjointInertialTerm(moon.orekit()); bad++; } catch (org.orekit.errors.OrekitIllegalArgumentException expected) { refusal = expected; }
             Settings s = settings(w, FORCES.get(0), Kind.FUEL, r, false);
             try { RustControl.equations(tree, 0, s, List.of(Term.inertial(moon.rust())), List.of(w.date), List.of(new double[14])); bad++; }
-            catch (IllegalArgumentException expected) { }
+            catch (IllegalArgumentException expected) {
+                String difference = refusal == null ? null : RustErrors.difference(refusal, w.ctx, true);
+                if (difference != null) { bad++; System.out.println("  a turning reference: " + difference); }
+            }
         }
         System.out.printf("%s %s adjoint equations and Hamiltonians, %,d states, %,d refused, %,d differ%n", bad == 0 ? "PASS" : "FAIL", free ? "free motion" : "frame", states, refused, bad);
         return bad;

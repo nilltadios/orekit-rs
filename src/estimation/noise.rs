@@ -28,7 +28,8 @@ impl Noise<'_> {
         let mut all = vec![vec![0.0; deviations.len()]; deviations.len()];
         for (i, row) in all.iter_mut().enumerate().skip(6) { row[i] = variance(i); }
         let local: Matrix6 = std::array::from_fn(|i| std::array::from_fn(|j| if i == j { variance(i) } else { 0.0 }));
-        let mut orbit = transform_covariance(&place.transform(*axes, mu).inverse().jacobian(), &local);
+        let Ok(axes) = place.transform(*axes, mu) else { return vec![vec![f64::NAN; deviations.len()]; deviations.len()] };
+        let mut orbit = transform_covariance(&axes.inverse().jacobian(), &local);
         if let Some(change) = change { orbit = transform_covariance(change, &orbit); }
         for (row, orbit) in all.iter_mut().zip(orbit) { row[..6].copy_from_slice(&orbit); }
         all

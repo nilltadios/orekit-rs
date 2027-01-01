@@ -249,7 +249,7 @@ pub unsafe extern "C" fn orekit_rs_field_relative_provider(
                     if op == 3 { p.set_initial_chaser_lof(chaser); }
                     Some(p)
                 } else if inertial != 0 {
-                    FieldClohessyWiltshireProvider::from_inertial(t0, chaser)
+                    FieldClohessyWiltshireProvider::from_inertial(t0, chaser).ok()
                 } else {
                     Some(FieldClohessyWiltshireProvider::new(t0, chaser))
                 };
@@ -275,14 +275,14 @@ pub unsafe extern "C" fn orekit_rs_field_relative_provider(
                 for c in init.place.acceleration.0 { r.put(c); }
                 r.put(init.at.since(&FieldEpoch::from(chaser_base)));
                 put_stamped_opt(Some(prov.extract_chaser_pvt(&query)), query_base, &mut r);
-                put_stamped_opt(prov.extract_chaser_pvt_inertial(&query), query_base, &mut r);
+                put_stamped_opt(prov.extract_chaser_pvt_inertial(&query).ok(), query_base, &mut r);
             } else {
                 let prov = if op >= 3 {
                     let mut p = FieldYamanakaAnkersenProvider::from_target(t0);
                     if op == 3 { p.set_initial_chaser_lof(chaser); }
                     Some(p)
                 } else if inertial != 0 {
-                    FieldYamanakaAnkersenProvider::from_inertial(t0, chaser)
+                    FieldYamanakaAnkersenProvider::from_inertial(t0, chaser).ok()
                 } else {
                     Some(FieldYamanakaAnkersenProvider::new(t0, chaser))
                 };
@@ -300,7 +300,7 @@ pub unsafe extern "C" fn orekit_rs_field_relative_provider(
                         continue;
                     };
                     prov.set_target_orbit(up);
-                } else if op == 2 && prov.set_target_true_anomaly(extra_nu).is_none() {
+                } else if op == 2 && prov.set_target_true_anomaly(extra_nu).is_err() {
                     r.put(T::ZERO);
                     r.nothing::<T>(PROV_RESULTS - 1);
                     r.end();
@@ -312,8 +312,8 @@ pub unsafe extern "C" fn orekit_rs_field_relative_provider(
                 for c in init.place.velocity.0 { r.put(c); }
                 for c in init.place.acceleration.0 { r.put(c); }
                 r.put(init.at.since(&FieldEpoch::from(chaser_base)));
-                put_stamped_opt(prov.extract_chaser_pvt(&query), query_base, &mut r);
-                put_stamped_opt(prov.extract_chaser_pvt_inertial(&query), query_base, &mut r);
+                put_stamped_opt(prov.extract_chaser_pvt(&query).ok(), query_base, &mut r);
+                put_stamped_opt(prov.extract_chaser_pvt_inertial(&query).ok(), query_base, &mut r);
             }
             r.end();
         }
@@ -356,9 +356,9 @@ pub unsafe extern "C" fn orekit_rs_field_relative_rendezvous(
             let res = target.and_then(|t| {
                 let lof = lof_of(lof_code)?;
                 if theory == 0 {
-                    cw_rendezvous(initial, final_, lof, &t)
+                    cw_rendezvous(initial, final_, lof, &t).ok()
                 } else {
-                    ya_rendezvous(initial, final_, lof, &t)
+                    ya_rendezvous(initial, final_, lof, &t).ok()
                 }
             });
             if let Some([v0, vf]) = res {
@@ -409,7 +409,7 @@ pub unsafe extern "C" fn orekit_rs_field_relative_bench_provider(
             let prov = FieldClohessyWiltshireProvider::new(target.clone(), chaser);
             for (i, row) in out.chunks_exact_mut(6 * T::SIZE).enumerate() {
                 let Ok(st) = target.shifted(dts[i]) else { return -1 };
-                let Some(pv) = prov.extract_chaser_pvt_inertial(&st) else { return -1 };
+                let Ok(pv) = prov.extract_chaser_pvt_inertial(&st) else { return -1 };
                 let mut r = Results(row);
                 for c in pv.place.position.0 { r.put(c); }
                 for c in pv.place.velocity.0 { r.put(c); }
@@ -419,7 +419,7 @@ pub unsafe extern "C" fn orekit_rs_field_relative_bench_provider(
             let prov = FieldYamanakaAnkersenProvider::new(target.clone(), chaser);
             for (i, row) in out.chunks_exact_mut(6 * T::SIZE).enumerate() {
                 let Ok(st) = target.shifted(dts[i]) else { return -1 };
-                let Some(pv) = prov.extract_chaser_pvt_inertial(&st) else { return -1 };
+                let Ok(pv) = prov.extract_chaser_pvt_inertial(&st) else { return -1 };
                 let mut r = Results(row);
                 for c in pv.place.position.0 { r.put(c); }
                 for c in pv.place.velocity.0 { r.put(c); }

@@ -46,6 +46,9 @@ public final class LambertCorrectionParity {
         long corrections;
         final List<String> first = new ArrayList<>();
 
+        /** Counts other reasons for a failure of both. */
+        void reasons(String story, String difference) { if (difference != null) synchronized (this) { bad++; first.add(story + ": " + difference); } }
+
         synchronized void add(Corrected want, Corrected got, boolean stop, String story) {
             cases++;
             if (want.failed()) failed++; else if (want.initial() != null) { found++; corrections += want.iterations(); if (want.iterations() > 0) corrected++; } else if (stop) stopped++; else missed++;
@@ -114,6 +117,7 @@ public final class LambertCorrectionParity {
         Correcting how = how(r);
         boolean[] stopped = {false};
         String error = "";
+        RuntimeException why = null;
         Corrected want;
         try {
             NumericalPropagator p = PropagationParity.java(o, tol, forces ? EventParity.itrf : null, field, forces ? PropagationParity.extra(mu) : new ForceModel[0]);
@@ -134,11 +138,13 @@ public final class LambertCorrectionParity {
             if (!known(e) && !(length == 0 && e instanceof NullPointerException)) throw e;
             if (EventParity.ONE >= 0) e.printStackTrace(System.out);
             error = " (" + e.getMessage() + ")";
+            why = e;
             want = Corrected.FAILED;
         }
         var scene = new Scene(t.ctx(), EventParity.earth, t.planets()).with(Law.of(law));
         Corrected got = RustControl.correct(t.ctx(), settings, List.of(new RustPropagation.Job(from, new PVCoordinates(o.getPosition(), guess), mass, tol, to, area, 1.3, drag, 2.2)), List.of(plan), asked.isEmpty() ? null : scene,
             asked.stream().map(EventParity.Asked::rust).toList(), List.of(target), how).getFirst();
+        if (why != null && got.failed()) n.reasons("case " + i, RustErrors.difference(RustErrors.line(why), RustErrors.noted(t.ctx()).get(0)));
         synchronized (n) { for (var m : maneuvers) if (m.burn() != null) n.burns++; else n.impulses++; }
         n.add(want, got, stopped[0], "case " + i + ", " + set + (forces ? ", all forces" : "") + ", " + length + " s, " + how + ", " + asked.stream().map(EventParity.Asked::kind).toList() + ", "
             + maneuvers.stream().map(m -> m.burn() == null ? "impulse " + m.rust().kind() : "burn").toList() + error);
@@ -158,6 +164,7 @@ public final class LambertCorrectionParity {
         Vector3D guess = pv.getVelocity().add(ManeuverParity.vector(r).scalarMultiply(r.nextInt(5) == 0 ? 0 : Math.pow(10, 2 * r.nextDouble() - 2)));
         Correcting how = how(r);
         String error = "";
+        RuntimeException why = null;
         boolean[] stopped = {false};
         Corrected want;
         Frame frame = c.trip().frame().orekit();
@@ -172,6 +179,7 @@ public final class LambertCorrectionParity {
             if (EventParity.ONE >= 0) e.printStackTrace(System.out);
             if (c.unturned().get()) { synchronized (n) { n.left++; } return; }
             error = " (" + e.getMessage() + ")";
+            why = e;
             want = Corrected.FAILED;
         }
         var start = new RustPropagation.Job(job.start(), new PVCoordinates(pv.getPosition(), guess), job.mass(), job.tolerances(), job.end(), job.area(), job.reflection(), job.dragArea(), job.dragCoefficient());
@@ -179,6 +187,7 @@ public final class LambertCorrectionParity {
         try { got = RustFreeMotion.correct(w.ctx, c.trip().set(), motion, start, target, how, null, List.of()); }
         // shadows that turn with the Moon: the port has no derivatives there
         catch (IllegalArgumentException e) { if (!RustPropagation.NO_DERIVATIVES.equals(e.getMessage())) throw e; synchronized (n) { n.left++; n.unknown++; } return; }
+        if (why != null && got.failed()) n.reasons("case " + i, RustErrors.difference(why, w.ctx, true));
         synchronized (n) { for (var m : c.maneuvers()) if (m.burn() != null) n.burns++; else n.impulses++; }
         n.add(want, got, stopped[0], "case " + i + ", " + c.trip().frame().rust() + ", " + how + ", " + c.maneuvers().stream().map(m -> m.burn() == null ? "impulse " + m.rust().kind() : "burn").toList() + error);
     }
@@ -222,6 +231,7 @@ public final class LambertCorrectionParity {
                 guess = pv.getVelocity().add(ManeuverParity.vector(r).scalarMultiply(r.nextInt(5) == 0 ? 0 : Math.pow(10, 3 * r.nextDouble() - 2)));
             Correcting how = how(r);
             String error = "";
+            RuntimeException why = null;
             Corrected want;
             // without events Orekit goes on with states that are not numbers
             StateChangeParity.CALM.set(watches.isEmpty());
@@ -231,9 +241,11 @@ public final class LambertCorrectionParity {
                 if (EventParity.ONE >= 0) e.printStackTrace(System.out);
                 if (ImpulseParity.attitude(ImpulseParity.cause(e))) { synchronized (n) { n.left++; } return; }
                 error = " (" + e.getMessage() + ")";
+                why = e;
                 want = Corrected.FAILED;
             } finally { StateChangeParity.CALM.set(false); StateChangeParity.PATIENT.set(false); }
             Corrected got = rust.correct(new Scene(ctx, EventParity.earth, null), List.of(watches), List.of(new Joining(from, pv.getPosition(), guess, mass, mu, to, target)), how).getFirst();
+            if (why != null && got.failed()) n.reasons("case " + i, RustErrors.difference(RustErrors.line(why), RustErrors.noted(ctx).get(0)));
             synchronized (n) { n.impulses += impulses; }
             String story = "case " + i + ", " + length + " s, " + how + ", " + impulses + " impulses" + error;
             n.add(want, got, stopped[0], story);
@@ -289,6 +301,7 @@ public final class LambertCorrectionParity {
                 all("on " + model, own, 100 * series + 10 + model.ordinal(), n, (i, r) -> analytical(ctx, model, messages.isEmpty() ? null : messages.get(i), i, r, n));
             }
         }
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " TRANSFERS DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

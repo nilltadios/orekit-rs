@@ -1,5 +1,6 @@
 //! What encounters and relative motion with derivatives need besides the changes of frame.
 use crate::coordinates::{FieldPlace, FieldRotation, FieldTurn, Triple};
+use crate::errors::Hipparchus;
 use crate::frames::{Chain, FieldKinematicTransform, FieldStaticTransform, FieldTransform};
 use crate::lof::{Axes, Lof};
 use crate::math::scalar::Scalar;
@@ -18,8 +19,8 @@ pub(crate) fn same_frame_place<T: Scalar>(place: FieldPlace<T>, plain_date: bool
 
 impl Lof {
     /// A place in this local orbital frame of the satellite at `center`, seen in another one of it. The same frame changes nothing, not even the sign of a zero.
-    pub(crate) fn field_place_in<T: Scalar>(self, other: Self, center: &FieldPlace<T>, place: FieldPlace<T>) -> Option<FieldPlace<T>> {
-        if self == other { Some(place) } else { Some(self.field_transform_to(other, center).ok()?.apply(place)) }
+    pub(crate) fn field_place_in<T: Scalar>(self, other: Self, center: &FieldPlace<T>, place: FieldPlace<T>) -> Result<FieldPlace<T>, Hipparchus> {
+        if self == other { Ok(place) } else { Ok(self.field_transform_to(other, center)?.apply(place)) }
     }
 
     /// All 17 Orekit `LOFType` entries in enum order.

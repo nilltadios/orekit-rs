@@ -1,6 +1,7 @@
 //! Regions on the sphere, tiles that cover them, and Walker constellations. Regions are passed as the numbers of [`Region::numbers`];
 //! results of unknown length are kept here until they are taken.
 use super::{errors, Context};
+use super::errors::{forget, kept, note};
 use super::events::Reader;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::errors::Error;
@@ -193,7 +194,7 @@ pub unsafe extern "C" fn orekit_rs_tile_points(tile: &Tile, n: usize, shares: *c
 }
 
 /// Orbits in `n` slots of a constellation of `t` satellites in `p` planes with phasing `f`, given the orbit in a known slot. `set` is 0 for a position and velocity,
-/// else as for elements; `out` gets elements (or the state again) with the `kind` of angle, position and velocity, not numbers where there is no orbit. Returns 1 if there
+/// else as for elements; `out` gets elements (or the state again) with the `kind` of angle, position and velocity, not numbers where there is no orbit, with a note of why. Returns 1 if there
 /// is no such constellation.
 /// # Safety
 /// `slots` must point to `n` slots and `out` to `12n` doubles.
@@ -201,28 +202,29 @@ pub unsafe extern "C" fn orekit_rs_tile_points(tile: &Tile, n: usize, shares: *c
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_walker(t: i32, p: i32, f: i32, star: i32, mu: f64, set: i32, kind: i32, known: &Slot, orbit: &[f64; 6], n: usize, slots: *const Slot, out: *mut [f64; 12]) -> i32 {
     let (slots, out) = unsafe { (slice::from_raw_parts(slots, n), slice::from_raw_parts_mut(out, n)) };
-    let Ok(walker) = Walker::new(t, p, f, if star != 0 { Pattern::Star } else { Pattern::Delta }) else { return 1 };
+    let Some(walker) = kept(Walker::new(t, p, f, if star != 0 { Pattern::Star } else { Pattern::Delta })) else { return 1 };
     let Some(kind) = Anomaly::from_id(kind) else { return 2 };
     let flat = |[p, v]: State| [p.x, p.y, p.z, v.x, v.y, v.z];
     let join = |a: [f64; 6], b: [f64; 6]| std::array::from_fn(|i| if i < 6 { a[i] } else { b[i - 6] });
-    fn elements<E: Elements>(walker: &Walker, known: Slot, orbit: &[f64; 6], kind: Anomaly, mu: f64, slot: Slot) -> Option<([f64; 6], State)> {
-        let (orbit, state) = walker.orbit(known, &E::new(*orbit, kind), mu, slot).ok()?;
+    fn elements<E: Elements>(walker: &Walker, known: Slot, orbit: &[f64; 6], kind: Anomaly, mu: f64, slot: Slot) -> Result<([f64; 6], State), Error> {
+        let (orbit, state) = walker.orbit(known, &E::new(*orbit, kind), mu, slot)?;
         let mut numbers = orbit.elements();
         numbers[5] = orbit.angle(kind);
-        Some((numbers, state))
+        Ok((numbers, state))
     }
-    for (&slot, out) in slots.iter().zip(out) {
+    forget();
+    for (i, (&slot, out)) in slots.iter().zip(out).enumerate() {
         let found = match set {
             0 => {
                 let [x, y, z, vx, vy, vz] = *orbit;
-                walker.state(*known, [Vector3::new(x, y, z), Vector3::new(vx, vy, vz)], mu, slot).ok().map(|s| (flat(s), s))
+                walker.state(*known, [Vector3::new(x, y, z), Vector3::new(vx, vy, vz)], mu, slot).map(|s| (flat(s), s))
             }
             1 => elements::<Keplerian>(&walker, *known, orbit, kind, mu, slot),
             2 => elements::<Circular>(&walker, *known, orbit, kind, mu, slot),
             3 => elements::<Equinoctial>(&walker, *known, orbit, kind, mu, slot),
             _ => return 2,
         };
-        *out = found.map_or([f64::NAN; 12], |(numbers, state)| join(numbers, flat(state)));
+        *out = found.map_or_else(|e| { note(i, e); [f64::NAN; 12] }, |(numbers, state)| join(numbers, flat(state)));
     }
     0
 }

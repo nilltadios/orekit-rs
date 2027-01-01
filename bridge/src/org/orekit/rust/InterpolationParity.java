@@ -148,8 +148,31 @@ public final class InterpolationParity {
 
     /** The results of Orekit, or not numbers if it throws. */
     static double[] tried(int n, Supplier<double[]> orekit) {
-        try { return orekit.get(); } catch (RuntimeException e) { double[] out = new double[n]; Arrays.fill(out, Double.NaN); return out; }
+        WHY.remove();
+        try { return orekit.get(); } catch (RuntimeException e) { WHY.set(e); double[] out = new double[n]; Arrays.fill(out, Double.NaN); return out; }
     }
+
+    /** What the last call of {@link #tried} on this thread has caught. */
+    private static final ThreadLocal<RuntimeException> WHY = new ThreadLocal<>();
+
+    /** The results of both, whose errors are compared if neither has any. */
+    static double[][] both(String what, RustContext ctx, int n, Supplier<double[]> orekit, Supplier<double[]> ours) {
+        double[] want = tried(n, orekit);
+        RuntimeException why = WHY.get();
+        RustErrors.last(null, "");
+        double[] got = ours.get();
+        judge(what, why, got, () -> RustErrors.last(ctx, ""));
+        return new double[][] {want, got};
+    }
+
+    /** Compares the error of Rust, if it has no numbers, with this one of Orekit. */
+    static void judge(String what, RuntimeException why, double[] numbers, Supplier<RustErrors.Error> got) {
+        if (why == null || !Arrays.stream(numbers).allMatch(Double::isNaN)) return;
+        String unlike = RustErrors.difference(RustErrors.of(why), why, got.get(), false);
+        if (unlike != null) synchronized (WHY) { if (failures++ < 40) System.out.println("  " + what + ": " + unlike); }
+    }
+
+    static RuntimeException why() { return WHY.get(); }
 
     static double[] join(double[]... parts) { return Arrays.stream(parts).flatMapToDouble(Arrays::stream).toArray(); }
 
@@ -164,6 +187,8 @@ public final class InterpolationParity {
         private RustErrors.Reasons reasons = new RustErrors.Reasons();
 
         double[] tried(int place, int n, Supplier<double[]> orekit) { return reasons.tried(place, n, orekit); }
+
+        void why(int place, Throwable e) { reasons.add(place, e); }
 
         /** After all cases of a call. */
         void reasons(String what) { reasons(what, null); }
@@ -372,13 +397,14 @@ public final class InterpolationParity {
             Uncertain[] got = RustInterpolation.covariances(t.dates, t.rows(), m, from, to, step, nodes, path, dates);
             for (int k = 0; k < dates.size(); k++) {
                 AbsoluteDate date = dates.get(k);
-                double[] want = tried(60, () -> {
+                double[] want = count.tried(k, 60, () -> {
                     TimeStampedPair<Orbit, StateCovariance> found = orekit.interpolate(date, samples);
                     return join(flat(found.getSecond().getMatrix()), numbers(found.getFirst()));
                 });
                 count.compare(type + " " + i + ", " + from + " to " + to + ", step " + step + ", " + nodes + ", orbits " + path + " of " + size + ", date " + date.durationFrom(start), want,
                     join(flat(got[k].covariance()), numbers(got[k].orbit())));
             }
+            count.reasons((blend ? "blended covariances " : "covariances ") + i);
         }
         count.report(blend ? "blended covariances" : "covariances between two-body motions");
     }
@@ -397,8 +423,7 @@ public final class InterpolationParity {
             boolean[] lost = new boolean[1];
             for (int k = 1; k < 4; k++) {
                 SpacecraftState s = new SpacecraftState(t.orbits.get(k).orbit);
-                double[] want = tried(37, () -> {
-                    if (lost[0]) throw new IllegalStateException();
+                double[] want = lost[0] ? tried(37, () -> { throw new IllegalStateException(); }) : count.tried(k, 37, () -> {
                     handler.handleStep(s);
                     StateCovariance c = handler.getStatesCovariances().getLast();
                     double[] now = flat(c.getMatrix());
@@ -408,6 +433,7 @@ public final class InterpolationParity {
                 double[] now = flat(got[k].covariance());
                 count.compare(type + " " + i + ", " + about + ", orbit " + k, want, join(now, new double[] {Double.isNaN(now[0]) ? Double.NaN : List.of(ANGLES).indexOf(got[k].angle())}));
             }
+            count.reasons("covariances along trajectory " + i);
         }
         count.report("covariances along a trajectory");
     }
@@ -433,6 +459,7 @@ public final class InterpolationParity {
             covariances.followed(n, 4);
         }
         failures += BodyFramesParity.failures;
+        System.out.println("  " + RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

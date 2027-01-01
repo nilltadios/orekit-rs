@@ -1,4 +1,5 @@
 //! Less common forces. They arrive as a list of integers, as detectors do; an object stands there as its address.
+use super::errors::{forget, keep, kept, note};
 use super::events::Reader;
 use super::field_tree::given;
 use super::maneuvers::{attitude, collect, Maneuver};
@@ -97,7 +98,7 @@ impl<'a> Forces<'a> {
         Some((factor, match kind {
             0 => { let n = self.code.int()?; Panels::new((0..n).map(|_| self.panel()).collect::<Option<_>>()?) }
             1 => Panels::around(self.code.vector()?, self.code.double()?, self.code.vector()?, self.ephemeris?, self.panel()?),
-            2 => Panels::ball(i32::try_from(self.code.int()?).ok()?, self.code.double()?, self.panel()?).ok()?,
+            2 => Panels::ball(i32::try_from(self.code.int()?).ok()?, self.code.double()?, self.panel()?).map_err(keep).ok()?,
             _ => return None,
         }))
     }
@@ -230,7 +231,7 @@ impl<'a> Forces<'a> {
     fn spans<T>(&mut self, mut value: impl FnMut(&mut Self) -> Option<T>) -> Option<Spans<T>> {
         let first = value(self)?;
         let n = self.code.int()?;
-        Spans::new(first, (0..n).map(|_| Some((self.code.date()?, value(self)?))).collect::<Option<_>>()?)
+        Spans::new(first, (0..n).map(|_| Some((self.code.date()?, value(self)?))).collect::<Option<_>>()?).map_err(keep).ok()
     }
 
     /// The size of an acceleration and its parameters.
@@ -273,7 +274,7 @@ impl<'a> Forces<'a> {
         };
         let attitude = if self.code.flag()? { Some(self.law()?) } else { None };
         let mut name = || Some(if self.code.flag()? { Some(self.code.text()?) } else { None });
-        Some(Engine::new(trigger, thrust, attitude)?.named(name()?, name()?))
+        Some(Engine::new(trigger, thrust, attitude).map_err(keep).ok()?.named(name()?, name()?))
     }
 
     fn law(&mut self) -> Option<Attitude> {
@@ -429,7 +430,7 @@ pub unsafe extern "C" fn orekit_rs_force_derivatives(ctx: &Context, set: &Settin
 
 /// What a small impulse `delta_v` (m/s, in the axes that `rotation` leads to) at a state changes in `n` later states without it: `out` gets the states
 /// with it, and `derivatives` a row for each coordinate with its derivatives by the impulse and by its date. `elements` are those
-/// changed: 0 Keplerian, 1 circular, 2 equinoctial. Values that cannot be found are NaN. Returns 1 if the elements do not describe the first state.
+/// changed: 0 Keplerian, 1 circular, 2 equinoctial. Values that cannot be found are NaN, with a note of why: at place i for a state and n + i for its derivatives. Returns 1 if the elements do not describe the first state, 2 if they are unknown.
 /// # Safety
 /// `date`, `state`, `rotation` and `delta_v` must point to one value each, `epochs`, `states`, `out` and `derivatives` to `n`.
 #[unsafe(no_mangle)]
@@ -438,12 +439,14 @@ pub unsafe extern "C" fn orekit_rs_small_impulse(elements: i32, date: &Epoch, st
     n: usize, epochs: *const Epoch, states: *const [f64; 7], out: *mut [f64; 7], derivatives: *mut [[f64; 4]; 6]) -> i32 {
     let ([x, y, z, vx, vy, vz], [q0, q1, q2, q3]) = (*state, *rotation);
     let delta_v = Rotation::new(q0, q1, q2, q3).apply_inverse(*delta_v);
-    let Some(impulse) = Changed::from_id(elements).and_then(|e| SmallImpulse::new(*date, Vector3::new(x, y, z), Vector3::new(vx, vy, vz), mu, e, delta_v, isp)) else { return 1 };
+    let Some(elements) = Changed::from_id(elements) else { return 2 };
+    let Some(impulse) = kept(SmallImpulse::new(*date, Vector3::new(x, y, z), Vector3::new(vx, vy, vz), mu, elements, delta_v, isp)) else { return 1 };
+    forget();
     let (epochs, states) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n)) };
     let (out, derivatives) = unsafe { (slice::from_raw_parts_mut(out, n), slice::from_raw_parts_mut(derivatives, n)) };
     for i in 0..n {
-        out[i] = impulse.apply(epochs[i], &states[i]).unwrap_or([f64::NAN; 7]);
-        derivatives[i] = impulse.derivatives(epochs[i], &states[i]).unwrap_or([[f64::NAN; 4]; 6]);
+        out[i] = impulse.apply(epochs[i], &states[i]).unwrap_or_else(|e| { note(i, e); [f64::NAN; 7] });
+        derivatives[i] = impulse.derivatives(epochs[i], &states[i]).unwrap_or_else(|e| { note(n + i, e); [[f64::NAN; 4]; 6] });
     }
     0
 }
