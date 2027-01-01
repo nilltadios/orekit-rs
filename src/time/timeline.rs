@@ -16,6 +16,10 @@ impl Default for Limits { fn default() -> Self { Self { count: usize::MAX, range
 #[cold]
 pub(super) fn collision(from: Epoch, to: Epoch, other: Epoch) -> Error { Error::new(Orekit::TransitionDatesCollision, [from, to, other].map(Into::into)) }
 
+/// A value that is not kept any more.
+#[cold]
+pub(super) fn given_up(date: Epoch) -> Error { Error::new(Orekit::ExpungedSpan, [date.into()]) }
+
 impl Limits {
     /// Given the dates of the first and the last change: whether to give up a value, and if so whether that is the first one.
     pub(super) fn exceeded(&self, count: usize, [first, last]: [Epoch; 2], at: Epoch) -> Option<bool> {
@@ -52,8 +56,8 @@ impl<T: Clone> Timeline<T> {
     /// The value at a date.
     pub fn get(&mut self, date: Epoch) -> &T { self.locate(date); &self.spans[self.at].1 }
 
-    /// The same, or none if a value for that date has been given up.
-    pub fn find(&mut self, date: Epoch) -> Option<&T> { if date.0.is_nan() || date < self.known[0] || date > self.known[1] { None } else { Some(self.get(date)) } }
+    /// The same, or an error if a value for that date has been given up.
+    pub fn find(&mut self, date: Epoch) -> Result<&T, Error> { if date.0.is_nan() || date < self.known[0] || date > self.known[1] { Err(given_up(date)) } else { Ok(self.get(date)) } }
 
     /// Gives up values from now on when there are too many. What was given up before counts as known again, as in Orekit (`configureExpunge`).
     pub fn limit(&mut self, limits: Limits) { (self.limits, self.known) = (limits, ALWAYS); }
@@ -157,15 +161,15 @@ mod tests {
     fn unknown_date_is_beyond_the_known_span() {
         let mut t = Timeline::always(1);
         t.after(at(1000), 2, false);
-        assert_eq!(t.find(Epoch(TimeOffset::NAN)), None);
-        assert_eq!(t.find(Epoch::FUTURE_INFINITY), Some(&2));
+        assert!(t.find(Epoch(TimeOffset::NAN)).is_err());
+        assert_eq!(t.find(Epoch::FUTURE_INFINITY), Ok(&2));
     }
 
     #[test]
     fn unknown_field_date_is_beyond_the_known_span() {
         let t = crate::time::FieldSpans::<_, f64>::always(1);
-        assert_eq!(t.find(&Epoch(TimeOffset::NAN).into()), None);
-        assert_eq!(t.find(&Epoch::FUTURE_INFINITY.into()), Some(&1));
+        assert!(t.find(&Epoch(TimeOffset::NAN).into()).is_err());
+        assert_eq!(t.find(&Epoch::FUTURE_INFINITY.into()), Ok(&1));
     }
 
     #[test]

@@ -90,8 +90,9 @@ impl Columns {
                     *n += 1;
                 }
                 let multipliers = self.multipliers(&fields).map_err(|e| e.map_or_else(wrong, unchecked))?;
-                let key = key(&multipliers).ok_or_else(|| unchecked("the multipliers are too large or too many"))?;
-                if multipliers[0] != 0 && multipliers[6..] != [0; 9] { return Err(unchecked("the sidereal time and planets cannot be in one term")); }
+                // too many or too large multipliers, and the sidereal time and planets in one term, are mistakes of its own for Orekit
+                let key = key(&multipliers).ok_or_else(Error::internal)?;
+                if multipliers[0] != 0 && multipliers[6..] != [0; 9] { return Err(Error::internal()); }
                 let mut amplitudes = Vec::new();
                 for (d, columns) in self.sin_cos.iter().enumerate() {
                     let mut pair = [0.0; 2];

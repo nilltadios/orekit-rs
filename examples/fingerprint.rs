@@ -187,8 +187,8 @@ fn main() {
         let mut h = Hash::new("Lambert's problem");
         for s in out.windows(2).step_by(2) {
             let v = |s: &[f64; 6]| Vector3::new(s[0], s[1], s[2]);
-            let Some(l) = Lambert::new(MU, r.bits() & 1 == 0, v(&s[0]), v(&s[1]), r.between(1e3, 2e5)) else { continue };
-            let some = (0..=l.max_revolutions().min(3)).flat_map(|n| if n == 0 { [l.direct(), None] } else { l.with_revolutions(n) });
+            let Ok(l) = Lambert::new(MU, r.bits() & 1 == 0, v(&s[0]), v(&s[1]), r.between(1e3, 2e5)) else { continue };
+            let some = (0..=l.max_revolutions().min(3)).flat_map(|n| if n == 0 { [l.direct().ok(), None] } else { l.with_revolutions(n).map(Result::ok) });
             for t in some.flatten() { h.vector(t.start); h.vector(t.end); }
         }
     }

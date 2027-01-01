@@ -211,7 +211,7 @@ impl<'a> FileScale<'a> {
         let date = DateTime::new(year, month, day, hour, minute, if second.is_nan() { 0.0 } else { second })?;
         if !second.is_nan() { return Ok(self.epoch(&date)); }
         // Orekit cannot convert a time from GLONASS that is no number
-        if let Self::Glonass(_) = self { Err(Error::new(Orekit::OutOfRangeSecondsNumberDetail, [second.into(), 0.into(), 86400.into()])) } else { Ok(Epoch(TimeOffset::NAN)) }
+        if let Self::Glonass(_) = self { Err(Error::new(Orekit::OutOfRangeSecondsNumberDetail, [second.into(), 0.into(), 86401.into()])) } else { Ok(Epoch(TimeOffset::NAN)) }
     }
 
     pub fn epoch(self, date: &DateTime) -> Epoch {

@@ -141,12 +141,13 @@ public final class NtripParity {
         Text out = new Text();
         Map<String, StringBuilder> heard = new TreeMap<>();
         NtripClient client = null;
+        RuntimeException lost = null;
         for (String line : lines) {
             String[] w = line.split("\t", -1);
             RuntimeException failed = null;
             switch (w[0]) {
                 case "server" -> { client = new NtripClient(w[1], Integer.parseInt(w[2]), DataContext.getDefault().getTimeScales(), 20, gcrf, gcrf); client.setTimeout(Integer.parseInt(w[3])); }
-                case "proxy" -> client.setProxy(w[1].equals("1") ? Proxy.Type.HTTP : Proxy.Type.SOCKS, w[2], Integer.parseInt(w[3]));
+                case "proxy" -> { try { client.setProxy(w[1].equals("1") ? Proxy.Type.HTTP : Proxy.Type.SOCKS, w[2], Integer.parseInt(w[3])); } catch (RuntimeException e) { lost = e; } }
                 case "secret" -> Authenticator.setDefault(new Authenticator() { @Override protected PasswordAuthentication getPasswordAuthentication() { return new PasswordAuthentication(w[1], w[2].toCharArray()); } });
                 case "retries" -> client.setReconnectParameters(Double.parseDouble(w[1]), Double.parseDouble(w[2]), Integer.parseInt(w[3]));
                 case "fix" -> {
@@ -158,7 +159,7 @@ public final class NtripParity {
                 }
                 case "observe" -> client.addObserver(Integer.parseInt(w[2]), w.length > 3 ? w[3] : null, (mount, m) -> { synchronized (heard) { heard.computeIfAbsent(w[1] + " " + mount, k -> new StringBuilder()).append(message(m)); } });
                 case "empty" -> { /* Orekit cannot skip them */ }
-                case "table" -> { try { table(client.getSourceTable(), out); } catch (RuntimeException e) { out.line("table").text(why(e)); } }
+                case "table" -> { try { if (lost != null) throw lost; table(client.getSourceTable(), out); } catch (RuntimeException e) { out.line("table").text(why(e)); } }
                 case "start" -> { try { client.startStreaming(w[1], w[2].equals("1") ? Type.IGS_SSR : Type.RTCM, w[3].equals("1"), w[4].equals("1")); } catch (RuntimeException e) { failed = e; } }
                 case "wait" -> {
                     var field = NtripClient.class.getDeclaredField("executorService");
@@ -395,6 +396,7 @@ public final class NtripParity {
         compare("no streams", Map.of("/", List.of(new Answer(bytes(TABLE + "\r\nENDSOURCETABLE\r\n")))), "localhost", 5000, 0, "start\tA\t0\t0\t1");
         compare("a fix that is missing", Map.of("/", List.of(new Answer(table)), "/A", List.of(end)), "localhost", 5000, 0, "start\tA\t0\t1\t1", "wait", "check", "stop\t100");
         for (int proxy = 1; proxy <= 2; proxy++) compare("proxy " + proxy, Map.of("/", List.of(new Answer(table)), "/A", List.of(new Answer(some), end)), "localhost", 5000, proxy, usual);
+        for (int proxy = 1; proxy <= 2; proxy++) compare("unknown proxy " + proxy, Map.of("/", List.of(new Answer(table))), "localhost", 5000, 0, "proxy\t" + proxy + "\tproxy.invalid\t3128", "table");
         // what the port hears with empty frames in between is what Orekit hears without them
         byte[] none = GnssMessageParity.frame(new byte[0]);
         compare("empty frames", Map.of("/", List.of(new Answer(table)), "/A", List.of(new Answer(some), end)), Map.of("/", List.of(new Answer(table)), "/A", List.of(new Answer(join(bytes(DATA + "\r\n"), none, Arrays.copyOfRange(some, DATA.length() + 2, some.length), none)), end)),

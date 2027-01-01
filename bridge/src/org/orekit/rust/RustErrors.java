@@ -25,7 +25,7 @@ public final class RustErrors {
     private static final MethodHandle LAST = Native.bind("orekit_rs_last_error", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle TEXT = Native.bind("orekit_rs_error_text", FunctionDescriptor.of(JAVA_LONG, JAVA_BOOLEAN, JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle NOTED = Native.bind("orekit_rs_noted", FunctionDescriptor.of(ADDRESS, ADDRESS));
-    private static final long ROOM = 20000;
+    private static final long ROOM = 1_000_000;
 
     private RustErrors() { }
 
@@ -69,13 +69,16 @@ public final class RustErrors {
     /** The name and the text of an exception that has a message of Orekit or Hipparchus; {@code null} for others. */
     static Error of(Throwable java) {
         if (TRACES) java.printStackTrace(System.out);
+        // an exception that a comparison only passes on
+        if (java instanceof IllegalStateException && java.getCause() != null && java.getStackTrace()[0].getClassName().startsWith("org.orekit.rust.")) return of(java.getCause());
         // Orekit has an interface of its own with the name of that of Hipparchus
         Object message = switch (java) {
             case LocalizedException e -> e.getSpecifier();
             case org.orekit.errors.LocalizedException e -> e.getSpecifier();
             default -> null;
         };
-        if (!(message instanceof Enum<?> m)) return null;
+        // what the XML parser of Java says is none of Orekit's messages
+        if (!(message instanceof Enum<?> m) || java.getCause() instanceof org.xml.sax.SAXException) return null;
         return new Error(List.of("INTERNAL_ERROR", "SIMPLE_MESSAGE").contains(m.name()) && java.getStackTrace()[0].getClassName().startsWith("org.orekit.rust.") ? OURS : m.name(), java.getMessage());
     }
 
@@ -87,7 +90,7 @@ public final class RustErrors {
 
     /**
      * What is different between an exception of Java and the error of the last call on this thread, which failed too; {@code null} if nothing is. For one without a message Rust must say so.
-     * Rust may also refuse a file before, because of some damage that Java passes over, if {@code strict}.
+     * Rust may also refuse a file before, because of some damage that Java passes over or of something that the port does not take, if {@code strict}.
      */
     static String difference(Throwable java, RustContext c, boolean strict) { return difference(java, c, FILE.get(), strict); }
 
@@ -96,7 +99,7 @@ public final class RustErrors {
         if (got == null) { COMPARED.merge("no error is kept yet", 1, Integer::sum); return null; }
         boolean own = want != null && want.name.equals(OURS) || want == null && List.of("UNCHECKED", "REFUSED").contains(got.name);
         boolean same = want != null && want.equals(got);
-        if (!same && !own && !(strict && got.name.equals("DAMAGED"))) {
+        if (!same && !own && !(strict && List.of("DAMAGED", "REFUSED").contains(got.name))) {
             if (got.name.equals("TOLD")) { COMPARED.merge("not compared yet", 1, Integer::sum); return null; }
             String other = "other error" + "\n    Orekit " + (want == null ? java : want) + "\n    Rust   " + got;
             OTHER.merge((want == null ? java.getClass().getSimpleName() : want.name) + " / " + got.name, other, (first, next) -> first);

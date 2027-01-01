@@ -845,14 +845,24 @@ Some of Orekit's messages are in the list, but no function of the port gives the
 - What every type can do in the port, or lacks at compile time: `FUNCTION_NOT_IMPLEMENTED`, `PROPAGATOR_BUILDER_NOT_CLONEABLE`, `ORBITAL_PARAMETER_FACTORY_NOT_CLONEABLE`.
 - Data of a whole program, which the port does not have: `EXCEPTIONAL_DATA_CONTEXT`.
 - Places added up that are in different frames (`INCOMPATIBLE_FRAMES`): `FieldAbsolute::sum` gives `None`, since a place does not know the name of its frame.
+- Names of things that are kinds of an enum in the port: `UNKNOWN_CELESTIAL_BODY`, `UNKNOWN_SATELLITE_ANTENNA_CODE` (an ANTEX file has the name of a satellite as text, and laws of attitude have a type each), `FRAME_NOT_ALLOWED` (the frame that `IGSUtils` guesses
+  from a name) and `STK_UNMAPPED_COORDINATE_SYSTEM` (every system that the reader knows has a frame).
+- Things chosen from files that were loaded before, which the caller of the port takes from a list: `STATION_NOT_FOUND`, `NO_SEM_ALMANAC_AVAILABLE`, `NO_YUMA_ALMANAC_AVAILABLE`, `KLOBUCHAR_ALPHA_BETA_NOT_LOADED`, `KLOBUCHAR_ALPHA_BETA_NOT_AVAILABLE_FOR_DATE`,
+  `VIENNA_ACOEF_OR_ZENITH_DELAY_NOT_LOADED` and `VIENNA_ACOEF_OR_ZENITH_DELAY_NOT_AVAILABLE_FOR_DATE`. The tables of NeQuick are part of the program (`MODIP_GRID_NOT_LOADED`, `NEQUICK_F2_FM3_NOT_LOADED`).
+- Files written in one go: `HEADER_ALREADY_WRITTEN`, `HEADER_NOT_WRITTEN`, `OUTPUT_ALREADY_CLOSED`, `NULL_DAF`.
+- Settings that the port does not have: the degree of the interpolation of Earth orientation (`WRONG_EOP_INTERPOLATION_DEGREE`), a converter for units of ranges (`CCSDS_TDM_MISSING_RANGE_UNITS_CONVERTER`), a station without Earth orientation
+  (`NO_EARTH_ORIENTATION_PARAMETERS`), width and decimals of numbers in files (`INVALID_FORMAT`), the span of a list by its number (`INVALID_INDEX`, `spans()` is a slice), and a magnetic model moved to another year by itself (`UNSUPPORTED_TIME_TRANSFORM`,
+  `MagneticModels::at` takes the next model where one has no changes).
+- What Orekit never reaches, because another check comes before it: `IIRV_VALUE_TOO_LARGE`, since such a number is longer than its place (`INCONSISTENT_NUMBER_OF_ELEMENTS`).
 
 ## Code without results
 
 This is the counterpart of what is ported in the packages `files`, `gnss`, `propagation.analytical.gnss`, `estimation`, `time`, `frames`, `bodies`, `data`, `errors`, `models`, `ssa`, `control`, `geometry`, `compiler` and `annotation`.
-It has every line of Orekit there that no comparison runs, as JaCoCo counts them, and some classes that run but say nothing about results (messages of exceptions, factories that take the default data, files on disk). Everything else there is ported and
+It has every line of Orekit there that no comparison runs, as JaCoCo counts them, and some classes that run but say nothing about results (factories that take the default data, files on disk). Everything else there is ported and
 compared with Java. `tools/coverage.py` reads this section, so its counts are those given here. The numbers are lines without comments and imports; a class can have several reasons:
 
-- failure: exceptions, their messages and translations, and the checks that lead to them. The port returns `None` or an error of its own, and the comparisons check that it does so where Orekit throws; which text Orekit has does not count.
+- failure: exceptions for mistakes that cannot be made in the port, whose messages are listed in "Errors" above, exceptions of Java without a message of Orekit, and errors inside of Orekit (`OrekitInternalError`) to which no input leads. All others are ported with
+  their messages and translations, and the comparisons check which one comes and what it says.
 - access: methods that give or set a field, a name or an item of a list. In Rust these are fields, slices and maps.
 - hands on: constructors and methods with other arguments or usual ones, which call one that is compared.
 - usual data: what goes through the default `DataContext`, and its factories. The port has no global data.

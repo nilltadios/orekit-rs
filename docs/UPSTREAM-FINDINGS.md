@@ -2011,6 +2011,24 @@ two checks for a direction of no length before it do so too. The port gives the 
 half a second apart, with the default gap of 1 s, are accepted there; `DateDetector` refuses them, and so does `addEventDate` if the second one is added later. A date given twice ends with an error that names a gap of 0 s, where `DateDetector` leaves the second
 one out. The port compares the dates with the gap as `addEventDate` does.
 
+**NEW-3. `AntexLoader` names "tot" as the line that it cannot read.** Run `tools/java.sh ErrorFindings`, also for the findings up to NEW-8. With "x.x" for a number in `ZEN1 / ZEN2 / DZEN`, the error is "unable to parse line 14 of file a.atx:" and then "tot".
+The three other places with this message give the text of the line. This one, for all numbers that are damaged, has the word in its place. The port gives the same text.
+
+**NEW-4. `IIRVMessage.add` gives a wrong sequence number in its error.** The message has three parts: a place, the sequence number before, and the one that was found. `add` gives four, with the place once more before the last one. A vector with the number 1 after one with the
+number 2 is refused with "expected sequence number 2+1, but found 0". The constructor with the same two vectors says "but found 1". The text itself has "At at line". The port gives the same texts.
+
+**NEW-5. `IIRVParser` counts lines where its error speaks of vectors.** The message is "line break(s) missing after vector number {0} in {1}". Its number is that of the line within the vector, from 0 to 5. If a blank line is missing after the third line of
+the second vector, the error names vector number 3, and a file with one vector can be told of its fifth. The port gives the same text.
+
+**NEW-6. `DAFFileRecord` gives the description of a file where its error has the name.** If it is made with a damaged FTP string, the message is "Invalid DAF FTP string found in DAF file" followed by the description, which is a free text within the file.
+`DAFParser` looks at the string before and gives the name there, so this only shows where a record is made by hand, as for a file to be written. The port has only the error of the reader.
+
+**NEW-7. Files of laser ranging with a line of blanks, or a comment without text, end in an `ArrayIndexOutOfBoundsException`.** `CPFParser` and `CRDParser` skip empty lines. A line with three blanks has no first word, and a line with only `00` in a CPF no second one. Neither the
+file nor the line is named, as they are for other lines that cannot be read. The port says that Orekit has no message for these.
+
+**NEW-8. `CRDHeader.DataType.getDataType` has a message whose number is never filled in.** For a type that does not exist the text is "Invalid data type indicator {0} in CRD file header". It is given to `String.format`, which has other signs for its parts. It is a
+`RuntimeException` and not one of Orekit. No reader in Orekit calls it, and the port has nothing like it.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

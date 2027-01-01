@@ -111,7 +111,7 @@ public final class IersTablesParity {
     }
 
     static FundamentalNutationArguments nutation(byte[] file, IERSConventions c) {
-        return new FundamentalNutationArguments(c == null ? IERSConventions.IERS_2010 : c, c == null ? null : ut1, new ByteArrayInputStream(file), "arguments", SCALES);
+        return new FundamentalNutationArguments(c == null ? IERSConventions.IERS_2010 : c, c == null ? null : ut1, new ByteArrayInputStream(file), "x", SCALES);
     }
 
     static IERSConventions conventions(SplittableRandom r) { return r.nextInt(4) == 0 ? null : IERSConventions.values()[r.nextInt(3)]; }
@@ -148,7 +148,7 @@ public final class IersTablesParity {
         if (c.delaunay() > 0) p = p.withFirstDelaunay(c.delaunay());
         if (c.planetary() > 0) p = p.withFirstPlanetary(c.planetary());
         for (int d = 0; d < c.amplitudes().size(); d++) { Amplitudes a = c.amplitudes().get(d); p = p.withSinCos(d, a.sin(), a.sinFactor(), a.cos(), a.cosFactor()); }
-        return p.parse(new ByteArrayInputStream(t.text), t.name);
+        return p.parse(new ByteArrayInputStream(t.text), "x");
     }
 
     static Outcome series(List<Table> tables, byte[] arguments, IERSConventions c, List<AbsoluteDate> dates) {

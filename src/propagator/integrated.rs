@@ -180,7 +180,7 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
     }
 
     fn go(&mut self, target: Epoch, along: Along) -> Result<State, Error> {
-        let start = self.start().ok_or(Orekit::InitialStateNotSpecifiedForOrbitPropagation)?;
+        let start = self.start().ok_or_else(|| self.common.no_start())?;
         let end = self.run(start, target, along)?;
         self.dynamics.told(self.common.world, end)
     }

@@ -208,7 +208,7 @@ impl<'a> Hatanaka<'a> {
 
     fn uncompress(&mut self, how: &mut Reading) -> Result<bool, Error> {
         let left = self.lines.0;
-        self.section(how).ok_or_else(|| how.left().unwrap_or_else(|| Error::unchecked(format!("cannot uncompress after: {}", Lines(left).next().unwrap_or("")))))
+        self.section(how).ok_or_else(|| how.left().unwrap_or_else(|| Error::damaged(format!("cannot uncompress after: {}", Lines(left).next().unwrap_or("")))))
     }
 
     /// Takes a line of changes.
@@ -377,13 +377,14 @@ impl<'a> Hatanaka<'a> {
                 }
             }
         }
+        let from = self.out.len();
         for (k, &i) in self.current[self.given..self.given + n].iter().enumerate() {
             // without types, Orekit writes one empty line for all satellites in version 1
             let nothing = self.old && self.satellites[i].types == Some(0);
             if !nothing || self.given + k == 0 { self.satellites[i].write(self.old, &mut self.out); }
         }
         self.given += n;
-        self.others.unmask(&mut self.out, 0);
+        self.others.unmask(&mut self.out, from);
         Some(())
     }
 }

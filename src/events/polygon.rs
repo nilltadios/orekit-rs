@@ -22,7 +22,8 @@ fn odd() -> Error { Error::refused("a field of view whose sides are cut by other
 pub(super) struct Corners { pub vertices: Vec<Vector3>, pub vertex: Vector3, pub cone: f64 }
 
 impl Corners {
-    pub fn regular(centre: Vector3, meridian: Vector3, radius: f64, n: usize, inside: bool) -> Self {
+    pub fn regular(centre: Vector3, meridian: Vector3, radius: f64, n: usize, inside: bool) -> Result<Self, Error> {
+        if centre.cross(meridian).norm() == 0.0 { return Err(Hipparchus::CannotNormalizeAZeroNormVector.into()); }
         let turn = PI / n as f64;
         let cone = if inside { atan(tan(radius) / cos(turn)) } else { radius };
         let (sin, cos) = sin_cos(cone);
@@ -35,7 +36,7 @@ impl Corners {
         } else { Vector3::combine([sin, cos], [x, z]) };
         let next = Rotation::from_axis_angle(centre, TWO_PI / n as f64, Convention::VectorOperator);
         let first = Rotation::from_axis_angle(centre.cross(vertex), cone, Convention::VectorOperator).apply(centre).normalize();
-        Self { vertices: std::iter::successors(Some(first), |v| Some(next.apply(*v).normalize())).take(n).collect(), vertex, cone }
+        Ok(Self { vertices: std::iter::successors(Some(first), |v| Some(next.apply(*v).normalize())).take(n).collect(), vertex, cone })
     }
 }
 
@@ -46,7 +47,7 @@ impl Polygon {
     pub fn regular(centre: Vector3, meridian: Vector3, radius: f64, n: usize, inside: bool) -> Result<Self, Error> {
         if !(3..=10_000).contains(&n) { return Err(Error::refused("a field of view with less than 3 or more than 10,000 sides")); }
         if !(radius > 0.0 && radius < FRAC_PI_2) { return Err(Error::refused("a field of view that is empty or not smaller than a hemisphere")); }
-        let Corners { vertices, vertex, cone } = Corners::regular(centre, meridian, radius, n, inside);
+        let Corners { vertices, vertex, cone } = Corners::regular(centre, meridian, radius, n, inside)?;
         let tolerance = 1.0e-12 * cone;
         if tolerance < SMALLEST_TOLERANCE { return Err(Error::new(Hipparchus::TooSmallTolerance, [tolerance.into(), "Sphere2D.SMALLEST_TOLERANCE".into(), SMALLEST_TOLERANCE.into()])); }
         let circles: Vec<Circle> = (0..n).map(|i| Circle::through(vertices[(i + n - 1) % n], vertices[i])).collect::<Result<_, _>>().map_err(|_| Error::refused("a field of view without directions"))?;

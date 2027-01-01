@@ -169,6 +169,8 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
             begun = true;
             let gone = gone.and_then(|()| walk(&mut states, ends[0].clone(), ends[1].clone(), &mut course, &mut Vec::new()));
             let Course { from: last, new, failed, .. } = course;
+            // as in Orekit, what fails while a root is looked for is a root that is not found
+            if let Err(lost) = &gone && lost.is_root() { return Err(lost.error()); }
             if let Some(why) = failed { return Err(why); }
             let mut show = |ends: [&FieldState<T>; 2]| match &mut steps { Some(steps) => steps.step(&Leg { by: self, ends, forward }), None => Ok(()) };
             let end = match gone.map_err(|lost| lost.error())? {

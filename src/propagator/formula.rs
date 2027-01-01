@@ -320,6 +320,8 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
             begun = true;
             let gone = gone.and_then(|()| walk(&mut states, ends[0], ends[1], &mut course, &mut Vec::new()));
             let Course { from: last, new, failed, .. } = course;
+            // as in Orekit, what fails while a root is looked for is a root that is not found
+            if let Err(lost) = &gone && lost.is_root() { return Err(lost.error()); }
             if let Some(why) = failed.or_else(|| watch.look.why()) { return Err(why); }
             let mut show = |ends: [&State; 2]| match &mut steps { Some(handler) => handler.step(&Leg { by: self, ends, forward }), None => Ok(()) };
             let (end, place) = match gone.map_err(|lost| watch.lost(lost))? {
@@ -356,7 +358,8 @@ impl<F: Formula> Course<'_, '_, '_, '_, F> {
 
     /// Does something with the state at a date; `None` if there is none or its position or velocity is not a number, which ends the search.
     fn with<T>(&mut self, &(date, place): &At<Epoch, Option<usize>>, act: impl FnOnce(&mut Watch, &State) -> T) -> Option<T> {
-        if self.failed.is_some() { return None; }
+        // what failed first is the reason, also if that is a detector
+        if self.is_lost() { return None; }
         let is_it = |(p, s): &(Option<usize>, State)| s.date == date && *p == place;
         if !is_it(&self.recent[0]) {
             if !is_it(&self.recent[1]) { match self.by.state_as_asked(date, place) { Ok(s) => self.recent[1] = (place, s), Err(why) => { self.failed = Some(why); return None; } } }

@@ -2,7 +2,7 @@
 use super::{Proxy, Server};
 use crate::errors::{Error, Orekit};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 
 /// The network gives up, or the caster says something that ends the request.
 pub(super) enum Trouble { Network(io::Error), Failure(Error) }
@@ -130,9 +130,10 @@ impl Server {
         }
     }
 
-    fn connect(&self) -> io::Result<TcpStream> {
-        let (Proxy::Http(host, port) | Proxy::Socks(host, port)) = &self.proxy else { return self.open(&self.host, self.port) };
-        let mut stream = self.open(host, *port)?;
+    fn connect(&self) -> Result<TcpStream, Trouble> {
+        let (Proxy::Http(host, port) | Proxy::Socks(host, port)) = &self.proxy else { return Ok(self.open((self.host.as_str(), self.port).to_socket_addrs()?, &self.host)?) };
+        let places = (host.as_str(), *port).to_socket_addrs().map_err(|_| Error::new(Orekit::UnknownHost, [host.as_str().into()]))?;
+        let mut stream = self.open(places, host)?;
         if let Proxy::Socks(..) = self.proxy {
             // version 5 without a password, the name is resolved by the proxy
             stream.write_all(&[5, 1, 0])?;
@@ -140,11 +141,11 @@ impl Server {
             stream.read_exact(&mut said)?;
             let name = self.host.as_bytes();
             let refused = || io::Error::new(io::ErrorKind::ConnectionRefused, "refused by the proxy");
-            if said != [5, 0] { return Err(refused()); }
+            if said != [5, 0] { return Err(refused().into()); }
             stream.write_all(&[&[5, 1, 0, 3, u8::try_from(name.len()).map_err(|_| refused())?], name, &self.port.to_be_bytes()].concat())?;
             let mut said = [0; 5];
             stream.read_exact(&mut said)?;
-            if said[1] != 0 { return Err(refused()); }
+            if said[1] != 0 { return Err(refused().into()); }
             // the address at which the proxy speaks, whose first byte has been read, and its port
             let rest = match said[3] { 1 => 3, 4 => 15, _ => said[4] as usize } + 2;
             stream.read_exact(&mut vec![0; rest])?;
@@ -152,10 +153,10 @@ impl Server {
         Ok(stream)
     }
 
-    fn open(&self, host: &str, port: u16) -> io::Result<TcpStream> {
+    fn open(&self, places: impl Iterator<Item = SocketAddr>, host: &str) -> io::Result<TcpStream> {
         let limit = Some(self.timeout).filter(|t| !t.is_zero());
         let mut last = io::Error::new(io::ErrorKind::NotFound, format!("unknown host {host}"));
-        for address in (host, port).to_socket_addrs()? {
+        for address in places {
             match limit.map_or_else(|| TcpStream::connect(address), |t| TcpStream::connect_timeout(&address, t)) {
                 Ok(stream) => { stream.set_read_timeout(limit)?; return Ok(stream); }
                 Err(e) => last = e,

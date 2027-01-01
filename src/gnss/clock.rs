@@ -271,6 +271,9 @@ struct Reader<'a> {
     previous: (String, Epoch),
 }
 
+/// What is in the columns of the labels. Java asks there without looking at the length of the line.
+fn label<'b>(row: &'b Row, column: usize, how: &mut Reading) -> Option<&'b str> { row.label(column).or_else(|| how.fail_unchecked("a header line that ends before its label")) }
+
 impl<'a> Reader<'a> {
     fn new(utc: &'a Utc) -> Self {
         let mut file = ClockFile::default();
@@ -286,7 +289,7 @@ impl<'a> Reader<'a> {
         self.state = match self.state {
             State::Version => self.version(&Row::new(raw), how)?,
             State::Header => self.header(&Row::new(raw), how)?,
-            State::Types => { let row = Row::new(raw); if row.label(self.label())? != "SYS / # / OBS TYPES" { return None; } self.types(&row, how)? }
+            State::Types => { let row = Row::new(raw); if label(&row, self.label(), how)? != "SYS / # / OBS TYPES" { return None; } self.types(&row, how)? }
             State::Data => self.data(&Row::new(raw), how)?,
             State::More(n) if n > 4 => return how.fail_unchecked("a clock with more than six values"),
             State::More(n) => self.values(&Row::new(raw).plain, if self.newest() { 3 } else { 0 }, n, 4)?,
@@ -302,7 +305,7 @@ impl<'a> Reader<'a> {
 
     fn version(&mut self, row: &Row, how: &mut Reading) -> Option<State> {
         const LABEL: &str = "RINEX VERSION / TYPE";
-        if row.label(60)? != LABEL && row.label(65) != Some(LABEL) { return None; }
+        if label(row, 60, how)? != LABEL && label(row, 65, how)? != LABEL { return None; }
         let version = row.real(0, 9)?;
         if !VERSIONS.iter().any(|v| (version - v).abs() < 1.0e-4) { return how.fail(Error::new(Orekit::UnsupportedFileFormatVersion, [version.into(), Part::File, "2.0, 3.0, 3.01, 3.02, 3.04".into()])); }
         self.file.header.version = version;
@@ -321,7 +324,7 @@ impl<'a> Reader<'a> {
 
     fn time_system(&mut self, name: &str, how: &mut Reading) -> Option<()> {
         let (key, scale) = match self.own {
-            Some(own) => { let Some((key, scale)) = (own.systems)(name) else { return how.fail(Error::told(format!("unknown time system {name}"))) }; self.file.header.own_scale = Some(scale); (key, scale.file(self.utc)) }
+            Some(own) => { let Some((key, scale)) = (own.systems)(name) else { return how.fail(Error::new(Orekit::UnknownTimeSystem, [name.into()])) }; self.file.header.own_scale = Some(scale); (key, scale.file(self.utc)) }
             None => (name.to_string(), how.part(FileScale::any(name, self.utc))?),
         };
         self.scale = Some(scale);
@@ -332,7 +335,7 @@ impl<'a> Reader<'a> {
     fn header(&mut self, row: &Row, how: &mut Reading) -> Option<State> {
         let (end, name, newest) = (self.label(), self.name(), self.newest());
         let h = &mut self.file.header;
-        match row.label(end)? {
+        match label(row, end, how)? {
             "PGM / RUN BY / DATE" => {
                 let [a, b, c] = if newest { [(0, 19), (21, 19), (42, 21)] } else { [(0, 20), (20, 20), (40, 20)] };
                 h.program = Some(how.part(Program::new(row.words(a.0, a.1), row.words(b.0, b.1), row.text(c.0, c.1), self.utc))?);

@@ -11,6 +11,7 @@ import org.orekit.forces.BoxAndSolarArraySpacecraft;
 import org.orekit.geometry.fov.*;
 import org.orekit.propagation.events.*;
 import org.orekit.time.*;
+import org.orekit.utils.ExpungePolicy;
 import org.orekit.utils.ElevationMask;
 import org.orekit.utils.TimeSpanMap;
 
@@ -24,6 +25,7 @@ final class RefusedEvents {
         parts.put("masks", (p, n) -> { for (int i = 0; i < n; i++) mask(p); });
         parts.put("dates to wait for", (p, n) -> { for (int i = 0; i < n; i++) dates(p); });
         parts.put("changes of a value", (p, n) -> { for (int i = 0; i < n; i++) change(p); });
+        parts.put("values that are not kept", (p, n) -> { for (int i = 0; i < n; i++) old(p); });
         parts.put("satellites like a ball", (p, n) -> {
             for (int i = 0; i < n / 20; i++) {
                 int facets = p.below(60) - 20;
@@ -76,6 +78,22 @@ final class RefusedEvents {
             for (int i = 0; i < k; i++) change = change.next();
             change.resetDate(to, erase);
         }, Stream.concat(Stream.of(k, to, erase ? 1 : 0, dates.length), Stream.of(dates)).toArray());
+    }
+
+    /** A value for a date when there were too many of them. */
+    private static void old(RefusalsParity.Part p) {
+        AbsoluteDate[] dates = new AbsoluteDate[3 + p.below(5)];
+        double at = p.within(-1e9, 1e9);
+        for (int i = 0; i < dates.length; i++) dates[i] = AbsoluteDate.J2000_EPOCH.shiftedBy(at += p.within(1, 300));
+        int most = p.one(3) ? 100 : 2 + p.below(5), policy = p.below(3);
+        double range = p.one(3) ? 1e9 : p.within(50, 1000);
+        AbsoluteDate asked = p.one(4) ? dates[p.below(dates.length)] : AbsoluteDate.J2000_EPOCH.shiftedBy(at + p.within(-1500, 300));
+        p.ask("old value", () -> {
+            TimeSpanMap<Integer> map = new TimeSpanMap<>(0);
+            map.configureExpunge(most, range, ExpungePolicy.values()[policy]);
+            for (int i = 0; i < dates.length; i++) map.addValidAfter(i, dates[i], false);
+            map.get(asked);
+        }, Stream.concat(Stream.of(most, range, policy, asked, dates.length), Stream.of(dates)).toArray());
     }
 
     /** Also very small ones. */

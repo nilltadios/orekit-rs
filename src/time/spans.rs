@@ -1,5 +1,5 @@
 //! What holds from one date to the next, for dates with derivatives.
-use super::timeline::{collision, Limits, ALWAYS};
+use super::timeline::{collision, given_up, Limits, ALWAYS};
 use super::{Epoch, FieldEpoch};
 use crate::errors::Error;
 use crate::math::scalar::Scalar;
@@ -23,8 +23,8 @@ impl<V, T: Scalar> FieldSpans<V, T> {
     fn get_mut(&mut self, number: usize) -> &mut V { if number == 0 { &mut self.first } else { &mut self.later[number - 1].1 } }
     pub fn at(&self, at: &FieldEpoch<T>) -> &V { let k = self.number(at); if k == 0 { &self.first } else { &self.later[k - 1].1 } }
 
-    /// The same, or none if a value for that date has been given up.
-    pub fn find(&self, at: &FieldEpoch<T>) -> Option<&V> { if at.date.0.is_nan() || at.date < self.known[0] || at.date > self.known[1] { None } else { Some(self.at(at)) } }
+    /// The same, or an error if a value for that date has been given up.
+    pub fn find(&self, at: &FieldEpoch<T>) -> Result<&V, Error> { if at.date.0.is_nan() || at.date < self.known[0] || at.date > self.known[1] { Err(given_up(at.date)) } else { Ok(self.at(at)) } }
 
     /// Gives up values from now on when there are too many, see [`super::Timeline::limit`].
     pub fn limit(&mut self, limits: Limits) { (self.limits, self.known) = (limits, ALWAYS); }

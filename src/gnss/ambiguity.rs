@@ -163,7 +163,12 @@ impl Solver {
         let values: Vec<f64> = ambiguities.iter().map(|&id| all[id].value()).collect();
         let entry = |i: usize, j: usize| covariance.get(first + places[i]).and_then(|row| row.get(first + places[j])).copied().unwrap_or(f64::NAN);
         let Some(integers) = fix(self.method, self.ratio, &values, entry)? else { return Ok(Vec::new()) };
-        if places.len() != estimated.len() || covariance.len() != first + estimated.len() { return Err(others()); }
+        if places.len() != estimated.len() || covariance.len() != first + estimated.len() {
+            // Orekit gets there only after it has fixed some of them
+            let mut tried = all.clone();
+            for (&place, &integer) in places.iter().zip(&integers) { tried.set_least(estimated[place], integer as f64)?; }
+            return Err(others());
+        }
         for (&place, &integer) in places.iter().zip(&integers) {
             all.set_least(estimated[place], integer as f64)?;
             all.set_most(estimated[place], integer as f64)?;

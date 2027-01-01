@@ -50,8 +50,7 @@ impl FieldOfView {
     /// A regular polygon as for [`super::Polygon::regular`], but of any size.
     pub fn regular(center: Vector3, meridian: Vector3, radius: f64, n: usize, inside: bool, margin: f64) -> Result<Self, Error> {
         if !(3..=1000).contains(&n) { return Err(Error::refused("a regular polygon with less than 3 or more than 1000 sides")); }
-        if center.cross(meridian).norm() == 0.0 { return Err(Hipparchus::ZeroNormForRotationAxis.into()); }
-        let Corners { vertices, vertex, cone } = Corners::regular(center, meridian, radius, n, inside);
+        let Corners { vertices, vertex, cone } = Corners::regular(center, meridian, radius, n, inside)?;
         let tolerance = 1.0e-12 * cone;
         if !(tolerance >= SMALLEST_TOLERANCE) { return Err(Unresolved.into()); }
         let vertices: Vec<Point> = vertices.into_iter().map(|vector| Point { vector, ..Point::along(vector) }).collect();

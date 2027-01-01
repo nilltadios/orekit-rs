@@ -78,7 +78,13 @@ impl<'a> Common<'a> {
     }
 
     /// The initial state with all numbers.
-    pub fn initial(&self) -> Result<State, Error> { self.complete(self.initial.clone().ok_or(Orekit::InitialStateNotSpecifiedForOrbitPropagation)?) }
+    pub fn initial(&self) -> Result<State, Error> { self.complete(self.initial.clone().ok_or_else(|| self.no_start())?) }
+
+    /// The error for an initial state that there is not. Orekit asks what is computed first, with a state that is `null`.
+    #[cold]
+    pub fn no_start(&self) -> Error {
+        if self.provided.is_empty() { Orekit::InitialStateNotSpecifiedForOrbitPropagation.into() } else { Error::unchecked("numbers that are computed for an initial state that there is not") }
+    }
 
     /// Another name for something that is computed.
     pub fn provide(&mut self, new: Provided<'a>) -> Result<(), Error> {
@@ -99,7 +105,7 @@ impl<'a> Common<'a> {
     pub fn others<'x>(&'x self, data: &'x Numbers) -> impl Iterator<Item = (&'x Arc<str>, &'x [f64])> { data.iter().filter(|(name, _)| !self.manages(name)) }
     /// Tells what is computed that a propagation begins.
     pub fn announce(&self, target: Epoch) -> Result<(), Error> {
-        let first = self.initial.as_ref().ok_or(Orekit::InitialStateNotSpecifiedForOrbitPropagation)?;
+        let first = self.initial.as_ref().ok_or_else(|| self.no_start())?;
         self.provided.iter().try_for_each(|p| match p { Provided::Numbers(p) => p.begin(first, target), Provided::Change(_) => Ok(()) })
     }
 

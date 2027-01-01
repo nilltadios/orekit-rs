@@ -152,7 +152,7 @@ impl<T: Row> Holds<T> for FieldSpans<usize, T> {
     fn between(&mut self, from: FieldEpoch<T>, to: FieldEpoch<T>, value: usize) { self.change_between(from, to, value); }
     fn moved(&mut self, k: usize, to: FieldEpoch<T>, erase: bool) -> Result<(), Error> { self.move_change(k, to, erase) }
     fn limited(&mut self, limits: Limits) { self.limit(limits); }
-    fn there(&mut self, at: &FieldEpoch<T>) -> Option<usize> { self.find(at).copied() }
+    fn there(&mut self, at: &FieldEpoch<T>) -> Option<usize> { self.find(at).ok().copied() }
     fn all(&self) -> (Vec<usize>, Vec<FieldEpoch<T>>) { (self.values().copied().collect(), self.changes().copied().collect()) }
     fn part(&mut self, from: &FieldEpoch<T>, to: &FieldEpoch<T>) -> Self { self.range(from, to) }
 }
@@ -163,7 +163,7 @@ impl<T: Row> Holds<T> for Timeline<usize> {
     fn between(&mut self, from: FieldEpoch<T>, to: FieldEpoch<T>, value: usize) { self.between(from.date, to.date, value); }
     fn moved(&mut self, k: usize, to: FieldEpoch<T>, erase: bool) -> Result<(), Error> { self.move_change(k, to.date, erase) }
     fn limited(&mut self, limits: Limits) { self.limit(limits); }
-    fn there(&mut self, at: &FieldEpoch<T>) -> Option<usize> { self.find(at.date).copied() }
+    fn there(&mut self, at: &FieldEpoch<T>) -> Option<usize> { self.find(at.date).ok().copied() }
     fn all(&self) -> (Vec<usize>, Vec<FieldEpoch<T>>) { (self.spans().iter().map(|s| s.1).collect(), self.spans()[1..].iter().map(|s| s.0.into()).collect()) }
     fn part(&mut self, from: &FieldEpoch<T>, to: &FieldEpoch<T>) -> Self { self.range(from.date, to.date) }
 }

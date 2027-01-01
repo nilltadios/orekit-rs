@@ -71,6 +71,10 @@ impl Error {
     #[cold]
     pub fn refused(what: impl Into<Cow<'static, str>>) -> Self { Self::new(Own::Refused, [Part::Text(what.into())]) }
 
+    /// What Orekit takes for a mistake of its own (`OrekitInternalError`).
+    #[cold]
+    pub(crate) fn internal() -> Self { Self::new(Orekit::InternalError, ["https://forum.orekit.org".into()]) }
+
     /// For something where Java fails without a message of Orekit.
     #[cold]
     pub fn unchecked(what: impl Into<Cow<'static, str>>) -> Self { Self::new(Own::Unchecked, [Part::Text(what.into())]) }

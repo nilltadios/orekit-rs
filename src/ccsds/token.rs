@@ -57,7 +57,7 @@ pub(crate) fn is_elsewhere(e: &Error) -> bool {
 
 /// What Orekit does not expect to happen.
 #[cold]
-pub(crate) fn internal() -> Error { Error::new(Orekit::InternalError, ["https://forum.orekit.org".into()]) }
+pub(crate) fn internal() -> Error { Error::internal() }
 
 /// Whether a part of a message took a key: one with such a value is offered to other parts.
 pub(crate) fn offered(taken: Outcome<bool>) -> Outcome<bool> { taken.or_else(|e| if is_elsewhere(&e) { Ok(false) } else { Err(e) }) }

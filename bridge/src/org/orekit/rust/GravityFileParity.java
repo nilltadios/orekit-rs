@@ -54,6 +54,9 @@ public final class GravityFileParity {
     /** Why Orekit refused the last file. */
     static String refusal;
     static RuntimeException thrown;
+    /** For the dates in the texts of errors. */
+    private static final RustContext LEAPS;
+    static { try { LEAPS = new RustContext(Setup.orekitData()); } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); } }
 
     /** The coefficients read by Orekit, or null if it refuses the file. */
     static RustGravity.Coefficients orekit(RustGravity.Format format, byte[] file, int degree, int order, AbsoluteDate date) { return orekit(format, file, degree, order, date, true, false); }
@@ -99,7 +102,7 @@ public final class GravityFileParity {
                     String why = "";
                     try { got = RustGravity.read(format, file, degree, order, date); } catch (IllegalArgumentException e) { why = e.getMessage(); }
                     outcomes.merge(want == null ? got == null ? "refused by both" : "refused by Orekit only" : got == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
-                    String error = want == null && got == null ? RustErrors.difference(thrown, null, true) : null;
+                    String error = want == null && got == null ? RustErrors.difference(thrown, LEAPS, true) : null;
                     if (error != null && bad++ < 3) System.out.printf("  %s %d: %s%n", path.getFileName(), i, error);
                     if (want == null && got == null || got == null && stricter(why, new String(file, StandardCharsets.UTF_8))) continue;
                     // an order above the degree means nothing
@@ -212,7 +215,7 @@ public final class GravityFileParity {
                 String why = "";
                 try { got = RustGravity.read(RustGravity.Format.ICGEM, file, most, order, date); } catch (IllegalArgumentException e) { why = e.getMessage(); }
                 outcomes.merge(want == null ? got == null ? "refused by both" : "refused by Orekit only" : got == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
-                String error = want == null && got == null ? RustErrors.difference(thrown, null, true) : null;
+                String error = want == null && got == null ? RustErrors.difference(thrown, LEAPS, true) : null;
                 if (error != null && bad++ < 3) System.out.printf("  made up %d at %s: %s%n%s", i, date, error, s);
                 if (want == null && got == null || got == null && stricter(why, s.toString())) continue;
                 if (want != null) values += want.cs().length;

@@ -186,13 +186,14 @@ impl Flight {
                 Path::Kepler(date, orbit)
             }
             Theory::BrouwerLyddane(field, m2) => {
-                above(orbit.semi_major_axis(), field.radius)?;
                 let k = keplerian(orbit)?;
+                above(orbit.semi_major_axis(), field.radius)?;
                 Path::BrouwerLyddane(Box::new(BrouwerLyddane::from_osculating(date, k, orbit.mu, field, *m2, BrouwerLyddane::SEARCH)?))
             }
             Theory::EcksteinHechler(field) => {
+                let c = circular(orbit)?;
                 above(orbit.semi_major_axis(), field.radius)?;
-                Path::EcksteinHechler(Box::new(EcksteinHechler::from_osculating(date, circular(orbit)?, field, EcksteinHechler::SEARCH)?))
+                Path::EcksteinHechler(Box::new(EcksteinHechler::from_osculating(date, c, field, EcksteinHechler::SEARCH)?))
             }
             Theory::Tle(_) => { self.given = given(orbit); Path::Whole }
             Theory::Navigation(satellite, frame) => { satellite.refit(date, orbit, *frame, earth.ok_or_else(|| Error::refused("a navigation satellite needs the Earth"))?)?; Path::Whole }
