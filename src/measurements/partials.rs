@@ -213,11 +213,13 @@ impl<const N: usize> Orbit<N> {
     }
     pub fn position(self, at: Moment<N>) -> Option<V<N>> {
         let dt = at.since(self.date);
-        match self.elements {
+        let p = match self.elements {
             // as Orekit without the rates there, for which an iteration may never settle
             Some(e) if dt != Gradient::ZERO => match self.pushed(e)? { Some(a) => e.pushed_position(a, dt), None => Some(e.shifted(dt)?.place()?.0) },
             _ => Some(self.shifted(dt)?.p),
-        }
+        };
+        // for a date without derivatives Orekit turns it into the same frame by all operations, which changes signs of zeros
+        if at.shift == Gradient::ZERO { p.map(|p| Triple(apply([Gradient::ONE, Gradient::ZERO, Gradient::ZERO, Gradient::ZERO], p.0.map(|x| Gradient::ZERO + x)))) } else { p }
     }
     /// Later with the same acceleration all the way, instead of on an orbit.
     pub fn straight(self, dt: Gradient<N>) -> Self {
