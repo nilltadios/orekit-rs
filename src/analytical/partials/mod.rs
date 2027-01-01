@@ -196,7 +196,7 @@ impl<T: Varying> Keplerian<T> {
     pub fn angle(&self, kind: Anomaly) -> T { anomaly(self.kind, self.anomaly, self.e, kind) }
 
     /// Whether these are elements of an orbit.
-    fn check(&self) -> Result<(), Error> {
+    pub(crate) fn check(&self) -> Result<(), Error> {
         if (self.a * (-self.e).plus(1.0)).value() < 0.0 { return Err(wrong_conic(self.a.value(), self.e.value())); }
         if self.a.value() <= 0.0 && (self.e * self.angle(Anomaly::True).sin_cos().1).plus(1.0).value() <= 0.0 { return Err(beyond_hyperbola(self.angle(Anomaly::True).value(), self.e.value())); }
         Ok(())

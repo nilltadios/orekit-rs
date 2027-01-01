@@ -839,7 +839,7 @@ What stays an `Option`:
 
 Some of Orekit's messages are in the list, but no function of the port gives them, because Rust's types leave no room for the mistake or because what throws them has no counterpart:
 
-- Attitude laws for some propagators of a list but not for others (`BOTH_NULL_AND_NON_NULL_ATTITUDE_PROVIDERS`), an interpolator for no path at all (`NO_INTERPOLATOR_FOR_STATE_DEFINITION`), a type of orbit for a propagator that has one (`ORBIT_TYPE_NOT_ALLOWED`),
+- Attitude laws for some propagators of a list but not for others (`BOTH_NULL_AND_NON_NULL_ATTITUDE_PROVIDERS`), an interpolator for no path at all (`NO_INTERPOLATOR_FOR_STATE_DEFINITION`),
   covariances at other dates than the states (`STATE_AND_COVARIANCE_DATES_MISMATCH`, a table has one list of dates), matrices with other rows than the state has (`STATE_AND_PARAMETERS_JACOBIANS_ROWS_MISMATCH`), derivatives of an order that there is not
   (`OUT_OF_RANGE_DERIVATION_ORDER`), a frame without a parent (`NULL_PARENT_FOR_FRAME`) and coefficients of DSST for m > n (`DSST_VMNS_COEFFICIENT_ERROR_MS`).
 - What every type can do in the port, or lacks at compile time: `FUNCTION_NOT_IMPLEMENTED`, `PROPAGATOR_BUILDER_NOT_CLONEABLE`, `ORBITAL_PARAMETER_FACTORY_NOT_CLONEABLE`.

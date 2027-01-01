@@ -11,7 +11,8 @@ use crate::math::gradient::{Gradient, Triple};
 use crate::math::levenberg_marquardt::Sample;
 use crate::math::Vector3;
 use crate::orbits::smooth::Settling;
-use crate::orbits::{not_closed, Anomaly};
+use crate::orbits::{field::FieldElements, not_closed, Anomaly};
+use crate::propagation::Variables;
 use crate::time::{Epoch, Scale, Utc};
 use crate::tle::{at_epoch, MU};
 use std::f64::consts::PI;
@@ -67,7 +68,13 @@ impl<'a> Theory<'a> {
     fn osculating(&self, mean: State<G>, mu: f64, date: Epoch, averaged: &mut Option<Averaged<'a>>) -> Result<State<G>, Error> {
         let mean = Keplerian::from_state(mean, mu);
         match self {
-            Self::BrouwerLyddane(field) => brouwer_lyddane::Model::from_mean(mean, field, false)?.osculating(0.0, G::ZERO).state(field.mu),
+            Self::BrouwerLyddane(field) => {
+                let found = brouwer_lyddane::Model::from_mean(mean, field, false)?.osculating(0.0, G::ZERO);
+                if found.a.v > 0.0 { return found.state(field.mu); }
+                found.check()?;
+                let values = [found.a, found.e, found.i, found.perigee, found.node, found.anomaly];
+                FieldElements { variables: Variables::Keplerian(found.kind), values }.motion(number(field.mu))
+            }
             Self::EcksteinHechler(field) => {
                 // Orekit has circular elements of a hyperbola too
                 if mean.a.v < 0.0 { eckstein_hechler::allowed(mean.i.v, mean.i.sin_cos().0.square().v)?; return Err(crate::analytical::too_eccentric(mean.e.v)); }

@@ -214,15 +214,28 @@ impl<'a> Averaged<'a> {
 
     /// Why there are no rates at a state, for the first force that has none; `None` if it is not known.
     #[cold]
-    fn fault(&mut self, date: Epoch, state: &State) -> Option<Error> {
-        let x = Auxiliary::of(state);
-        if let Err(why) = x.closed() { return Some(why); }
-        if !argument::solvable(state[1], state[2], state[5]) { return Some(no_argument(Origin::Longitude)); }
+    fn fault(&mut self, date: Epoch, state: &State) -> Option<Error> { self.faults(&[(date, *state)]) }
+
+    /// The same for several states. Orekit asks one force after the other, each of them for all states.
+    #[cold]
+    fn faults(&mut self, states: &[(Epoch, State)]) -> Option<Error> {
+        let (ephemeris, mut first) = (self.forces.bodies.map(|b| b.0), true);
+        let mut each = |own: &mut dyn FnMut(&Place<f64>) -> Option<Error>| states.iter().find_map(|(date, state)| {
+            let x = Auxiliary::of(state);
+            // later forces have the same states
+            if first {
+                if let Err(why) = x.closed() { return Some(why); }
+                if !argument::solvable(state[1], state[2], state[5]) { return Some(no_argument(Origin::Longitude)); }
+            }
+            own(&Place { x: &x, longitude: state[5], date: *date, mass: state[6], parameters: &[] })
+        }).or_else(|| { first = false; None });
         for field in [self.zonal.as_mut().map(|z| &mut z.field), self.tesseral.as_mut().map(|t| &mut t.field), self.j2_squared.as_mut()].into_iter().flatten() {
-            if let Some(why) = field.fault(date) { return Some(why); }
+            if let Some(why) = each(&mut |at| field.fault(at.date)) { return Some(why); }
         }
-        if let Some((ephemeris, _)) = self.forces.bodies && let Some(why) = self.bodies.iter().find_map(|(body, ..)| ephemeris.fault(*body, Moment::new(date))) { return Some(why); }
-        self.surface.iter_mut().find_map(|s| s.fault(&Place { x: &x, longitude: state[5], date, mass: state[6], parameters: &[] }))
+        for (body, ..) in &self.bodies { if let Some(why) = each(&mut |at| ephemeris?.fault(*body, Moment::new(at.date))) { return Some(why); } }
+        for s in &mut self.surface { if let Some(why) = each(&mut |at| s.fault(at)) { return Some(why); } }
+        // without any force the orbit alone may be the reason
+        each(&mut |_| None)
     }
 
     /// Whether a gravity field had no coefficients for the latest date.
@@ -424,15 +437,16 @@ impl Motion<'_, '_> {
         let Some(short) = &self.short else { return Ok(()) };
         let Averaged { zonal, tesseral, bodies, surface, .. } = &self.averaged;
         let any = zonal.is_some() || tesseral.is_some() || !bodies.is_empty() || !surface.is_empty();
-        for (_, y) in points {
-            if y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(crate::orbits::not_closed("EquinoctialOrbit")); }
-            if any && !argument::solvable(y[1], y[2], y[5]) { return Err(no_argument(Origin::Longitude)); }
+        for (_, y) in points { if y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(crate::orbits::not_closed("EquinoctialOrbit")); } }
+        let states = |start: Epoch| points.iter().map(|(t, y)| (start.shifted(*t), *y)).collect::<Vec<_>>();
+        if any && points.iter().any(|(_, y)| !argument::solvable(y[1], y[2], y[5])) {
+            return Err(self.averaged.faults(&states(self.start)).unwrap_or_else(|| no_argument(Origin::Longitude)));
         }
-        let points: Vec<_> = points.iter().map(|(t, y)| (self.start.shifted(*t), Orbit::mean(y), y[6])).collect();
-        let terms = self.averaged.short_periods(&points);
+        let given: Vec<_> = points.iter().map(|(t, y)| (self.start.shifted(*t), Orbit::mean(y), y[6])).collect();
+        let terms = self.averaged.short_periods(&given);
         let lost = terms.is_lost();
-        short.borrow_mut().put([points[0].0, points[points.len() - 1].0], terms);
-        if lost && let Some(why) = points.iter().find_map(|(date, orbit, mass)| self.averaged.fault(*date, &orbit.state(*mass))) { return Err(why); }
+        short.borrow_mut().put([given[0].0, given[given.len() - 1].0], terms);
+        if lost && let Some(why) = self.averaged.faults(&states(self.start)) { return Err(why); }
         Ok(())
     }
 }

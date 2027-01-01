@@ -80,8 +80,8 @@ public final class RustErrors {
             case org.orekit.errors.LocalizedException e -> e.getSpecifier();
             default -> null;
         };
-        // Java checks an entry of a ZIP archive when it has read all of it, which may be before or after Orekit finds an error in its text
-        if (!(message instanceof Enum<?>) && java instanceof org.orekit.errors.OrekitException && String.valueOf(java.getMessage()).startsWith("invalid entry ")) return new Error(OURS, java.getMessage());
+        // Java checks an entry of a ZIP archive when it has read all of it, and misses the end of compressed data where it gets there, which may be before or after Orekit finds an error in its text
+        if (!(message instanceof Enum<?>) && java instanceof org.orekit.errors.OrekitException && String.valueOf(java.getMessage()).matches("invalid entry .*|unexpected EOF|Unexpected end of ZLIB input stream")) return new Error(OURS, java.getMessage());
         // one that Orekit wraps without a message of its own
         if (!(message instanceof Enum<?>) && java.getCause() instanceof org.orekit.errors.LocalizedException) return of(java.getCause());
         // what the XML parser of Java says is none of Orekit's messages
@@ -105,11 +105,10 @@ public final class RustErrors {
 
     /** The same for errors that were taken before. {@code want} is null for an exception without a message of Orekit, {@code java}. */
     static String difference(Error want, Object java, Error got, boolean strict) {
-        if (got == null) { COMPARED.merge("no error is kept yet", 1, Integer::sum); return null; }
+        if (got == null) return "Rust fails without an error\n    Orekit " + (want == null ? java : want);
         boolean own = want != null && want.name.equals(OURS) || want == null && List.of("UNCHECKED", "REFUSED", "DAMAGED").contains(got.name);
         boolean same = want != null && want.name.equals(got.name) && nameless(want.text).equals(got.text);
         if (!same && !own && !(strict && List.of("DAMAGED", "REFUSED").contains(got.name))) {
-            if (got.name.equals("TOLD")) { COMPARED.merge("not compared yet", 1, Integer::sum); return null; }
             String other = "other error" + "\n    Orekit " + (want == null ? java : want) + "\n    Rust   " + got;
             OTHER.merge((want == null ? java.getClass().getSimpleName() : want.name) + " / " + got.name, other, (first, next) -> first);
             return other;
@@ -166,7 +165,7 @@ public final class RustErrors {
         return CELL.matcher(rust.replaceAll("(?m)^error\\|[^|\n]*\\|!", "error|!")).replaceAll(m -> {
             String w = next[0] < want.size() ? want.get(next[0]++) : "", got = m.group();
             boolean same = DATE.matcher(w).replaceAll("").equals(DATE.matcher(got).replaceAll("")) && !w.equals("!UNCHECKED");
-            boolean own = w.startsWith("!" + OURS + "!") || w.equals("!UNCHECKED") && List.of("!UNCHECKED", "!REFUSED", "!DAMAGED").contains(got) || !w.isEmpty() && List.of("!DAMAGED", "!TOLD").contains(got);
+            boolean own = w.startsWith("!" + OURS + "!") || w.equals("!UNCHECKED") && List.of("!UNCHECKED", "!REFUSED", "!DAMAGED").contains(got) || !w.isEmpty() && got.equals("!DAMAGED");
             if (same || own) COMPARED.merge(same ? w.split("!")[1] : "(" + got.substring(1) + ")", 1, Integer::sum);
             return Matcher.quoteReplacement(same || own ? w : got);
         });
@@ -191,10 +190,9 @@ public final class RustErrors {
 
     /** What is different between two lines with errors at the same place, both as {@link #line} makes them; {@code null} if nothing is. */
     static String difference(String java, String rust) {
-        String none = rust == null ? "no error is kept yet" : name(rust).equals("TOLD") ? "not compared yet" : null;
         boolean same = rust != null && nameless(java).equals(rust), own = rust != null && name(java).equals(OURS) || rust != null && name(java).equals("UNCHECKED") && List.of("UNCHECKED", "REFUSED", "DAMAGED").contains(name(rust));
-        if (none == null && !same && !own) return "other error" + "\n    Orekit " + java + "\n    Rust   " + rust;
-        COMPARED.merge(none != null ? none : same ? name(java) : "(" + name(rust) + ")", 1, Integer::sum);
+        if (!same && !own) return "other error" + "\n    Orekit " + java + "\n    Rust   " + rust;
+        COMPARED.merge(same ? name(java) : "(" + name(rust) + ")", 1, Integer::sum);
         return null;
     }
 

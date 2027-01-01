@@ -141,6 +141,8 @@ pub(super) struct Hatanaka<'a> {
     given: usize,
     /// Whether one of them is there twice.
     twice: bool,
+    /// Whether the last epoch had no satellites, after which Orekit cannot go on.
+    stuck: bool,
     /// Number of the last line read, and whether it is the first one of the header.
     line: u32,
     /// Uncompressed lines not yet given, and where the next one starts.
@@ -183,7 +185,7 @@ impl<'a> Hatanaka<'a> {
         if !matches!(version, Some(100 | 300)) { return unsupported(Orekit::UnsupportedFileFormat, Fault::Own); }
         if text(&first, 60, 20) != "CRINEX VERS   / TYPE" || text(&second, 60, 18) != "CRINEX PROG / DATE" { return unsupported(Orekit::NotASupportedHatanakaCompressedFile, Fault::Own); }
         Ok(Self { lines, old: version == Some(100), in_header: true, types: [0; 26], most_satellites: 500, epoch: Vec::new(), list: Vec::new(), clock: None,
-            satellites: Vec::new(), current: Vec::new(), given: 0, twice: false, line: 2, out: Vec::new(), at: 0, others: Others::default() })
+            satellites: Vec::new(), current: Vec::new(), given: 0, twice: false, stuck: false, line: 2, out: Vec::new(), at: 0, others: Others::default() })
     }
 
     /// The next uncompressed line, without trailing blanks; `Ok(None)` at the end.
@@ -229,6 +231,7 @@ impl<'a> Hatanaka<'a> {
 
     /// Uncompresses a header line, an epoch line or the lines of a satellite, each followed by a line feed; false at the end.
     fn section(&mut self, how: &mut Reading) -> Option<bool> {
+        if self.stuck { return None; }
         if self.given < self.current.len() { self.satellite(how)?; return Some(true); }
         if self.lines.0.is_empty() {
             if self.in_header && self.line > 2 { self.next(how)?; }
@@ -306,8 +309,7 @@ impl<'a> Hatanaka<'a> {
             let Some(d) = &mut self.clock else { return self.wrong(how, self.line, clock) };
             d.accept(clock.parse().ok()?);
         }
-        // Orekit cannot go on after an epoch without satellites
-        if n == 0 && !self.lines.0.is_empty() { return None; }
+        self.stuck = n == 0 && !self.lines.0.is_empty();
         self.given = 0;
         self.current.clear();
         self.twice = false;

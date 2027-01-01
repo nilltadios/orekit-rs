@@ -2,7 +2,7 @@
 use super::osculating::{converted, Orbit, SEARCH};
 use super::{first, points_of, Auxiliary, Motion, Partials, State};
 use crate::analytical::flight;
-use crate::errors::Error;
+use crate::errors::{Error, Hipparchus};
 use crate::events::{Effect, Watching};
 use crate::orbits::{self, Anomaly};
 use crate::propagation::observed::{Flow, Host};
@@ -105,7 +105,11 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
             orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(new.orbit.variables, averaged.mu()).and_then(|o| Orbit::of(&o))?;
             averaged.keep_reach(reach);
             self.lacks_terms = !terms.borrow_mut().keep(averaged.tesseral.as_ref());
-            if self.lacks_terms { return Ok(None); }
+            if self.lacks_terms {
+                // Orekit interpolates between none
+                self.motion.why.get_or_insert_with(|| Hipparchus::EmptyInterpolationSample.into());
+                return Ok(None);
+            }
         }
         Ok(Some(orbit.state(new.mass)))
     }

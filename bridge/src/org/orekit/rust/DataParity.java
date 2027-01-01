@@ -218,21 +218,31 @@ public final class DataParity {
     static TimeFilesParity.Outcome orientation(String name, List<Path> places, IERSConventions c) {
         RustErrors.CLOCK.set(clock);
         TimeFilesParity.Outcome o = TimeFilesParity.compare(name + " " + c, List.of(""), () -> orekit(places, c), () -> rust(places, c));
-        if (!o.kind().contains("Rust only")) return o;
+        byte[] want = null;
+        RuntimeException thrown = null;
+        try { want = orekit(places, c); } catch (RuntimeException e) { thrown = e; }
+        // both may fail, but Rust for a file that Orekit leaves out
+        if (!o.kind().contains("Rust only") && !(o.kind().equals("different") && thrown != null)) return o;
         try {
-            byte[] want = orekit(places, c);
             List<String> left = new ArrayList<>();
             while (true) try {
                 if (left.stream().anyMatch(why -> EopFilesParity.MISREAD.stream().anyMatch(why::contains))) return new TimeFilesParity.Outcome("refused by Rust only (Orekit misreads units)", 0, null);
                 if (Arrays.equals(want, rust(places, c))) return new TimeFilesParity.Outcome("refused by Rust only (Orekit leaves out a file)", 0, null);
+                if (thrown != null) return new TimeFilesParity.Outcome("different", 0, name + " " + c + ": only Rust reads it without " + left + ", Orekit: " + thrown);
                 // it also leaves out the files of the same folder that it would have read after that one
                 return Arrays.equals(orekit(places, c), rust(places, c)) ? new TimeFilesParity.Outcome("refused by Rust only (Orekit leaves out a file and those after it)", 0, null) : new TimeFilesParity.Outcome("different", 0, name + " " + c + ": without " + left + "\n  Orekit " + TimeFilesParity.excerpt(want, rust(places, c)) + "\n  Rust " + TimeFilesParity.excerpt(rust(places, c), want));
             } catch (IOException e) {
+                if (thrown != null && !left.isEmpty() && RustErrors.difference(thrown, null, false) == null) return new TimeFilesParity.Outcome("refused by both, by Rust also before (Orekit leaves out a file)", 0, null);
                 // Orekit gives a history without any days then
-                if (want.length == 0 && e.getMessage().endsWith(": there is no file with Earth orientation")) return new TimeFilesParity.Outcome("refused by Rust only (no days in Orekit)", 0, null);
+                if (want != null && want.length == 0 && e.getMessage().endsWith(": there is no file with Earth orientation")) return new TimeFilesParity.Outcome("refused by Rust only (no days in Orekit)", 0, null);
                 String why = TimeFilesParity.damage(e.getMessage());
-                Path file = Pattern.compile(Pattern.quote(TREES.toString()) + "/[^\\s:]*").matcher(why).results().map(m -> Path.of(m.group())).findFirst().orElse(Path.of(""));
-                if (!file.startsWith(TREES) || !Files.isRegularFile(file)) return new TimeFilesParity.Outcome("different", 0, name + " " + c + ": only Orekit reads it (" + want.length + " bytes), Rust: " + e.getMessage() + ", without " + left);
+                Path file = Pattern.compile(Pattern.quote(TREES.toString()) + "/[^\\s:,]*").matcher(why).results().map(m -> Path.of(m.group())).findFirst().orElse(Path.of(""));
+                // Orekit's message does not say which file wants a realization of the ITRF that there is not
+                java.util.regex.Matcher frame = Pattern.compile("ITRF frame (ITRF-\\d+) not found").matcher(why);
+                if (frame.find()) for (Path place : places) try (Stream<Path> all = Files.walk(place)) {
+                    file = all.filter(f -> f.getFileName().toString().startsWith("itrf-versions") || ORIENTATION.matcher(f.getFileName().toString()).matches()).filter(f -> names(f, frame.group(1))).findFirst().orElse(file);
+                }
+                if (!file.startsWith(TREES) || !Files.isRegularFile(file)) return new TimeFilesParity.Outcome("different", 0, name + " " + c + ": only Orekit reads it (" + (want == null ? thrown : want.length + " bytes") + "), Rust: " + e.getMessage() + ", without " + left);
                 left.add(why);
                 // Orekit skips lines with leap seconds that it cannot read, but not the file, unless the two dates of a line differ
                 java.util.regex.Matcher line = Pattern.compile(" line (\\d+): cannot read (?! \\d{4} [A-Z]{3} +\\d+ =JD [ \\d.]{9} )").matcher(why);
@@ -254,6 +264,16 @@ public final class DataParity {
                 }
             }
         } catch (IOException e) { throw new UncheckedIOException(e); }
+    }
+
+    /** Whether a file, which may be compressed, has the name of a realization of the ITRF, whose year may have two digits. */
+    private static boolean names(Path file, String frame) {
+        try {
+            byte[] content = Files.readAllBytes(file);
+            for (int k = file.getFileName().toString().split("\\.gz", -1).length - 1; k > 0; k--) content = new java.util.zip.GZIPInputStream(new ByteArrayInputStream(content)).readAllBytes();
+            String text = new String(content, StandardCharsets.ISO_8859_1), year = frame.substring(5);
+            return Pattern.compile("ITRF[- ]?(" + year + "|" + year.substring(Math.max(0, year.length() - 2)) + ")(?!\\d)").matcher(text).find();
+        } catch (IOException e) { return false; }
     }
 
     static final Pattern LEAPS = Pattern.compile("(tai-utc.*\\.dat|UTC-TAI.*\\.history|LeapSecond.*\\.dat)(\\.gz)?"), ORIENTATION = Pattern.compile("(finals|eopc04|bulletin[ab]).*");

@@ -283,7 +283,7 @@ A function that takes `&mut dyn Propagator` works with all of them, and a list m
 ```rust
 fn passes<'a>(satellite: &mut dyn Propagator<'a>, scene: &Scene, node: &Detector, hours: f64) -> Result<Vec<Epoch>, Error> {
     let (mut found, mut recorder) = (Vec::new(), Recorder::default());
-    let start = satellite.start().ok_or(Error::NoState)?;
+    let start = satellite.start().ok_or(Orekit::InitialStateNotSpecifiedForOrbitPropagation)?;
     let mut heard = |event: &Event| { found.push(event.state.date); Ok(Answer::Continue) };
     let events = Events { scene, detectors: std::slice::from_ref(node), handler: &mut heard };
     let end = satellite.go(start.shifted(3600.0 * hours), Along { steps: Some(&mut recorder), events: Some(events), keep: true })?;

@@ -38,6 +38,8 @@ public final class TimeFilesParity {
         try { got = rust.read(); } catch (IOException e) { message = e.getMessage(); } catch (Exception e) { return new Outcome("failed", 0, name + ": " + e); }
         String why = message;
         if (want == null && got == null) {
+            // Java finds the damage of an entry of a ZIP archive only at its end, and perhaps something wrong in it before
+            if (why.contains(".zip!/") && (why.endsWith(": this file is damaged") || why.endsWith(": unexpected end of the file"))) return new Outcome("refused by both, a damaged archive by Rust", 0, null);
             String difference = RustErrors.difference(thrown, null, true);
             return difference == null ? new Outcome("refused by both", 0, null) : new Outcome("different", 0, name + ": " + difference);
         }
