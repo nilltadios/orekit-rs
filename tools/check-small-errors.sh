@@ -2729,6 +2729,7 @@ try LocalFrames $m "p.norm() - Ellipsoid::WGS84.radius" "p.norm() - 6371000.0"
 CASES=4000
 m=src/time/scales.rs
 try TimeFiles $m "div_euclid(1440)" "div_euclid(1441)"
+try TimeFiles $m ".or(self.only()).map_or(TimeOffset::ZERO, |l| l.at_utc(" ".map_or(TimeOffset::ZERO, |l| l.at_utc("
 CASES=
 m=src/refraction.rs
 try Magnetic $m "elevation < lowest => at_lowest" "elevation < lowest - 1e-6 => at_lowest"

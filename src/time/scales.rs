@@ -129,7 +129,7 @@ impl Utc {
         let mjd = t.date.mjd();
         let in_day = TimeOffset::new(t.hour as i64 * 3600 + t.minute as i64 * 60, 0) + t.second;
         let utc_day = mjd + (t.hour * 60 + t.minute - from_utc).div_euclid(1440);
-        self.leaps.iter().rev().find(|l| l.mjd <= utc_day).map_or(TimeOffset::ZERO, |l| l.at_utc(mjd, in_day))
+        self.leaps.iter().rev().find(|l| l.mjd <= utc_day).or(self.only()).map_or(TimeOffset::ZERO, |l| l.at_utc(mjd, in_day))
     }
 
     /// The leap in progress at `date`, if any.
@@ -275,5 +275,15 @@ mod tests {
         let future = gmst.offset_from_tai(Epoch::FUTURE_INFINITY);
         assert_eq!(past.seconds, -55809);
         assert_eq!(future.seconds, 55808);
+    }
+
+    #[test]
+    fn a_history_of_one_entry_holds_before_it_both_ways() {
+        let utc = Utc::parse_tai_utc_dat(" 1961 JAN  1 =JD 2437300.5  TAI-UTC=   1.4000000 S + (MJD - 37300.) X 0.000864 S").unwrap();
+        let day = DateTime { date: Date::new(1957, 10, 1).unwrap(), hour: 0, minute: 0, second: TimeOffset::ZERO };
+        let date = Scale::Utc(&utc).to_epoch(&day);
+        // 1.4 s - 1188 days of 0.000864 s
+        assert_eq!(date.since_exact(Scale::Tai.to_epoch(&day)), TimeOffset::new(0, 373_568_000_000_000_000));
+        assert_eq!(Scale::Utc(&utc).to_date_time(date), day);
     }
 }

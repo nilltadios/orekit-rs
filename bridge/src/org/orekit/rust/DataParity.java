@@ -238,7 +238,12 @@ public final class DataParity {
                     List<String> lines = new ArrayList<>(new String(content, StandardCharsets.ISO_8859_1).lines().toList());
                     lines.remove(Integer.parseInt(line.group(1)) - 1);
                     content = String.join("\n", lines).getBytes(StandardCharsets.ISO_8859_1);
-                    for (int k = 0; k < layers; k++) content = zipped(Seeds.random(k), content);
+                    // once, as a second copy would join its first line to the last one, which has no end any more
+                    for (int k = 0; k < layers; k++) {
+                        ByteArrayOutputStream out = new ByteArrayOutputStream();
+                        try (OutputStream one = new GZIPOutputStream(out)) { one.write(content); }
+                        content = out.toByteArray();
+                    }
                     Files.write(file, content);
                     continue;
                 }

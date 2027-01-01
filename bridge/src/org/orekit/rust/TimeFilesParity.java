@@ -9,6 +9,7 @@ import java.util.stream.*;
 import org.orekit.data.*;
 import org.orekit.rust.RustDates.LeapFormat;
 import org.orekit.time.*;
+import org.orekit.utils.IERSConventions;
 
 /**
  * Compares leap seconds from {@code UTC-TAI.history}, AGI files and Bulletins A, dates from binary time codes, and the content of {@code .Z} files with Orekit: files of
@@ -177,6 +178,37 @@ public final class TimeFilesParity {
             text.append(String.format(" %4d %s %2d   %.1f   %11s     %5d.%s  %s\n", d.getYear(), MONTHS[d.getMonth() - 1].toUpperCase(), d.getDay(), d.getMJD() + 2400000.5, drift ? String.format("%.7f", r.nextDouble() * 10) : r.nextInt(5, 60) + ".0", r.nextInt(37000, 60000), r.nextInt(3), drift ? List.of("0.001296", "0.0011232", "0.002592", "2.592e-3").get(r.nextInt(4)) : "0.0"));
         }
         return text.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** Dates in UTC with one to three leap seconds, half of them before 1968, many dates before the first. A history of one entry holds for all dates in Orekit, also for those before it. */
+    static Outcome few(int i, Path root) {
+        SplittableRandom r = Seeds.random(i);
+        int n = r.nextInt(1, 4), first = r.nextBoolean() ? r.nextInt(37300, 39800) : r.nextInt(41317, 58000);
+        StringBuilder text = new StringBuilder(n + "\n");
+        for (int k = 0, mjd = first; k < n; k++, mjd += r.nextInt(1, 900)) {
+            DateComponents d = new DateComponents(DateComponents.MODIFIED_JULIAN_EPOCH, mjd);
+            boolean drift = r.nextBoolean();
+            text.append(String.format(" %4d %s %2d   %.1f   %11s     %5d.0  %s\n", d.getYear(), MONTHS[d.getMonth() - 1].toUpperCase(), d.getDay(), mjd + 2400000.5, drift ? String.format("%.7f", r.nextDouble() * 10) : r.nextInt(5, 60) + ".0", r.nextInt(37000, 60000), drift ? List.of("0.001296", "0.0011232", "0.002592").get(r.nextInt(3)) : "0.0"));
+        }
+        List<String> dates = IntStream.range(0, 40).mapToObj(k -> {
+            DateComponents d = new DateComponents(DateComponents.MODIFIED_JULIAN_EPOCH, first + (k % 4 == 0 ? r.nextInt(-2, 3) : r.nextInt(-6000, 6000)));
+            return k % 3 == 0 ? d.toString() : d + String.format("T%02d:%02d:%02d.%03dZ", k % 4 == 0 ? r.nextInt(2) * 23 : r.nextInt(24), r.nextInt(60), r.nextInt(60), r.nextInt(1000));
+        }).toList();
+        byte[] file = text.toString().getBytes(StandardCharsets.UTF_8);
+        Path folder = root.resolve("few" + i);
+        try {
+            Files.createDirectories(folder);
+            Files.write(folder.resolve("LeapSecond.dat"), file);
+            for (String name : List.of("regular-data/itrf-versions.conf", "rapid-data-columns/finals2000A.daily")) { Path from = Path.of(System.getProperty("orekit.repo"), "src/test/resources", name); Files.copy(from, folder.resolve(from.getFileName()), StandardCopyOption.REPLACE_EXISTING); }
+            TimeScale utc = TimeScales.of(new AGILeapSecondFilesLoader("^LeapSecond\\.dat$", manager(List.of(file), "LeapSecond.dat")).loadOffsets(), (c, s) -> List.of()).getUTC();
+            try (RustContext c = RustEarthFrames.data(List.of(folder), IERSConventions.IERS_2010, false, RustReading.likeOrekit())) {
+                return compare("few " + i + "\n" + text, List.of(), () -> dates.stream().map(d -> new String(line(new AbsoluteDate(d, utc)))).collect(Collectors.joining("\n")).getBytes(StandardCharsets.UTF_8), () -> {
+                    List<String> l = new ArrayList<>();
+                    for (String d : dates) l.add(new String(line(RustDates.iso8601(c, d))));
+                    return String.join("\n", l).getBytes(StandardCharsets.UTF_8);
+                });
+            }
+        } catch (Exception e) { return new Outcome("failed", 0, "few " + i + ": " + e); } finally { DataParity.clear(folder); }
     }
 
     /** Several bulletins of one history, each with final values, rapid values and predictions; now and then one is missing. */
@@ -361,6 +393,8 @@ public final class TimeFilesParity {
             report("dates of ISO 8601", IntStream.range(0, 10 * n).parallel().mapToObj(i -> iso(Seeds.random(i)))
                 .map(d -> compare(d, List.of(), () -> line(new AbsoluteDate(d, SCALES.getUTC())), () -> line(RustDates.iso8601(c, d)))));
         }
+        Path root = Files.createDirectories(Path.of("target/time-files").toAbsolutePath());
+        report("dates with few leap seconds", IntStream.range(0, n / 50).parallel().mapToObj(i -> few(i, root)));
         List<byte[]> compressed = new ArrayList<>();
         for (Path f : files(".*[.]Z")) compressed.add(Files.readAllBytes(f));
         report(".Z files of the tests", compressed.parallelStream().map(f -> compare("file", List.of(), () -> orekitContent(f), () -> RustDates.uncompress(f))));
