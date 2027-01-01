@@ -49,7 +49,13 @@ public final class RustErrors {
 
     /** The name and the text of an exception that has a message of Orekit or Hipparchus; {@code null} for others. */
     static Error of(Throwable java) {
-        return java instanceof LocalizedException e && e.getSpecifier() instanceof Enum<?> message ? new Error(message.name(), java.getMessage()) : null;
+        // Orekit has an interface of its own with the name of that of Hipparchus
+        Object message = switch (java) {
+            case LocalizedException e -> e.getSpecifier();
+            case org.orekit.errors.LocalizedException e -> e.getSpecifier();
+            default -> null;
+        };
+        return message instanceof Enum<?> m ? new Error(m.name(), java.getMessage()) : null;
     }
 
     /**
