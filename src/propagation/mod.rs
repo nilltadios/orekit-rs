@@ -2,6 +2,7 @@
 pub(crate) mod dp853;
 pub(crate) mod events;
 pub mod field;
+mod faults;
 mod free;
 pub(crate) use free::{inertial, inertial_partials};
 mod gravity;
@@ -331,16 +332,16 @@ impl<'a, 'w> Motion<'a, 'w> {
 
     /// The same, or a motion without a central body, whose frame others have looked at.
     fn in_frame(laws: Laws<'a>, forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, mut watching: Option<&'w mut Watching<'a>>, orbits: bool) -> Result<Self, Failure> {
-        if let (Some(seen), Some(w)) = (forces.seen, &mut watching) { w.within(seen, orbits).map_err(Failure::Frame)?; }
-        if let Some(why) = forces.seen.filter(|_| orbits).and_then(|seen| seen.refuses(forces)) { return Err(Failure::Frame(why)); }
-        if forces.from_earth.is_some() && forces.seen.is_none() { return Err(Failure::Frame("the Earth attracts itself")); }
+        if let (Some(seen), Some(w)) = (forces.seen, &mut watching) { w.within(seen, orbits)?; }
+        if let Some(why) = forces.seen.filter(|_| orbits).and_then(|seen| seen.refuses(forces)) { return Err(Error::refused(why).into()); }
+        if forces.from_earth.is_some() && forces.seen.is_none() { return Err(Error::refused("the Earth attracts itself").into()); }
         let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
         let mut motion = Self { forces, free: None, variables, start, forward, end: if forward { f64::INFINITY } else { f64::NEG_INFINITY }, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, underivable: false, blind: false, margins: NO_MARGINS, lowest: f64::INFINITY, ends: None, cut: false,
             guide: None, scene: laws.map(|l| l.1), guided_from: usize::MAX, aside: None, unasked: None, tried: false, fault: None, reason: None, foreseen: false, slope: [0.0; 7], met: Rotation::IDENTITY };
         if let Some(more) = forces.more {
             motion.more = more.events();
-            motion.watchers = more.watching().map_err(unwatched)?;
-            if let Some(seen) = forces.seen { for w in motion.watchers.iter_mut().flatten() { w.within(seen, orbits).map_err(unwatched)?; } }
+            motion.watchers = more.watching()?;
+            if let Some(seen) = forces.seen { for w in motion.watchers.iter_mut().flatten() { w.within(seen, orbits)?; } }
             motion.burns |= more.burns();
         }
         if let Some((plan, scene)) = laws {
@@ -399,12 +400,20 @@ impl<'a, 'w> Motion<'a, 'w> {
     /// Why, if somebody looks: there is no state, or there is one and only a force or one of its detectors has no value there.
     fn why(&self) -> Failure {
         if let (false, Some(reason)) = (self.underivable, &self.reason) { return Failure::Because(reason.clone()); }
+        let looks = self.guide.iter().map(|g| &g.watching).chain(self.watchers.iter().flatten()).chain(self.watching.as_deref());
+        if let (false, Some(reason)) = (self.underivable, looks.filter_map(Watching::why).next()) { return Failure::Because(reason.clone()); }
         match self.fault {
             _ if self.underivable => Failure::NoDerivatives,
             Some(Fault::State) => Failure::Singular,
             None if self.left_range && !self.work.inside => Failure::Singular,
             _ => Failure::NoForce,
         }
+    }
+    /// Notes which force has no answer at a state, if one has none.
+    #[cold]
+    fn blame(&mut self, date: Epoch, y: &State) {
+        if self.reason.is_some() { return; }
+        if let Ok(y) = self.variables.to_cartesian(y, self.forces.mu) { self.reason = self.forces.fault(date, &y, &mut self.work); }
     }
     /// Nothing can go on, for a reason that is known.
     #[cold]
@@ -413,7 +422,6 @@ impl<'a, 'w> Motion<'a, 'w> {
 }
 
 #[cold]
-fn unwatched<E>(_: E) -> Failure { Failure::Because(Error::refused("a detector does not work with this propagation")) }
 
 /// The error for a mass that is used up.
 #[cold]
@@ -529,6 +537,7 @@ impl<'a> Motion<'a, '_> {
         if self.variables == Variables::Cartesian { self.passes(y[0], y[1], y[2]); }
         let rates = if self.variables == Variables::Cartesian { self.cartesian_slope(date, y, along) } else { self.element_rates(date, y, along) };
         if !rates.iter().fold(false, |none, r| none | r.is_nan()) { return rates; }
+        self.blame(date, y);
         if self.fault != Some(Fault::Force) { self.fault = Some(self.fault_at(date, trial, none, y)); }
         // from the start handlers still hear, and the first trial finds no state then
         self.left_range |= t != 0.0 && match self.fault { Some(Fault::State) => true, Some(Fault::Force) => self.variables != Variables::Cartesian, _ => false };
@@ -609,6 +618,7 @@ impl Problem<7> for Motion<'_, '_> {
             let inside = g.is_nan() && (matches!(force, Force::Solar(_)) || force.ends_inside());
             self.work.inside |= inside;
             self.left_range |= inside;
+            if inside { self.blame(date, &y); }
             return g;
         }
         let (Source::Sunlight(event), Some((light, ephemeris, earth))) = (source, &self.forces.sunlight) else { return f64::NAN };

@@ -21,7 +21,7 @@ impl Flight {
         if self.has_effects() { return Err(no_matrices()); }
         match (&self.theory, &self.given) {
             // the elements do not give a position
-            (Theory::Kepler(_), Some(start)) if start.position.x.is_nan() => return Err(Error::told("the elements give no position")),
+            (Theory::Kepler(_), Some(start)) if start.position.x.is_nan() => return Err(Error::refused("the elements give no position")),
             (Theory::Kepler(_), Some(start)) => kepler(start, dates, out),
             (Theory::EcksteinHechler(field), Some(start)) => eckstein_hechler(field, start, dates, out)?,
             (Theory::Navigation(satellite, frame), _) => gnss::partials::matrices_of(satellite, *frame, earth, dates, out)?,

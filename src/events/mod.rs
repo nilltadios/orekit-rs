@@ -39,6 +39,7 @@ pub use zone::{Cap, Footprint, Zone};
 pub(crate) use varied::Path;
 
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::errors::{Error, Orekit};
 use crate::ground::Station;
 use crate::math::Vector3;
 use crate::orbits::Anomaly;
@@ -199,23 +200,29 @@ pub enum Measure {
 #[derive(Clone, Copy, Debug)]
 pub struct Turn { pub angle: Angle, pub kind: Anomaly, pub value: f64, pub threshold: f64, pub max_calls: u32 }
 
+/// A date that is neither before nor after the others by more than `gap` seconds, with how much it is.
+#[cold]
+pub(crate) fn too_close(date: Epoch, [low, high]: [Epoch; 2], gap: f64, [before, after]: [f64; 2]) -> Error {
+    Error::new(Orekit::EventDateTooClose, [date.into(), low.into(), high.into(), gap.into(), before.into(), after.into()])
+}
+
 /// Dates in order.
 #[derive(Clone, Debug)]
 pub struct Dates { dates: Vec<Epoch>, /// The one given first, from which the search for the closest one starts and which is crossed increasing.
     first: usize }
 
 impl Dates {
-    /// As from adding them one after the other to a detector, before or after the earlier ones: `None` if they are closer
+    /// As from adding them one after the other to a detector, before or after the earlier ones: an error if they are closer
     /// than `gap` seconds or neither before nor after the others.
-    pub fn new(given: &[Epoch], gap: f64) -> Option<Self> {
+    pub fn new(given: &[Epoch], gap: f64) -> Result<Self, Error> {
         let mut dates: Vec<Epoch> = Vec::new();
         let mut first = 0;
         for &d in given {
             if dates.contains(&d) { continue; }
             let (Some(&low), Some(&high)) = (dates.first(), dates.last()) else { dates.push(d); continue };
-            if low.since(d) > gap { dates.insert(0, d); first += 1; } else if d.since(high) > gap { dates.push(d); } else { return None; }
+            if low.since(d) > gap { dates.insert(0, d); first += 1; } else if d.since(high) > gap { dates.push(d); } else { return Err(too_close(d, [low, high], gap, [low.since(d), d.since(high)])); }
         }
-        Some(Self { dates, first })
+        Ok(Self { dates, first })
     }
 
     /// `k` is the closest date found by the previous call.

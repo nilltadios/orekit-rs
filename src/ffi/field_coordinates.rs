@@ -62,7 +62,7 @@ fn turns<T: Row>(x: &mut Numbers, date: Epoch, exact: TimeOffset, p: &[f64; PLAI
     let [_, _, _, _, seconds, _, tolerance, sign] = *p;
     for turn in [a.revert(), a.after(b), a.without(b), a.shifted_by(dt), a.shifted_by(T::from(seconds)), FieldTurn::fixed(&a.plain()), FieldTurn::uniform(a.rotation, a.rate),
         FieldTurn::from(a.first()), FieldTurn::from(a.second()), FieldTurn::from_modified_rodrigues(rodrigues), FieldTurn::IDENTITY.after(a)] { r.turn(turn); }
-    match FieldTurn::aligning([u1, u2], [v1, v2], tolerance) { Some(t) => r.turn(t), None => r.nothing::<T>(10) }
+    match FieldTurn::aligning([u1, u2], [v1, v2], tolerance) { Ok(t) => r.turn(t), Err(_) => r.nothing::<T>(10) }
     for q in a.first().0 { r.all([q.v, q.d]); }
     for q in a.second().0 { r.all([q.v, q.d, q.dd]); }
     let (q, s) = (a.rotation, b.rotation);

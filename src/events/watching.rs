@@ -49,23 +49,23 @@ impl<'a> Watching<'a> {
     /// Fails if a detector needs more than position and velocity: shifted events and position angles are not found in
     /// numerical propagation. `rough` is the same scene with interpolated frames, which spares exact ones except around
     /// events; the results are the same without it.
-    pub fn new(scene: &'a Scene<'a>, rough: Option<&'a Scene<'a>>, detectors: &'a [Detector]) -> Result<Self, &'static str> {
+    pub fn new(scene: &'a Scene<'a>, rough: Option<&'a Scene<'a>>, detectors: &'a [Detector]) -> Result<Self, Error> {
         for d in detectors { d.measure.check(false)?; }
         Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, end: f64::INFINITY, own: Frame::Gcrf, seen: None, orbits: true, stopping: false, live: Vec::new(), sieves: Vec::new(), zeros: None,
             skies: [Epoch::J2000; 3].map(|d| [Sky::new(d), Sky::new(d)]), oldest: 0, broken: Broken::new(), ignored: Broken::new(), turned: None, alone: None })
     }
 
     /// Prepares for a satellite in another frame or without a central body, which then has no orbit.
-    pub(crate) fn within(&mut self, seen: Seen<'a>, orbits: bool) -> Result<(), &'static str> {
+    pub(crate) fn within(&mut self, seen: Seen<'a>, orbits: bool) -> Result<(), Error> {
         (self.own, self.orbits) = (seen.own(), orbits);
-        if !orbits && self.detectors.iter().any(|d| d.interval.needs_orbit()) { return Err("the check interval requires an orbit"); }
+        if !orbits && self.detectors.iter().any(|d| d.interval.needs_orbit()) { return Err(Error::refused("the check interval requires an orbit")); }
         if self.own != Frame::Gcrf {
-            if self.scene.ephemeris.is_none() && !seen.in_tree() { return Err("another frame than GCRF needs an ephemeris"); }
-            if self.detectors.iter().any(|d| d.measure.glides()) { return Err("extrema of latitude, longitude and angular separation need GCRF"); }
+            if self.scene.ephemeris.is_none() && !seen.in_tree() { return Err(Error::refused("another frame than GCRF needs an ephemeris")); }
+            if self.detectors.iter().any(|d| d.measure.glides()) { return Err(Error::refused("extrema of latitude, longitude and angular separation need GCRF")); }
             self.rough = None;
         }
         let rated = !seen.in_tree() || !self.detectors.iter().any(|d| d.measure.turns() && !d.measure.frozen());
-        if !(seen.fits(&self.scene.attitude) && (rated || seen.fits_with_rate(&self.scene.attitude))) { return Err("the attitude does not fit its frame"); }
+        if !(seen.fits(&self.scene.attitude) && (rated || seen.fits_with_rate(&self.scene.attitude))) { return Err(Error::refused("the attitude does not fit its frame")); }
         self.seen = Some(seen);
         Ok(())
     }
@@ -189,7 +189,7 @@ impl<'a> Watching<'a> {
     pub(crate) fn changed(&mut self, effect: &Effect, t: f64, y: &State, orbit: Orbit, mass: f64) -> Option<flight::State> {
         let (a, forward) = (orbit.values[0], self.forward);
         let (view, _) = self.view(self.start.shifted(t), y, Some(a), None);
-        effect.applied(&flight::State { date: view.date, orbit, mass }, &view, forward)
+        effect.applied(&flight::State { date: view.date, orbit, mass }, &view, forward).ok()
     }
 
     /// After an answer to the latest event that lets the propagation continue anyway.

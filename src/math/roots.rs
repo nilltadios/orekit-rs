@@ -1,4 +1,5 @@
 //! Root finding with a guaranteed bracket.
+use crate::errors::{Error, Hipparchus, Part};
 use crate::math::fast::{self, max, min};
 use crate::math::scalar::Scalar;
 
@@ -11,21 +12,57 @@ const SIZE: usize = 6;
 #[derive(Clone, Copy, Debug)]
 pub struct Accuracy { pub absolute: f64, pub relative: f64, pub value: f64 }
 
-/// The root itself as Hipparchus's solver gives it with its usual relative and function accuracy.
-pub fn solve(f: impl FnMut(f64) -> f64, min: f64, max: f64, absolute: f64, max_calls: u32) -> Option<f64> {
-    solve_to(f, (min, max), Accuracy { absolute, relative: 1e-14, value: 1e-15 }, max_calls)
+/// Why no root was found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NoRoot {
+    /// The step of a search is not positive.
+    Step(f64),
+    /// No step is allowed.
+    Steps,
+    /// The start of a search and one of its limits in the wrong order.
+    Limits([f64; 2]),
+    /// The middle of an interval, which is not inside of its ends.
+    Middle(f64, [f64; 2]),
+    /// The function has the same sign at both ends, or is not a number.
+    Sign([f64; 2], [f64; 2]),
+    /// This many calls of the function are not enough.
+    Calls(u32),
 }
 
-/// The root itself with any accuracy.
-pub fn solve_to(f: impl FnMut(f64) -> f64, (min, max): (f64, f64), accuracy: Accuracy, max_calls: u32) -> Option<f64> {
+impl From<NoRoot> for Error {
+    #[cold]
+    fn from(why: NoRoot) -> Self {
+        match why {
+            NoRoot::Step(step) => Self::new(Hipparchus::NumberTooSmallBoundExcluded, [step.into(), 0.into()]),
+            NoRoot::Steps => Self::new(Hipparchus::InvalidMaxIterations, [0.into()]),
+            NoRoot::Limits(ends) => Self::new(Hipparchus::EndpointsNotAnInterval, ends.map(Part::from)),
+            NoRoot::Middle(middle, [min, max]) => Self::new(Hipparchus::StartPointNotInInterval, [middle, min, max].map(Part::from)),
+            NoRoot::Sign([a, b], [fa, fb]) => Self::new(Hipparchus::NotBracketingInterval, [a, b, fa, fb].map(Part::from)),
+            NoRoot::Calls(most) => Self::new(Hipparchus::MaxCountExceeded, [most.into()]),
+        }
+    }
+}
+
+/// The root itself as Hipparchus's solver gives it with its usual relative and function accuracy.
+pub fn solve(f: impl FnMut(f64) -> f64, min: f64, max: f64, absolute: f64, max_calls: u32) -> Option<f64> {
+    solve_to(f, (min, max), Accuracy { absolute, relative: 1e-14, value: 1e-15 }, max_calls).ok()
+}
+
+/// The root itself with any accuracy, or why there is none.
+pub fn solve_to(f: impl FnMut(f64) -> f64, (min, max): (f64, f64), accuracy: Accuracy, max_calls: u32) -> Result<f64, NoRoot> {
     let (a, b) = bracket(f, min, max, accuracy, max_calls)?;
-    Some(if a.1.abs() < b.1.abs() { a.0 } else { b.0 })
+    Ok(if a.1.abs() < b.1.abs() { a.0 } else { b.0 })
 }
 
 /// Two points around a zero of `f` between `limits`, looked for on both sides of `start` in equal steps, as Hipparchus's
 /// `UnivariateSolverUtils.bracket` does. `None` if there is none.
-pub fn surround(mut f: impl FnMut(f64) -> f64, start: f64, [lower, upper]: [f64; 2], step: f64, max_steps: u32) -> Option<[f64; 2]> {
-    if step <= 0.0 || lower >= start || start >= upper { return None; }
+pub fn surround(f: impl FnMut(f64) -> f64, start: f64, limits: [f64; 2], step: f64, max_steps: u32) -> Option<[f64; 2]> { find_ends(f, start, limits, step, max_steps).ok() }
+
+/// The same, or why there are none.
+pub fn find_ends(mut f: impl FnMut(f64) -> f64, start: f64, [lower, upper]: [f64; 2], step: f64, max_steps: u32) -> Result<[f64; 2], NoRoot> {
+    if step <= 0.0 { return Err(NoRoot::Step(step)); }
+    if max_steps == 0 { return Err(NoRoot::Steps); }
+    for ends in [[lower, start], [start, upper]] { if ends[0] >= ends[1] { return Err(NoRoot::Limits(ends)); } }
     let (mut a, mut b, mut reach) = ((start, f64::NAN), (start, f64::NAN), 0.0);
     for i in 0..max_steps {
         if !(a.0 > lower || b.0 < upper) { break; }
@@ -34,40 +71,40 @@ pub fn surround(mut f: impl FnMut(f64) -> f64, start: f64, [lower, upper]: [f64;
         (a.0, b.0) = (max(start - reach, lower), min(start + reach, upper));
         (a.1, b.1) = (f(a.0), f(b.0));
         if i == 0 {
-            if a.1 * b.1 <= 0.0 { return Some([a.0, b.0]); }
+            if a.1 * b.1 <= 0.0 { return Ok([a.0, b.0]); }
         } else if a.1 * near_a.1 <= 0.0 {
-            return Some([a.0, near_a.0]);
+            return Ok([a.0, near_a.0]);
         } else if b.1 * near_b.1 <= 0.0 {
-            return Some([near_b.0, b.0]);
+            return Ok([near_b.0, b.0]);
         }
     }
-    None
+    Err(NoRoot::Sign([a.0, b.0], [a.1, b.1]))
 }
 
 /// Bracketing Brent solver of order 5, the same steps as Hipparchus's `BracketingNthOrderBrentSolver`. `f` must
 /// change sign between `min` and `max`. Returns the ends of an interval no wider than `accuracy` around the root,
 /// or `None` if there is no sign change or `max_calls` is exceeded.
 pub fn bracket_root(f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy: f64, max_calls: u32) -> Option<(Point, Point)> {
-    bracket(f, min, max, Accuracy { absolute: accuracy, relative: 0.0, value: 0.0 }, max_calls)
+    bracket(f, min, max, Accuracy { absolute: accuracy, relative: 0.0, value: 0.0 }, max_calls).ok()
 }
 
-fn bracket(mut f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy: Accuracy, max_calls: u32) -> Option<(Point, Point)> {
+fn bracket(mut f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy: Accuracy, max_calls: u32) -> Result<(Point, Point), NoRoot> {
     let mut calls = 0;
-    let mut f = |x: f64| { calls += 1; (calls <= max_calls).then(|| f(x)) };
+    let mut f = |x: f64| { calls += 1; if calls <= max_calls { Ok(f(x)) } else { Err(NoRoot::Calls(max_calls)) } };
     let start = min + 0.5 * (max - min);
-    if min >= max || start < min || max < start { return None; }
+    if min >= max || start < min || max < start { return Err(NoRoot::Middle(start, [min, max])); }
     let (mut x, mut y) = ([0.0; SIZE], [0.0; SIZE]);
     (x[0], x[1], x[2]) = (min, start, max);
     for i in [1, 0] {
         y[i] = f(x[i])?;
-        if y[i] == 0.0 { return Some(((x[i], y[i]), (x[i], y[i]))); }
+        if y[i] == 0.0 { return Ok(((x[i], y[i]), (x[i], y[i]))); }
     }
     let (mut points, mut change);
     if y[0] * y[1] < 0.0 { (points, change) = (2, 1); } else {
         y[2] = f(x[2])?;
-        if y[2] == 0.0 { return Some(((x[2], y[2]), (x[2], y[2]))); }
+        if y[2] == 0.0 { return Ok(((x[2], y[2]), (x[2], y[2]))); }
         // also refuses a function that is not a number
-        if !matches!((y[1] * y[2]).partial_cmp(&0.0), Some(std::cmp::Ordering::Less)) { return None; }
+        if !matches!((y[1] * y[2]).partial_cmp(&0.0), Some(std::cmp::Ordering::Less)) { return Err(NoRoot::Sign([min, max], [y[0], y[2]])); }
         (points, change) = (3, 2);
     }
     let (mut a, mut b) = ((x[change - 1], y[change - 1]), (x[change], y[change]));
@@ -77,7 +114,7 @@ fn bracket(mut f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy: Accuracy
     let (mut age_a, mut age_b) = (0, 0);
     loop {
         let width = accuracy.absolute + accuracy.relative * fast::max(a.0.abs(), b.0.abs());
-        if b.0 - a.0 <= width || fast::max(a.1.abs(), b.1.abs()) < accuracy.value || a.0.next_up() >= b.0 { return Some((a, b)); }
+        if b.0 - a.0 <= width || fast::max(a.1.abs(), b.1.abs()) < accuracy.value || a.0.next_up() >= b.0 { return Ok((a, b)); }
         // aim beyond zero to move an end that has not moved for a while
         let target = if age_a >= 2 {
             let p = age_a - 2;
@@ -101,7 +138,7 @@ fn bracket(mut f: impl FnMut(f64) -> f64, min: f64, max: f64, accuracy: Accuracy
             a.0 + 0.5 * (b.0 - a.0)
         });
         let value = f(next)?;
-        if value == 0.0 || value.abs() < accuracy.value { return Some(((next, value), (next, value))); }
+        if value == 0.0 || value.abs() < accuracy.value { return Ok(((next, value), (next, value))); }
         if points > 2 && to - from != points {
             // drop the points that were not used
             points = to - from;

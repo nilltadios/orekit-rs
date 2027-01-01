@@ -190,13 +190,13 @@ impl J2Effect {
     /// The orbit with the effect, on which only the central body then acts.
     pub fn apply(&self, date: Epoch, orbit: &Orbit) -> Option<Orbit> {
         if date <= self.date && !self.before { return Some(*orbit); }
-        let o = orbit.convert(Variables::Equinoctial(Anomaly::True))?;
+        let o = orbit.convert(Variables::Equinoctial(Anomaly::True)).ok()?;
         let [a, ex, ey, hx, hy, _] = o.values;
         let dt = date.since(self.date);
         let along = (self.perigee_rate + self.node_rate) * dt;
         let ((s, c), (sn, cn)) = (sin_cos(along), sin_cos(self.node_rate * dt));
-        let longitude = o.angle(Anomaly::True)?.0 + along;
-        Orbit::new(Variables::Equinoctial(Anomaly::True), [a, ex * c - ey * s, ex * s + ey * c, hx * cn - hy * sn, hx * sn + hy * cn, longitude], o.mu)?.convert(orbit.variables)
+        let longitude = o.angle(Anomaly::True).ok()?.0 + along;
+        Orbit::new(Variables::Equinoctial(Anomaly::True), [a, ex * c - ey * s, ex * s + ey * c, hx * cn - hy * sn, hx * sn + hy * cn, longitude], o.mu).ok()?.convert(orbit.variables).ok()
     }
 }
 

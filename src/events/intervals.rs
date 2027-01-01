@@ -27,7 +27,7 @@ impl Interval {
     /// The interval that a detector would have at this state of a propagator, for tests and for detectors of one's own.
     pub fn at_state(&self, scene: &Scene, tree: &Tree, state: &State, forward: bool) -> Result<f64, Error> {
         let own = tree.for_events(state.frame).ok_or_else(|| Error::refused("intervals look at states in GCRF, TEME or the frame of a body only"))?;
-        let lookout = Lookout::new(scene, &[], own, true, forward).map_err(Error::refused)?;
+        let lookout = Lookout::new(scene, &[], own, true, forward)?;
         let limit = lookout.look(state, |view| self.at(view, forward));
         // near the horizon of a station nobody asks for the orbit
         if lookout.broken() || limit.is_nan() && state.orbit().is_none() { Err(Orekit::UndefinedOrbit.into()) } else { Ok(limit) }

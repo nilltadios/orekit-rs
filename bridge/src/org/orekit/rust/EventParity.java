@@ -583,7 +583,9 @@ public final class EventParity {
     record Asked(String kind, World world, Both both, Response response) {
         Detector rust() { return new Detector(both.rust, world.interval, world.s.getThreshold(), world.s.getMaxIterationCount(), response); }
     }
-    record Result(List<Event> events, String error) { }
+    record Result(List<Event> events, String error, RuntimeException why) {
+        Result(List<Event> events, String error) { this(events, error, null); }
+    }
 
     /** Orekit's detector, which writes down what it finds. */
     static EventDetector recording(Asked a, int index, List<Event> log, boolean[] stopped) {
@@ -628,7 +630,7 @@ public final class EventParity {
             return new Result(log, null);
         } catch (Stalled e) {
             return new Result(List.of(new Event(0, 0, e.date, Change.FAILED)), "repeated zero interval");
-        } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { if (ONE >= 0) e.printStackTrace(System.out); return new Result(List.of(new Event(0, 0, null, Change.FAILED)), reasons(e)); }
+        } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { if (ONE >= 0) e.printStackTrace(System.out); return new Result(List.of(new Event(0, 0, null, Change.FAILED)), reasons(e), e); }
     }
 
     /** What it says, and what the exceptions that led to it say: a search for a root hides why it ended. */
@@ -649,7 +651,7 @@ public final class EventParity {
     record Tools(RustContext ctx, RustEphemeris planets, List<RustMagneticField.Models> magnetic) { }
 
     /** Counts for one kind of detector. */
-    static final class Count { long cases, events, stops, failed, borders, tangents, refused, bad; String first; }
+    static final class Count { long cases, events, stops, failed, borders, tangents, refused, bad, texts; String first, text; }
 
     /** Whether Orekit could not compute the rate of an attitude that points to the Earth, which it does for some orbits even if nothing needs the rate (F75). */
     static boolean refused(AttitudeProvider law, String error) { return law instanceof GroundPointing && error != null && error.contains("is larger than the maximum (0)"); }
@@ -658,13 +660,16 @@ public final class EventParity {
         Result want = java(c);
         if (refused(c.law, want.error)) { synchronized (n) { n.refused++; } return List.of(); }
         List<Event> got;
-        try { got = settle(rust(t, c)); } catch (IllegalArgumentException e) { got = null; }
+        String error = null;
+        try { got = settle(rust(t, c)); error = RustErrors.noted(t.ctx).get(0); } catch (IllegalArgumentException e) { got = null; }
+        String other = want.why == null || got == null ? null : RustErrors.difference(RustErrors.line(want.why), error);
         List<Event> events = settle(want.events);
         boolean failed = !events.isEmpty() && events.getFirst().change() == Change.FAILED;
         boolean same = got != null && got.size() == events.size() && (failed && events.getFirst().date() == null ? got.getFirst().change() == Change.FAILED : got.equals(events));
         synchronized (n) {
             n.cases++; n.events += failed ? 0 : events.size();
             if (failed) n.failed++;
+            if (other != null && n.texts++ == 0) n.text = what + " " + c.satellite.motion + ", " + c.detectors.stream().map(Asked::kind).toList() + ": " + other;
             if (!failed && !events.isEmpty() && events.getLast().change() == Change.STOPPED) n.stops++;
             if (!same) {
                 String text = what + " " + c.satellite.motion + (c.from.isBefore(c.to) ? " forward" : " backward") + ", " + c.detectors.stream().map(Asked::kind).toList() + describe(events, got) + (want.error == null ? "" : " (" + want.error + ")");
@@ -1036,11 +1041,13 @@ public final class EventParity {
                     long seed = 1_000_003L * kind.hashCode() + i + 1_000_000_007L * series;
                     try { one(t, kind, seed, n, "case " + i + ", "); } catch (Exception | Error e) { synchronized (n) { if (n.bad++ == 0) { n.first = "case " + i + ": " + e; e.printStackTrace(); } } }
                 });
-                bad += n.bad;
+                bad += n.bad + n.texts;
+                if (n.texts > 0) System.out.println("FAIL " + n.texts + " other errors of " + kind + ", first: " + n.text);
                 System.out.printf("%-4s %s: %,d propagations (%,d from or to an event, %,d tangent, %,d stopped, %,d failed, %,d left out for their attitude), %,d events, %,d propagations differ, %.1f s%n%s", n.bad == 0 ? "PASS" : "FAIL", kind,
                     n.cases, n.borders, n.tangents, n.stops, n.failed, n.refused, n.events, n.bad, (System.nanoTime() - began) / 1e9, n.bad == 0 ? "" : "  first: " + n.first + "\n");
             }
         }
+        System.out.println(RustErrors.compared());
         System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " PROPAGATIONS DIFFER");
         System.exit(bad == 0 ? 0 : 1);
     }

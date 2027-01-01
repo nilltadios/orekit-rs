@@ -148,10 +148,14 @@ fn missing() -> Error { Error::unchecked("a place or a direction that is no numb
 impl Ephemeris {
     /// Why a frame at a plain date has no numbers: the first body from it up to the Earth that the ephemeris does not have then.
     #[cold]
-    fn undefined(&self, BodyFrame { center, axes }: BodyFrame, at: Moment) -> Error {
+    fn undefined(&self, frame: BodyFrame, at: Moment) -> Error { self.fault_of(frame, at).unwrap_or_else(missing) }
+
+    /// The same, if there is such a body.
+    #[cold]
+    pub(crate) fn fault_of(&self, BodyFrame { center, axes }: BodyFrame, at: Moment) -> Option<Error> {
         let other = match axes { BodyAxes::Rotating { other, .. } | BodyAxes::L1(other) | BodyAxes::L2(other) => Some(other), _ => None };
         let up = |from: Option<Center>| std::iter::successors(from, |c| (*c != Center::Earth).then(|| c.parent()));
-        up(Some(center)).chain(up(other)).filter_map(Center::track).find_map(|body| self.fault(body, at)).unwrap_or_else(missing)
+        up(Some(center)).chain(up(other)).filter_map(Center::track).find_map(|body| self.fault(body, at))
     }
 
     /// The first `N` of position, velocity and acceleration of a point from the one it hangs below, along ICRF.

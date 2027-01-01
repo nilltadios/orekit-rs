@@ -15,6 +15,7 @@ use crate::math::lanes::Lanes;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::orbits::{is_fall, mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian, Orbit};
 use crate::propagation::{Seen, Variables};
+use crate::propagator::nowhere;
 use crate::time::Epoch;
 use crate::tle::{self, ResonanceCursor, Sgp4};
 use std::cell::Cell;
@@ -69,32 +70,34 @@ impl<'a> Fleet<'a> {
         match self { Self::Tle(_) => tle::MU, Self::Kepler { mu, .. } | Self::BrouwerLyddane { mu, .. } | Self::EcksteinHechler { mu, .. } => *mu }
     }
 
-    /// `None` where the model stops working. Decaying two-line elements can also give NaN, which Orekit accepts.
-    pub(super) fn at(&self, satellite: usize, date: Epoch, cursor: &mut ResonanceCursor) -> Option<Place> {
+    /// An error where the model stops working. Decaying two-line elements can also give NaN, which Orekit accepts.
+    pub(super) fn at(&self, satellite: usize, date: Epoch, cursor: &mut ResonanceCursor) -> Result<Place, Error> {
         let formula = |s: [f64; 6]| Place { p: Vector3::new(s[0], s[1], s[2]), v: Vector3::new(s[3], s[4], s[5]), a: None, orbit: None, paired: None };
         match self {
             Self::Tle(models) => {
                 let model = &models[satellite];
-                let (p, v) = model.at_minutes(date.since(model.tle().epoch) / 60.0, cursor).ok()?;
-                Some(Place { p, v, a: None, orbit: None, paired: None })
+                let (p, v) = model.at_minutes(date.since(model.tle().epoch) / 60.0, cursor)?;
+                Ok(Place { p, v, a: None, orbit: None, paired: None })
             }
             Self::Kepler { orbits, mu } => {
                 let (start, orbit) = &orbits[satellite];
                 // Orekit's propagator keeps the mean anomaly, also for the date of the orbit itself
                 let orbit = orbit.with_mean().shifted(*mu, date.since(*start));
                 let (p, v) = orbit.position_velocity(*mu);
-                Some(Place { p, v, a: Some(orbit.a), orbit: Some(orbit), paired: None })
+                Ok(Place { p, v, a: Some(orbit.a), orbit: Some(orbit), paired: None })
             }
             Self::BrouwerLyddane { models, .. } => {
-                let model = models[satellite].as_ref().ok()?;
+                let model = models[satellite].as_ref().map_err(Error::clone)?;
                 let dt = date.since(model.start());
                 let [s] = model.states(Lanes([dt]));
-                (!s[0].is_nan()).then(|| { let orbit = model.osculating(dt); Place { a: Some(orbit.a), orbit: Some(orbit), ..formula(s) } })
+                if s[0].is_nan() { return Err(nowhere(date)); }
+                let orbit = model.osculating(dt);
+                Ok(Place { a: Some(orbit.a), orbit: Some(orbit), ..formula(s) })
             }
             Self::EcksteinHechler { models, .. } => {
-                let model = models[satellite].as_ref().ok()?;
+                let model = models[satellite].as_ref().map_err(Error::clone)?;
                 let [s] = model.states(Lanes([date.since(model.start())]));
-                (!s[0].is_nan()).then(|| formula(s))
+                if s[0].is_nan() { Err(nowhere(date)) } else { Ok(formula(s)) }
             }
         }
     }
@@ -305,8 +308,8 @@ impl<'a> View<'a> {
         let seen = self.seen.filter(|seen| seen.in_tree())?;
         Some((seen, if seen.needs_earth() { *self.sky.itrf(self.scene) } else { Spin::IDENTITY }))
     }
-    fn nowhere(&self) -> Vector3 { self.fails(Error::told("there is no way from one frame to the other")); NAN }
-    pub fn fail(&self) -> f64 { self.fails(Error::told("a detector has no value here")) }
+    fn nowhere(&self) -> Vector3 { self.fails(Error::refused("a frame or a body that was not given")); NAN }
+    pub fn fail(&self) -> f64 { self.fails(Error::refused("a detector has no value here")) }
     #[cold]
     pub fn fails(&self, why: impl Into<Error>) -> f64 {
         self.broken.get_or_init(|| (self.date, why.into()));
@@ -363,8 +366,8 @@ impl<'a> View<'a> {
 
     fn other(&self, k: usize) -> Place {
         let others = &self.scene.others;
-        let place = (k < others.len()).then(|| others.at(k, self.date, &mut ResonanceCursor::default())).flatten();
-        place.unwrap_or_else(|| { self.fails(Error::told("another satellite is nowhere at this date")); Place { p: NAN, v: NAN, a: None, orbit: None, paired: None } })
+        let place = if k < others.len() { others.at(k, self.date, &mut ResonanceCursor::default()) } else { Err(Error::refused("another satellite that was not given")) };
+        place.unwrap_or_else(|why| { self.fails(why); Place { p: NAN, v: NAN, a: None, orbit: None, paired: None } })
     }
 
     pub fn object(&self, object: &Object, frame: Frame) -> Vector3 {
@@ -533,7 +536,9 @@ impl<'a> View<'a> {
             return whole.convert(elements).and_then(|o| o.angle_alone(kind)).unwrap_or_else(|why| self.fails(why));
         }
         match (angle, orbit) {
-            (_, None) if is_fall(p, v) => Err(Error::told("a fall along a straight line has no angles")),
+            // on a hyperbola Orekit first sees that, except for the anomaly
+            (Angle::Longitude, None) if is_fall(p, v) && self.a() > 0.0 => Err(Hipparchus::CannotNormalizeAZeroNormVector.into()),
+            (_, None) if is_fall(p, v) && (angle == Angle::Anomaly || self.a() > 0.0) => Err(Hipparchus::ZeroNorm.into()),
             (Angle::Anomaly, Some(k)) => Ok(k.angle(kind)),
             (Angle::Anomaly, None) => Keplerian::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)).map_err(Error::from),
             (Angle::Latitude, Some(k)) => Ok(Circular::from_keplerian(&k, kind).angle(kind)),

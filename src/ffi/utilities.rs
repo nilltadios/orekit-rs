@@ -161,7 +161,7 @@ pub unsafe extern "C" fn orekit_rs_root(way: i32, kind: i32, shape: &[f64; 4], l
     };
     let [absolute, relative, value] = *accuracy;
     let result = match way {
-        0 => solve_to(f, (limits[0], limits[1]), Accuracy { absolute, relative, value }, max_calls).map(|x| [x, 0.0, 0.0, 0.0]),
+        0 => solve_to(f, (limits[0], limits[1]), Accuracy { absolute, relative, value }, max_calls).ok().map(|x| [x, 0.0, 0.0, 0.0]),
         1 => bracket_root(f, limits[0], limits[1], absolute, max_calls).map(|(a, b)| [a.0, a.1, b.0, b.1]),
         _ => surround(f, s, *limits, absolute, max_calls).map(|[a, b]| [a, b, 0.0, 0.0]),
     };

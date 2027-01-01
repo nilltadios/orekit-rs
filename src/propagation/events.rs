@@ -176,7 +176,7 @@ impl<T: Clock> Lost<T> {
     #[cold]
     pub fn error(&self) -> Error {
         match &self.0.1 {
-            Why::Asked => Error::told("something that was asked on the way has no answer"),
+            Why::Asked => Error::refused("something that was asked on the way has no answer"),
             Why::Internal => Error::new(Hipparchus::InternalError, ["https://github.com/Hipparchus-Math/hipparchus/issues".into()]),
             Why::Endless => Error::endless("one event comes before another again and again"),
             Why::NoRoot([a, b, last]) => Error::new(T::NO_ROOT, ["an event detector".into(), a.0.part(), a.1.into(), b.0.part(), b.1.into(), last.0.part(), last.1.into()]),

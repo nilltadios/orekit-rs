@@ -11,6 +11,7 @@ use super::{integrate, laws, third_body, Failure, Forces, Motion, Outcome, Param
 use crate::attitude::Attitude;
 use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
 use crate::ccsds::Motion as Turn;
+use crate::errors::{Error, Orekit};
 use crate::events::Watching;
 use crate::forces::Force;
 use crate::frames::{Chain, Frame, FullTransform, StaticTransform, Tree};
@@ -58,38 +59,48 @@ pub struct Free<'a> {
     pub tides: Option<(Tides<'a>, BodyFrame)>,
 }
 
+/// Inertial forces do not refer to a frame that is not inertial itself.
+#[cold]
+fn unsuitable(frame: String) -> Error { Error::new(Orekit::NonPseudoInertialFrameNotSuitableAsReferenceForInertialForces, [frame.into()]) }
+
 impl<'a> Free<'a> {
     /// `others` are forces near the Earth, of which `mu` is only used for relativity. They need the frame to be GCRF, except for maneuvers,
     /// engines, empirical accelerations and sunlight among the less common forces.
-    pub fn new(ephemeris: &'a Ephemeris, frame: BodyFrame, pulls: Vec<Pull>, others: Forces<'a>, central: Option<f64>) -> Result<Self, &'static str> {
+    pub fn new(ephemeris: &'a Ephemeris, frame: BodyFrame, pulls: Vec<Pull>, others: Forces<'a>, central: Option<f64>) -> Result<Self, Error> {
         let near_earth = others.gravity.is_some() || others.bodies.is_some_and(|(_, b)| !b.is_empty()) || others.relativity || others.sunlight.is_some() || others.drag.is_some() || others.tides.is_some();
-        if others.more.is_some_and(|m| m.guidance.as_ref().is_some_and(|g| !g.anywhere() || m.tree.is_none())) { return Err("laws that guide a satellite without an orbit need a tree of frames"); }
-        if others.more.is_some_and(|m| !m.forces.iter().all(Force::anywhere)) && frame != BodyFrame::GCRF { return Err("most less common forces need GCRF"); }
-        if near_earth && frame != BodyFrame::GCRF { return Err("forces near the Earth need GCRF"); }
-        if pulls.iter().any(|p| matches!(p, Pull::Inertial(from) if !from.is_inertial())) { return Err("inertial forces need an inertial frame to refer to"); }
-        if !frame.is_inertial() && !pulls.iter().any(|p| matches!(p, Pull::Inertial(_))) { return Err("a frame that is not inertial needs inertial forces"); }
-        if pulls.iter().any(|p| matches!(p, Pull::InertialIn(_))) { return Err("the frame of these inertial forces is in a tree"); }
+        if others.more.is_some_and(|m| m.guidance.as_ref().is_some_and(|g| !g.anywhere() || m.tree.is_none())) { return Err(Error::refused("laws that guide a satellite without an orbit need a tree of frames")); }
+        if others.more.is_some_and(|m| !m.forces.iter().all(Force::anywhere)) && frame != BodyFrame::GCRF { return Err(Error::refused("most less common forces need GCRF")); }
+        if near_earth && frame != BodyFrame::GCRF { return Err(Error::refused("forces near the Earth need GCRF")); }
+        if let Some(from) = pulls.iter().find_map(|p| match p { Pull::Inertial(from) if !from.is_inertial() => Some(from), _ => None }) { return Err(unsuitable(from.name())); }
+        if !frame.is_inertial() && !pulls.iter().any(|p| matches!(p, Pull::Inertial(_))) { return Err(Error::new(Orekit::InertialForceModelMissing, [frame.name().into()])); }
+        if pulls.iter().any(|p| matches!(p, Pull::InertialIn(_))) { return Err(Error::refused("the frame of these inertial forces is in a tree")); }
         let mut free = Self { seen: Seen::of_bodies(ephemeris, frame, BodyFrame::GCRF), pulls, others, central, stop: None, tides: None };
         free.set_laws(BodyFrame::GCRF)?;
         Ok(free)
     }
 
     /// The same in any frame of a tree, with all forces. Pulls of bodies need the ephemeris of `places`.
-    pub fn among(tree: &'a Tree<'a>, places: Places<'a>, pulls: Vec<Pull>, others: Forces<'a>, central: Option<f64>) -> Result<Self, &'static str> {
+    pub fn among(tree: &'a Tree<'a>, places: Places<'a>, pulls: Vec<Pull>, others: Forces<'a>, central: Option<f64>) -> Result<Self, Error> {
         let seen = Seen::among(tree, places);
-        if pulls.iter().any(|p| match *p { Pull::Inertial(from) => !from.is_inertial(), Pull::InertialIn(from) => !seen.holds_inertial(from), _ => false }) { return Err("inertial forces need an inertial frame to refer to"); }
+        for pull in &pulls {
+            match *pull {
+                Pull::Inertial(from) if !from.is_inertial() => return Err(unsuitable(from.name())),
+                Pull::InertialIn(from) if !seen.holds_inertial(from) => return Err(unsuitable(tree.name(from).into())),
+                _ => {}
+            }
+        }
         let inertial = pulls.iter().any(|p| matches!(p, Pull::Inertial(_) | Pull::InertialIn(_))) || others.more.is_some_and(|m| m.forces.iter().any(|f| matches!(f, Force::Falling(_))));
-        if !seen.has_orbits() && !inertial { return Err("a frame that is not inertial needs inertial forces"); }
-        if let Some(why) = seen.refuses_laws(&others) { return Err(why); }
+        if !seen.has_orbits() && !inertial { return Err(Error::new(Orekit::InertialForceModelMissing, [tree.name(places.frame()).into()])); }
+        if let Some(why) = seen.refuses_laws(&others) { return Err(Error::refused(why)); }
         Ok(Self { seen, pulls, others: Forces { seen: Some(seen), ..others }, central, stop: None, tides: None })
     }
 
     /// Sets the frame in which attitude laws are given, which is GCRF at first. Local axes need an inertial one, and laws that look at the Earth need GCRF.
-    pub fn set_laws(&mut self, laws: BodyFrame) -> Result<(), &'static str> {
+    pub fn set_laws(&mut self, laws: BodyFrame) -> Result<(), Error> {
         let seen = self.seen.with_laws(laws)?;
         let all = self.others.maneuvers.iter().flat_map(|m| m.burns.iter().map(|b| &b.attitude).chain(m.impulses.iter().map(|i| &i.attitude))).flatten();
         let more = self.others.more.iter().flat_map(|m| m.forces.iter().filter_map(Force::law).chain([&m.scene.attitude]));
-        if !all.chain(more).all(|law| seen.fits(law)) { return Err("the attitudes do not fit their frame"); }
+        if !all.chain(more).all(|law| seen.fits(law)) { return Err(Error::refused("the attitudes do not fit their frame")); }
         (self.seen, self.others.seen) = (seen, Some(seen));
         Ok(())
     }
@@ -143,7 +154,7 @@ impl<'a> Free<'a> {
     pub(crate) fn others(&self) -> &Forces<'a> { &self.others }
 
     /// Whether detectors can watch this motion.
-    pub fn allows(&self, watching: &mut Watching<'a>) -> Result<(), &'static str> { self.others.seen.map_or(Ok(()), |seen| watching.within(seen, false)) }
+    pub fn allows(&self, watching: &mut Watching<'a>) -> Result<(), Error> { self.others.seen.map_or(Ok(()), |seen| watching.within(seen, false)) }
 
     pub(super) fn derivative_along(&self, date: Epoch, y: &State, work: &mut Work, along: &mut impl Along) -> State {
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));

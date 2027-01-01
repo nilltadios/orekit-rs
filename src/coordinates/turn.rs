@@ -1,6 +1,8 @@
 //! Turns with their rate and acceleration and derivatives by whatever they depend on.
 use super::{FieldPlace, FieldRotation, StampedPlace, Triple};
+use crate::attitude::too_large;
 use crate::ccsds::Motion;
+use crate::errors::{Error, Hipparchus};
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
 use crate::math::{Convention::{FrameTransform, VectorOperator}, Vector3};
 use crate::time::{Dated, Epoch, FieldEpoch, TimeOffset};
@@ -56,17 +58,17 @@ impl<T: Scalar> FieldTurn<T> {
     /// The turn without its derivatives.
     pub fn plain(self) -> Motion { Motion { rotation: self.rotation.plain(), rate: self.rate.plain(), acceleration: self.acceleration.plain() } }
 
-    /// The turn of a frame in which two directions that move as `from` move as `to`. None if they cannot, which is seen from what is left over beyond a share `tolerance`
+    /// The turn of a frame in which two directions that move as `from` move as `to`. An error if they cannot, which is seen from what is left over beyond a share `tolerance`
     /// of the larger vector.
-    pub fn aligning(from: [FieldPlace<T>; 2], to: [FieldPlace<T>; 2], tolerance: f64) -> Option<Self> {
+    pub fn aligning(from: [FieldPlace<T>; 2], to: [FieldPlace<T>; 2], tolerance: f64) -> Result<Self, Error> {
         let ends = to.map(|v| v.position);
-        let rotation = FieldRotation::aligning(from.map(|u| u.position), ends).ok()?;
+        let rotation = FieldRotation::aligning(from.map(|u| u.position), ends)?;
         let rate = crossing(ends, from_fn(|i| rotation.apply(from[i].velocity) - to[i].velocity), tolerance)?;
         let acceleration = crossing(ends, from_fn(|i| {
             let turned = rotation.apply(from[i].acceleration);
             Triple::sum_of([1.0, -2.0, -1.0, -1.0], [turned, rate.cross(to[i].velocity), rate.cross(rate.cross(ends[i])), to[i].acceleration])
         }), tolerance)?;
-        Some(Self { rotation, rate, acceleration })
+        Ok(Self { rotation, rate, acceleration })
     }
 
     /// The rotation with its derivative by time.
@@ -175,7 +177,7 @@ impl<T: Scalar> FieldTurn<T> {
 }
 
 /// The vector whose products with both `v` are `c`, by least squares.
-fn crossing<T: Scalar>(v: [Triple<T>; 2], c: [Triple<T>; 2], tolerance: f64) -> Option<Triple<T>> {
+fn crossing<T: Scalar>(v: [Triple<T>; 2], c: [Triple<T>; 2], tolerance: f64) -> Result<Triple<T>, Error> {
     let square = v[0].norm_sq();
     let sizes = [square.sqrt(), v[1].norm()].map(T::value);
     let threshold = if sizes[0] >= sizes[1] { sizes[0] * tolerance } else { sizes[1] * tolerance };
@@ -184,15 +186,19 @@ fn crossing<T: Scalar>(v: [Triple<T>; 2], c: [Triple<T>; 2], tolerance: f64) -> 
     let mut wanted = from_fn(|i| c[i / 3].0[i % 3]);
     let omega = if let Some(omega) = least_squares(&mut columns, &mut wanted) { Triple(omega) } else {
         let left = c.map(|c| c.norm().value());
-        if left[0] <= threshold && left[1] <= threshold { return Some(Triple::ZERO); }
-        if (0..2).any(|i| sizes[i] <= threshold && left[i] >= threshold) { return None; }
+        if left[0] <= threshold && left[1] <= threshold { return Ok(Triple::ZERO); }
+        if let Some(i) = (0..2).find(|&i| sizes[i] <= threshold && left[i] >= threshold) { return Err(too_large(left[i])); }
         // the vectors are parallel; Orekit asks for the product of the first one with itself, which is always small
-        if !(v[0].cross(v[0]).norm().value() <= threshold && square.value() > threshold) { return None; }
+        if !(v[0].cross(v[0]).norm().value() <= threshold && square.value() > threshold) { return Err(Hipparchus::SingularMatrix.into()); }
         v[0].cross(c[0]).by(square.inverse())
     };
     // that not a number is fine here is Orekit's choice
-    if (0..2).any(|i| omega.cross(v[i]).distance(c[i]).value() > threshold) { return None; }
-    Some(omega)
+    for i in 0..2 {
+        let off = omega.cross(v[i]).distance(c[i]).value();
+        // Orekit does not say how large (finding NEW-1)
+        if off > threshold { return Err(Error::new(Hipparchus::NumberTooLarge, [0.into(), "true".into()])); }
+    }
+    Ok(omega)
 }
 
 /// The `x` for which the columns `q` times `x` come closest to `y`, as Hipparchus' `FieldQRDecomposition` finds it. None if a column depends on the others.

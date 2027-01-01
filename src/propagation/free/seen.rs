@@ -5,6 +5,7 @@
 use crate::attitude::{central, pointing, towards_moving, Attitude};
 use crate::bodies::{Body, BodyAxes, BodyFrame, Center, Ephemeris, Moment};
 use crate::ccsds::Motion;
+use crate::errors::Error;
 use crate::events;
 use crate::forces::{Force, Place};
 use crate::frames::{between, Chain, Frame, FullTransform, Level, Spin, StaticTransform, Transform, Tree};
@@ -45,6 +46,9 @@ type Leaf = (Node, StaticTransform);
 pub struct Places<'a> { frame: Frame, laws: Frame, ground: Option<Frame>, known: Option<Known<'a>>, teme: Frame }
 
 impl<'a> Places<'a> {
+    /// The frame of the states.
+    pub(super) fn frame(&self) -> Frame { self.frame }
+
     /// For states in `frame`, where attitude laws are given too. Without an ephemeris there are no other bodies.
     pub fn new(tree: &mut Tree<'a>, frame: Frame, ephemeris: Option<&'a Ephemeris>) -> Self {
         let known = ephemeris.map(|ephemeris| {
@@ -61,7 +65,7 @@ impl<'a> Places<'a> {
 
 impl<'a> Seen<'a> {
     /// With another frame of a body for the laws.
-    pub(super) fn with_laws(self, laws: BodyFrame) -> Result<Self, &'static str> { if self.in_tree() { Err("a tree has the frame of the laws from the start") } else { Ok(Self { laws: Node::Body(laws), ..self }) } }
+    pub(super) fn with_laws(self, laws: BodyFrame) -> Result<Self, Error> { if self.in_tree() { Err(Error::refused("a tree has the frame of the laws from the start")) } else { Ok(Self { laws: Node::Body(laws), ..self }) } }
 
     /// Among the frames of bodies, near the Earth or without a central body.
     pub(super) fn of_bodies(ephemeris: &'a Ephemeris, frame: BodyFrame, laws: BodyFrame) -> Self {

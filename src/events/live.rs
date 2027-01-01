@@ -4,7 +4,8 @@ use super::{Interval, Measure, Turn};
 use crate::errors::Error;
 use crate::magnetic::{Field, FieldWork};
 use crate::analytical::flight::State;
-use crate::math::{fast, roots, Vector3};
+use crate::math::roots::{self, Accuracy, NoRoot};
+use crate::math::{fast, Vector3};
 use crate::orbits::{cartesian, mean_motion, Anomaly, Elements};
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch, Scale};
@@ -226,7 +227,7 @@ impl<'a> Live<'a> {
                 let Some(mut used) = known.map(|p| p.1) else { return f64::NAN };
                 let mut delta = used.delta(raw, s.date);
                 while delta.abs() >= 3.5 {
-                    let Some(date) = used.handover(s, turn, delta) else { return s.fails(Error::told("the date where the angle jumps is not found")) };
+                    let date = match used.handover(s, turn, delta) { Ok(date) => date, Err(why) => return s.fails(why) };
                     used = Unrolled::new(s, turn, delta);
                     delta = used.delta(raw, s.date);
                     let k = spans.partition_point(|p| p.0.is_none_or(|t| if self.forward { t < date } else { date < t }));
@@ -272,8 +273,8 @@ impl<'a> Live<'a> {
     }
 
     /// The state from which that handler makes a new one. If the date is shifted, so is the state, and the propagation goes on from there.
-    pub fn told_state(&self, state: State, increasing: bool) -> Option<State> {
-        Some(self.told_as(state, increasing, &|s, dt| Some(State { date: s.date.shifted(dt), orbit: s.orbit.shifted(dt)?, ..*s }))?.0)
+    pub fn told_state(&self, state: State, increasing: bool) -> Result<State, Error> {
+        Ok(self.told_as(state, increasing, &|s, dt| Ok(State { date: s.date.shifted(dt), orbit: s.orbit.shifted(dt)?, ..*s }))?.0)
     }
     /// The same for any states that can be shifted, with the direction.
     pub fn told_as<S>(&self, state: S, increasing: bool, shifted: &dyn Fn(&S, f64) -> Result<S, Error>) -> Result<(S, bool), Error> {
@@ -316,11 +317,11 @@ impl Unrolled {
     }
 
     /// When the distance from the target, now `delta`, is half a turn.
-    fn handover(&self, s: &View, turn: &Turn, delta: f64) -> Option<Epoch> {
+    fn handover(&self, s: &View, turn: &Turn, delta: f64) -> Result<Epoch, NoRoot> {
         let (period, offset) = (s.period(), PI.copysign(delta));
         let (low, high) = if (delta - offset) * self.sign >= 0.0 { (-period, 0.0) } else { (0.0, period) };
         let f = |dt: f64| s.shifted(dt, |s| self.delta(s.angle(turn.angle, turn.kind), s.date)) - offset;
-        roots::solve(f, low, high, turn.threshold, turn.max_calls).map(|dt| s.date.shifted(dt))
+        roots::solve_to(f, (low, high), Accuracy { absolute: turn.threshold, relative: 1e-14, value: 1e-15 }, turn.max_calls).map(|dt| s.date.shifted(dt))
     }
 }
 

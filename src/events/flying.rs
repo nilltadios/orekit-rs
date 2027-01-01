@@ -55,12 +55,17 @@ pub struct Facing<'a> {
 /// The way of a satellite as an attitude law sees it.
 struct Way<'a> { flight: &'a Flight, scene: &'a Scene<'a>, cursor: RefCell<ResonanceCursor> }
 
-impl Path for Way<'_> {
-    fn motion(&self, date: Epoch) -> [Vector3; 3] {
+impl Way<'_> {
+    fn seen(&self, date: Epoch) -> Result<[Vector3; 3], Error> {
         let sky = Sky::new(date);
-        let orbit = self.flight.faced(date, &mut self.cursor.borrow_mut(), ToInertial::Moving(&|frame| to_inertial(frame, &sky, self.scene, date)));
-        orbit.and_then(|o| Some([o.position, o.velocity, o.acceleration().ok()?])).unwrap_or([Place::NOWHERE.p; 3])
+        let orbit = self.flight.faced(date, &mut self.cursor.borrow_mut(), ToInertial::Moving(&|frame| to_inertial(frame, &sky, self.scene, date)))?;
+        Ok([orbit.position, orbit.velocity, orbit.acceleration()?])
     }
+}
+
+impl Path for Way<'_> {
+    fn motion(&self, date: Epoch) -> [Vector3; 3] { self.seen(date).unwrap_or([Place::NOWHERE.p; 3]) }
+    fn fault(&self, date: Epoch) -> Option<Error> { self.seen(date).err() }
     // several flights one after the other tell their position alone
     fn moves_whole(&self) -> bool { !matches!(self.flight.theory(), Theory::Joined(_)) }
 }
@@ -123,8 +128,10 @@ impl<'a> Course<'a> {
         if let Some(k) = self.recent.iter().position(|r| r.as_ref().is_some_and(|r| r.date == date)) { return k; }
         let (sky, scene) = (Sky::new(date), self.scene);
         let place = self.flight.place(date, &mut self.cursor, ToInertial::Moving(&|frame| to_inertial(frame, &sky, scene, date)));
-        let (state, facing) = place.map_or((None, None), |p| (Some(p.state), p.facing));
-        if state.is_none() { self.broken.get_or_init(|| (date, Error::told("there is no state at this date"))); }
+        let (state, facing) = match place {
+            Ok(p) => (Some(p.state), p.facing),
+            Err(why) => { self.broken.get_or_init(|| (date, why)); (None, None) }
+        };
         let turned = if state.is_some() && !self.remembers && self.law.is_some() { self.turned(date).map_err(|why| self.broken.get_or_init(|| (date, why)).0).ok() } else { None };
         let k = self.oldest;
         (self.recent[k], self.rough_skies[k]) = (Some(Instant { date, state, facing: facing.map(|o| (o.position, o.velocity)), turned, sky }), self.rough.map(|_| Sky::new(date)));
@@ -157,15 +164,14 @@ impl<'a> Course<'a> {
     #[cold]
     fn no_place(&self, k: usize) -> Error {
         let orbit = self.recent[k].as_ref().and_then(|r| r.state.as_ref()).map(|s| s.orbit);
-        orbit.and_then(|o| o.shifted(0.0).err()).unwrap_or_else(|| Error::told("the orbit has no position"))
+        orbit.and_then(|o| o.shifted(0.0).err()).unwrap_or_else(|| Error::refused("the orbit has no position"))
     }
 
     /// Changes the state at an event that has just occurred, and returns the date from which it holds.
     fn change(&mut self, &Occurrence { event, increasing, .. }: &Occurrence<Epoch>, at: &At<Epoch, usize>, effect: &Effect) -> Result<Epoch, Error> {
         let k = self.seen(at);
-        let none = || Error::told("there is no state at this date");
-        let mut old = self.recent[k].as_ref().and_then(|r| r.state).ok_or_else(none)?;
-        if let Effect::Add { .. } = effect { old = self.live[event].told_state(old, increasing).ok_or_else(none)?; }
+        let mut old = self.recent[k].as_ref().and_then(|r| r.state).ok_or_else(|| self.broken.get().map_or_else(|| crate::propagator::nowhere(at.0), |b| b.1.clone()))?;
+        if let Effect::Add { .. } = effect { old = self.live[event].told_state(old, increasing)?; }
         self.changes.push((event, old));
         let mut view = self.look(k, false);
         if let Some((f, (_, law))) = self.law.and_then(|f| Some((f, f.impulses.iter().find(|l| l.0 == event)?))) {
@@ -288,8 +294,8 @@ impl Track for Course<'_> {
 const MOST_CHANGES: usize = 100_000;
 
 /// Whether these detectors can be used for a flight as it is now; the reason otherwise.
-fn check(flight: &Flight, watches: &[Watch]) -> Result<(), &'static str> {
-    if flight.in_eme2000() && !watches.is_empty() { return Err("events of navigation satellites need states in GCRF"); }
+fn check(flight: &Flight, watches: &[Watch]) -> Result<(), Error> {
+    if flight.in_eme2000() && !watches.is_empty() { return Err(Error::refused("events of navigation satellites need states in GCRF")); }
     watches.iter().try_for_each(|w| w.detector.measure.check(flight.shifts()))
 }
 
@@ -309,14 +315,14 @@ pub fn fly_facing(flight: &mut Flight, scene: &Scene, rough: Option<&Scene>, fac
     if !possible { return Err(refused("a law does not fit its frame, or laws follow each other at events")); }
     if !flight.accelerates() { return Err(refused("the accelerations of this model are not known")); }
     let whole = |(flown, attitude): (Flown, Option<Motion>)| Some((flown, attitude?));
-    let nothing = || Halt { date: to, why: Error::told("there is no attitude at the end") };
+    let nothing = || Halt { date: to, why: Error::refused("there is no attitude at the end") };
     let Framed::Joined(laws) = &facing.law else { return whole(run(flight, scene, rough, Some(facing), watches, from, to, number)?).ok_or_else(nothing) };
     // there Orekit also changes the flight below, each time that it asks it for a state
     if flight.has_effects() || matches!(flight.theory(), Theory::Joined(_)) { return Err(refused("laws that follow each other do not go with a flight of this kind")); }
     // Orekit takes the state anew where one law follows the other, before it looks at the other detectors
     let mut dates: Vec<Epoch> = laws.iter().map(|l| l.0).collect();
     dates.dedup();
-    let mut all = vec![Watch { detector: Detector { response: Response::Restart, ..corners(&dates).ok_or_else(|| Halt { date: start, why: crate::attitude::no_law() })? }, effect: Some(Effect::Restart) }];
+    let mut all = vec![Watch { detector: Detector { response: Response::Restart, ..corners(&dates).map_err(|why| Halt { date: start, why })? }, effect: Some(Effect::Restart) }];
     all.extend_from_slice(watches);
     let moved = Facing { law: facing.law.clone(), impulses: facing.impulses.iter().map(|(i, l)| (i + 1, l.clone())).collect(), ..*facing };
     let (mut flown, attitude) = run(flight, scene, rough, Some(&moved), &all, from, to, number)?;
@@ -328,7 +334,7 @@ pub fn fly_facing(flight: &mut Flight, scene: &Scene, rough: Option<&Scene>, fac
 #[allow(clippy::too_many_arguments)]
 fn run(flight: &mut Flight, scene: &Scene, rough: Option<&Scene>, law: Option<&Facing>, watches: &[Watch], from: Option<Epoch>, to: Epoch, number: usize) -> Result<(Flown, Option<Motion>), Halt> {
     let from = from.unwrap_or(flight.start);
-    check(flight, watches).map_err(|why| Halt { date: from, why: Error::refused(why) })?;
+    check(flight, watches).map_err(|why| Halt { date: from, why })?;
     let forward = to >= from;
     let mut course = Course { flight, scene, rough, law, watches, live: Vec::new(), forward, to, cursor: ResonanceCursor::default(), recent: [const { None }; 4],
         rough_skies: [const { None }; 4], oldest: 0, broken: Broken::new(), ignored: Broken::new(), found: Vec::new(), changes: Vec::new(), number,
@@ -344,7 +350,7 @@ fn run(flight: &mut Flight, scene: &Scene, rough: Option<&Scene>, law: Option<&F
     let k = course.seen(&end);
     let (state, attitude) = course.recent[k].as_ref().map_or((None, None), |r| (r.state, r.turned));
     if let Some(broken) = course.broken.get() { return Err(broken.into()); }
-    let Some(end) = state else { return Err(Halt { date: end.0, why: Error::told("there is no state at the end") }) };
+    let Some(end) = state else { return Err(Halt { date: end.0, why: crate::propagator::nowhere(end.0) }) };
     let (found, changes) = (course.found, course.changes);
     (flight.start, flight.below) = (end.date, end.date);
     Ok((Flown { found, end, changes }, attitude))

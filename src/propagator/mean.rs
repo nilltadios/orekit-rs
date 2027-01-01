@@ -143,7 +143,7 @@ impl Harvester for Averagely<'_> {
         let equations = made(&mut equations, self.forces, mean.date, &first, mean.mass);
         let here = Self::mean(mean)?;
         self.terms = None;
-        if !equations.restart(mean.date, &here, true) { return Err(nowhere(mean.date)); }
+        equations.restart(mean.date, &here, true)?;
         self.terms = Some((equations.is_periodic().then_some(mean.date), equations.changing_terms(mean.date, &here, &self.parameters)));
         Ok(())
     }

@@ -111,6 +111,7 @@ public final class NumericalEventParity {
         List<Event> log = new ArrayList<>();
         boolean[] stopped = {false};
         Outcome want;
+        RuntimeException why = null;
         try {
             NumericalPropagator p = PropagationParity.java(o, tol, forces ? EventParity.itrf : null, field, forces ? PropagationParity.extra(mu) : new ForceModel[0]);
             p.setOrbitParamsType(set);
@@ -131,21 +132,26 @@ public final class NumericalEventParity {
             if (EventParity.ONE >= 0) e.printStackTrace(System.out);
             if (EventParity.refused(law, e.getMessage())) return;
             want = new Outcome(List.of(new Event(0, 0, from, Change.FAILED)), ElementsParity.nan(7), e.getMessage());
+            why = e;
         }
 
         var settings = new RustPropagation.Settings(forces ? gravity : null, t.planets(), forces ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), forces, null, 4, mu,
             EventParity.earth.getEquatorialRadius(), EventParity.earth.getFlattening(), 0.001, 1000, false, 1).integrating(set, angle, false);
         var job = new RustPropagation.Job(from, o.getPVCoordinates(), 500, tol, to, area, 1.3, drag, 2.2);
         RustEvents.Watched got;
+        String error;
         try (Arena arena = Arena.ofConfined(); var models = EventParity.Models.of(t.ctx(), arena, others)) {
             Scene scene = new Scene(t.ctx(), EventParity.earth, t.planets()).with(models.fleet()).with(Law.of(law));
             got = RustEvents.propagate(scene, settings, List.of(job), List.of(maneuvers.stream().map(ManeuverParity.Both::rust).toList()), asked.stream().map(EventParity.Asked::rust).toList(), List.of());
+            error = RustErrors.noted(t.ctx()).get(0);
         }
         List<Event> a = want.events, b = got.events();
         double[] end = want.last, last = got.result().last()[0];
         String wrong = !a.equals(b) ? EventParity.describe(a, b) : IntStream.range(0, 7).allMatch(k -> MathParity.same(end[k], last[k])) ? null
             : ", final state\n  java=" + Arrays.toString(end) + "\n  rust=" + Arrays.toString(last);
         Count n = counts[set.ordinal()];
+        String other = why == null ? null : RustErrors.difference(RustErrors.line(why), error);
+        if (wrong == null && other != null) wrong = ", " + other;
         synchronized (n) {
             n.cases++;
             n.maneuvers += maneuvers.size();
@@ -188,6 +194,7 @@ public final class NumericalEventParity {
             System.out.printf("%-4s %s: %,d propagations with %,d manoeuvres (%,d stopped, %,d failed), %,d events, %,d propagations differ%n%s", n.bad == 0 ? "PASS" : "FAIL", set,
                 n.cases, n.maneuvers, n.stops, n.failed, n.events, n.bad, n.bad == 0 ? "" : "  first: " + n.first + "\n");
         }
+        System.out.println(RustErrors.compared());
         System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " PROPAGATIONS DIFFER");
         System.exit(bad == 0 ? 0 : 1);
     }

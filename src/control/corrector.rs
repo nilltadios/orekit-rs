@@ -159,7 +159,7 @@ impl Correction {
         way.turn(velocity)?;
         let velocity = if way.without_elements() { velocity } else if let Theory::Navigation(..) = way.flight.theory() {
             let start = way.flight.start;
-            way.flight.at(start, &mut ResonanceCursor::default(), &|frame| frame.from_earth(scene.earth, start)).ok_or(Lost::At(start))?.orbit.velocity
+            way.flight.at(start, &mut ResonanceCursor::default(), &|frame| frame.from_earth(scene.earth, start)).ok().ok_or(Lost::At(start))?.orbit.velocity
         } else { velocity };
         self.search(way, velocity)
     }

@@ -41,10 +41,10 @@ impl<'a> Averaged<'a> {
         for (end, wanted) in [(ends[0], &[][..]), (ends[1], wanted)] {
             if start == end { continue; }
             let mut mean = Orbit::mean(&first(&y));
-            if given == Kind::Osculating { mean = converted(&mut self, start, mean, y[6], SEARCH).ok_or(Failure::Singular)?; }
+            if given == Kind::Osculating { mean = converted(&mut self, start, mean, y[6], SEARCH)?; }
             let state = mean.state(y[6]);
             y[..7].copy_from_slice(&state);
-            self = self.again(start, &state, short).ok_or(Failure::Singular)?;
+            self = self.again(start, &state, short)?;
             let here = [(start, mean, y[6])];
             let near = Rc::new(RefCell::new(Terms::new(self.short_periods(if short { &here } else { &[] }), start, end >= start)));
             let osculating = |date: Epoch, y: &[f64; N]| if short { near.borrow().add_to(date, &first(y)) } else { first(y) };

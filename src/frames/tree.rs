@@ -17,6 +17,7 @@
 //! [`FullTransform`], can differ in the last bits of what they share.
 mod bodies;
 mod change;
+mod faults;
 mod field;
 mod field_states;
 mod known;

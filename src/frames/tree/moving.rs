@@ -3,6 +3,7 @@ use super::field::{Kind, Route};
 use super::steps::{UNKNOWN, UNTURNED};
 use super::{Frame, FullTransform, Hanging, Provider, StaticTransform, Transform, Tree, Way};
 use crate::bodies::{hourly, BodyAxes, BodyFrame, Center, Detail, Ephemeris, LagrangeFrame, Moment};
+use crate::errors::Error;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{Interpolating, Motion, Shifting};
 use crate::ground::{Station, Tracking};
@@ -25,6 +26,8 @@ pub trait Path {
     fn moves_whole(&self) -> bool { false }
     #[doc(hidden)]
     fn route(&self) -> Route<'_> { Route::Plain }
+    /// Why there is no motion at a date, if there is none and this is known.
+    fn fault(&self, _: Epoch) -> Option<Error> { None }
 }
 
 impl<F: Fn(Epoch) -> [Vector3; 3]> Path for F {
@@ -69,6 +72,7 @@ impl Path for OrbitPath {
     }
     fn position(&self, date: Epoch) -> Vector3 { self.orbit.position_after(date.since(self.date)).unwrap_or(UNKNOWN) }
     fn route(&self) -> Route<'_> { Route::Orbit(&self.orbit, self.date) }
+    fn fault(&self, date: Epoch) -> Option<Error> { self.orbit.shifted(date.since(self.date)).and_then(|o| o.acceleration()).err() }
 }
 
 /// A satellite on an orbit that goes on from a date with constant acceleration by other forces than the attraction of the central body.
@@ -83,6 +87,7 @@ impl Path for ElementsPath {
         found.unwrap_or([UNKNOWN; 3])
     }
     fn route(&self) -> Route<'_> { Route::Elements(self.0.tle()) }
+    fn fault(&self, date: Epoch) -> Option<Error> { self.0.at(date).map_err(Error::from).and_then(|(p, v)| Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, MU)?.acceleration()).err() }
 }
 
 /// A satellite of two-line elements (`TleExtendedPositionProvider`); `teme` is that frame of the tree.
@@ -93,6 +98,7 @@ pub(crate) struct Track<'e> { pub ephemeris: &'e Ephemeris, pub center: Center }
 
 impl Path for Track<'_> {
     fn motion(&self, date: Epoch) -> [Vector3; 3] { self.ephemeris.leg(self.center, Moment::new(date)) }
+    fn fault(&self, date: Epoch) -> Option<Error> { self.center.track().and_then(|body| self.ephemeris.fault(body, Moment::new(date))) }
 }
 
 /// The change from the frame above the given one, so that another frame can hang in the same way elsewhere or be interpolated.
@@ -102,6 +108,7 @@ impl Provider for Frame {
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform { tree.step(*self, date) }
     fn dated(&self, tree: &Tree<'_>, date: Epoch) -> (Epoch, FullTransform) { if let Way::Given(p) = &tree.node(*self).way { p.dated(tree, date) } else { (date, tree.step(*self, date)) } }
     fn kind(&self) -> Kind<'_> { Kind::Like(*self) }
+    fn fault(&self, tree: &Tree<'_>, date: Epoch) -> Option<Error> { tree.fault_of(*self, date) }
 }
 
 fn locked<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> { kept.lock().unwrap_or_else(PoisonError::into_inner) }
@@ -111,6 +118,7 @@ struct Between<P> { raw: P, kept: Mutex<Interpolating> }
 impl<P: Provider> Provider for Between<P> {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { locked(&self.kept).between(date, &mut |t| self.raw.dated(tree, t)) }
     fn kind(&self) -> Kind<'_> { Kind::Interpolated(&self.raw, &self.kept) }
+    fn fault(&self, tree: &Tree<'_>, date: Epoch) -> Option<Error> { self.raw.fault(tree, date) }
 }
 
 struct Continued<P> { raw: P, kept: Mutex<Shifting> }
@@ -119,6 +127,7 @@ impl<P: Provider> Provider for Continued<P> {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { self.dated(tree, date).1 }
     fn dated(&self, tree: &Tree<'_>, date: Epoch) -> (Epoch, FullTransform) { locked(&self.kept).dated(date, &mut |t| self.raw.dated(tree, t)) }
     fn kind(&self) -> Kind<'_> { Kind::Shifted(&self.raw, &self.kept) }
+    fn fault(&self, tree: &Tree<'_>, date: Epoch) -> Option<Error> { self.raw.fault(tree, date) }
 }
 
 /// The results of these depend on the dates that were asked for before, as in Orekit. A [`Frame`] as `raw` stands for its change from the one above it.
@@ -144,6 +153,7 @@ impl<P: Path> Provider for Centered<P> {
         StaticTransform { translation: -self.mover.position(tree, self.parent, date), rotation: Rotation::IDENTITY }
     }
     fn kind(&self) -> Kind<'_> { Kind::Centered { parent: self.parent, frame: self.mover.frame, way: self.mover.path.route() } }
+    fn fault(&self, tree: &Tree<'_>, date: Epoch) -> Option<Error> { self.mover.fault_in(tree, self.parent, date) }
 }
 
 /// Moves and turns with a satellite.
@@ -156,6 +166,10 @@ impl<P: Path> Provider for Local<P> {
         if self.axes.inertial { still } else { FullTransform { velocity: -v, acceleration: -a, ..still } }
     }
     fn kind(&self) -> Kind<'_> { Kind::Local { parent: self.parent, axes: self.axes, frame: self.mover.frame, way: self.mover.path.route() } }
+    fn fault(&self, tree: &Tree<'_>, date: Epoch) -> Option<Error> {
+        let missing = || { let [p, v, _] = self.mover.state(tree, self.parent, date); (!self.axes.is_defined(p, v)).then(crate::attitude::no_axes) };
+        self.mover.fault_in(tree, self.parent, date).or_else(missing)
+    }
 }
 
 /// Turns only.
@@ -170,6 +184,7 @@ impl Provider for Turned {
         StaticTransform { rotation: tree.transform::<StaticTransform>(self.parent, self.axes, date).rotation, translation: Vector3::ZERO }
     }
     fn kind(&self) -> Kind<'_> { Kind::Turned { parent: self.parent, axes: self.axes } }
+    fn fault(&self, tree: &Tree<'_>, date: Epoch) -> Option<Error> { tree.transform::<StaticTransform>(self.parent, self.axes, date).rotation.q0.is_nan().then(|| tree.fault(self.parent, self.axes, date)) }
 }
 
 /// Hangs as a frame of a body does.
@@ -178,6 +193,7 @@ struct OfBody<'e> { ephemeris: &'e Ephemeris, frame: BodyFrame }
 impl Provider for OfBody<'_> {
     fn full(&self, _: &Tree<'_>, date: Epoch) -> FullTransform { StaticTransform::step(self.ephemeris, self.frame, Moment::new(date)).into() }
     fn kind(&self) -> Kind<'_> { Kind::Body(self.ephemeris, self.frame) }
+    fn fault(&self, _: &Tree<'_>, date: Epoch) -> Option<Error> { self.ephemeris.fault_of(self.frame, Moment::new(date)) }
 }
 
 /// Moved to the center of mass of two bodies, without its motion.
@@ -189,6 +205,7 @@ impl Provider for Balanced<'_> {
         FullTransform { translation: -p.scale(self.ratio), ..FullTransform::IDENTITY }
     }
     fn kind(&self) -> Kind<'_> { Kind::Barycenter(self.ephemeris, self.primary, self.secondary) }
+    fn fault(&self, _: &Tree<'_>, date: Epoch) -> Option<Error> { self.ephemeris.fault_of(BodyFrame::new(self.primary, BodyAxes::Rotating { other: self.secondary, ratio: self.ratio }), Moment::new(date)) }
 }
 
 /// At a point of a body.

@@ -57,8 +57,11 @@ public final class FreeMotionParity {
     /** Orekit takes very many steps, since an engine is switched on and off again and again. */
     static final class Slow extends RuntimeException { }
 
+    /** Why the last call on this thread had no result, and why that of Orekit before had none. */
+    private static final ThreadLocal<Throwable> WHY = new ThreadLocal<>(), OREKIT = new ThreadLocal<>();
+
     static double[] orRefusal(Callable<double[]> call) {
-        return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (Lost | org.orekit.errors.OrekitIllegalStateException | org.orekit.errors.OrekitIllegalArgumentException | NullPointerException e) { EstimationParity.rethrowUnlessLimb(e); if (ForceParity.ONE >= 0) e.printStackTrace(System.out); return new double[] {1}; } });
+        return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException e) { WHY.set(e); throw e; } catch (Lost | org.orekit.errors.OrekitIllegalStateException | org.orekit.errors.OrekitIllegalArgumentException | NullPointerException e) { EstimationParity.rethrowUnlessLimb(e); WHY.set(e); if (ForceParity.ONE >= 0) e.printStackTrace(System.out); return new double[] {1}; } });
     }
 
     /** Nanoseconds that Orekit and the port have taken since the last output. */
@@ -68,6 +71,14 @@ public final class FreeMotionParity {
         long from = System.nanoTime();
         double[] result = orRefusal(call);
         SPENT[side].add(System.nanoTime() - from);
+        Throwable why = WHY.get();
+        WHY.remove();
+        if (side == 0) OREKIT.set(why);
+        else {
+            Throwable java = OREKIT.get();
+            OREKIT.remove();
+            if (why instanceof Lost && java != null && RustErrors.failed(java)[0] != 1) return new double[] {2};
+        }
         return result;
     }
 

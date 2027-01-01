@@ -147,7 +147,7 @@ mod tests {
 
         fn content(&self, content: Vec<u8>) -> Outcome<Vec<u8>> {
             self.reads.fetch_add(1, Ordering::SeqCst);
-            if self.damaged.load(Ordering::SeqCst) { Err(Error::told("damaged")) } else { Ok(content) }
+            if self.damaged.load(Ordering::SeqCst) { Err(Error::damaged("damaged")) } else { Ok(content) }
         }
     }
 

@@ -81,7 +81,7 @@ enum Ask { Next, Ends([Epoch; 2]), At(Epoch) }
 /// What it answers, or tells by itself. The states at an end are the one inside of its step and what becomes of that at the end of a shorter one.
 enum Tell { Began(State), Step { end: Epoch, forward: bool }, Ends(Result<[(State, State); 2], Error>), At(Result<State, Error>), Ended, Gone(Error) }
 
-fn stopped<T>(_: T) -> Error { Error::told("another propagation has ended all") }
+fn stopped<T>(_: T) -> Error { Error::refused("another propagation has ended all") }
 
 /// The handler in the thread of a propagation, which waits in each step until nobody has a question about it any more.
 struct Hand<'h, 'a> { own: Option<&'h mut (dyn StepHandler + Send + 'h)>, numbering: Option<Numbering<'a>>, tell: Sender<Tell>, ask: Receiver<Ask> }
@@ -129,7 +129,7 @@ impl Track {
     /// Waits for the next step or the end.
     fn wait(&mut self) -> Result<(), Error> {
         loop {
-            match self.tell.recv().map_err(|_| Error::told("a propagation has no step"))? {
+            match self.tell.recv().map_err(|_| Error::refused("a propagation ended without an answer"))? {
                 Tell::Began(state) => self.start = Some(state),
                 Tell::Step { end, forward } => { (self.end, self.forward) = (end, forward); return Ok(()); }
                 Tell::Ended => { self.ended = true; return Ok(()); }

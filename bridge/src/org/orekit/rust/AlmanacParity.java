@@ -174,8 +174,10 @@ public final class AlmanacParity {
                 orbits.set(n - 1, new Both(o, Row.of(o)));
             }
             var orekit = converter(theory, field, limit[0], (int) limit[1]);
-            double[][] mean = IntStream.range(0, n).parallel().mapToObj(i -> InterpolationParity.tried(6, () -> orekit.convertToAveraged(orbits.get(i).orbit()).getAveragedElements().toArray())).toArray(double[][]::new);
+            var unknown = new RustErrors.Reasons();
+            double[][] mean = IntStream.range(0, n).parallel().mapToObj(i -> unknown.tried(i, 6, () -> orekit.convertToAveraged(orbits.get(i).orbit()).getAveragedElements().toArray())).toArray(double[][]::new);
             double[][] got = RustAveraged.toMean(ctx, theory, field, limit[0], (int) limit[1], dates, orbits.stream().map(Both::row).toList());
+            InterpolationParity.failures += unknown.compare(theory + ", mean elements", ctx);
             for (int i = 0; i < n; i++) there.compare("orbit " + i + " within " + limit[0] + ", " + orbits.get(i).orbit(), mean[i], got[i]);
 
             // where there are none, the osculating ones serve as well
@@ -184,12 +186,14 @@ public final class AlmanacParity {
                 Orbit o = orbits.get(i).orbit();
                 mean[i] = InterpolationParity.tried(6, () -> elements(type, o));
             }
-            Function<Integer, double[]> osculating = i -> InterpolationParity.tried(6, () -> {
+            var lost = new RustErrors.Reasons();
+            Function<Integer, double[]> osculating = i -> lost.tried(i, 6, () -> {
                 PVCoordinates p = state(theory, field, dates.get(i), mean[i]).toOsculatingOrbit().getPVCoordinates();
                 return Arrays.copyOf(RustInterpolation.array(p), 6);
             });
             double[][] want = IntStream.range(0, n).parallel().mapToObj(osculating::apply).toArray(double[][]::new);
             got = RustAveraged.toOsculating(ctx, theory, field, dates, List.of(mean));
+            InterpolationParity.failures += lost.compare(theory + ", osculating orbits", ctx);
             for (int i = 0; i < n; i++) back.compare("orbit " + i + " from " + Arrays.toString(mean[i]), want[i], got[i]);
         }
         there.report(theory + ", mean elements");

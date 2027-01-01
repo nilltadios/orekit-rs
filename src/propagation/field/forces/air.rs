@@ -15,7 +15,7 @@ use crate::time::{Dated, Epoch, FieldEpoch};
 use std::cell::RefCell;
 use std::sync::Arc;
 
-fn nothing(date: Epoch) -> Error { Error::told(format!("there is no air at {date:?}")) }
+fn nothing(date: Epoch) -> Error { Error::refused(format!("there is no drag coefficient or no density at {date:?}")) }
 
 /// Drag by any model of the air (`DragForce`, `TimeSpanDragForce`). The frame `ground` turns with the Earth and its air.
 pub struct Air<'a> { pub atmosphere: Atmosphere<'a>, pub earth: &'a Earth, pub ellipsoid: Ellipsoid, pub ground: Frame, pub hulls: Hulls<'a>, pub looks: Looks,
@@ -41,10 +41,11 @@ impl Air<'_> {
             let Triple([x, y, z]) = fixed;
             let here = fixed.plain();
             let turn = tree.plain().transform::<FullTransform>(Tree::GCRF, self.ground, at.date).turn;
-            let density = |p: Vector3| self.atmosphere.density_or_nan(self.earth, &self.ellipsoid, at.date, p, &Spin { rotation: turn.rotation, rate: turn.rate }, &mut self.seasons.borrow_mut());
-            let value = density(here);
+            let density = |p: Vector3| self.atmosphere.density(self.earth, &self.ellipsoid, at.date, p, &Spin { rotation: turn.rotation, rate: turn.rate }, &mut self.seasons.borrow_mut());
+            let value = density(here)?;
             if value.is_nan() { return Err(nothing(at.date)); }
-            let slopes = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K].map(|axis| (density(here + axis) - value) / 1.0);
+            let mut slopes = [0.0; 3];
+            for (slope, axis) in slopes.iter_mut().zip([Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K]) { *slope = (density(here + axis)? - value) / 1.0; }
             if slopes.iter().any(|s| s.is_nan()) { return Err(nothing(at.date)); }
             let mut rho = T::from(value);
             for k in 1..4 { rho.set_nth(k, slopes[0] * x.nth(k) + slopes[1] * y.nth(k) + slopes[2] * z.nth(k)); }
@@ -83,7 +84,7 @@ impl<T: Scalar> Force<T> for Assumed<'_, T> {
             (Direction::Inertial(u), None) => Triple::fixed(*u),
             (Direction::Satellite(u), None) => state.attitude.stamped.turn.rotation.apply_inverse_fixed(*u),
             (Direction::Inertial(u) | Direction::Satellite(u) | Direction::Following(u, _), Some(law)) => law.rotation(tree, &state.path, &state.at(), state.frame())?.apply_inverse_fixed(*u),
-            (Direction::Following(..), None) => return Err(Error::told("this law is only known without derivatives")),
+            (Direction::Following(..), None) => return Err(Error::refused("this law is only known without derivatives")),
         };
         Ok(Some(direction.by(self.sizes.field_size(&state.at())).into()))
     }

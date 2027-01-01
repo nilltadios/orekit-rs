@@ -82,5 +82,5 @@ pub(in crate::propagation) fn has_rates(shape: crate::ellipsoid::Ellipsoid, stat
     let jerk = Triple::sum([p.dot(v) * -3.0 / p.norm_sq(), -(a.norm() / p.norm())], [a, v]);
     let normal = sight.cross(FieldPlace { position: v, velocity: a, acceleration: jerk }).normalized();
     let axes = [Vector3::PLUS_K, Vector3::PLUS_J].map(|axis| FieldPlace::new(Triple::fixed(axis), Triple::ZERO));
-    FieldTurn::aligning([sight.normalized(), normal], axes, 1.0e-6).is_some()
+    FieldTurn::aligning([sight.normalized(), normal], axes, 1.0e-6).is_ok()
 }

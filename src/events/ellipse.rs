@@ -1,7 +1,7 @@
 //! Elliptical fields of view, and the ground that round and elliptical ones cover.
 use super::Field;
 use crate::ellipsoid::{Ellipsoid, Geodetic, Triaxial};
-use crate::errors::{Error, Orekit};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::frames::{Chain, StaticTransform};
 use crate::math::fast::{acos, atan2, cos, sin_cos, tan, TWO_PI};
 use crate::math::line::Line;
@@ -37,16 +37,16 @@ fn axes(center: Vector3, meridian: Vector3) -> [Vector3; 3] {
 }
 
 impl Ellipse {
-    /// Around `center`, with half apertures towards `meridian` and across it (rad). `None` if both are parallel.
-    pub fn new(center: Vector3, meridian: Vector3, [along_x, along_y]: [f64; 2]) -> Option<Self> {
-        if center.cross(meridian).norm() == 0.0 { return None; }
+    /// Around `center`, with half apertures towards `meridian` and across it (rad). An error if both are parallel.
+    pub fn new(center: Vector3, meridian: Vector3, [along_x, along_y]: [f64; 2]) -> Result<Self, Error> {
+        if center.cross(meridian).norm() == 0.0 { return Err(Hipparchus::CannotNormalizeAZeroNormVector.into()); }
         let axes = axes(center, meridian);
         let [x, y, z] = axes;
         let (u, v, half, minor) = if along_x >= along_y { (x, y, along_x, along_y) } else { (y, -x, along_y, along_x) };
         let c = cos(half) / cos(minor);
         let s = (1.0 - c * c).sqrt();
         let cosine = 2.0 * c * c - 1.0;
-        Some(Self {
+        Ok(Self {
             axes, tangents: [tan(along_x), tan(along_y)], major: u, half,
             foci: [s, -s].map(|s| Vector3::combine([s, c], [u, z])), across: v.scale(-2.0 * s * c),
             cosine, apart: acos(c), scale: 1.0 / (1.0 - cosine * cosine),

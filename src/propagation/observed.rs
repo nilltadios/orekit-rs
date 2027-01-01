@@ -11,7 +11,7 @@ use super::{integrate_evenly, Event, Failure, Forces, Free, Motion, Occurrence, 
 use crate::attitude::Guidance;
 use crate::events::Scene;
 use crate::propagation::Action;
-use crate::propagator::{self, Once, StepHandler, Watch, nowhere, no_event};
+use crate::propagator::{self, Once, StepHandler, Watch, nowhere};
 use crate::time::Epoch;
 use std::cell::RefCell;
 
@@ -318,7 +318,7 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
         }),
     }.inspect_err(|why: &Failure| fault.set(Some(why.clone())))?;
     // an engine that cannot tell whether it burns ends the propagation before the handlers hear of it
-    if motion.lost() { return Err(no_event(start)); }
+    if motion.lost() { return Err(motion.why().into()); }
     motion.recording = keep.then(Recording::default);
     motion.unasked = Some(unasked);
     motion.until(end);

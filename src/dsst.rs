@@ -29,6 +29,7 @@ use zonal::Zonal;
 
 use crate::atmosphere::Drag;
 use crate::bodies::{Body, Ephemeris, Moment};
+use crate::errors::{Error, Hipparchus};
 use crate::frames::{Earth, Spin, StaticTransform};
 use crate::math::fast::normalize_angle;
 use crate::math::gradient::{Gradient, Triple};
@@ -155,8 +156,8 @@ impl<'a> Forces<'a> {
 }
 
 impl<'a> Averaged<'a> {
-    /// `short` if osculating elements are wanted too. `None` if the orbit is not an ellipse.
-    pub fn new(forces: Forces<'a>, date: Epoch, first: &State, short: bool) -> Option<Self> { Self::with(forces, date, first).again(date, first, short) }
+    /// `short` if osculating elements are wanted too. An error if the orbit is not an ellipse.
+    pub fn new(forces: Forces<'a>, date: Epoch, first: &State, short: bool) -> Result<Self, Error> { Self::with(forces, date, first).again(date, first, short) }
 
     /// Without the gravity fields, for which [`Self::again`] is needed.
     pub(crate) fn with(forces: Forces<'a>, date: Epoch, first: &State) -> Self {
@@ -178,18 +179,19 @@ impl<'a> Averaged<'a> {
     }
 
     /// The same for another orbit. As in Orekit, what was decided about other bodies stays.
-    fn again(mut self, date: Epoch, first: &State, short: bool) -> Option<Self> { self.restart(date, first, short).then_some(self) }
+    fn again(mut self, date: Epoch, first: &State, short: bool) -> Result<Self, Error> { self.restart(date, first, short).map(|()| self) }
 
-    pub(crate) fn restart(&mut self, date: Epoch, first: &State, short: bool) -> bool { self.restart_from(date, Auxiliary::of(first), short) }
+    pub(crate) fn restart(&mut self, date: Epoch, first: &State, short: bool) -> Result<(), Error> { self.restart_from(date, Auxiliary::of(first), short) }
 
-    fn restart_from(&mut self, date: Epoch, x: Auxiliary, short: bool) -> bool {
+    fn restart_from(&mut self, date: Epoch, x: Auxiliary, short: bool) -> Result<(), Error> {
         let (Forces { zonal, tesseral, .. }, central) = (self.forces, self.central);
-        if !x.is_elliptic() || self.forces.seen.is_some_and(|seen| !seen.has_orbits()) { return false; }
+        if !x.is_elliptic() { return Err(not_closed()); }
+        if self.forces.seen.is_some_and(|seen| !seen.has_orbits()) { return Err(Error::refused("an orbit needs an inertial frame")); }
         // there is no direction to the Sun around itself, where Orekit throws
-        if self.forces.sunlight.is_some() && self.forces.seen.is_some_and(|seen| seen.body(Body::Sun, date) == Vector3::ZERO) { return false; }
+        if self.forces.sunlight.is_some() && self.forces.seen.is_some_and(|seen| seen.body(Body::Sun, date) == Vector3::ZERO) { return Err(Hipparchus::CannotNormalizeAZeroNormVector.into()); }
         self.zonal = zonal.map(|f| Zonal::new(f, date, &x, central[0], self.forces.turning().axes(date)[2], short));
         self.tesseral = tesseral.map(|(f, rate)| Tesseral::new(f, rate, &x, central[1], short));
-        true
+        Ok(())
     }
 
     /// What the gravity fields have for derivatives.
@@ -465,7 +467,7 @@ impl<'a, const N: usize, F: FnMut(&mut Seen<'_, 'a, N>) -> bool> Problem<N> for 
         if self.stopped { return [f64::NAN; N]; }
         let slope = self.motion.slope(t, y);
         // Orekit's filters ask for the short-period terms only after the first slope, which changes the Hansen coefficients
-        if !self.begun { (self.begun, self.stopped) = (true, !self.motion.averaged.restart(self.motion.start, &first(y), true)); }
+        if !self.begun { (self.begun, self.stopped) = (true, self.motion.averaged.restart(self.motion.start, &first(y), true).is_err()); }
         slope
     }
     fn every_point(&self) -> bool { Problem::<N>::every_point(&self.motion) }
@@ -495,7 +497,7 @@ impl<'a, const N: usize> Mean<'a, N> {
     #[expect(clippy::too_many_arguments)]
     fn follow(&mut self, kind: Kind, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], watched: Option<Watched<'_, 'a>>, equations: Option<&mut Equations<N>>,
         mut output: impl FnMut(usize, &State, &[f64; N])) -> Result<(Epoch, State, [f64; N]), Failure> {
-        if watched.is_some() && self.motion.averaged.forces.seen.is_some() { return Err(Failure::Frame("detectors watch mean elements in GCRF only")); }
+        if watched.is_some() && self.motion.averaged.forces.seen.is_some() { return Err(Error::refused("detectors watch mean elements in GCRF only").into()); }
         let (start, duration) = (self.motion.start, end.since(self.motion.start));
         let here = [(start, Orbit::mean(&first(&self.state)), self.state[6])];
         let near = (kind == Kind::Osculating).then(|| Rc::new(RefCell::new(Terms::new(self.motion.averaged.short_periods(&here), start, duration >= 0.0))));
@@ -514,7 +516,7 @@ impl<'a, const N: usize> Mean<'a, N> {
     fn derivatives(&mut self, kind: Kind, date: Epoch, y: &[f64; N]) -> Derivatives {
         let Motion { averaged, parameters, .. } = &mut self.motion;
         let (state, count) = (first(y), parameters.len());
-        let terms = (kind == Kind::Osculating).then(|| if averaged.restart(date, &state, true) { averaged.changing_terms(date, &state, parameters).partials(date, &state) } else { Partials::nothing(count, f64::NAN) });
+        let terms = (kind == Kind::Osculating).then(|| if averaged.restart(date, &state, true).is_ok() { averaged.changing_terms(date, &state, parameters).partials(date, &state) } else { Partials::nothing(count, f64::NAN) });
         Derivatives { mean: changes(y, count), terms }
     }
 
@@ -535,6 +537,10 @@ impl<'a, const N: usize> Mean<'a, N> {
     }
 }
 
+/// Elements that are not those of an ellipse.
+#[cold]
+fn not_closed() -> Error { crate::orbits::not_closed("EquinoctialOrbit") }
+
 /// Only the elements and the mass decide about the steps.
 fn wide<const N: usize>(steps: &Steps<7>) -> Steps<N> {
     let [absolute, relative] = [steps.absolute, steps.relative].map(|t| std::array::from_fn(|i| t.get(i).copied().unwrap_or(f64::INFINITY)));
@@ -545,11 +551,11 @@ fn wide<const N: usize>(steps: &Steps<7>) -> Steps<N> {
 fn begin<'a>(averaged: Averaged<'a>, given: Kind, start: Epoch, orbit: Orbit, mass: f64, short: bool) -> Result<(Orbit, Averaged<'a>), Failure> {
     let (first, averaged) = if given == Kind::Osculating {
         let mut averaged = averaged;
-        let orbit = osculating::converted(&mut averaged, start, orbit, mass, osculating::SEARCH).ok_or(Failure::Singular)?;
+        let orbit = osculating::converted(&mut averaged, start, orbit, mass, osculating::SEARCH)?;
         let averaged = averaged.again(start, &orbit.state(mass), short);
         (orbit, averaged)
     } else { (orbit, averaged.again(start, &orbit.state(mass), short)) };
-    Ok((first, averaged.ok_or(Failure::Singular)?))
+    Ok((first, averaged?))
 }
 
 /// Integrates mean elements (Dormand-Prince 8(5,3)). The state holds elements of the first kind; the result, and those `output` gets at the dates `wanted`, which go from the
@@ -681,8 +687,8 @@ impl Auxiliary {
     fn of(state: &State) -> Self { Self::new(std::array::from_fn(|i| state[i])) }
 
     /// The same, but with the eccentricity and the mean longitude as an orbit in other variables gives them, which are rounded in another way.
-    fn seen_in(orbit: &crate::orbits::Orbit, state: &State) -> Option<Self> {
-        Some(Self { e: orbit.shape().ok()?[1], longitude: normalize_angle(orbit.mean_longitude().ok()?, PI), ..Self::of(state) })
+    fn seen_in(orbit: &crate::orbits::Orbit, state: &State) -> Result<Self, Error> {
+        Ok(Self { e: orbit.shape()?[1], longitude: normalize_angle(orbit.mean_longitude()?, PI), ..Self::of(state) })
     }
 
     /// Orekit lets a be negative, as it may become for a while in the search for mean elements.

@@ -215,7 +215,7 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
         if let Some(change) = self.to_peer(from, to, date) { return change; }
         if date.has_zero_field() {
             let (change, undefined) = self.tree.checked(from, to, date.date);
-            return if undefined { Err(self.undefined(to)) } else { Ok(boxed(|| L::of(&change))) };
+            return if undefined { Err(self.tree.fault(from, to, date.date)) } else { Ok(boxed(|| L::of(&change))) };
         }
         let at = self.at(self.tree.node(from).sidereal || self.tree.node(to).sidereal, date);
         self.compose(from, to, |frame| self.step_at(frame, &at))
@@ -280,7 +280,9 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
         boxed_ok(|| osculating(&model, date, T::from(tle.bstar)))
     }
 
-    fn undefined(&self, frame: Frame) -> Error { Error::told(format!("frame {} is not defined at this date", self.tree.name(frame))) }
+    /// The error for a frame that has no change from the one above it.
+    #[cold]
+    fn undefined(&self, frame: Frame, date: Epoch) -> Error { self.tree.fault_of(frame, date).unwrap_or_else(|| self.unknown(frame)) }
 
     fn unknown(&self, frame: Frame) -> Error { Error::refused(format!("the change to frame {} is not known at dates with derivatives", self.tree.name(frame))) }
 
@@ -300,8 +302,8 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
                 let FieldStaticTransform { translation, rotation } = shape.field_station(&FieldGeodetic::fixed(point))?;
                 Ok(L::cut(FieldTransform { place: FieldPlace::new(translation, Triple::ZERO), turn: FieldTurn::still(rotation) }))
             }),
-            Kind::Body(ephemeris, body) => { let moment = boxed(|| FieldMoment::new(*date)); self.body(ephemeris, body, || &moment) }
-            Kind::Barycenter(ephemeris, primary, secondary) => ephemeris.field_barycenter(primary, secondary, date).map(|t| boxed(|| L::cut(*t))).ok_or_else(|| self.undefined(frame)),
+            Kind::Body(ephemeris, body) => { let moment = boxed(|| FieldMoment::new(*date)); self.body(ephemeris, body, frame, || &moment) }
+            Kind::Barycenter(ephemeris, primary, secondary) => ephemeris.field_barycenter(primary, secondary, date).map(|t| boxed(|| L::cut(*t))).ok_or_else(|| self.undefined(frame, date.date)),
             Kind::Interpolated(raw, like) => self.tabulated(provider, raw, frame, date, || Table::Interpolated(FieldInterpolating::like(&like.lock().unwrap_or_else(PoisonError::into_inner)))),
             Kind::Shifted(raw, like) => self.tabulated(provider, raw, frame, date, || Self::shifting(like)),
         }

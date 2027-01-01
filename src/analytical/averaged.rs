@@ -1,5 +1,6 @@
 //! Mean elements by four theories, from osculating orbits and back: Orekit's package `propagation.conversion.averaging`.
 use super::{BrouwerLyddane, Circular, EcksteinHechler, Model, Search, Zonal};
+use crate::errors::Error;
 use crate::dsst::{self, mean_orbit, osculating_elements};
 use crate::math::fast::cbrt;
 use crate::math::lanes::Lanes;
@@ -28,53 +29,53 @@ const MASS: f64 = 1000.0;
 impl Theory<'_> {
     pub const SEARCH: Search = Search { tolerance: 1.0e-12, limit: 100 };
 
-    /// Osculating position and velocity for mean elements. `None` where Orekit throws.
-    pub fn osculating(&self, date: Epoch, elements: [f64; 6]) -> Option<(Vector3, Vector3)> {
-        let split = |[state]: [[f64; 6]; 1]| (!state[0].is_nan()).then(|| (Vector3::new(state[0], state[1], state[2]), Vector3::new(state[3], state[4], state[5])));
+    /// Osculating position and velocity for mean elements. An error where Orekit throws.
+    pub fn osculating(&self, date: Epoch, elements: [f64; 6]) -> Result<(Vector3, Vector3), Error> {
+        let split = |[state]: [[f64; 6]; 1]| if state[0].is_nan() { Err(Error::refused("the position is not a number")) } else { Ok((Vector3::new(state[0], state[1], state[2]), Vector3::new(state[3], state[4], state[5]))) };
         match self {
-            Self::BrouwerLyddane(field) => split(BrouwerLyddane::from_mean(date, Keplerian::new(elements, Anomaly::Mean), field, 0.0).ok()?.states(Lanes([0.0]))),
-            Self::EcksteinHechler(field) => split(EcksteinHechler::from_mean(date, Circular::new(elements, Anomaly::Mean), field).ok()?.states(Lanes([0.0]))),
+            Self::BrouwerLyddane(field) => split(BrouwerLyddane::from_mean(date, Keplerian::new(elements, Anomaly::Mean), field, 0.0)?.states(Lanes([0.0]))),
+            Self::EcksteinHechler(field) => split(EcksteinHechler::from_mean(date, Circular::new(elements, Anomaly::Mean), field)?.states(Lanes([0.0]))),
             Self::Sgp4(utc) => {
                 let a = elements[0];
-                Sgp4::new(tle(date, (MU / (a * a * a)).sqrt(), elements, utc)).at(date).ok()
+                Sgp4::new(tle(date, (MU / (a * a * a)).sqrt(), elements, utc)).at(date)
             }
             Self::Dsst(forces) => {
                 let [a, ex, ey, hx, hy, l] = elements;
                 let [a, ex, ey, hx, hy, l, _] = osculating_elements(*forces, date, &[a, ex, ey, hx, hy, l, MASS])?;
-                Orbit::new(Variables::Equinoctial(Anomaly::Mean), [a, ex, ey, hx, hy, l], forces.mu).map(|o| (o.position, o.velocity)).ok()
+                Orbit::new(Variables::Equinoctial(Anomaly::Mean), [a, ex, ey, hx, hy, l], forces.mu).map(|o| (o.position, o.velocity))
             }
         }
     }
 
-    /// Mean elements for an osculating orbit, by way of its own variables. `None` where Orekit throws.
-    pub fn mean(&self, date: Epoch, orbit: &Orbit, search: Search) -> Option<[f64; 6]> {
+    /// Mean elements for an osculating orbit, by way of its own variables. An error where Orekit throws.
+    pub fn mean(&self, date: Epoch, orbit: &Orbit, search: Search) -> Result<[f64; 6], Error> {
         match self {
             Self::BrouwerLyddane(field) => {
-                let o = orbit.convert(Variables::Keplerian(Anomaly::Mean)).ok()?;
-                let k = Keplerian::new(o.values, o.variables.angle()?);
-                let (mut k, found) = BrouwerLyddane::mean_of(date, k, orbit.equinoctial().ok()?, orbit.mu, field, 0.0, search).ok()?;
+                let o = orbit.convert(Variables::Keplerian(Anomaly::Mean))?;
+                let k = Keplerian::new(o.values, o.variables.angle().unwrap_or(Anomaly::Mean));
+                let (mut k, found) = BrouwerLyddane::mean_of(date, k, orbit.equinoctial()?, orbit.mu, field, 0.0, search)?;
                 if let Some(x) = found {
-                    let o = Orbit::new(Variables::Equinoctial(Anomaly::True), x, orbit.mu).ok()?.convert(orbit.variables).ok()?.convert(o.variables).ok()?;
-                    k = Keplerian::new(o.values, o.variables.angle()?);
+                    let o = Orbit::new(Variables::Equinoctial(Anomaly::True), x, orbit.mu)?.convert(orbit.variables)?.convert(o.variables)?;
+                    k = Keplerian::new(o.values, o.variables.angle().unwrap_or(Anomaly::Mean));
                 }
-                Some([k.a, k.e, k.i, k.perigee, k.node, k.angle(Anomaly::Mean)])
+                Ok([k.a, k.e, k.i, k.perigee, k.node, k.angle(Anomaly::Mean)])
             }
             Self::EcksteinHechler(field) => {
-                let o = orbit.convert(Variables::Circular(Anomaly::Mean)).ok()?;
-                let c = Circular::new(o.values, o.variables.angle()?);
-                let c = EcksteinHechler::mean_of(date, c, orbit.equinoctial().ok()?, field, search).ok()?;
-                Some([c.a, c.ex, c.ey, c.i, c.node, c.mean_latitude()])
+                let o = orbit.convert(Variables::Circular(Anomaly::Mean))?;
+                let c = Circular::new(o.values, o.variables.angle().unwrap_or(Anomaly::Mean));
+                let c = EcksteinHechler::mean_of(date, c, orbit.equinoctial()?, field, search)?;
+                Ok([c.a, c.ex, c.ey, c.i, c.node, c.mean_latitude()])
             }
             Self::Sgp4(utc) => {
-                let t = Tle::from_orbit(&tle(date, 0.0, [0.0; 6], utc), date, Some(orbit.semi_major_axis()), orbit.position, orbit.velocity, utc, search).ok()?;
-                Some([cbrt(MU / (t.mean_motion * t.mean_motion)), t.e, t.i, t.pa, t.raan, t.mean_anomaly])
+                let t = Tle::from_orbit(&tle(date, 0.0, [0.0; 6], utc), date, Some(orbit.semi_major_axis()), orbit.position, orbit.velocity, utc, search)?;
+                Ok([cbrt(MU / (t.mean_motion * t.mean_motion)), t.e, t.i, t.pa, t.raan, t.mean_anomaly])
             }
             Self::Dsst(forces) => {
-                let o = orbit.convert(Variables::Equinoctial(Anomaly::Mean)).ok()?;
-                let mean = mean_orbit(*forces, date, Equinoctial::new(o.values, o.variables.angle()?), MASS, search)?;
-                let o = Orbit::new(Variables::Equinoctial(mean.kind), mean.elements(), orbit.mu).ok()?.convert(orbit.variables).ok()?;
-                let [a, ex, ey, hx, hy, _] = o.equinoctial().ok()?;
-                Some([a, ex, ey, hx, hy, o.mean_longitude().ok()?])
+                let o = orbit.convert(Variables::Equinoctial(Anomaly::Mean))?;
+                let mean = mean_orbit(*forces, date, Equinoctial::new(o.values, o.variables.angle().unwrap_or(Anomaly::Mean)), MASS, search)?;
+                let o = Orbit::new(Variables::Equinoctial(mean.kind), mean.elements(), orbit.mu)?.convert(orbit.variables)?;
+                let [a, ex, ey, hx, hy, _] = o.equinoctial()?;
+                Ok([a, ex, ey, hx, hy, o.mean_longitude()?])
             }
         }
     }

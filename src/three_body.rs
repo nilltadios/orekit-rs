@@ -61,7 +61,7 @@ impl System {
                 x * a * a * b * b + larger * ((1.0 - mu) * b * b) + smaller * (mu * a * a)
             };
             let [low, high] = surround(f, start, [limits.0, limits.1], 1e-6, 10_000)?;
-            solve_to(f, (low, high), Accuracy { absolute: 1e-3, relative: 1e-14, value: 0.0 }, 10_000)
+            solve_to(f, (low, high), Accuracy { absolute: 1e-3, relative: 1e-14, value: 0.0 }, 10_000).ok()
         };
         let near = cbrt(mu / 3.0);
         let x1 = point(1.0 - near, (-mu, 1.0 - mu), [-1.0, 1.0])?;

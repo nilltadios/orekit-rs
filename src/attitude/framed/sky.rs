@@ -46,7 +46,7 @@ impl<'s> Sky<'s> {
     /// The change from one frame to another, if both are defined.
     pub(super) fn change<T: Level>(&self, from: Frame, to: Frame, date: Epoch) -> Result<T, Error> {
         let change = self.tree.transform::<T>(from, to, date);
-        if change.is_undefined() { Err(undefined()) } else { Ok(change) }
+        if change.is_undefined() { Err(self.tree.fault(from, to, date)) } else { Ok(change) }
     }
 
     /// Its rotation, computed alone.
@@ -58,12 +58,15 @@ impl<'s> Sky<'s> {
         self.moving.transform(from, to, &date)
     }
 
-    pub(super) fn state(&self, mover: &Moving<'_>, date: Epoch, to: Frame) -> Result<State, Error> { known(mover.state(self.tree, to, date)) }
+    pub(super) fn state(&self, mover: &Moving<'_>, date: Epoch, to: Frame) -> Result<State, Error> {
+        let state = mover.state(self.tree, to, date);
+        if state[0].x.is_nan() { Err(mover.fault(self.tree, to, date)) } else { Ok(state.into()) }
+    }
 
     /// The position alone.
     pub(super) fn place(&self, mover: &Moving<'_>, date: Epoch, to: Frame) -> Result<Vector3, Error> {
         let p = mover.position(self.tree, to, date);
-        if p.x.is_nan() { Err(nowhere()) } else { Ok(p) }
+        if p.x.is_nan() { Err(mover.fault(self.tree, to, date)) } else { Ok(p) }
     }
 
     pub(super) fn mark(&self, mark: &Mark, date: Epoch, to: Frame) -> Result<State, Error> { self.looking(mark, |mover| self.state(mover, date, to)) }
@@ -104,11 +107,3 @@ impl<'s> Sky<'s> {
         Ok(axes.after(self.change::<FullTransform>(to, inertial, date)?.turn))
     }
 }
-
-#[cold]
-fn undefined() -> Error { Error::told("there is no change from one frame to the other") }
-
-#[cold]
-fn nowhere() -> Error { Error::told("something is nowhere at this date") }
-
-fn known(state: [Vector3; 3]) -> Result<State, Error> { if state[0].x.is_nan() { Err(nowhere()) } else { Ok(state.into()) } }

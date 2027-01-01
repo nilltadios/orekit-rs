@@ -160,7 +160,7 @@ impl Mean {
                 let [a, ex, ey, hx, hy, l] = osculating.map(T::value);
                 let elements = |mean: &Equinoctial<T>| {
                     let mut averaged = Averaged::with(forces, site.date, &[a, ex, ey, hx, hy, l, 0.0]);
-                    let [a, ex, ey, hx, hy, l] = averaged.osculating_by_zonal(site.date, *mean).ok_or_else(|| Error::told("no osculating elements"))?;
+                    let [a, ex, ey, hx, hy, l] = averaged.osculating_by_zonal(site.date, *mean)?;
                     Ok([a, ex, ey, hx, hy, argument(Origin::Longitude, Anomaly::Mean, l, ex, ey, Anomaly::True)?])
                 };
                 // Orekit gives the mean orbit back as position and velocity, like the osculating one

@@ -29,24 +29,24 @@ pub(crate) fn made<'p, 'a>(place: &'p mut Option<Averaged<'a>>, forces: Forces<'
 }
 
 /// An osculating orbit as a mean one, in the same variables.
-pub(crate) fn averaged(equations: &mut Averaged, date: Epoch, given: &crate::orbits::Orbit, mass: f64) -> Option<crate::orbits::Orbit> {
+pub(crate) fn averaged(equations: &mut Averaged, date: Epoch, given: &crate::orbits::Orbit, mass: f64) -> Result<crate::orbits::Orbit, Error> {
     converted(equations, date, Orbit::of(given)?, mass, SEARCH)?.through(given.variables, given.mu)
 }
 
 pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f64, freight: Option<Freight>, see: &Seen, handler: Option<&mut (dyn StepHandler + '_)>, watch: Option<&mut Watch>) -> Result<Gone<'a>, Error> {
     let Way { forces, averaged: place, from, target, steps, osculating: [given, short], keep, parameters } = way;
-    let (end, nothing) = (target.since(from), || nowhere(from));
-    let mut mean = Orbit::of(orbit).ok_or_else(nothing)?;
+    let end = target.since(from);
+    let mut mean = Orbit::of(orbit)?;
     let averaged = made(place, forces, from, &mean, mass);
     let mut own = *orbit;
     if given {
-        own = self::averaged(averaged, from, orbit, mass).ok_or_else(nothing)?;
-        mean = Orbit::of(&own).ok_or_else(nothing)?;
+        own = self::averaged(averaged, from, orbit, mass)?;
+        mean = Orbit::of(&own)?;
     }
     let y = mean.state(mass);
     // Orekit makes the first terms from the orbit in its own variables
-    let x = Auxiliary::seen_in(&own, &y).ok_or_else(nothing)?;
-    if !averaged.restart_from(from, x, short) { return Err(nothing()); }
+    let x = Auxiliary::seen_in(&own, &y)?;
+    averaged.restart_from(from, x, short)?;
     let terms = short.then(|| {
         let first = averaged.short_periods_of(&[(from, mean, mass)], |_| x);
         let all = (keep || watch.is_some()).then(|| Slots::new(first.clone(), end >= 0.0));

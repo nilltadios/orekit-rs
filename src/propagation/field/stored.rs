@@ -64,7 +64,8 @@ impl<'t, 'l, T: Scalar> Analytical<'t, 'l, T, Stored<T>> {
             if first.orbit().is_some() != state.orbit().is_some() { return Err(Orekit::DifferentStateDefinition.into()); }
         }
         if how.most() > states.len() { return Err(Error::new(Orekit::NotEnoughData, [states.len().into()])); }
-        if how.points() > states.len() || how.points() == 0 { return Err(Error::told("another number of states is needed")); }
+        if how.points() > states.len() { return Err(Error::new(Orekit::NotEnoughCachedNeighbors, [states.len().into(), how.points().into()])); }
+        if how.points() == 0 { return Err(Error::new(Hipparchus::NumberTooSmall, [0.into(), 1.into()])); }
         let (span, frame, names) = ([first.at(), last.at()], first.frame(), first.extra.iter().map(|(name, _)| name.clone()).collect());
         states.sort_by(|a, b| a.at().compare(&b.at()));
         let (formula, law) = (Stored { states: Arc::new(states), how, names, span, frame }, Arc::new(law));

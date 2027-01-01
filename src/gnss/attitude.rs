@@ -7,11 +7,11 @@ use crate::frames::dual::Timed;
 use crate::lof::{keplerian_jerk, Axes, Lof};
 use crate::math::fast::{acos, atan, atan2, cos, normalize_angle, sin, tan, to_radians};
 use crate::math::gradient::{Real, Triple};
-use crate::math::roots::{solve, surround};
+use crate::math::roots::{find_ends, solve_to, Accuracy, NoRoot};
 use crate::math::second::Second;
 use crate::math::Vector3;
 use crate::time::Epoch;
-use std::cell::Cell;
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 
@@ -220,8 +220,11 @@ impl<T: Last> Turns<T> {
 }
 
 /// Where a satellite would reach the usual yaw again is not found.
-#[cold]
-fn no_yaw() -> Error { Error::told("the end of a turn of the satellite is not found") }
+/// What a solver found, or the first error of its function, where Orekit stops.
+fn sure<T>(found: Result<T, NoRoot>, lost: &OnceCell<Error>) -> Result<T, Error> { match lost.get() { Some(why) => Err(why.clone()), None => found.map_err(Error::from) } }
+
+/// That of the solver in Orekit, which is good enough within this width.
+fn accuracy(absolute: f64) -> Accuracy { Accuracy { absolute, relative: 1e-14, value: 1e-15 } }
 
 /// The Sun and the satellite at a date.
 struct Scene<'a> {
@@ -282,8 +285,8 @@ impl<'a> Scene<'a> {
             let along = self.rate * end / rate;
             end - 0.5 * (yaw(beta, along) - yaw(beta, -along)).abs()
         };
-        let [a, b] = surround(excess, to_radians(75.0), [0.0, PI], 1.0, u32::MAX).ok_or_else(no_yaw)?;
-        Ok(self.rate * solve(excess, a, b, 1.0e-8, 50).ok_or_else(no_yaw)? / rate)
+        let [a, b] = find_ends(excess, to_radians(75.0), [0.0, PI], 1.0, u32::MAX)?;
+        Ok(self.rate * solve_to(excess, (a, b), accuracy(1.0e-8), 50)? / rate)
     }
 
     fn estimate<'t>(&self, turn: &'t mut Option<Turn>, half: f64, margin: f64) -> &'t mut Turn {
@@ -299,14 +302,18 @@ impl<'a> Scene<'a> {
     /// Whether a satellite with this yaw and yaw rate has yet to reach the usual yaw. Also finds when it does.
     fn still_turning(&self, turn: &mut Turn, angle: f64, slope: f64) -> Result<bool, Error> {
         let end = turn.end.since(self.date);
-        let lost = Cell::new(false);
+        // Orekit stops at the first date for which there is no state or no yaw
+        let lost = OnceCell::new();
         // the rate at which it gets closer, zero where both agree or are opposite
         let approach = |dt: f64| {
             let date = self.date.shifted(dt);
-            let (Ok(light), Ok(State { position: p, velocity: v, .. })) = ((self.sun)(date), (self.satellite)(date)) else { lost.set(true); return f64::NAN };
+            let (light, State { position: p, velocity: v, .. }) = match (self.sun)(date).and_then(|light| Ok((light, (self.satellite)(date)?))) {
+                Ok(both) => both,
+                Err(why) => { lost.get_or_init(|| why); return f64::NAN }
+            };
             let aside = p.cross(light.cross(p));
             // with the Sun exactly above or below there is no yaw to reach, which is an error in Orekit
-            if aside == Vector3::ZERO { lost.set(true); }
+            if aside == Vector3::ZERO { lost.get_or_init(crate::attitude::no_axes); }
             let wanted = aside.normalize();
             let (s, c) = crate::math::fast::sin_cos(angle + dt * slope);
             let (up, normal) = (p.normalize(), p.cross(v).normalize());
@@ -315,13 +322,11 @@ impl<'a> Scene<'a> {
         };
         let around = 2.0 * PI / slope.abs();
         let from = turn.start.since(self.date).min(end - 60.0);
-        let mut found = surround(approach, end, [from, (from + around).max(end + 60.0)], around / 100.0, 100).ok_or_else(no_yaw)?;
+        let mut found = sure(find_ends(approach, end, [from, (from + around).max(end + 60.0)], around / 100.0, 100), &lost)?;
         if approach(found[0]) <= 0.0 {
-            found = surround(approach, 0.5 * (found[0] + found[1] + around), [found[1], found[1] + around], around / 100.0, 100).ok_or_else(no_yaw)?;
+            found = sure(find_ends(approach, 0.5 * (found[0] + found[1] + around), [found[1], found[1] + around], around / 100.0, 100), &lost)?;
         }
-        let dt = solve(approach, found[0], found[1], 1.0e-3, 100).ok_or_else(no_yaw)?;
-        // Orekit stops at the first date for which there is no state or no yaw
-        if lost.get() { return Err(no_yaw()); }
+        let dt = sure(solve_to(approach, (found[0], found[1]), accuracy(1.0e-3), 100), &lost)?;
         turn.set_end(self.date.shifted(dt), self.date);
         Ok(dt > 0.0)
     }

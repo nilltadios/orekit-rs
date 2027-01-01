@@ -70,13 +70,13 @@ impl From<Failure> for Error {
             Failure::Event(_, why) | Failure::Because(why) => why,
             Failure::TooManyParameters => Self::refused("more parameters than derivatives can be taken for"),
             Failure::NoDerivatives => Self::refused("a force has no derivatives by this parameter, or none at all"),
-            Failure::Inconsistent => Self::told("the start or the stop of an engine is selected together with the middle or the duration"),
-            Failure::NoAttitude => Self::told("nothing says how the satellite turns"),
+            Failure::Inconsistent => Self::refused("the start or the stop of an engine is selected together with the middle or the duration"),
+            Failure::NoAttitude => Self::refused("nothing says how the satellite turns, though an engine follows it"),
             Failure::Frame(why) => Self::refused(why),
-            Failure::Singular => Self::told("the variables cannot describe the orbit, or no mass is left"),
+            Failure::Singular => Self::refused("the variables cannot describe the orbit"),
             Failure::TooShort(_) => Self::new(Hipparchus::MultistepStarterStoppedEarly, []),
             Failure::Remembered(n) => Self::new(Hipparchus::IntegrationMethodNeedsAtLeastTwoPreviousPoints, [2.into(), n.into()]),
-            Failure::NoForce => Self::told("a force or the function of a detector has no value"),
+            Failure::NoForce => Self::refused("a force or the function of a detector has no value"),
         }
     }
 }

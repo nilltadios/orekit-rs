@@ -1,5 +1,5 @@
 //! What detectors measure. Each function has the sign and the rounding of the detector of Orekit named beside it.
-use crate::errors::Hipparchus;
+use crate::errors::{Error, Hipparchus, Orekit, Part};
 use crate::frames::dual::Dual;
 use crate::lof::Axis;
 use crate::math::vector::linear_combination;
@@ -31,16 +31,18 @@ fn seen(elevation: f64, air: &Option<Refraction>) -> f64 { air.as_ref().map_or(e
 pub struct Mask { points: Vec<[f64; 2]> }
 
 impl Mask {
-    /// From pairs of azimuth and elevation (rad); `None` if there are none, or two elevations for an azimuth.
-    pub fn new(points: &[[f64; 2]]) -> Option<Self> {
+    /// From pairs of azimuth and elevation (rad); an error if there are none, or two elevations for an azimuth.
+    pub fn new(points: &[[f64; 2]]) -> Result<Self, Error> {
         let mut points: Vec<_> = points.iter().map(|p| [normalize_angle(p[0], PI), p[1]]).collect();
         points.sort_by(|a, b| a[0].total_cmp(&b[0]));
         points.dedup();
-        if points.windows(2).any(|w| w[0][0] == w[1][0]) { return None; }
-        let (first, last) = (*points.first()?, *points.last()?);
+        if let Some([[_, one], [azimuth, other]]) = points.array_windows().find(|[a, b]| a[0] == b[0]) {
+            return Err(Error::new(Orekit::UnexpectedTwoElevationValuesForOneAzimuth, [*one, *other, *azimuth].map(Part::from)));
+        }
+        let (Some(&first), Some(&last)) = (points.first(), points.last()) else { return Err(Error::unchecked("a mask without directions")) };
         points.insert(0, [last[0] - TWO_PI, last[1]]);
         points.push([first[0] + TWO_PI, first[1]]);
-        Some(Self { points })
+        Ok(Self { points })
     }
 
     /// For an azimuth from 0 to 2 pi.

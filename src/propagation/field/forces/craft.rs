@@ -15,7 +15,7 @@ fn normal<T: Scalar>(facing: &Facing<'_>, looks: &Looks, tree: &FieldTree<'_, T>
     Ok(match facing {
         Facing::Fixed(normal) => Triple::fixed(*normal),
         Facing::At { axis, body, ephemeris } => {
-            let frame = looks.iter().find(|l| l.0 == *body).ok_or_else(|| Error::told(format!("no frame for {body:?}")))?.1;
+            let frame = looks.iter().find(|l| l.0 == *body).ok_or_else(|| Error::refused(format!("no frame for {body:?}")))?.1;
             let sight = Celestial { ephemeris, center: (*body).into(), frame }.position_at(tree, &s.at(), s.frame())? - position(s)?;
             let target = s.attitude.stamped.turn.rotation.apply(sight.unit()?);
             let d = target.dot_fixed(*axis);

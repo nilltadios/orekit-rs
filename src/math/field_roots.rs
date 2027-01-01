@@ -1,13 +1,18 @@
 //! Root finding for functions of numbers with derivatives, whose steps differ from those of [`super::roots`] in some details.
-use super::roots::Accuracy;
+use super::roots::{Accuracy, NoRoot};
 use super::scalar::Scalar;
 
 const SIZE: usize = 6;
 
 /// Two points around a zero of `f` between two limits, looked for on both sides of `start` in steps that grow: each reaches `growth` times as far as the one before
 /// and `step` more. None if there is none.
-pub fn surround<T: Scalar>(f: impl Fn(T) -> T, start: T, [lower, upper]: [T; 2], [step, growth]: [T; 2], most: u32) -> Option<[T; 2]> {
-    if step.value() <= 0.0 || lower.value() >= start.value() || start.value() >= upper.value() { return None; }
+pub fn surround<T: Scalar>(f: impl Fn(T) -> T, start: T, limits: [T; 2], steps: [T; 2], most: u32) -> Option<[T; 2]> { find_ends(f, start, limits, steps, most).ok() }
+
+/// The same, or why there are none.
+pub fn find_ends<T: Scalar>(f: impl Fn(T) -> T, start: T, [lower, upper]: [T; 2], [step, growth]: [T; 2], most: u32) -> Result<[T; 2], NoRoot> {
+    if step.value() <= 0.0 { return Err(NoRoot::Step(step.value())); }
+    if most == 0 { return Err(NoRoot::Steps); }
+    for ends in [[lower, start], [start, upper]] { if ends[0].value() >= ends[1].value() { return Err(NoRoot::Limits(ends.map(T::value))); } }
     let (mut a, mut b, mut reach) = ((start, T::ZERO), (start, T::ZERO), T::ZERO);
     for i in 0..most {
         if !(a.0.value() > lower.value() || b.0.value() < upper.value()) { break; }
@@ -19,34 +24,37 @@ pub fn surround<T: Scalar>(f: impl Fn(T) -> T, start: T, [lower, upper]: [T; 2],
         (a.1, b.1) = (f(a.0), f(b.0));
         let changes = |a: T, b: T| (a * b).value() <= 0.0;
         if i == 0 {
-            if changes(a.1, b.1) { return Some([a.0, b.0]); }
+            if changes(a.1, b.1) { return Ok([a.0, b.0]); }
         } else if changes(a.1, near_a.1) {
-            return Some([a.0, near_a.0]);
+            return Ok([a.0, near_a.0]);
         } else if changes(b.1, near_b.1) {
-            return Some([near_b.0, b.0]);
+            return Ok([near_b.0, b.0]);
         }
     }
-    None
+    Err(NoRoot::Sign([a.0, b.0].map(T::value), [a.1, b.1].map(T::value)))
 }
 
 /// The zero of a function that changes its sign between two points, as `FieldBracketingNthOrderBrentSolver` of order 5 finds it. None if the sign does not change or
 /// if `most` calls are not enough.
-pub fn solve<T: Scalar>(f: impl Fn(T) -> T, [min, max]: [T; 2], accuracy: Accuracy, most: u32) -> Option<T> {
+pub fn solve<T: Scalar>(f: impl Fn(T) -> T, ends: [T; 2], accuracy: Accuracy, most: u32) -> Option<T> { find_root(f, ends, accuracy, most).ok() }
+
+/// The same, or why there is none.
+pub fn find_root<T: Scalar>(f: impl Fn(T) -> T, [min, max]: [T; 2], accuracy: Accuracy, most: u32) -> Result<T, NoRoot> {
     let mut calls = 0;
-    let mut f = |x: T| { calls += 1; (calls <= most).then(|| f(x)) };
+    let mut f = |x: T| { calls += 1; if calls <= most { Ok(f(x)) } else { Err(NoRoot::Calls(most)) } };
     let start = (min + max) * 0.5;
     let (mut x, mut y) = ([T::ZERO; SIZE], [T::ZERO; SIZE]);
     (x[0], x[1], x[2]) = (min, start, max);
     for i in [1, 0] {
         y[i] = f(x[i])?;
-        if y[i].value() == 0.0 { return Some(x[i]); }
+        if y[i].value() == 0.0 { return Ok(x[i]); }
     }
     let (mut points, mut change);
     if (y[0] * y[1]).value() < 0.0 { (points, change) = (2, 1); } else {
         y[2] = f(x[2])?;
-        if y[2].value() == 0.0 { return Some(x[2]); }
+        if y[2].value() == 0.0 { return Ok(x[2]); }
         // also refuses a function that is not a number
-        if !matches!((y[1] * y[2]).value().partial_cmp(&0.0), Some(std::cmp::Ordering::Less)) { return None; }
+        if !matches!((y[1] * y[2]).value().partial_cmp(&0.0), Some(std::cmp::Ordering::Less)) { return Err(NoRoot::Sign([min, max].map(T::value), [y[0], y[2]].map(T::value))); }
         (points, change) = (3, 2);
     }
     let (mut a, mut b) = ((x[change - 1], y[change - 1]), (x[change], y[change]));
@@ -58,7 +66,7 @@ pub fn solve<T: Scalar>(f: impl Fn(T) -> T, [min, max]: [T; 2], accuracy: Accura
     loop {
         let middle = a.0 + (b.0 - a.0) * 0.5;
         if (b.0 - a.0).value() - width <= 0.0 || largest(a.1, b.1) - accuracy.value < 0.0 || a.0.same(middle) || b.0.same(middle) {
-            return Some(if a.1.value().abs() - b.1.value().abs() < 0.0 { a.0 } else { b.0 });
+            return Ok(if a.1.value().abs() - b.1.value().abs() < 0.0 { a.0 } else { b.0 });
         }
         // aim beyond zero to move an end that has not moved for a while
         let target = if age_a >= 2 { -(b.1 / 16.0) } else if age_b >= 2 { -(a.1 / 16.0) } else { T::ZERO };
@@ -75,7 +83,7 @@ pub fn solve<T: Scalar>(f: impl Fn(T) -> T, [min, max]: [T; 2], accuracy: Accura
             middle
         });
         let value = f(next)?;
-        if value.value() == 0.0 { return Some(next); }
+        if value.value() == 0.0 { return Ok(next); }
         if points > 2 && to - from != points {
             // drop the points that were not used
             points = to - from;

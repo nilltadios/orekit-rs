@@ -148,7 +148,7 @@ pub unsafe extern "C" fn orekit_rs_flights_joined(n: usize, counts: *const i64, 
     let mut parts = unsafe { slice::from_raw_parts(parts, counts.iter().sum::<i64>() as usize) }.iter();
     let joined = counts.iter().zip(dates).map(|(&count, dates)| {
         let own: Option<Vec<_>> = parts.by_ref().take(count as usize).map(|p| Some((unsafe { &*p.flights }.get(usize::try_from(p.which).ok()?)?, p.dates))).collect();
-        let (flight, all) = Flight::joined(&own?)?;
+        let (flight, all) = super::errors::kept(Flight::joined(&own?))?;
         *dates = all;
         Some(flight)
     });

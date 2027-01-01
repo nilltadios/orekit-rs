@@ -58,8 +58,6 @@ fn celestial<'e>(mark: &Mark, ephemeris: Option<&'e Ephemeris>) -> Result<Celest
 /// Orekit fails without a message if there is no law at all.
 fn no_law() -> Error { Error::unchecked("there are no laws to choose from") }
 
-fn between_samples(what: &str) -> Error { Error::told(format!("the {what} cannot be interpolated")) }
-fn no_turn() -> Error { Error::told("no turn has these directions") }
 
 /// What the user made for plain dates alone.
 fn own(what: &str) -> Error { Error::refused(format!("{what} of the user is only known without derivatives")) }
@@ -140,7 +138,7 @@ impl Framed {
                 done(if to == *frame { turn } else { combined(turned(tree, to, *frame, at)?, turn) })
             }
             Self::Table(table, relative) => {
-                let offset = table.field_at(at).ok().ok_or_else(|| between_samples("attitudes"))?;
+                let offset = table.field_at(at)?;
                 match relative {
                     Relative::To(frame) => done(offset.after(turned(tree, to, *frame, at)?)),
                     Relative::ToLocal(inertial, lof) => {
@@ -210,7 +208,7 @@ impl Switching {
         let anchor = boxed(|| FieldAttitude::fixed(slew.anchor.0, slew.frame, &slew.anchor.1));
         let ends = if slew.forward { [anchor, there] } else { [there, anchor] };
         let [first, second] = [ends[0].in_frame(tree, to).map(Box::new)?, ends[1].in_frame(tree, to).map(Box::new)?];
-        apart(|| Ok(FieldAttitude { frame: to, stamped: field_between(&[first.stamped, second.stamped], conditions, at).ok().ok_or_else(|| between_samples("attitudes"))?.at(*at) }))
+        apart(|| Ok(FieldAttitude { frame: to, stamped: field_between(&[first.stamped, second.stamped], conditions, at)?.at(*at) }))
     }
 }
 
@@ -297,13 +295,13 @@ impl Ground {
         let satellite = path.stamped_at(tree, at, to)?.place;
         let normal = z.cross(base.apply(sky.mark(sun)?.stamped_at(tree, at, to)?.place - satellite));
         let phasing = axis(Vector3::PLUS_K.cross(phasing).normalize());
-        let turn = FieldTurn::aligning([z, normal.normalized()], [z, phasing], 1.0e-9).ok_or_else(no_turn)?;
+        let turn = FieldTurn::aligning([z, normal.normalized()], [z, phasing], 1.0e-9)?;
         Ok(FieldAttitude { frame: to, stamped: turn.after(*base).at(*at) })
     }
 
     #[inline(never)]
     fn field_attitude_alone<T: Scalar>(&self, tree: &FieldTree<'_, T>, sky: &FieldSky<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, to: Frame) -> Result<FieldAttitude<T>, Error> {
-        let done = |frame: Frame, turn: Option<FieldTurn<T>>| Ok::<_, Error>(FieldAttitude { frame, stamped: turn.ok_or_else(no_turn)?.at(*at) });
+        let done = |frame: Frame, turn: Result<FieldTurn<T>, Error>| Ok::<_, Error>(FieldAttitude { frame, stamped: turn?.at(*at) });
         let [y, z] = [Vector3::PLUS_J, Vector3::PLUS_K].map(axis);
         match self {
             Self::Looking { inertial, .. } => {

@@ -83,7 +83,7 @@ impl<'a> Theory<'a> {
                 let longitudes = [Anomaly::Mean, Anomaly::Eccentric, Anomaly::True].map(|kind| perigee + node + mean.angle(kind));
                 let elements = [a, e * c, e * s, hx, hy];
                 let first = || Averaged::with(*forces, date, &std::array::from_fn(|i| if i < 5 { elements[i].v } else if i == 5 { longitudes[0].v } else { *mass }));
-                let osculating = averaged.get_or_insert_with(first).osculating(date, elements, e, longitudes, *mass)?;
+                let osculating = averaged.get_or_insert_with(first).osculating(date, elements, e, longitudes, *mass).ok()?;
                 let shape = osculating[1].v * osculating[1].v + osculating[2].v * osculating[2].v;
                 (shape < 1.0).then(|| position_velocity(osculating, number(forces.mu)).into())
             }

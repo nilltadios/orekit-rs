@@ -18,7 +18,7 @@ fn balance(distance: f64, ratio: f64, beyond: bool) -> Option<f64> {
     let square = 1.0 / (distance * distance);
     let solve = |f: &dyn Fn(f64) -> f64, start: f64, end: f64| {
         let [low, high] = surround(f, start, [0.0, end], 0.01 * distance, STEPS)?;
-        solve_to(f, (low, high), Accuracy { absolute: 1e-3, relative: 1e-14, value: 0.0 }, STEPS)
+        solve_to(f, (low, high), Accuracy { absolute: 1e-3, relative: 1e-14, value: 0.0 }, STEPS).ok()
     };
     if beyond {
         solve(&|r| {

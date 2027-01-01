@@ -29,8 +29,6 @@ pub struct Interpolator {
     pub extra: Option<Interpolation>,
 }
 
-fn samples_miss() -> Error { Error::told("the samples do not allow an interpolation at this date") }
-
 impl Interpolator {
     /// Everything by the same rules, with all derivatives of positions and the rates of attitudes. As in Orekit the frame must be inertial, also for states without an orbit.
     pub fn new(rules: Interpolation, frame: Frame) -> Self {
@@ -50,7 +48,7 @@ impl Interpolator {
         self.check(tree, samples)?;
         // each part then chooses among these
         let near = Interpolation { points: self.points(), ..self.rules }.neighbors(samples, at.date, |s| s.at().date)?;
-        let first = near.first().ok_or_else(samples_miss)?;
+        let first = near.first().expect("the rules take one sample or more");
         let mass = match &self.mass { Some(rules) => number(near, at, rules, |s| s.mass)?, None => T::from(DEFAULT_MASS) };
         let (mut extra, mut rates) = (Named::default(), Named::default());
         if let Some(rules) = &self.extra {

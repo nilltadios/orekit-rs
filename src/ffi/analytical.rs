@@ -1,4 +1,5 @@
 //! Analytical orbit models.
+use super::errors::{forget, kept, note};
 use crate::errors::Error;
 use super::{dsst::Field, events::Reader, interpolation::Row, scale, Context};
 use crate::analytical::averaged::Theory;
@@ -122,7 +123,7 @@ pub(super) fn almanac(ctx: &Context, c: &mut Reader) -> Option<Option<glonass::A
     for x in &mut orbit { *x = c.double()?; }
     let made = match node {
         Ok(date) => Some(glonass::Almanac::from_node(date, seconds, orbit, Scale::Glonass(utc), utc)),
-        Err((day, scale)) => day.and_then(|day| glonass::Almanac::in_scale(day, seconds, orbit, scale, utc)),
+        Err((day, scale)) => day.and_then(|day| kept(glonass::Almanac::in_scale(day, seconds, orbit, scale, utc))),
     };
     Some(made.map(|a| a.about(satellite)))
 }
@@ -156,7 +157,7 @@ pub unsafe extern "C" fn orekit_rs_glonass_almanacs(ctx: &Context, n: usize, alm
     let utc = &ctx.earth.utc;
     for (k, a) in almanacs.iter().enumerate() {
         let [year, month, day, _] = a.day;
-        let almanac = Date::new(year, month, day).ok().and_then(|day| glonass::Almanac::new(day, a.seconds, a.values, utc));
+        let almanac = Date::new(year, month, day).ok().and_then(|day| glonass::Almanac::new(day, a.seconds, a.values, utc).ok());
         for (i, &date) in dates.iter().enumerate() { out[k * m + i] = almanac.map_or([NOTHING; 3], |a| seen(a.state(date, utc), transforms, i)); }
     }
 }
@@ -198,11 +199,12 @@ pub unsafe extern "C" fn orekit_rs_averaged(ctx: &Context, theory: i32, field: O
         _ => return -1,
     };
     let search = Search { tolerance, limit: limit.max(0) as u32 };
+    forget();
     for (i, (&date, e)) in dates.iter().zip(elements).enumerate() {
         let found = if orbits.is_null() { theory.osculating(date, *e).map(|(p, v)| [p.x, p.y, p.z, v.x, v.y, v.z]) } else {
-            unsafe { &*orbits.add(i) }.orbit().and_then(|o| theory.mean(date, &o, search))
+            unsafe { &*orbits.add(i) }.made().and_then(|o| theory.mean(date, &o, search))
         };
-        *e = found.unwrap_or([f64::NAN; 6]);
+        *e = found.unwrap_or_else(|why| { note(i, why); [f64::NAN; 6] });
     }
     0
 }

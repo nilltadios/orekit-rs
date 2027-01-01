@@ -2,7 +2,6 @@
 //! `TopocentricFrame` below the exact Earth-fixed frame.
 mod field;
 
-use crate::ellipsoid::lines::not_between;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::errors::Error;
 use crate::frames::{teme_to_gcrf, teme_to_gcrf_static, Chain, Earth, FullTransform, Spin, StaticTransform, Transform};
@@ -72,8 +71,7 @@ impl Station {
         const CLOSE: f64 = 0.001;
         let at = |range| self.point(earth, Tracking { azimuth, elevation, range });
         let accuracy = Accuracy { absolute: CLOSE, relative: CLOSE / Ellipsoid::WGS84.radius, value: CLOSE };
-        let (beyond, ends) = (|range| earth.position(&at(range)).norm() - radius, [0.0, 2.0 * radius]);
-        solve_to(beyond, (ends[0], ends[1]), accuracy, 1000).map(at).ok_or_else(|| not_between(ends, beyond(ends[0]), beyond(ends[1])))
+        Ok(at(solve_to(|range| earth.position(&at(range)).norm() - radius, (0.0, 2.0 * radius), accuracy, 1000)?))
     }
 
     /// Position and velocity of the station in a frame, given the change from there to the Earth-fixed frame.

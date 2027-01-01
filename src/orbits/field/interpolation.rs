@@ -17,7 +17,7 @@ impl<T: Scalar> FieldOrbit<T> {
     pub fn interpolate(samples: &[Self], at: &FieldEpoch<T>, rules: &Interpolation, derivatives: usize) -> Result<Self, Error> {
         if let Some([a, b]) = samples.array_windows().find(|[a, b]| a.mu.value() != b.mu.value()) { return Err(Error::new(Orekit::OrbitsMusMismatch, [a.mu.value().into(), b.mu.value().into()])); }
         let near = rules.neighbors(samples, at.date, |s| s.at.date)?;
-        let &Self { variables, mu, .. } = near.first().ok_or_else(|| Error::told("no samples near this date"))?;
+        let &Self { variables, mu, .. } = near.first().expect("the rules take one sample or more");
         if variables == Variables::Cartesian {
             let places = near.iter().map(Self::stamped).collect::<Result<Vec<_>, _>>()?;
             let found = StampedPlace::interpolate(&places, at, &Interpolation { points: near.len(), ..*rules }, derivatives)?;

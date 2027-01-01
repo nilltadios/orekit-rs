@@ -211,7 +211,7 @@ impl<T: Varying> Keplerian<T> {
     pub fn state(&self, mu: f64) -> Result<State<T>, Error> {
         self.check()?;
         let Self { a, e, i, perigee, node, .. } = *self;
-        if a.value() <= 0.0 { return Err(Error::told("no derivatives on a hyperbola")); }
+        if a.value() <= 0.0 { return Err(Error::refused("no derivatives on a hyperbola")); }
         let ((sn, cn), (sp, cp), (si, ci)) = (node.sin_cos(), perigee.sin_cos(), i.sin_cos());
         let (cc, cs, sc, ss) = (cn * cp, cn * sp, sn * cp, sn * sp);
         let axes = [Triple([cc - ci * ss, sc + ci * cs, si * sp]), Triple([-(cs + ci * sc), ci * cc - ss, si * cp])];

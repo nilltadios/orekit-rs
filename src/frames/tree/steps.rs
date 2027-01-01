@@ -7,6 +7,7 @@ use super::field::{Kind, Route};
 use super::{Data, Earth, EarthFrame, Frame, FullTransform, StaticTransform, Transform, Tree, Way};
 use crate::bodies::{BodyAxes, BodyFrame, Detail, Ephemeris, Moment};
 use crate::ccsds::Motion;
+use crate::errors::Error;
 use crate::frames::{Chain, Helmert, ItrfVersion, Spin};
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::Epoch;
@@ -28,6 +29,9 @@ pub trait Provider {
     fn dated(&self, tree: &Tree<'_>, date: Epoch) -> (Epoch, FullTransform) { (date, self.full(tree, date)) }
     #[doc(hidden)]
     fn kind(&self) -> Kind<'_> { Kind::Plain }
+    /// Why there is no change at a date, if there is none and this is known.
+    #[doc(hidden)]
+    fn fault(&self, _: &Tree<'_>, _: Epoch) -> Option<Error> { None }
 }
 
 impl<F: Fn(Epoch) -> FullTransform> Provider for F {

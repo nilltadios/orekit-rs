@@ -6,7 +6,7 @@ use crate::coordinates::{FieldPlace, StampedPlace, Triple};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::{Ellipsoid, Triaxial};
 use crate::events::live::{History, Shape};
-use crate::events::{Apside, Driven, Mask, Refraction};
+use crate::events::{too_close, Apside, Driven, Mask, Refraction};
 use crate::frames::dual::Timed;
 use crate::frames::{FieldKinematicTransform, FieldStaticTransform, FieldTransform, FieldTree, Frame, FullTransform, Mover, StaticTransform, Track};
 use crate::math::fast;
@@ -18,7 +18,6 @@ use crate::orbits::{Anomaly, Orbit};
 use crate::time::{Dated, Epoch, FieldEpoch, Utc};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-fn outside(date: Epoch) -> Error { Error::told(format!("the ephemeris has nothing at {date:?}")) }
 
 /// Whether events count at a state, where the measure has this value.
 pub type Predicate<'d, T> = dyn Fn(&FieldTree<'_, T>, &FieldState<T>, T) -> Result<bool, Error> + 'd;
@@ -61,15 +60,15 @@ pub struct FieldDates<T> { dates: Vec<FieldEpoch<T>>, /// The one given first, w
     first: usize }
 
 impl<T: Scalar> FieldDates<T> {
-    /// As from adding them one after the other to a detector, before or after the earlier ones: `None` if one is not more than `gap` seconds from these.
-    pub fn new(given: &[FieldEpoch<T>], gap: f64) -> Option<Self> {
+    /// As from adding them one after the other to a detector, before or after the earlier ones: an error if one is not more than `gap` seconds from these.
+    pub fn new(given: &[FieldEpoch<T>], gap: f64) -> Result<Self, Error> {
         let mut dates: Vec<FieldEpoch<T>> = Vec::new();
         let mut first = 0;
         for d in given {
             let (Some(low), Some(high)) = (dates.first(), dates.last()) else { dates.push(*d); continue };
-            if low.since(d).value() > gap { dates.insert(0, *d); first += 1; } else if d.since(high).value() > gap { dates.push(*d); } else { return None; }
+            if low.since(d).value() > gap { dates.insert(0, *d); first += 1; } else if d.since(high).value() > gap { dates.push(*d); } else { return Err(too_close(d.date, [low.date, high.date], gap, [low.since(d).value(), d.since(high).value()])); }
         }
-        Some(Self { dates, first })
+        Ok(Self { dates, first })
     }
 
     /// `k` is the closest date found by the previous call.
@@ -133,8 +132,9 @@ impl<T: Scalar> Whereabouts<T> for Celestial<'_> {
         Ok(tree.position(self.frame, frame, at, place.position)?)
     }
     fn plain_position_at(&self, tree: &FieldTree<'_, T>, date: Epoch, frame: Frame) -> Result<Vector3, Error> {
-        let position = Mover { frame: self.frame, path: Track { ephemeris: self.ephemeris, center: self.center } }.position(tree.plain(), frame, date);
-        if position.x.is_nan() { Err(outside(date)) } else { Ok(position) }
+        let mover = Mover { frame: self.frame, path: Track { ephemeris: self.ephemeris, center: self.center } };
+        let position = mover.position(tree.plain(), frame, date);
+        if position.x.is_nan() { Err(mover.fault(tree.plain(), frame, date)) } else { Ok(position) }
     }
     fn velocity_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> {
         let (place, _) = self.ephemeris.field_place(self.center, at)?;
@@ -203,7 +203,7 @@ pub(super) fn greater<T: Scalar>(a: T, b: T) -> T { if a.value() > b.value() || 
 pub(super) fn corners<T: Scalar>(dates: &[Epoch]) -> Option<Detector<'static, T>> {
     let interval = Interval::dates(dates);
     let gap = if let Interval::Dates { gap, .. } = interval { gap } else { 1.0e10 };
-    let measure = Measure::Dates(FieldDates::new(&dates.iter().map(|&d| d.into()).collect::<Vec<_>>(), gap / 2.0)?);
+    let measure = Measure::Dates(FieldDates::new(&dates.iter().map(|&d| d.into()).collect::<Vec<_>>(), gap / 2.0).ok()?);
     Some(Detector { measure, interval, threshold: T::from(1e-10), max_calls: 100 })
 }
 

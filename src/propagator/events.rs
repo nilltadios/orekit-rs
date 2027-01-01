@@ -1,7 +1,7 @@
 //! Detectors of events that go along with a propagation, and what their handler makes of the events: the counterpart of `EventDetector` and `EventHandler` in propagators.
 use crate::errors::Error;
 use super::common::Common;
-use super::{State, no_event, nowhere};
+use super::{State, nowhere};
 use crate::events::{Detector, Effect, Lookout, Scene};
 use crate::propagation::events::Lost;
 use crate::propagation::Action;
@@ -63,7 +63,7 @@ impl<'c> Watch<'c> {
     pub(super) fn new(events: Events<'c>, common: &Common, first: &State, forward: bool) -> Result<Self, Error> {
         let Events { scene, detectors, handler } = events;
         let own = common.world.tree.for_events(common.frame).ok_or_else(|| Error::refused("detectors look at states in GCRF, TEME or the frame of a body only"))?;
-        let look = Lookout::new(scene, detectors, own, first.orbit().is_some(), forward).map_err(Error::refused)?;
+        let look = Lookout::new(scene, detectors, own, first.orbit().is_some(), forward)?;
         Ok(Self { look, handler, forward, changed: None })
     }
     pub(super) fn telling(self, changed: &'c dyn Fn(&State)) -> Self { Self { changed: Some(changed), ..self } }

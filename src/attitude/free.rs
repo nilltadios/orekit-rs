@@ -96,7 +96,7 @@ impl TorqueFree {
             let t = jacobi.arccn(rate.x / amplitudes[0]);
             if rate.y >= 0.0 { -t / time_scale } else { t / time_scale }
         };
-        if !period.is_finite() || !reference.is_finite() { return Err(Error::told("the satellite turns in no period")); }
+        if !period.is_finite() || !reference.is_finite() { return Err(Error::refused("the satellite turns in no period that is a number")); }
         let slope = m2.sqrt() / i3;
         let mut problem = Quadrature { jacobi: &jacobi, time_scale, reference, b: slope * i32 * i31, c: i1 * i32, d: i3 * i21, steps: Vec::new() };
         // as in Orekit, the absolute tolerance is negative for a negative period

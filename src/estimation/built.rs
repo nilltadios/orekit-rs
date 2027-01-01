@@ -95,7 +95,7 @@ fn values<'s>(earth: &Earth, m: &Measurement, others: &[f64], state: impl Fn(usi
 
 /// The state where the signal of an estimate was at the satellite, and the derivatives of the measurement by the elements there.
 fn seen(state: &State, steps: [f64; 2], slopes: &Matrix6, angle: Anomaly) -> Option<(State, Matrix6)> {
-    let there = steps.into_iter().filter(|dt| *dt != 0.0).try_fold(state.clone(), |s, dt| s.shifted(dt))?;
+    let there = steps.into_iter().filter(|dt| *dt != 0.0).try_fold(state.clone(), |s, dt| s.shifted(dt)).ok()?;
     let orbit = there.orbit()?;
     let kind = variables(orbit, angle);
     let by = if kind == Variables::Cartesian { IDENTITY } else { inverse(&orbit.jacobian(kind).ok()?, 0.0)? };

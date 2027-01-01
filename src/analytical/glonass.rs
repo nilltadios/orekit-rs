@@ -1,5 +1,6 @@
 //! GLONASS satellites from their almanac, by the formulas of their interface document: Orekit's `GLONASSAnalyticalPropagator`.
 use crate::attitude::State;
+use crate::errors::{Error, Orekit};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::fast::{cbrt, cos, normalize_angle, sin_cos};
@@ -59,18 +60,20 @@ pub struct Satellite {
 
 impl Almanac {
     /// `seconds` in the day in Moscow, then longitude of the node, correction to the inclination, argument of perigee, eccentricity, correction to the period
-    /// and its rate. `None` if the seconds are not in a day; one of 86400 s may have one more. About the satellite it says nothing, see [`Almanac::about`].
-    pub fn new(day: Date, seconds: f64, orbit: [f64; 6], utc: &Utc) -> Option<Self> { Self::in_scale(day, seconds, orbit, Scale::Glonass(utc), utc) }
+    /// and its rate. An error if the seconds are not in a day; one of 86400 s may have one more. About the satellite it says nothing, see [`Almanac::about`].
+    pub fn new(day: Date, seconds: f64, orbit: [f64; 6], utc: &Utc) -> Result<Self, Error> { Self::in_scale(day, seconds, orbit, Scale::Glonass(utc), utc) }
 
     /// The same with day and seconds in another scale. The formulas count the days of Moscow all the same, but take the seconds as they are, as in Orekit.
-    pub fn in_scale(day: Date, seconds: f64, orbit: [f64; 6], scale: Scale, utc: &Utc) -> Option<Self> {
+    pub fn in_scale(day: Date, seconds: f64, orbit: [f64; 6], scale: Scale, utc: &Utc) -> Result<Self, Error> {
         let time = TimeOffset::from_f64(seconds);
-        if !time.is_finite() || !(0..=86400).contains(&time.seconds) { return None; }
+        if !time.is_finite() || !(0..=86400).contains(&time.seconds) {
+            return Err(Error::new(Orekit::OutOfRangeSecondsNumberDetail, [time.to_f64().into(), 0.into(), 86401.into()]));
+        }
         // more than a day is a leap second
         let s = time.seconds.min(86399);
         let second = TimeOffset { seconds: s % 60 + time.seconds - s, attos: time.attos };
         let date = scale.to_epoch(&DateTime { date: day, hour: (s / 3600) as i32, minute: (s % 3600 / 60) as i32, second });
-        Some(Self::from_node(date, seconds, orbit, scale, utc))
+        Ok(Self::from_node(date, seconds, orbit, scale, utc))
     }
 
     /// From the date of the node and what the seconds of its day in Moscow are said to be, which need not fit together (Orekit's `GLONASSOrbitalElements`).

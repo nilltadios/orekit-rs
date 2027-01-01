@@ -4,8 +4,9 @@ use super::term::Term;
 use super::push::{parameter, Pushed};
 use super::surface::{Place, Surface};
 use super::{variables, Auxiliary, Averaged, Elements, Forces, Partials, Source, State, Turning};
-use crate::analytical::Search;
+use crate::analytical::{above, not_found, Search};
 use crate::bodies::Moment;
+use crate::errors::Error;
 use crate::math::fast::{hypot, normalize_angle};
 use crate::math::gradient::Gradient;
 use crate::math::hermite::Hermite;
@@ -37,9 +38,9 @@ impl Orbit {
     fn longitude(&self, kind: Anomaly) -> f64 { Equinoctial::convert(self.0.kind, self.0.longitude, self.0.ex, self.0.ey, kind) }
 
     /// As a mean orbit comes back from Orekit's search for it: in the variables of the osculating one, which rounds it if these are position and velocity.
-    pub fn through(self, variables: Variables, mu: f64) -> Option<crate::orbits::Orbit> {
+    pub fn through(self, variables: Variables, mu: f64) -> Result<crate::orbits::Orbit, Error> {
         let Equinoctial { a, ex, ey, hx, hy, longitude, kind } = self.0;
-        crate::orbits::Orbit::new(Variables::Equinoctial(kind), [a, ex, ey, hx, hy, longitude], mu).ok()?.convert(variables).ok()
+        crate::orbits::Orbit::new(Variables::Equinoctial(kind), [a, ex, ey, hx, hy, longitude], mu)?.convert(variables)
     }
 
     /// With the mean longitude.
@@ -195,33 +196,33 @@ impl<'a> Averaged<'a> {
     }
 
     /// Osculating equinoctial elements with derivatives for a mean orbit, for which the eccentricity and the mean, eccentric and true longitude argument are given too,
-    /// as Orekit takes them from the Keplerian elements. `None` if it is not an ellipse.
-    pub(crate) fn osculating<const N: usize>(&mut self, date: Epoch, mean: [Gradient<N>; 5], e: Gradient<N>, longitudes: [Gradient<N>; 3], mass: f64) -> Option<[Gradient<N>; 6]> {
+    /// as Orekit takes them from the Keplerian elements. An error if it is not an ellipse.
+    pub(crate) fn osculating<const N: usize>(&mut self, date: Epoch, mean: [Gradient<N>; 5], e: Gradient<N>, longitudes: [Gradient<N>; 3], mass: f64) -> Result<[Gradient<N>; 6], Error> {
         let ([a, ex, ey, hx, hy], [l, _, true_]) = (mean, longitudes);
-        let mut all = [a, ex, ey, hx, hy, smooth::argument(Origin::Longitude, Anomaly::True, true_, ex, ey, Anomaly::Mean).ok()?];
-        if !self.restart(date, &[a.v, ex.v, ey.v, hx.v, hy.v, l.v, mass], true) { return None; }
+        let mut all = [a, ex, ey, hx, hy, smooth::argument(Origin::Longitude, Anomaly::True, true_, ex, ey, Anomaly::Mean)?];
+        self.restart(date, &[a.v, ex.v, ey.v, hx.v, hy.v, l.v, mass], true)?;
         let x = Auxiliary { e, ..Auxiliary::new([a, ex, ey, hx, hy, l]) };
         let theta = turn(&x, self.forces.turning().axes(date));
         for (angle, terms) in self.terms(&Place { x: &x, longitude: all[5], date, mass, parameters: &[] }, true_) {
             let sum = angle.total(longitudes, || theta, terms.len(), |i| terms[i]);
             for (x, d) in all.iter_mut().zip(sum) { *x = *x + d; }
         }
-        Some(all)
+        Ok(all)
     }
 
-    /// Osculating equinoctial elements with the mean longitude argument for mean ones with the true longitude argument, by the zonal terms alone. `None` if one of the two is not an ellipse.
-    pub(crate) fn osculating_by_zonal<T: Term + smooth::Settling>(&mut self, date: Epoch, [a, ex, ey, hx, hy, true_]: [T; 6]) -> Option<[T; 6]> {
+    /// Osculating equinoctial elements with the mean longitude argument for mean ones with the true longitude argument, by the zonal terms alone. An error if one of the two is not an ellipse.
+    pub(crate) fn osculating_by_zonal<T: Term + smooth::Settling>(&mut self, date: Epoch, [a, ex, ey, hx, hy, true_]: [T; 6]) -> Result<[T; 6], Error> {
         let to = |kind| smooth::argument(Origin::Longitude, Anomaly::True, true_, ex, ey, kind);
-        let longitudes = [to(Anomaly::Mean).ok()?, to(Anomaly::Eccentric).ok()?, true_];
+        let longitudes = [to(Anomaly::Mean)?, to(Anomaly::Eccentric)?, true_];
         let mut all = [a, ex, ey, hx, hy, longitudes[0]];
         let [a, k, h, q, p, l] = all.map(T::value);
-        if !self.restart(date, &[a, k, h, q, p, l, 0.0], true) { return None; }
+        self.restart(date, &[a, k, h, q, p, l, 0.0], true)?;
         let x = Auxiliary { e: (ex.square() + ey.square()).sqrt(), ..Auxiliary::new(all) };
-        let zonal = self.zonal.as_mut()?;
+        let zonal = self.zonal.as_mut().ok_or_else(|| Error::refused("the sizes of impulses by mean elements need a gravity field"))?;
         let terms = zonal.short_period(date, &x, <T as crate::math::gradient::Real>::constant(self.central[0]), Vector3::PLUS_K.into());
         let sum = Angle::True(2).total(longitudes, || T::ZERO, terms.len(), |i| terms[i]);
         for (x, d) in all.iter_mut().zip(sum) { *x = *x + d; }
-        (all[1].value() * all[1].value() + all[2].value() * all[2].value() < 1.0).then_some(all)
+        if all[1].value() * all[1].value() + all[2].value() * all[2].value() < 1.0 { Ok(all) } else { Err(super::not_closed()) }
     }
 }
 
@@ -383,18 +384,18 @@ impl<'a> ShortPeriods<'a> {
     }
 }
 
-/// Osculating elements for mean ones. `None` if one of the orbits is not an ellipse.
-pub fn osculating_elements(forces: Forces, date: Epoch, mean: &State) -> Option<State> {
+/// Osculating elements for mean ones. An error if one of the orbits is not an ellipse.
+pub fn osculating_elements(forces: Forces, date: Epoch, mean: &State) -> Result<State, Error> {
     let orbit = Orbit::mean(mean);
     let state = Averaged::new(forces, date, mean, true)?.short_periods(&[(date, orbit, mean[6])]).add_to(date, &orbit, mean[6]);
-    Auxiliary::of(&state).is_elliptic().then_some(state)
+    if Auxiliary::of(&state).is_elliptic() { Ok(state) } else { Err(super::not_closed()) }
 }
 
 /// The factors of all short-period terms at a date by the names that Orekit gives them (`ShortPeriodTerms.getCoefficients`), for the elements a, ex, ey, hx, hy and the longitude: made for some dates with their mean
 /// elements, and interpolated between the three nearest. `None` if the first orbit is not an ellipse.
 pub fn short_period_coefficients(forces: Forces, points: &[(Epoch, State)], date: Epoch) -> Option<Vec<(String, Elements)>> {
     let (first, state) = points.first()?;
-    let mut averaged = Averaged::new(forces, *first, state, true)?;
+    let mut averaged = Averaged::new(forces, *first, state, true).ok()?;
     let points: Vec<_> = points.iter().map(|(date, mean)| (*date, Orbit::mean(mean), mean[6])).collect();
     let found = averaged.short_periods(&points);
     let since: Vec<f64> = found.dates.iter().map(|d| d.since(date)).collect();
@@ -442,21 +443,21 @@ fn interpolated(since: &[f64], terms: &[Vec<Elements>], i: usize) -> Elements {
 /// When Orekit stops looking for mean elements, unless told otherwise.
 pub(crate) const SEARCH: Search = Search { tolerance: 1.0e-13, limit: 200 };
 
-/// Mean elements for osculating ones, by iteration. `None` below the Earth's surface, or if it does not converge.
-pub fn mean_elements(forces: Forces, date: Epoch, osculating: &State) -> Option<State> {
-    Some(converted(&mut Averaged::with(forces, date, osculating), date, Orbit::mean(osculating), osculating[6], SEARCH)?.state(osculating[6]))
+/// Mean elements for osculating ones, by iteration. An error below the Earth's surface, or if it does not converge.
+pub fn mean_elements(forces: Forces, date: Epoch, osculating: &State) -> Result<State, Error> {
+    Ok(converted(&mut Averaged::with(forces, date, osculating), date, Orbit::mean(osculating), osculating[6], SEARCH)?.state(osculating[6]))
 }
 
 /// The same for elements with any longitude and another limit.
-pub(crate) fn mean_orbit(forces: Forces, date: Epoch, osculating: Equinoctial, mass: f64, search: Search) -> Option<Equinoctial> {
+pub(crate) fn mean_orbit(forces: Forces, date: Epoch, osculating: Equinoctial, mass: f64, search: Search) -> Result<Equinoctial, Error> {
     let given = Orbit(osculating);
-    Some(converted(&mut Averaged::with(forces, date, &given.state(mass)), date, given, mass, search)?.0)
+    Ok(converted(&mut Averaged::with(forces, date, &given.state(mass)), date, given, mass, search)?.0)
 }
 
 /// The same as an orbit; the averaged equations are then those for it.
-pub(super) fn converted(averaged: &mut Averaged, date: Epoch, given: Orbit, mass: f64, Search { tolerance, limit }: Search) -> Option<Orbit> {
+pub(super) fn converted(averaged: &mut Averaged, date: Epoch, given: Orbit, mass: f64, Search { tolerance, limit }: Search) -> Result<Orbit, Error> {
     const RADIUS: f64 = 6378136.6;
-    if given.0.a < RADIUS { return None; }
+    above(given.0.a, RADIUS)?;
     let longitude = given.longitude(Anomaly::True);
     let Equinoctial { a, ex, ey, hx, hy, .. } = given.0;
     let (for_e, for_h) = (tolerance * (1.0 + hypot(ex, ey)), tolerance * (1.0 + hypot(hx, hy)));
@@ -464,15 +465,15 @@ pub(super) fn converted(averaged: &mut Averaged, date: Epoch, given: Orbit, mass
     let mut elements = [a, ex, ey, hx, hy, longitude];
     let mut mean = given;
     for _ in 0..limit {
-        if !averaged.restart(date, &mean.state(mass), true) { return None; }
+        averaged.restart(date, &mean.state(mass), true)?;
         let updated = averaged.short_periods(&[(date, mean, mass)]).add_to(date, &mean, mass);
-        if !Auxiliary::of(&updated).is_elliptic() { return None; }
+        if !Auxiliary::of(&updated).is_elliptic() { return Err(super::not_closed()); }
         let updated_longitude = Orbit::mean(&updated).longitude(Anomaly::True);
         let differences = [a - updated[0], ex - updated[1], ey - updated[2], hx - updated[3], hy - updated[4], normalize_angle(longitude - updated_longitude, 0.0)];
-        if differences.iter().zip(limits).all(|(d, limit)| d.abs() < limit) { return Some(mean); }
+        if differences.iter().zip(limits).all(|(d, limit)| d.abs() < limit) { return Ok(mean); }
         for (e, d) in elements.iter_mut().zip(differences) { *e += d; }
         let [a, ex, ey, hx, hy, longitude] = elements;
         mean = Orbit(Equinoctial { a, ex, ey, hx, hy, longitude, kind: Anomaly::True });
     }
-    None
+    Err(not_found("DSST", limit as u32))
 }

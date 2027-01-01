@@ -14,6 +14,9 @@ thread_local! {
 /// Keeps an error for `orekit_rs_last_error`.
 pub(super) fn keep(error: impl Into<Error>) { LAST.set(Some(error.into())); }
 
+/// The value, or nothing after an error, which is kept.
+pub(super) fn kept<T>(read: Result<T, impl Into<Error>>) -> Option<T> { read.map_err(keep).ok() }
+
 /// What was made, or null after an error, which is kept.
 pub(super) fn made<T>(read: Result<T, Error>) -> *mut T { read.map_or_else(|e| { keep(e); std::ptr::null_mut() }, |t| Box::into_raw(Box::new(t))) }
 

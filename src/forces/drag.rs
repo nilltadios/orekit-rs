@@ -49,7 +49,7 @@ impl<'a> Hulls<'a> {
         let mut borders: Vec<Epoch> = drivers.iter().flat_map(|d| d.validity).filter(|d| ![Epoch::PAST_INFINITY, Epoch::FUTURE_INFINITY].contains(d)).collect();
         borders.sort();
         borders.dedup();
-        let changes = if borders.is_empty() { None } else { corners(&borders) };
+        let changes = if borders.is_empty() { None } else { corners(&borders).ok() };
         let takes = (0..drivers.len()).collect();
         Self::new(Shared { drivers, models: vec![(Epoch::PAST_INFINITY, exposed, takes)] }, borders, changes)
     }
@@ -58,7 +58,7 @@ impl<'a> Hulls<'a> {
     pub fn following(shapes: Models<Exposed<'a>>) -> Self {
         let shared = shapes.share();
         let borders: Vec<_> = shared.models[1..].iter().map(|m| m.0).collect();
-        let changes = corners(&borders);
+        let changes = corners(&borders).ok();
         Self::new(shared, borders, changes)
     }
 

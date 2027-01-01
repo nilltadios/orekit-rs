@@ -158,6 +158,34 @@ public final class RustErrors {
         return null;
     }
 
+    /** Why Java has no answers at some places of a call for many of them, to compare with what Rust notes for these places. */
+    static final class Reasons {
+        private final Map<Integer, String> java = new ConcurrentSkipListMap<>();
+
+        void add(int place, Throwable why) { java.put(place, line(why)); }
+
+        /** The answer of Java, or numbers that are none if it throws, whose reason is kept. */
+        double[] tried(int place, int n, java.util.function.Supplier<double[]> orekit) {
+            try { return orekit.get(); } catch (RuntimeException e) {
+                add(place, e);
+                double[] out = new double[n];
+                Arrays.fill(out, Double.NaN);
+                return out;
+            }
+        }
+
+        /** How many reasons differ from those that the last call of this thread noted; where only one side fails the answers differ already. */
+        int compare(String what, RustContext c) {
+            Map<Integer, String> rust = noted(c);
+            int bad = 0;
+            for (var at : java.entrySet()) {
+                String difference = difference(at.getValue(), rust.get(at.getKey()));
+                if (difference != null && bad++ < 5) System.out.println(what + " " + at.getKey() + ": " + difference);
+            }
+            return bad;
+        }
+    }
+
     /** What was compared since the last time, for a report. */
     static String compared() {
         String all = COMPARED.values().stream().mapToInt(n -> n).sum() + " errors compared " + COMPARED;

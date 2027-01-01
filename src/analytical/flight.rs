@@ -117,16 +117,16 @@ impl Flight {
 
     /// Copies of flights one after the other, each with the first and the last date of its use, as in Orekit's `AggregateBoundedPropagator`: a flight is used
     /// from its first date up to that of the next one, also after its last date, and the earliest one also before. Of two with the same first date the later in
-    /// the list counts. Also gives the first and last date of all. `None` without flights or for flights in different frames.
-    pub fn joined(parts: &[(&Flight, [Epoch; 2])]) -> Option<(Self, [Epoch; 2])> {
-        let &(first, dates) = parts.iter().rev().min_by_key(|p| p.1[0])?;
-        if parts.iter().any(|p| p.0.in_teme() != first.in_teme() || p.0.in_eme2000() != first.in_eme2000()) { return None; }
+    /// the list counts. Also gives the first and last date of all. An error without flights or for flights in different frames.
+    pub fn joined(parts: &[(&Flight, [Epoch; 2])]) -> Result<(Self, [Epoch; 2]), Error> {
+        let &(first, dates) = parts.iter().rev().min_by_key(|p| p.1[0]).ok_or(Orekit::NotEnoughPropagators)?;
+        if parts.iter().any(|p| p.0.in_teme() != first.in_teme() || p.0.in_eme2000() != first.in_eme2000()) { return Err(Error::refused("flights in different frames cannot be joined")); }
         let (mut spans, mut last) = (Spans::new(first.clone()), dates);
         for &(flight, dates) in parts {
             spans.change(dates[0], flight.clone(), true);
             if dates[0] >= last[0] { last = dates; }
         }
-        Some((Self::whole(Theory::Joined(Box::new(spans)), f64::NAN, first.initial_date()), [dates[0], last[1]]))
+        Ok((Self::whole(Theory::Joined(Box::new(spans)), f64::NAN, first.initial_date()), [dates[0], last[1]]))
     }
 
     /// The same flight with small effects, as Orekit's `AdapterPropagator`. New states go to the flight without them, so the effects come on top
@@ -308,7 +308,7 @@ impl Flight {
             }
             (_, Theory::Navigation(satellite, frame)) => match to_inertial {
                 ToInertial::Moving(f) => satellite.orbit_at(date, &f(*frame)),
-                ToInertial::Whole(f) => satellite.whole_orbit_at(date, &f()),
+                ToInertial::Whole(f) => satellite.whole_orbit_at(date, &f()).ok(),
             },
             // each theory has its own legs
             _ => Err(stuck()),

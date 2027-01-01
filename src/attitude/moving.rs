@@ -119,7 +119,7 @@ fn turning(v: [Vector3; 2], c: [Vector3; 2], tolerance: f64) -> Result<Vector3, 
 
 /// Something that had to be zero.
 #[cold]
-fn too_large(size: f64) -> Error { Error::new(Hipparchus::NumberTooLarge, [size.into(), 0.into()]) }
+pub(crate) fn too_large(size: f64) -> Error { Error::new(Hipparchus::NumberTooLarge, [size.into(), 0.into()]) }
 
 /// A point of the Earth, or one that depends on where the satellite is.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -3,7 +3,7 @@ use crate::errors::{Error, Orekit};
 use crate::analytical::flight::no_matrices;
 use super::common::{attitude, Common, Site};
 use super::matrices::{open, Followed, Following, Harvester, Wanted};
-use super::{Along, Bounded, Numbers, Path, Propagator, Provided, State, Step, StepHandler, Watch, World, never_there, no_event, no_start, nowhere};
+use super::{Along, Bounded, Numbers, Path, Propagator, Provided, State, Step, StepHandler, Watch, World, never_there, no_start, nowhere};
 use crate::analytical::flight::{self, Flight, Theory, ToInertial};
 use crate::analytical::{glonass, intelsat, Model};
 use crate::attitude::{self, Law, Motion};

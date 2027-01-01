@@ -102,7 +102,7 @@ impl Guidance {
                 _ => Vec::new(),
             };
             dates.dedup();
-            if !dates.is_empty() { detectors.push(Detector { response: Response::Restart, ..corners(&dates).ok_or_else(no_law)? }); }
+            if !dates.is_empty() { detectors.push(Detector { response: Response::Restart, ..corners(&dates)? }); }
         }
         Ok(Self { laws, first, changes, detectors, told: None, engines: Vec::new(), impulses: Vec::new() })
     }
@@ -235,7 +235,6 @@ impl Around for Here<'_, '_, '_> {
 fn no_date() -> Error { Error::unchecked("the date is not a number") }
 
 #[cold]
-fn no_detector() -> Error { Error::refused("a detector does not work with this propagation") }
 
 /// The guidance of one propagation.
 pub(crate) struct Guide<'a> { plan: &'a Guidance, line: Timeline, forward: bool, sky: Option<(Sky<'a>, Frame)>, pub watching: Watching<'a>,
@@ -247,8 +246,8 @@ impl<'a> Guide<'a> {
     pub fn new(plan: &'a Guidance, scene: &'a Scene<'a>, sky: Option<(Sky<'a>, Frame)>, seen: Option<Seen<'a>>, mu: f64, start: Epoch, forward: bool) -> Result<Self, Error> {
         if plan.changes.iter().any(|c| matches!(c.ahead(forward), Some(Duration::Asked(_)))) { return Err(Error::new(Orekit::BackwardPropagationNotSupportedByTransitionModel, ["".into()])); }
         if !plan.all().all(|law| law.fits(sky.as_ref().map(|s| s.0.tree))) { return Err(Error::refused("a law needs frames that there are not, or others than these")); }
-        let mut watching = Watching::new(scene, None, &plan.detectors).map_err(|_| no_detector())?;
-        if let Some(seen) = seen { watching.within(seen, false).map_err(|_| no_detector())?; }
+        let mut watching = Watching::new(scene, None, &plan.detectors)?;
+        if let Some(seen) = seen { watching.within(seen, false)?; }
         watching.begin(mu, start, forward);
         let remembers = sky.as_ref().is_some_and(|s| s.0.tree.remembers()) || plan.all().any(Law::remembers);
         Ok(Self { plan, line: Timeline(vec![(None, Phase::Law(plan.first))]), forward, sky, watching, remembers })
@@ -336,7 +335,7 @@ impl<'a> Guide<'a> {
         if !(if increasing { change.increasing } else { change.decreasing }) || !self.line.is_law(date, now) { return Ok(action); }
         let Some(turning) = change.turning.as_ref().filter(|_| now != next) else { self.add(Phase::Law(next), date); return Ok(action) };
         let duration = match &turning.duration { Duration::Fixed(d) => *d, Duration::Asked(ask) => ask(date, course.state()?, mass, attitude)? };
-        if !(duration > 0.0 && duration.is_finite()) { return Err(Error::told("the transition has no duration")); }
+        if !duration.is_finite() { return Err(Error::refused("the transition has no end")); }
         let other = date.shifted(if self.forward { duration } else { -duration });
         let earth = (world.earth)(other);
         let from = match &turning.path { Some(path) => From::Path(path), None => From::Course(course, date) };

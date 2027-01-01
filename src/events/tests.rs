@@ -128,7 +128,7 @@ fn odd_input_does_not_panic() {
     find(&[Detector::new(Measure::Slope { of: Box::new(Measure::Altitude(f64::NAN)), increasing: true })], 1, 0.1, 1);
     assert!(Polygon::regular(Vector3::ZERO, Vector3::ZERO, 0.3, 4, true).is_none());
     assert!(Polygon::regular(Vector3::PLUS_K, Vector3::PLUS_I, f64::NAN, 4, true).is_none());
-    assert!(Dates::new(&[START, START.shifted(5.0)], 10.0).is_none());
+    assert!(Dates::new(&[START, START.shifted(5.0)], 10.0).is_err());
 }
 
 #[test]

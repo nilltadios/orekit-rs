@@ -4,6 +4,7 @@ use super::control::{corrected, CorrectedRow, Correcting};
 use super::maneuvers::{collect, Maneuver};
 use super::three_body::{status, Constraint};
 use super::tides::TideModels;
+use super::errors::{keep, kept};
 use super::events::{hand_over, EventRow, Grids, Watched, Watcher};
 use super::{forces, Context, Job, Settings, Shared};
 use crate::events::{Search, Watching};
@@ -11,7 +12,6 @@ use crate::math::Vector3;
 use crate::propagation::{propagate_free_watching, propagate_free_watching_with_epoch, propagate_free_watching_with_partials, Arc, Failure, Forces, Free, Parameter, Patch, Plane, Pull, Shooting, State, Steps, Tangent};
 use crate::time::Epoch;
 use super::slice;
-use std::sync::Mutex;
 
 /// An acceleration: 0 the restricted three-body problem, with the mass ratio as `value`; 1 attraction of a body, 2 with its acceleration, 3 less that on the
 /// origin of the frame, with its gravitational coefficient; 4 inertial forces, with the frame they refer to; 5 the same with the number `body` of a frame in the tree of the settings' place.
@@ -48,12 +48,12 @@ pub(super) unsafe fn read<'a>(ctx: &'a Context, set: &'a Settings, free: &FreeOf
     }).collect::<Option<Vec<_>>>()?;
     let central = Some(free.central).filter(|mu| !mu.is_nan());
     let mut read = match set.place {
-        None => Free::new(ephemeris, frame(ephemeris, free.frame)?, pulls, others, central).ok()?,
-        Some(place) => { let (tree, places) = place.parts(); Free::among(tree, places, pulls, others, central).ok()? }
+        None => kept(Free::new(ephemeris, frame(ephemeris, free.frame)?, pulls, others, central))?,
+        Some(place) => { let (tree, places) = place.parts(); kept(Free::among(tree, places, pulls, others, central))? }
     };
     read.stop = free.stop.copied();
     if let Some(tides) = free.tides { read.tides = Some((tides.with(&ctx.earth, Some(ephemeris)), frame(ephemeris, free.tides_on)?)); }
-    if set.place.is_none() { read.set_laws(frame(ephemeris, free.laws)?).ok()?; }
+    if set.place.is_none() { kept(read.set_laws(frame(ephemeris, free.laws)?))?; }
     Some(read)
 }
 
@@ -140,8 +140,8 @@ pub unsafe extern "C" fn orekit_rs_free_propagate_limited(ctx: &Context, set: &S
         (Some(watcher), Some(orbits)) => {
             let Some((detectors, scene)) = (unsafe { watcher.read_in(set.place, &ctx.earth, &exact, orbits) }) else { return -6 };
             let rough = quick.as_ref().map(|g| crate::events::Scene { grids: Some(g), ..scene });
-            if !Watching::new(&scene, None, &detectors).is_ok_and(|mut w| free.allows(&mut w).is_ok()) { return -6; }
-            Some(Watched { detectors, scene, rough, rows: Mutex::new(Vec::new()) })
+            if kept(Watching::new(&scene, None, &detectors).and_then(|mut w| free.allows(&mut w))).is_none() { return -6; }
+            Some(Watched::new(detectors, scene, rough))
         }
         _ => None,
     };
@@ -153,8 +153,8 @@ pub unsafe extern "C" fn orekit_rs_free_propagate_limited(ctx: &Context, set: &S
         if zero_limit != 0 && let Some(w) = &mut w { w.limit_zeros(zero_limit); }
         run(w)
     }) };
-    if let Some(watched) = watched { *rows = hand_over(watched.rows.into_inner().unwrap(), found); }
-    match outcome { Ok(()) => 0, Err(Failure::NoDerivatives) => -5, Err(_) => 1 }
+    if let Some(watched) = watched { *rows = hand_over(watched.told(), found); }
+    match outcome { Ok(()) => 0, Err(Failure::NoDerivatives) => -5, Err(why) => { keep(why); 1 } }
 }
 
 /// Corrects the velocity at the start of the job so that it leads to `target`, in the frame of the motion: as `orekit_rs_lambert_correct`, with the settings and errors of `orekit_rs_free_propagate`.
@@ -170,7 +170,7 @@ pub unsafe extern "C" fn orekit_rs_free_correct(ctx: &Context, set: &Settings, f
     let (exact, orbits): (Grids, _) = (None, watcher.map(|w| unsafe { w.others.orbits() }));
     let watched = match (watcher, &orbits) {
         (Some(watcher), Some(orbits)) => match unsafe { watcher.read(&ctx.earth, &exact, orbits) } {
-            Some((detectors, scene)) if Watching::new(&scene, None, &detectors).is_ok_and(|mut w| free.allows(&mut w).is_ok()) => Some((detectors, scene)),
+            Some((detectors, scene)) if kept(Watching::new(&scene, None, &detectors).and_then(|mut w| free.allows(&mut w))).is_some() => Some((detectors, scene)),
             _ => return -6,
         },
         _ => None,

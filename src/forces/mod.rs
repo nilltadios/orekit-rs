@@ -195,7 +195,7 @@ impl<'a> More<'a> {
     pub(crate) fn burns(&self) -> bool { self.forces.iter().any(|f| matches!(f, Force::Engine(_))) }
 
     /// Those that watch the propagation for each force; it fails if one of them cannot.
-    pub fn watching(&'a self) -> Result<Vec<Option<Watching<'a>>>, &'static str> {
+    pub fn watching(&'a self) -> Result<Vec<Option<Watching<'a>>>, Error> {
         self.forces.iter().map(|f| f.detectors().map(|d| Watching::new(&self.scene, None, d)).transpose()).collect()
     }
 

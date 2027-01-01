@@ -1,4 +1,5 @@
 //! Values that hold up to a date, each followed by another one.
+use crate::errors::Error;
 use crate::events::{Dates, Detector, Interval, Measure, Response};
 use crate::time::Epoch;
 
@@ -23,14 +24,14 @@ impl<T> Spans<T> {
     pub fn values(&self) -> impl Iterator<Item = &T> { std::iter::once(&self.first).chain(self.later.iter().map(|s| &s.1)) }
 
     /// Finds the dates of the changes, as Orekit does to restart the integration there (`EventDetectorsProvider`).
-    pub fn detector(&self) -> Option<Detector> { corners(&self.dates()) }
+    pub fn detector(&self) -> Option<Detector> { corners(&self.dates()).ok() }
 }
 
 /// Finds dates, which are in order.
-pub(crate) fn corners(dates: &[Epoch]) -> Option<Detector> {
+pub(crate) fn corners(dates: &[Epoch]) -> Result<Detector, Error> {
     const LONGEST: f64 = 1.0e10;
     let gap = dates.windows(2).fold(LONGEST, |gap, d| gap.min(d[1].since(d[0]).abs()).min(d[0].since(d[1]).abs()));
     let measure = Measure::Dates(Dates::new(dates, gap / 2.0)?);
     let interval = if dates.len() < 2 { Interval::Constant(LONGEST) } else { Interval::Dates { dates: dates.to_vec(), gap } };
-    Some(Detector { measure, interval, threshold: 1.0e-10, max_calls: 100, response: Response::Continue })
+    Ok(Detector { measure, interval, threshold: 1.0e-10, max_calls: 100, response: Response::Continue })
 }

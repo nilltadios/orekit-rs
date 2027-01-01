@@ -157,17 +157,9 @@ pub trait Bounded<'a>: Propagator<'a> {
 #[cold]
 pub(crate) fn nowhere(date: Epoch) -> Error { Error::refused(format!("there is no state with numbers at {date:?}")) }
 
-/// Where the law does not say how the satellite is turned.
-#[cold]
-pub(crate) fn no_attitude(date: Epoch) -> Error { Error::told(format!("the law gives no attitude at {date:?}")) }
-
 /// Nothing says where to begin, which Orekit finds out without a message of its own.
 #[cold]
 pub(crate) fn no_start() -> Error { Error::unchecked("there is no initial state") }
-
-/// Detectors cannot look at the states of a propagator, or an event could not be found.
-#[cold]
-pub(crate) fn no_event(date: Epoch) -> Error { Error::told(format!("no event could be located near {date:?}")) }
 
 /// Orekit goes on for ever where a propagator gives the state of another date than that which is asked for.
 #[cold]

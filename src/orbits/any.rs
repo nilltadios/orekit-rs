@@ -55,7 +55,7 @@ impl Orbit {
     pub fn differences<const N: usize>(&self, variables: Variables, points: usize, apart: f64, mut f: impl FnMut(&Self) -> Result<[f64; N], Error>) -> Result<[[f64; 6]; N], Error> {
         // Orekit asks for the whole motion, though none of the errors needs the acceleration
         self.acceleration()?;
-        let steps = Errors::Position(apart).of_orbit(self, variables).map_err(|_| Error::told("no scales"))?.absolute;
+        let steps = Errors::Position(apart).of_orbit(self, variables)?.absolute;
         let given = self.convert(variables)?;
         let (mut at, mut rates) = (given.values, given.rates);
         if let Some(kind) = variables.angle() { (at[5], rates[5]) = (given.angle_alone(kind)?, given.angle(kind)?.1); }

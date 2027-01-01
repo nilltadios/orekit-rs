@@ -5,7 +5,7 @@ use super::common::Common;
 use super::equations::{numbers as beside, parameters, Companion, Company, Equations};
 use super::kept::{path, Kept};
 use super::matrices::{column_by_place, matrix_by_place, By, Column, Harvester, Numerically, Wanted};
-use super::{Along, Analytical, Bounded, Path, Propagator, Provided, State, StepHandler, Watch, World, nowhere, no_attitude};
+use super::{Along, Analytical, Bounded, Path, Propagator, Provided, State, StepHandler, Watch, World, nowhere};
 use crate::attitude::{Attitude, Guidance, Law, Motion, Target, Yaw};
 use crate::ellipsoid::Ellipsoid;
 use crate::lof::Axes;
@@ -272,7 +272,7 @@ impl<'a> Integrated<'a, Numerical<'a>> {
 impl<'a> Numerical<'a> {
     /// By the elements that are integrated: only Cartesian ones keep a satellite exactly above a pole.
     pub(crate) fn first_of(about: (Variables, f64), from: &State) -> Result<Path, Error> {
-        numbers(from, Some(about.0)).and_then(|y| path(Some(about), &y, None)).or_else(|_| from.path.without_rates())
+        numbers(from, Some(about.0)).and_then(|y| path(Some(about), &y, None).ok()).or_else(|_| from.path.without_rates())
     }
     pub(crate) fn harvester_of(variables: Variables, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Ok(Box::new(Numerically { name: wanted.name.as_str().into(), names: wanted.names(), variables: Some(variables) })) }
     pub(crate) fn first_matrix_of(variables: Variables, from: &State, first: &Matrix6) -> Result<Matrix6, Error> { matrix_by_place(from, Some(variables), first) }

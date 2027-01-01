@@ -104,7 +104,7 @@ impl<'a> Reader<'a> {
                 let cap = crate::math::sphere::Cap { center: cap.centre, radius: cap.radius, support: Vec::new() };
                 Field::Region(Box::new(crate::events::FieldOfView::with_cap(&region, cap, margin).ok()?))
             }
-            2 => Field::Ellipse { shape: Ellipse::new(self.vector()?, self.vector()?, [self.double()?, self.double()?])?, margin: self.double()? },
+            2 => Field::Ellipse { shape: Ellipse::new(self.vector()?, self.vector()?, [self.double()?, self.double()?]).ok()?, margin: self.double()? },
             _ => return None,
         })
     }
@@ -142,13 +142,13 @@ impl<'a> Reader<'a> {
             7 => Measure::LatitudeRange(self.double()?, self.double()?),
             8 => Measure::LongitudeRange(self.double()?, self.double()?),
             9 => Measure::Date(self.date()?),
-            10 => { let gap = self.double()?; Measure::Dates(Dates::new(&self.list(Self::date)?, gap)?) }
+            10 => { let gap = self.double()?; Measure::Dates(Dates::new(&self.list(Self::date)?, gap).ok()?) }
             11 => Measure::Between(self.date()?, self.date()?),
             12 => Measure::Elevation { station: self.station()?, minimum: self.double()?, air: self.air()? },
             13 => {
                 let (station, air) = (self.station()?, self.air()?);
                 let points = self.list(|r| Some([r.double()?, r.double()?]))?;
-                Measure::Masked { station, mask: Mask::new(&points)?, air }
+                Measure::Masked { station, mask: Mask::new(&points).ok()?, air }
             }
             14 => Measure::Culmination(self.station()?),
             15 => Measure::Night { station: self.station()?, sun: self.object()?, dusk: self.double()?, air: self.air()? },
@@ -370,14 +370,27 @@ pub unsafe extern "C" fn orekit_rs_events_find(ctx: &Context, watcher: &Watcher,
     let search = Search { fleet: unsafe { fleet.fleet(&orbits[0]) }, detectors: &detectors, scene, from: span[0], to: span[1], together: together != 0 };
     let Ok((found, failed)) = search.run(threads.max(1) as usize) else { return std::ptr::null_mut() };
     let row = |satellite, detector, date, change| EventRow { satellite: satellite as i64, detector: detector as i64, date, change };
+    super::errors::forget();
+    for f in &failed { super::errors::note(f.satellite, f.why.clone()); }
     hand_over(found.iter().map(|f| row(f.satellite, f.detector, f.date, f.change as i64))
         .chain(failed.iter().map(|f| row(f.satellite, f.detector, f.date, -1))).collect(), count)
 }
 
 /// Detectors that watch a batch of numerical propagations.
-pub(super) struct Watched<'a> { pub detectors: Vec<Detector>, pub scene: Scene<'a>, pub rough: Option<Scene<'a>>, pub rows: Mutex<Vec<EventRow>> }
+pub(super) struct Watched<'a> { pub detectors: Vec<Detector>, pub scene: Scene<'a>, pub rough: Option<Scene<'a>>, pub rows: Mutex<Vec<EventRow>>,
+    /// The satellites that were lost, and why.
+    lost: Mutex<Vec<(usize, crate::errors::Error)>> }
 
-impl Watched<'_> {
+impl<'a> Watched<'a> {
+    pub fn new(detectors: Vec<Detector>, scene: Scene<'a>, rough: Option<Scene<'a>>) -> Self { Self { detectors, scene, rough, rows: Mutex::default(), lost: Mutex::default() } }
+
+    /// The events of all satellites; the errors of those that were lost are noted.
+    pub fn told(self) -> Vec<EventRow> {
+        super::errors::forget();
+        for (satellite, why) in self.lost.into_inner().unwrap() { super::errors::note(satellite, why); }
+        self.rows.into_inner().unwrap()
+    }
+
     /// Runs the propagation of one satellite and keeps its events.
     pub fn follow<'b, T>(&'b self, satellite: usize, start: Epoch, run: impl FnOnce(Option<&mut Watching<'b>>) -> Result<T, Failure>) -> Result<T, Failure> {
         let mut watching = Watching::new(&self.scene, self.rough.as_ref(), &self.detectors).map_err(|_| Failure::Singular)?;
@@ -385,6 +398,7 @@ impl Watched<'_> {
         let row = |detector, date, change| EventRow { satellite: satellite as i64, detector, date, change };
         let mut rows = self.rows.lock().unwrap();
         if outcome.is_ok() { rows.extend(watching.found.iter().map(|&(k, date, change)| row(k as i64, date, change as i64))); } else { rows.push(row(0, start, -1)); }
+        if let Err(why) = &outcome { self.lost.lock().unwrap().push((satellite, why.clone().into())); }
         outcome
     }
 }
@@ -408,11 +422,11 @@ pub unsafe extern "C" fn orekit_rs_propagate_events(ctx: &Context, set: &Setting
     let quick = span.filter(|&(a, b)| scene.grids.is_none() && Search::quick(&ctx.earth, 100 * n, b.since(a)));
     let tables = quick.and_then(|(a, b)| self::grids(true, a, b));
     let rough = tables.as_ref().map(|g| Scene { grids: Some(g), ..scene });
-    let watch = Watched { detectors, scene, rough, rows: Mutex::new(Vec::new()) };
+    let watch = Watched::new(detectors, scene, rough);
     let derivatives = (!tangents.is_null()).then(|| unsafe { Derivatives::new(&parameters, n, dates, tangents) });
     let failed = unsafe { propagate_maneuvers(ctx, set, n, jobs, dates, epochs, out, calls, maneuvers, plan, derivatives, Some(&watch)) };
     if failed < 0 { *count = failed; return std::ptr::null_mut(); }
-    let mut rows = watch.rows.into_inner().unwrap();
+    let mut rows = watch.told();
     rows.sort_by_key(|r| r.satellite);
     hand_over(rows, count)
 }

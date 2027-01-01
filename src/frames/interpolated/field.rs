@@ -18,7 +18,7 @@ impl<T: Scalar> FieldInterpolating<T> {
 
     /// The change of frame at a date; `make` computes the exact one, with the date that it has then. 
     pub fn at(&mut self, date: &FieldEpoch<T>, make: &mut Make<'_, T>) -> Result<Box<FieldTransform<T>>, Error> {
-        if !date.date.is_finite() { return Err(Error::told("a change of frame cannot be interpolated at an infinite date")); }
+        if !date.date.is_finite() { return Err(Error::refused("a change of frame cannot be interpolated at an infinite date")); }
         let (near, conditions) = (self.kept.neighbors(date.date, make), self.conditions);
         boxed_ok(|| FieldTransform::interpolate(&near.map(|(t, change)| (*t, **change)).collect::<Vec<_>>(), date, conditions))
     }
@@ -32,7 +32,7 @@ impl<T: Scalar> FieldShifting<T> {
 
     /// The nearest change of frame that is kept, its date, and how long after it the date is.
     fn nearest(&mut self, date: &FieldEpoch<T>, make: &mut Make<'_, T>) -> Result<(Epoch, Box<FieldTransform<T>>, T), Error> {
-        if !date.date.is_finite() { return Err(Error::told("a change of frame cannot be interpolated at an infinite date")); }
+        if !date.date.is_finite() { return Err(Error::refused("a change of frame cannot be interpolated at an infinite date")); }
         let Self { interpolating, kept } = self;
         let away = |t: Epoch| date.since_epoch(t).value().abs();
         let (t, change) = kept.neighbors(date.date, &mut |t| (t, interpolating.at(&t.into(), make))).reduce(|a, b| if away(a.0) < away(b.0) { a } else { b }).expect("a table has neighbors");

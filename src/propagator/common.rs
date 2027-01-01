@@ -4,7 +4,7 @@ use crate::propagation::Failure;
 use super::equations::{places, Companion};
 use super::matrices::Wanted;
 use super::provided::{fill, Provided};
-use super::{Numbers, Path, State, World, nowhere, no_attitude};
+use super::{Numbers, Path, State, World, nowhere};
 use crate::analytical::flight::Spans;
 use crate::attitude::{self, Around, Law, Motion};
 use crate::bodies::{Body, Moment};

@@ -1,6 +1,7 @@
 //! Interpolation between states and covariances, and orbits with the rates of their elements.
 use super::covariance::{representation, Kind};
 use crate::attitude::Motion;
+use crate::errors::Error;
 use crate::covariance::{self, follow, Method, Representation, SmoothStep};
 use crate::interpolation::{Found, Interpolator, Nodes, Path, Place, States};
 use crate::math::matrix::Matrix6;
@@ -20,13 +21,15 @@ pub(super) const NOTHING: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
 pub(super) const NO_ROW: Row = Row { set: -1, angle: 0, from: 0, forced: 0, mu: f64::NAN, values: [f64::NAN; 6], rates: [f64::NAN; 6], place: [NOTHING; 3] };
 
 impl Row {
-    pub(super) fn orbit(&self) -> Option<Orbit> {
-        let variables = Variables::from_ids(self.set, self.angle)?;
+    pub(super) fn orbit(&self) -> Option<Orbit> { self.made().ok() }
+
+    pub(super) fn made(&self) -> Result<Orbit, Error> {
+        let variables = Variables::from_ids(self.set, self.angle).ok_or_else(|| Error::unchecked("unknown elements"))?;
         let [p, v, a] = self.place;
         match self.from {
-            1 => Orbit::from_motion(variables, p, v, a, self.mu).ok(),
-            2 => Orbit::new(variables, self.values, self.mu).ok(),
-            _ => Orbit::with_rates(variables, self.values, self.rates, self.mu).ok(),
+            1 => Orbit::from_motion(variables, p, v, a, self.mu),
+            2 => Orbit::new(variables, self.values, self.mu),
+            _ => Orbit::with_rates(variables, self.values, self.rates, self.mu),
         }
     }
 

@@ -126,7 +126,7 @@ pub unsafe extern "C" fn orekit_rs_dop(radius: f64, flattening: f64, place: &[f6
     positions: *const Vector3, out: *mut Dop) -> i32 {
     let (positions, out) = unsafe { (slice::from_raw_parts(positions, n * satellites), slice::from_raw_parts_mut(out, n)) };
     let mask = if points == 0 { None } else {
-        let Some(mask) = Mask::new(unsafe { slice::from_raw_parts(mask, points) }) else { return 1 };
+        let Ok(mask) = Mask::new(unsafe { slice::from_raw_parts(mask, points) }) else { return 1 };
         Some(mask)
     };
     let station = Station::new(&Ellipsoid { radius, flattening }, place[0], place[1], place[2]);

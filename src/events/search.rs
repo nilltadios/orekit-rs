@@ -124,8 +124,8 @@ impl<'a> Satellite<'a> {
         let (fleet, forward) = (&self.search.fleet, self.search.to >= self.search.from);
         let known = self.restarts.iter().rev().find(|r| if forward { r.0 <= date } else { date < r.0 });
         let place = match known { Some(from) => Fleet::Kepler { orbits: slice::from_ref(from), mu: fleet.mu() }.at(0, date, &mut self.cursor), None => fleet.at(self.index, date, &mut self.cursor) };
-        place.unwrap_or_else(|| {
-            self.broken.get_or_init(|| (date, Error::told("there is no state at this date")));
+        place.unwrap_or_else(|why| {
+            self.broken.get_or_init(|| (date, why));
             let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
             Place { p: nan, v: nan, a: None, orbit: None, paired: None }
         })
@@ -234,7 +234,7 @@ impl Search<'_> {
 
     /// Finds all events, sorted by satellite and, unless they are searched together, by detector. Within that they are in
     /// the order of the search. Fails if a detector cannot be used for these satellites.
-    pub fn run(&self, threads: usize) -> Result<(Vec<Found>, Vec<Failed>), &'static str> {
+    pub fn run(&self, threads: usize) -> Result<(Vec<Found>, Vec<Failed>), Error> {
         let shifts = matches!(self.fleet, Fleet::Tle(_) | Fleet::Kepler { .. });
         for d in self.detectors { d.measure.check(shifts)?; }
         let (satellites, detectors, threads) = (self.fleet.len(), self.detectors.len(), threads.max(1));
@@ -329,13 +329,13 @@ impl Search<'_> {
 
 impl Measure {
     /// Whether it can be used; `shifts` tells if the motion around a date is Keplerian.
-    pub(crate) fn check(&self, shifts: bool) -> Result<(), &'static str> {
+    pub(crate) fn check(&self, shifts: bool) -> Result<(), Error> {
         match self {
             Self::Not(m) | Self::Slope { of: m, .. } => m.check(shifts),
             Self::Enabled { of, when } => of.check(shifts).and(when.check(shifts)),
             Self::All(m) | Self::Any(m) => m.iter().try_for_each(|m| m.check(shifts)),
-            Self::Shifted { .. } | Self::Angle(_) if !shifts => Err("shifted events and position angles need two-line elements or Keplerian orbits"),
-            Self::Shifted { of, .. } => if of.turns() { Err("events of the attitude cannot be shifted") } else { of.check(shifts) },
+            Self::Shifted { .. } | Self::Angle(_) if !shifts => Err(Error::refused("shifted events and position angles need two-line elements or Keplerian orbits")),
+            Self::Shifted { of, .. } => if of.turns() { Err(Error::refused("events of the attitude cannot be shifted")) } else { of.check(shifts) },
             _ => Ok(()),
         }
     }

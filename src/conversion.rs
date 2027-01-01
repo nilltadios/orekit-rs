@@ -228,7 +228,7 @@ impl Integrator {
 }
 
 /// What looks for events on the way, if anything does.
-fn watching<'a>(watched: Option<(&'a Scene<'a>, &'a [Detector])>) -> Result<Option<Watching<'a>>, &'static str> { watched.map(|(scene, detectors)| Watching::new(scene, None, detectors)).transpose() }
+fn watching<'a>(watched: Option<(&'a Scene<'a>, &'a [Detector])>) -> Result<Option<Watching<'a>>, Error> { watched.map(|(scene, detectors)| Watching::new(scene, None, detectors)).transpose() }
 
 impl Unknowns<'_> {
     /// All six elements.
