@@ -49,11 +49,17 @@ def results():
             if l[0] == "#": continue
             commit, _, result, *ids = l.split()
             for i in ids: found[i] = (result, commit)
-    return found
+    return Found(found)
+
+class Found(dict):
+    """Results, and which of them are new, so that those that another run has written meanwhile stay."""
+    def __init__(self, known): super().__init__(known); self.new = {}
+    def __setitem__(self, i, r): super().__setitem__(i, r); self.new[i] = r
 
 def keep(found, to=RESULTS):
     """Writes all results, sorted, so that few lines change. Those of a batch that still runs are in target/ only."""
     of, lines = {sign(e): e[0] for e in errors()}, collections.defaultdict(list)
+    found = {**results(), **found.new} if to == RESULTS else found.new
     for i, (result, commit) in found.items():
         if i in of: lines[of[i], RANK.index(result), commit].append(i)
     with open(to + ".new", "w") as f:
