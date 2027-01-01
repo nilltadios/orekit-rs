@@ -113,6 +113,10 @@ LARGEST = int(os.environ.get("LARGEST", 1 << 40))
 # Functions whose results depend on what the object in the first argument was asked before, as interpolated frames do.
 ORDERED = os.environ.get("ORDERED")
 ENDS = re.compile(r".*_(free|take|close)$")
+# Tapes that are there already, with : between them: a call is kept of each kind (a function with its whole numbers) that none of them has.
+BESIDES = [p for p in os.environ.get("BESIDES", "").split(":") if p]
+
+def kind(c): return c.name + "".join(f" {a[1]}" for a in c.arguments if a[0] == 0)
 
 def choose(tape, wanted, room):
     """The numbers of the events that are calls to keep."""
@@ -157,7 +161,7 @@ def choose(tape, wanted, room):
             calls.append(i)
             # what it may take on the tape: its results and all memory that it uses
             c.size += sum(sizes[r] for r in regions)
-            c.kind = c.name + "".join(f" {a[1]}" for a in c.arguments if a[0] == 0)
+            c.kind = kind(c)
         elif e[0] == "view":
             for _, ref in e[4]:
                 if ref[0] == 6 and e[1][0] == 4 and e[1][1] in given: given[ref[1]] = given[e[1][1]]
@@ -198,6 +202,12 @@ def choose(tape, wanted, room):
     for _, size, i in order:
         if i in keep or total + size > room or len(needs[i]) > 200 or tape.events[i][1].outside: continue
         total += size; keep.add(i)
+    if BESIDES:
+        there = {kind(e[1]) for p in BESIDES for e in Tape(p).events if e[0] == "call"}
+        for k, of in kinds.items():
+            of = [i for i in of if not tape.events[i][1].outside]
+            if k not in there and of: keep.add(min(of, key=lambda i: (len(needs[i]) > 200, tape.events[i][1].size)))
+            elif k not in there: print("only with files that are not on the tape:", k)
     todo = list(keep)
     while todo:
         for n in needs[todo.pop()]:
