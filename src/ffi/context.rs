@@ -236,7 +236,8 @@ pub unsafe extern "C" fn orekit_rs_context_session(text: *const u8, len: usize) 
         if let Err(why) = session.run(question) {
             // dates in the text are in the UTC of the set, which is not loaded for anything else
             let dated = why.parts().iter().any(|p| matches!(p, Part::Date(_)));
-            let utc = question.split('\0').nth(1).and_then(|i| session.sets.get(i.parse::<usize>().ok()?).filter(|_| dated)?.1.times.utc().ok());
+            let earth = question.starts_with("earth") || question.starts_with("frame");
+            let utc = question.split('\0').nth(1).and_then(|i| session.sets.get(i.parse::<usize>().ok()?).filter(|_| dated)).and_then(|(_, set)| if earth { set.earths.utc() } else { set.weather.utc() }.ok());
             let text = why.to_string().replace(|c: char| c.is_control() || c == '|', " ");
             session.out.line("error").text(text).text(errors::line(why, utc));
         }

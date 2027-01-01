@@ -58,7 +58,8 @@ impl Bodies {
                     };
                     // Orekit takes constants also from a file that it cannot use otherwise
                     if let Some(both) = files.finish(self.span, how) { return Ok(both); }
-                    last = read.err().or(last);
+                    // the error of the last names counts, also if it is only that there is no such file
+                    last = read.err();
                 }
                 Err(last.unwrap_or_else(|| Orekit::NoJplEphemeridesBinaryFilesFound.into()))
             })
