@@ -33,7 +33,7 @@ use crate::math::gradient::Real;
 use crate::math::{Rotation, Vector3};
 use crate::orbits::{cartesian, Anomaly, Elements, Equinoctial, Orbit};
 use crate::propagation::Variables;
-use crate::time::Epoch;
+use crate::time::{Epoch, TimeOffset};
 
 /// Speed of light (m/s).
 pub const C: f64 = 299_792_458.0;
@@ -168,6 +168,7 @@ impl<'a> Satellite<'a> {
         }
         if let Some(Moved { orbit, extra, .. }) = self.elements {
             if orbit.refused() { return None; }
+            let dt = TimeOffset::held(dt);
             let there = orbit.shifted(self.mu, dt);
             let Some(extra) = extra else { return Some(Self::on(there, date, self.mu, self.clock)); };
             let (p, v) = there.position_velocity(self.mu);

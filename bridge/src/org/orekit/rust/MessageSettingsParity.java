@@ -133,6 +133,16 @@ public final class MessageSettingsParity {
         CcsdsParity.changes = "";
         failed += CcsdsParity.madeUp("ACM in XML", 20 * copies, () -> inXml(random));
         failed += CcsdsParity.madeUp("NDM with ACM", 10 * copies, () -> CcsdsParity.several(java.util.stream.Stream.generate(() -> inXml(random)).limit(3).toList()));
+        // orbits around several bodies in one message, which alone say how strong the attraction is
+        List<Input> orbits = files.stream().filter(f -> f.kind() == Kind.OCM && new String(f.text(), StandardCharsets.UTF_8).split("TRAJ_START").length > 2).toList();
+        CcsdsParity.withoutMu = true;
+        failed += CcsdsParity.madeUp("OCM with several centers", 2 * copies, () -> {
+            Input f = orbits.get(random.nextInt(orbits.size()));
+            String[] bodies = {"EARTH", "MOON", "MARS", "SUN", "ZZ"};
+            String text = Pattern.compile("(CENTER_NAME\\s*= )EARTH").matcher(new String(f.text(), StandardCharsets.UTF_8)).replaceAll(m -> m.group(1) + bodies[random.nextInt(random.nextInt(4) + 2)]);
+            return new Input(f.kind(), f.name(), (random.nextBoolean() ? text : text.replaceAll("(?m)^GM .*\\R", "")).getBytes(StandardCharsets.UTF_8));
+        });
+        CcsdsParity.withoutMu = false;
         // tables in XML, which Orekit's tests have for few kinds of messages; Orekit loses some values when it writes, but what is left is a message
         List<Input> tables = new ArrayList<>();
         for (Input f : files) if (f.kind() == Kind.OCM) try {

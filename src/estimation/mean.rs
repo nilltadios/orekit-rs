@@ -193,7 +193,7 @@ impl MeanFilter<'_> {
         let orbit = osculating(&point)?;
         let estimate = measured(orbit)?;
         // Orekit takes the derivatives where the satellite was when it sent or returned the signal (F218 in docs/UPSTREAM-FINDINGS.md)
-        let there = estimate.steps.iter().fold(orbit, |o, &dt| o.shifted(mu, dt));
+        let there = estimate.steps.iter().fold(orbit, |o, &dt| o.shifted_by_number(mu, dt));
         let (p, v) = there.position_velocity(mu);
         let by_elements = inverse(&there.jacobian(Anomaly::Mean, mu, p, v).matrix(), 0.0).ok_or(Unfit::Singular)?;
         let rows = |m: &Matrix6| m.iter().map(|r| r.to_vec()).collect::<Matrix>();

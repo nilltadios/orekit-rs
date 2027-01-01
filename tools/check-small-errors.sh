@@ -9946,15 +9946,21 @@ try Calendar src/time/offset.rs "if p < 0 { None }" "if false { None }"
 try Calendar src/time/calendar.rs "if year <= YEARS[0] || year > YEARS[1] { return None; }" ""
 # signs of zeros for a date whose derivatives are all zero
 try ForcedShift src/measurements/partials.rs "if at.shift == Gradient::ZERO {" "if false {"
-# chains of frames that ask each other
+# chains of frames that ask each other: without room on the stack the process ends
+CASES=1500
 try FrameChain src/frames/tree/chain.rs "if chain <= USUAL {" "if true {"
 try FrameChain src/frames/tree/chain.rs "const EACH: usize = 48 << 10;" "const EACH: usize = 1 << 10;"
+unset CASES
 # accelerations of one's own in the adjoint equations
 try FieldControl src/control/own.rs "x.d[first + i] * lx" "x.d[first + i] * ly"
 try FieldControl src/control/own.rs "ax * lx" "ax * ly"
 # series of periodic terms at dates with derivatives
 try IersTables src/iers/poisson.rs "v * at.tc + j as f64 * a[k]" "v * at.tc + a[k]"
 try IersTables src/iers/arguments.rs "f(&self.coefficients[k - 1], tc)" "f(&self.coefficients[(k - 1).min(12)], tc)"
+# the time to a point of the quadrature for drag, rounded to attoseconds
+CASES="20 Harris"
+try MeanElements src/dsst/surface.rs "dt.moved_to(TimeOffset::held(dt.value()))" "dt"
+unset CASES
 # a variation that is off, with an activity that makes it infinite
 try MsisSettings src/atmosphere/msis.rs "if !USUAL && switch == 0.0 { T::ZERO } else { t * switch }" "t * switch"
 # products of times that are too large for a whole number of 64 bits

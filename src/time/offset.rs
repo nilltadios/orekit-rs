@@ -40,6 +40,9 @@ impl TimeOffset {
         else { Self { seconds: whole as i64, attos } }
     }
 
+    /// What is left of a number of seconds after rounding to whole attoseconds and back, as where Orekit takes a plain number for a duration: the last digit can be another one.
+    pub(crate) fn held(t: f64) -> f64 { Self::from_f64(t).to_f64() }
+
     /// Nearest double, computed from the closest whole second to limit rounding.
     #[inline]
     pub fn to_f64(self) -> f64 {
@@ -207,6 +210,14 @@ mod tests {
     fn closest_second_wraps_as_in_orekit() {
         let offset = TimeOffset::new(i64::MAX, ATTOS / 2 + 1);
         assert_eq!(offset.to_f64().to_bits(), (i64::MIN as f64).to_bits());
+    }
+
+    #[test]
+    fn plain_numbers_lose_what_is_below_an_attosecond() {
+        assert_eq!(TimeOffset::held(1e-6 / 3.0), 3.33333333333e-7);
+        assert_eq!(TimeOffset::held(-1e-19), 0.0);
+        assert_eq!(TimeOffset::held(1234.5), 1234.5);
+        assert!(TimeOffset::held(f64::NAN).is_nan());
     }
 
     #[test]

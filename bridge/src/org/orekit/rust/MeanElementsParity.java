@@ -3,8 +3,11 @@ package org.orekit.rust;
 import java.util.*;
 import java.util.function.*;
 import java.util.stream.*;
+import org.hipparchus.analysis.integration.gauss.GaussIntegratorFactory;
 import org.hipparchus.analysis.polynomials.PolynomialsUtils;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
+import org.hipparchus.util.FastMath;
+import org.hipparchus.util.MathUtils;
 import org.orekit.attitudes.FrameAlignedProvider;
 import org.orekit.bodies.*;
 import org.orekit.forces.drag.DragSensitive;
@@ -238,22 +241,55 @@ public final class MeanElementsParity {
         return bad;
     }
 
+    /**
+     * Mean orbits of satellites close to a point of the quadrature for drag, of those where it shows that Orekit rounds the time to this point to attoseconds. It can only
+     * show after the first turn: the longitude has fewer digits then than what is left of it without whole turns, from which the time is computed.
+     */
+    static List<Mean> rounded(SplittableRandom r, AbsoluteDate date, int count) {
+        var points = new GaussIntegratorFactory().legendre(48);
+        List<Mean> all = new ArrayList<>();
+        while (all.size() < count) {
+            Mean m = random(r, date.shiftedBy(1e6 * r.nextDouble()));
+            var x = new AuxiliaryElements(orbit(m), 1);
+            double a = x.getSma(), e = x.getEcc(), top = 7378137;
+            if (a * (1 - e) >= top || a * (1 + e) <= top) continue;
+            double half = FastMath.acos((a * (1 - e * e) / top - 1) / e), from = FastMath.atan2(x.getH(), x.getK()) - half, size = half;
+            double l = points.getPoint(r.nextInt(48)) * size + (from + size);
+            double eccentric = l + 2 * FastMath.atan((x.getH() * FastMath.cos(l) - x.getK() * FastMath.sin(l)) / (x.getB() + 1 + x.getK() * FastMath.cos(l) + x.getH() * FastMath.sin(l)));
+            double there = eccentric - x.getK() * FastMath.sin(eccentric) + x.getH() * FastMath.cos(eccentric), n = x.getMeanMotion();
+            for (int k = 0; k < 20_000; k++) {
+                double here = there - n * (2 * r.nextDouble() - 1) + 2 * Math.PI * r.nextInt(1, 4), dt = (there - MathUtils.normalizeAngle(here, Math.PI)) / n;
+                if (here + dt * n == here + new TimeOffset(dt).toDouble() * n) continue;
+                m.elements()[5] = here;
+                all.add(m);
+                break;
+            }
+        }
+        return all;
+    }
+
     /** Rates of {@code n} orbits, and fewer conversions and propagations. */
-    static long all(RustContext ctx, Settings set, String name, Function<Job, List<DSSTForceModel>> models, int n, AbsoluteDate date) {
+    static long all(RustContext ctx, Settings set, String name, Function<Job, List<DSSTForceModel>> models, int usual, AbsoluteDate date) {
         SplittableRandom r = Seeds.random(name.hashCode());
         List<Job> jobs = new ArrayList<>();
         List<Mean> at = new ArrayList<>();
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; i < usual; i++) {
             Mean f = random(r, date.shiftedBy(1e6 * r.nextDouble()));
             // a circle, for which roots of the equations for the Earth's shadow are equal
             if (i % 10 == 7) f.elements()[1] = f.elements()[2] = 0;
             double[] e = f.elements().clone();
             // so far away that a resonance becomes another one, now and then
             double far = i % 20 == 0 ? 0.4 : 1e-3;
-            for (int k = 0; k < 6; k++) e[k] = k == 5 ? 6 * r.nextDouble() : e[k] * (1 + far * (r.nextDouble() - 0.5));
+            for (int k = 0; k < 6; k++) e[k] = k == 5 ? 6 * r.nextDouble() + (i % 4 == 3 ? 40 : 0) : e[k] * (1 + far * (r.nextDouble() - 0.5));
             jobs.add(job(r, f, 1, new double[2][7], name));
             at.add(new Mean(f.date().shiftedBy(1e6 * r.nextDouble()), e, f.mass()));
         }
+        SplittableRandom close = Seeds.random(name.hashCode() + 1);
+        if (name.contains("drag")) for (Mean m : rounded(close, date, 60)) {
+            jobs.add(job(close, m, 1, new double[2][7], name));
+            at.add(m);
+        }
+        int n = jobs.size();
         double[][] got = RustMeanElements.rates(ctx, set, jobs, at), want = new double[n][];
         IntStream.range(0, n).parallel().forEach(i -> want[i] = orekit(models.apply(jobs.get(i)), jobs.get(i).start(), at.get(i)));
         long bad = 0, none = 0, zero = 0;
@@ -266,8 +302,8 @@ public final class MeanElementsParity {
             if (!same && shown++ < 2) System.out.println("  " + Arrays.toString(at.get(i).elements()) + "\n  java " + Arrays.toString(want[i]) + "\n  rust " + Arrays.toString(got[i]));
         }
         System.out.printf("%-4s rates by %s: %,d orbits (%,d refused, %,d without effect), %,d values differ%n", bad == 0 ? "PASS" : "FAIL", name, n, none, zero, bad);
-        bad += conversions(ctx, set, name, models, jobs.subList(0, n / 4));
-        return bad + propagations(ctx, set, name, models, Math.max(3, n / 50), r, date);
+        bad += conversions(ctx, set, name, models, jobs.subList(0, usual / 4));
+        return bad + propagations(ctx, set, name, models, Math.max(3, usual / 50), r, date);
     }
 
     /** Up to an end so close after a step that the last one is as short as a rounding error. */
@@ -309,6 +345,9 @@ public final class MeanElementsParity {
 
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 300;
+        // a title has spaces
+        String titles = String.join(" ", args).replaceFirst("\\S+ ?", "");
+        boolean compared = false;
         var data = Setup.orekitData();
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         Frame body = new Frame(GCRF, new ExactEarth(false), "exact ITRF");
@@ -322,6 +361,8 @@ public final class MeanElementsParity {
             Atmosphere harris = new HarrisPriester(CelestialBodyFactory.getSun(), earth);
             Atmosphere msis = new NRLMSISE00(new CssiSpaceWeatherData(CssiSpaceWeatherData.DEFAULT_SUPPORTED_NAMES), CelestialBodyFactory.getSun(), earth);
             for (String name : List.of("zonal 2", "zonal 6", "zonal 20", "J2 squared", "Moon", "Sun", "tesseral 4x4", "tesseral 8x8", "tesseral 20x20", "sunlight", "Harris-Priester drag", "NRLMSISE-00 drag", "all 8x8")) {
+                if (args.length > 1 && Arrays.stream(titles.split(",")).noneMatch(name::contains)) continue;
+                compared = true;
                 var world = new World(date, body, earth, planets, weather, harris, msis);
                 Function<Job, List<DSSTForceModel>> models = job -> world.models(name, job);
                 Settings set = world.settings(name);
@@ -329,6 +370,7 @@ public final class MeanElementsParity {
                 if (Set.of("zonal 6", "tesseral 4x4", "all 8x8").contains(name)) failures += shortEnds(ctx, set, name, models, Math.max(10, n / 15), Seeds.random(5 + name.hashCode()), date);
             }
         }
+        if (!compared) throw new IllegalArgumentException("no title is one of " + titles);
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

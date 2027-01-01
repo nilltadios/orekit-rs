@@ -21,6 +21,17 @@ public final class FrameChainParity {
         if (failed[0] != null) throw failed[0];
     }
 
+    /** Asks the port on a thread with as much stack as Java usually gives, 1 MB, not with the 4 GB that Orekit needs here. Without room the process ends. */
+    static void compare(BodyFramesParity.Table[] tables, RustFrameTree tree, Pair from, Pair to, List<AbsoluteDate> dates) {
+        FrameTreeParity.compare(tables, d -> {
+            double[][][] rows = new double[1][][];
+            Thread usual = new Thread(null, () -> rows[0] = tree.transforms(d, from.rust(), to.rust(), dates), "usual", 1L << 20);
+            usual.start();
+            try { usual.join(); } catch (InterruptedException e) { throw new IllegalStateException(e); }
+            return rows[0];
+        }, from, to, dates);
+    }
+
     static void chains(int most) throws Throwable {
         SplittableRandom r = Seeds.random(43);
         var tables = MovingFramesParity.tables();
@@ -50,8 +61,8 @@ public final class FrameChainParity {
                     last = next;
                 }
                 List<AbsoluteDate> dates = List.of(start, start.shiftedBy(1000 * r.nextDouble()));
-                FrameTreeParity.compare(tables, tree, root, last, dates);
-                FrameTreeParity.compare(tables, tree, last, root, dates);
+                compare(tables, tree, root, last, dates);
+                compare(tables, tree, last, root, dates);
                 System.out.println("a chain of " + length + " frames");
             }
         }

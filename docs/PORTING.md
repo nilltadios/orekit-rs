@@ -935,6 +935,7 @@ Orekit gives something, but it is made up, incomplete or wrong, or it ends in an
 | F410 | impulses for a mean semi-major axis with the least-squares converter | an exception | is not there | `UpstreamFindings impulsePlanning` |
 | F450 | matrices where a detector without derivatives starts or stops an engine | matrices that are not numbers | an error | `UpstreamFindings matricesWithDetectors` |
 | F464, F467 | matrices that are cleared; matrices of mean elements after some events | wrong columns; an exception | cannot be cleared; an error | `UpstreamFindings clearedMatrices`, `UpstreamFindings derivativesAfterEvent` |
+
 ### Not on purpose, or at too high a price
 
 Each of these was found by a comparison. Their causes are known, except where it says otherwise.
@@ -975,6 +976,7 @@ These were differences too until they were repaired. They show how rare an input
 | NRLMSISE-00 with variations that are off, and an activity near the largest number | 6 of 1,200 values of one of 60 settings (`MsisSettingsParity 60`), once the comparison had made-up activity | zero times infinity, which Orekit does not compute for a variation that is off |
 | zeros of a measurement for a date whose derivatives are all zero (C6) | 4 of 12,600 values, all from one orbit in the plane of the equator | a change to the same frame, which Orekit computes in full |
 | slopes that are not finite in steps that are much too long (F290) | by reading Hipparchus; comparisons then had single cases among thousands | the port left out slopes that count for nothing |
+| averaged drag and sunlight (DSST) after the first turn, with a point of the quadrature within about a second of the satellite | 743 of 57,956 values of one set of filters, all from one filter, with one of four series of random numbers (`MeanEstimationParity 20 extended: all 6x6 with parameters`, `-Dorekit.seed=4 -Dcase=1`): the last digit of one force, at one of 48 points, in one of 92 evaluations | Orekit's `shiftedBy(double)` rounds a time to whole attoseconds, which the port did for orbits but not here, and not for some other callers with a time that is no difference of dates. `MeanElementsParity` now looks for satellites at such places: 60 of them showed 141 wrong values |
 | measurements of a satellite without a central body | `AbstractParticipant` has lines that no comparison reached | the port moved satellites on orbits only. With an attraction of zero they now keep their acceleration, as in `AbsolutePVCoordinates` |
 | filters with a covariance or noise that has not a row and a column for each unknown | by asking why no comparison reaches `KalmanEstimatorUtil.checkDimension`: all comparisons gave matrices of the right size | the port used the part that fits, where Orekit refuses the matrix |
 | a CDM in XML whose `relativeMetadataData` holds nothing but blanks | one damaged message of `CcsdsParity`, which had passed with other random numbers | such an element is read like a value, and the port had no rule for it at this place |
