@@ -187,7 +187,9 @@ impl Measure {
                 if p.x.is_nan() { s.fail() } else if g.is_nan() && Sunlight::is_inside::<f64>(body, p.into()) { s.fails(Orekit::PointInsideEllipsoid) } else { s.known(g) }
             }
             Self::Cylinder { sun, radius } => {
-                let (sun, p) = (s.object(sun, Frame::Own).normalize(), s.here());
+                let (sun, p) = (s.object(sun, Frame::Own), s.here());
+                if sun.norm() == 0.0 { return s.fails(Hipparchus::CannotNormalizeAZeroNormVector); }
+                let sun = sun.normalize();
                 let along = p.dot(sun);
                 s.known(if along >= 0.0 { p.norm() / radius } else { (p - sun.scale(along)).norm() / radius - 1.0 })
             }

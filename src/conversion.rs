@@ -318,7 +318,7 @@ impl Unknowns<'_> {
             (Model::EcksteinHechler(field), _) => {
                 let c = orbit.convert(Variables::Circular(Anomaly::Mean))?;
                 let c = Circular::new(c.values, c.variables.angle().ok_or_else(other_model)?);
-                analytical(&EcksteinHechler::from_osculating(self.start, c, field, EcksteinHechler::SEARCH)?, dates, |_| Ok(()))
+                analytical(&EcksteinHechler::of(self.start, c, field, EcksteinHechler::SEARCH)?, dates, |_| Ok(()))
             }
             (&Model::Dsst(forces, [given, wanted], ref integrator), Parameters::Mean(named, kept)) => {
                 let steps = integrator.steps(&orbit)?;

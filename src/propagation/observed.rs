@@ -26,7 +26,7 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
     /// Another detector has met an event at this time.
     fn noted(&mut self, t: f64);
     /// The numbers to integrate from a new state.
-    fn adopt(&mut self, new: &propagator::State) -> Option<[f64; N]>;
+    fn adopt(&mut self, new: &propagator::State) -> Result<[f64; N], Error>;
     /// After an event that interrupts the integration, which goes on from these numbers.
     fn resumed(&mut self, t: f64, y: &[f64; N]);
     /// Whether the motion cannot go on, though nobody may have noticed. Handlers and detectors hear of nothing then, since Orekit fails right there.
@@ -204,8 +204,8 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         }
         let (t, y) = match self.new.take() {
             None => (event.t, *y),
-            Some(new) => (new.date.since(self.start), self.inner.adopt(&new).unwrap_or_else(|| {
-                self.failed = Some(nowhere(new.date));
+            Some(new) => (new.date.since(self.start), self.inner.adopt(&new).unwrap_or_else(|why| {
+                self.failed = Some(why);
                 if let (true, Some(watch)) = (self.inner.lacks_terms(), &self.watch) { let _ = (self.show)(event.t, &[f64::NAN; N], &self.slope, turned(watch, 0)); }
                 [f64::NAN; N]
             })),
@@ -356,7 +356,7 @@ mod tests {
     }
     impl Host<1> for Fading<'_> {
         fn noted(&mut self, _: f64) {}
-        fn adopt(&mut self, _: &propagator::State) -> Option<[f64; 1]> { None }
+        fn adopt(&mut self, new: &propagator::State) -> Result<[f64; 1], Error> { Err(nowhere(new.date)) }
         fn resumed(&mut self, _: f64, _: &[f64; 1]) {}
         fn is_over(&self) -> bool { self.over.get() }
     }

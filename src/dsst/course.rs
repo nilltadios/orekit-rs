@@ -120,7 +120,11 @@ fn no_force() -> Error { Failure::NoForce.into() }
 
 impl Host<7> for Course<'_, '_, '_, 7> {
     fn noted(&mut self, t: f64) { if let Some(r) = &mut self.recording { r.event(t); } }
-    fn adopt(&mut self, new: &crate::propagator::State) -> Option<State> { self.mean(&flight::State { date: new.date, orbit: *new.orbit()?, mass: new.mass }) }
+    fn adopt(&mut self, new: &crate::propagator::State) -> Result<State, Error> {
+        let none = || crate::propagator::nowhere(new.date);
+        let new = flight::State { date: new.date, orbit: *new.orbit().ok_or_else(none)?, mass: new.mass };
+        self.mean(&new).ok_or_else(|| self.motion.why.clone().unwrap_or_else(none))
+    }
     fn resumed(&mut self, t: f64, y: &State) {
         if let Some(r) = &mut self.recording { r.cut(); }
         self.latest = None;

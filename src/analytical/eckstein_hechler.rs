@@ -97,13 +97,20 @@ pub struct EcksteinHechler {
     latitude: [f64; 5],
 }
 
+fn closed(c: &Circular) -> Result<(), Error> { if c.ex * c.ex + c.ey * c.ey >= 1.0 { Err(not_closed("CircularOrbit")) } else { Ok(()) } }
+
 impl EcksteinHechler {
     pub const SEARCH: Search = Search { tolerance: 1.0e-11, limit: 100 };
 
     /// The model with these mean elements at `start`.
     pub fn from_mean(start: Epoch, mean: Circular, field: &Zonal) -> Result<Self, Error> {
+        closed(&mean)?;
+        Self::with(start, mean, field)
+    }
+
+    /// The same for elements that come from another orbit, which Orekit takes without a look at whether they belong to an ellipse.
+    pub(crate) fn with(start: Epoch, mean: Circular, field: &Zonal) -> Result<Self, Error> {
         let e2 = mean.ex * mean.ex + mean.ey * mean.ey;
-        if e2 >= 1.0 { return Err(not_closed("CircularOrbit")); }
         let [c20, c30, c40, c50, c60] = field.c;
         let q = field.radius / mean.a;
         let mut ql = q * q;
@@ -177,15 +184,20 @@ impl EcksteinHechler {
 
     /// The model whose osculating elements at `start` are these.
     pub fn from_osculating(start: Epoch, orbit: Circular, field: &Zonal, search: Search) -> Result<Self, Error> {
-        Self::from_mean(start, Self::mean_of(start, orbit, orbit.equinoctial()?, field, search)?, field)
+        closed(&orbit)?;
+        Self::of(start, orbit, field, search)
+    }
+
+    /// The same for elements that come from another orbit, see [`Self::with`].
+    pub(crate) fn of(start: Epoch, orbit: Circular, field: &Zonal, search: Search) -> Result<Self, Error> {
+        Self::with(start, Self::mean_of(start, orbit, orbit.equinoctial()?, field, search)?, field)
     }
 
     /// Mean elements for an osculating orbit, given as it is and as equinoctial elements with the true longitude argument.
     pub(super) fn mean_of(start: Epoch, orbit: Circular, target: [f64; 6], field: &Zonal, search: Search) -> Result<Circular, Error> {
-        if orbit.ex * orbit.ex + orbit.ey * orbit.ey >= 1.0 { return Err(not_closed("CircularOrbit")); }
         let theory = |mean| {
-            let c = Self::from_mean(start, mean, field)?.osculating(0.0);
-            if c.ex * c.ex + c.ey * c.ey >= 1.0 { return Err(not_closed("CircularOrbit")); }
+            let c = Self::with(start, mean, field)?.osculating(0.0);
+            closed(&c)?;
             c.equinoctial()
         };
         mean_elements("Eckstein-Hechler", orbit, target, field.radius, search, theory, |x| Ok(Circular::from_equinoctial(x)))

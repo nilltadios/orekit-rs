@@ -241,7 +241,7 @@ impl Problem<7> for Course<'_> {
 
 impl Host<7> for Course<'_> {
     fn noted(&mut self, t: f64) { if let Some(r) = &mut self.recording { r.event(t); } }
-    fn adopt(&mut self, new: &crate::propagator::State) -> Option<[f64; 7]> { Some(new.row()) }
+    fn adopt(&mut self, new: &crate::propagator::State) -> Result<[f64; 7], crate::errors::Error> { Ok(new.row()) }
     fn resumed(&mut self, _: f64, _: &[f64; 7]) { if let Some(r) = &mut self.recording { r.cut(); } }
 }
 

@@ -480,7 +480,7 @@ pub(super) fn converted(averaged: &mut Averaged, date: Epoch, given: Orbit, mass
         averaged.restart(date, &mean.state(mass), true)?;
         let updated = averaged.osculating_now(date, &mean, mass)?;
         let updated_longitude = Orbit::mean(&updated).longitude(Anomaly::True);
-        if updated_longitude.is_nan() && !updated.iter().any(|x| x.is_nan()) { return Err(smooth::no_argument(Origin::Longitude)); }
+        if updated_longitude.is_nan() { return Err(smooth::no_argument(Origin::Longitude)); }
         let differences = [a - updated[0], ex - updated[1], ey - updated[2], hx - updated[3], hy - updated[4], normalize_angle(longitude - updated_longitude, 0.0)];
         if differences.iter().zip(limits).all(|(d, limit)| d.abs() < limit) { return Ok(mean); }
         for (e, d) in elements.iter_mut().zip(differences) { *e += d; }

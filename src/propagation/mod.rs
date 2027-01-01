@@ -758,7 +758,7 @@ impl Problem<7> for Motion<'_, '_> {
 
 impl observed::Host<7> for Motion<'_, '_> {
     fn noted(&mut self, t: f64) { if let Some(r) = &mut self.recording { r.event(t); } }
-    fn adopt(&mut self, new: &crate::propagator::State) -> Option<State> { observed::numbers(new, if self.free.is_some() { None } else { Some(self.variables) }).ok() }
+    fn adopt(&mut self, new: &crate::propagator::State) -> Result<State, Error> { observed::numbers(new, if self.free.is_some() { None } else { Some(self.variables) }) }
     fn renews(&self, event: usize) -> bool {
         event < self.guided_from && match self.source(event) { Source::Impulse(..) | Source::Burn(..) => true, Source::Sunlight(_) => false, Source::More(more, i, _) => matches!(more.forces[i], Force::Engine(_)) }
     }

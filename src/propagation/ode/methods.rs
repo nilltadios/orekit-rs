@@ -173,7 +173,7 @@ fn evenly<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64; N], end: f64
     run.step.h = run.fitting(length.copysign(end));
     loop {
         tableau.stages(&mut run)?;
-        if run.step.y1.iter().any(|x| x.is_nan()) { return Err(Failure::Unnoticed(run.step.t1)); }
+        if run.step.y1.iter().any(|x| x.is_nan()) { return Err(if run.problem.is_lost() { Failure::Unnoticed(run.step.t1) } else { Failure::NotANumber(run.step.t1) }); }
         run.step.k[12] = run.slope(run.step.t1, &{ run.step.y1 })?;
         if run.accept(false)?.done { return Ok(run.outcome()); }
         run.step.h = run.fitting(run.step.h);

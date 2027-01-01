@@ -557,7 +557,7 @@ pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y
         let (y1, four) = classical(step.t0, &step.y0, step.h, step.k[0], |t, y| problem.slope(t, y));
         step.k[..4].copy_from_slice(&four);
         (step.t1, step.y1) = (step.t0 + step.h, y1);
-        if y1.iter().any(|x| x.is_nan()) { return Err(Failure::Unnoticed(step.t1)); }
+        if y1.iter().any(|x| x.is_nan()) { return Err(if problem.is_lost() { Failure::Unnoticed(step.t1) } else { Failure::NotANumber(step.t1) }); }
         step.k[12] = problem.slope(step.t1, &y1);
         if problem.is_lost() { return Err(Failure::Unnoticed(step.t1)); }
         let Next { t, y, slope, stop, restarted, .. } = settle(&mut step, &mut problem, (&[], &mut 0), &mut events, started, &mut occurred, &mut changes)?;

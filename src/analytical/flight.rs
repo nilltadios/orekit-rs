@@ -193,7 +193,7 @@ impl Flight {
             Theory::EcksteinHechler(field) => {
                 let c = circular(orbit)?;
                 above(orbit.semi_major_axis(), field.radius)?;
-                Path::EcksteinHechler(Box::new(EcksteinHechler::from_osculating(date, c, field, EcksteinHechler::SEARCH)?))
+                Path::EcksteinHechler(Box::new(EcksteinHechler::of(date, c, field, EcksteinHechler::SEARCH)?))
             }
             Theory::Tle(_) => { self.given = given(orbit); Path::Whole }
             Theory::Navigation(satellite, frame) => { satellite.refit(date, orbit, *frame, earth.ok_or_else(|| Error::refused("a navigation satellite needs the Earth"))?)?; Path::Whole }
@@ -229,7 +229,7 @@ impl Flight {
                 above(orbit.semi_major_axis(), field.radius)?;
                 let equinoctial = orbit.equinoctial()?;
                 let mean = EcksteinHechler::mean_of(date, circular(orbit)?, equinoctial, field, EcksteinHechler::SEARCH)?;
-                Path::EcksteinHechler(Box::new(EcksteinHechler::from_mean(date, mean, field)?))
+                Path::EcksteinHechler(Box::new(EcksteinHechler::with(date, mean, field)?))
             }
             Theory::Tle(_) => Path::Whole,
             Theory::Navigation(..) => return self.reset_initial(state, earth),

@@ -48,8 +48,11 @@ impl<P: Host<7>, const N: usize> Problem<N> for Loaded<'_, P, N> {
         let mut slope = [0.0; N];
         if !motion.iter().any(|x| x.is_nan()) || self.inner.goes_on() {
             let to = 7 + self.count;
-            self.failed = self.load.slope(t, first(y), &mut motion, &y[7..to], &mut slope[7..to], self.inner.flow()).err();
-            if self.failed.is_some() { return [f64::NAN; N]; }
+            if let Err(why) = self.load.slope(t, first(y), &mut motion, &y[7..to], &mut slope[7..to], self.inner.flow()) {
+                // where the motion is lost already the integrator says so
+                if why.is_orekit() || !y[..7].iter().any(|x| x.is_nan()) { self.failed = Some(why); }
+                return [f64::NAN; N];
+            }
         }
         slope[..7].copy_from_slice(&motion);
         slope
@@ -86,9 +89,9 @@ impl<P: Host<7>, const N: usize> Problem<N> for Loaded<'_, P, N> {
 
 impl<P: Host<7>, const N: usize> Host<N> for Loaded<'_, P, N> {
     fn noted(&mut self, t: f64) { self.inner.noted(t); }
-    fn adopt(&mut self, new: &propagator::State) -> Option<[f64; N]> {
+    fn adopt(&mut self, new: &propagator::State) -> Result<[f64; N], Error> {
         let motion = self.inner.adopt(new)?;
-        self.load.adopt(new).map(|x| joined(&motion, &x)).map_err(|why| self.failed = Some(why)).ok()
+        self.load.adopt(new).map(|x| joined(&motion, &x)).inspect_err(|why| self.failed = Some(why.clone()))
     }
     fn resumed(&mut self, t: f64, y: &[f64; N]) { self.inner.resumed(t, first(y)); }
     fn is_over(&self) -> bool { self.failed.is_some() || self.inner.is_over() }

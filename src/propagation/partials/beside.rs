@@ -54,7 +54,7 @@ impl Problem<7> for Varied<'_, '_> {
 
 impl Host<7> for Varied<'_, '_> {
     fn noted(&mut self, t: f64) { self.motion.noted(t); }
-    fn adopt(&mut self, new: &propagator::State) -> Option<State> { self.motion.adopt(new) }
+    fn adopt(&mut self, new: &propagator::State) -> Result<State, crate::errors::Error> { self.motion.adopt(new) }
     fn resumed(&mut self, t: f64, y: &State) { self.motion.resumed(t, y); }
     fn is_over(&self) -> bool { self.motion.is_over() }
     fn gives_state(&self, event: usize) -> bool { self.motion.gives_state(event) }
