@@ -231,6 +231,7 @@ def make(folder, numbers):
     for part in ("src", "tests"):
         shutil.rmtree(f"{folder}/{part}", ignore_errors=True)
         shutil.copytree(part, f"{folder}/{part}", ignore=shutil.ignore_patterns("tapes"))
+    os.symlink(os.path.abspath("tests/tapes"), f"{folder}/tests/tapes")
     for f in ("Cargo.toml", "Cargo.lock"): shutil.copy(f, folder)
     texts = {os.path.join(d, f): open(os.path.join(d, f)).read() for d, _, names in os.walk("src") for f in names if f.endswith(".rs")}
     texts.update({all_[n][1]: open(all_[n][1]).read() for n in numbers})
