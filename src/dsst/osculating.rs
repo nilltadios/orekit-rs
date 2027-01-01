@@ -450,6 +450,9 @@ fn interpolated(since: &[f64], terms: &[Vec<Elements>], i: usize) -> Elements {
     value
 }
 
+/// Orekit looks for no mean elements below this (m).
+pub(crate) const RADIUS: f64 = 6378136.6;
+
 /// When Orekit stops looking for mean elements, unless told otherwise.
 pub(crate) const SEARCH: Search = Search { tolerance: 1.0e-13, limit: 200 };
 
@@ -466,7 +469,6 @@ pub(crate) fn mean_orbit(forces: Forces, date: Epoch, osculating: Equinoctial, m
 
 /// The same as an orbit; the averaged equations are then those for it.
 pub(super) fn converted(averaged: &mut Averaged, date: Epoch, given: Orbit, mass: f64, Search { tolerance, limit }: Search) -> Result<Orbit, Error> {
-    const RADIUS: f64 = 6378136.6;
     above(given.0.a, RADIUS)?;
     let longitude = given.longitude(Anomaly::True);
     let Equinoctial { a, ex, ey, hx, hy, .. } = given.0;
@@ -478,6 +480,7 @@ pub(super) fn converted(averaged: &mut Averaged, date: Epoch, given: Orbit, mass
         averaged.restart(date, &mean.state(mass), true)?;
         let updated = averaged.osculating_now(date, &mean, mass)?;
         let updated_longitude = Orbit::mean(&updated).longitude(Anomaly::True);
+        if updated_longitude.is_nan() && !updated.iter().any(|x| x.is_nan()) { return Err(smooth::no_argument(Origin::Longitude)); }
         let differences = [a - updated[0], ex - updated[1], ey - updated[2], hx - updated[3], hy - updated[4], normalize_angle(longitude - updated_longitude, 0.0)];
         if differences.iter().zip(limits).all(|(d, limit)| d.abs() < limit) { return Ok(mean); }
         for (e, d) in elements.iter_mut().zip(differences) { *e += d; }

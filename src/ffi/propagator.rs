@@ -163,6 +163,9 @@ impl EventHandler for Listener {
 /// Something computed for each state: numbers of several kinds, some of which wait for others or fail from a date on.
 struct Extra { log: Log, k: i64, what: i64, name: String, need: String, x: f64, from: Epoch }
 
+/// What a state says in Orekit if it is asked for numbers that it does not have.
+fn lacks(name: &str) -> Error { Error::new(Orekit::UnknownAdditionalData, [name.into()]) }
+
 impl Provider for Extra {
     fn name(&self) -> &str { &self.name }
     fn begin(&self, initial: &State, target: Epoch) -> Result<(), Error> { if self.k < self.log.1.load(Ordering::Relaxed) { return Ok(()); } self.log.mark(8000 + self.k); self.log.seen(initial)?; self.log.date(target); Ok(()) }
@@ -170,7 +173,7 @@ impl Provider for Extra {
     fn numbers(&self, s: &State) -> Result<Vec<f64>, Error> {
         Ok(match self.what {
             0 => vec![s.position().norm(), s.mass],
-            1 => s.data.get(&self.need).ok_or_else(no_start)?.iter().map(|x| x * 2.0).collect(),
+            1 => s.data.get(&self.need).ok_or_else(|| lacks(&self.need))?.iter().map(|x| x * 2.0).collect(),
             2 => s.attitude.to_array().to_vec(),
             3 => if s.date > self.from { return Err(Error::told("enough")) } else { vec![self.x] },
             _ => vec![s.velocity().norm()],
@@ -190,13 +193,13 @@ impl Equations for Rated {
     fn rates(&self, s: &State) -> Result<Rates, Error> {
         let Self { x, count, .. } = *self;
         let some = |all: &[f64]| (0..count).map(|i| x * all.get(i).copied().unwrap_or(i as f64)).collect::<Vec<_>>();
-        let own = |s: &State| s.data.get(&self.name).map(some).ok_or_else(no_start);
+        let own = |s: &State| s.data.get(&self.name).map(some).ok_or_else(|| lacks(&self.name));
         Ok(match self.what {
             0 => { let m = s.motion()?; some(&[m.position.norm(), s.mass, m.velocity.x, m.acceleration.z, s.mass_rate]).into() }
             1 => own(s)?.into(),
-            2 => some(s.rates.get(&self.need).ok_or_else(no_start)?).into(),
+            2 => some(s.rates.get(&self.need).ok_or_else(|| lacks(&self.need))?).into(),
             3 => if s.date > self.from { return Err(Error::told("enough")) } else { own(s)?.into() },
-            4 => some(s.data.get(&self.need).ok_or_else(no_start)?).into(),
+            4 => some(s.data.get(&self.need).ok_or_else(|| lacks(&self.need))?).into(),
             5 | 6 => Rates { own: some(&s.attitude.to_array()), motion: [1e-3, 1e-9, -1e-9, 1e-9, 1e-9, -1e-9, 1e-3].iter().take(self.k as usize % 8).map(|size| x * size).collect() },
             7 => vec![x; count + 1].into(),
             8 => vec![x; count - 1].into(),
@@ -547,7 +550,7 @@ impl<'a> Orders<'a> {
                             for date in bounded.span() { log.date(date); }
                             p = bounded;
                         }
-                        None => log.mark(-1),
+                        None => log.failed(Error::unchecked("nothing was propagated")),
                     }
                 }
                 // the same, but the propagator goes on
@@ -556,7 +559,7 @@ impl<'a> Orders<'a> {
                         for date in bounded.span() { log.date(date); }
                         ways.push(bounded);
                     }
-                    None => log.mark(-1),
+                    None => log.failed(Error::unchecked("nothing was propagated")),
                 },
                 // all of these one after the other take its place
                 18 => match Analytical::joined(self.world, std::mem::take(&mut ways)) { Ok(all) => { log.mark(1); log.1.store(extras, Ordering::Relaxed); p = Box::new(all); } Err(why) => log.failed(why) },

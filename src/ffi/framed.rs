@@ -172,17 +172,19 @@ struct Happening { date: Epoch, frame: Frame, laws: [usize; 2], threshold: f64, 
 
 impl Happening {
     /// Tells the law what happens to the satellite, whose attitude is that by the law itself. `at` gives the satellite as it goes on from a state at a date.
-    fn tell(&self, law: Framed, sky: &Sky<'_>, satellite: &Moving<'_>, at: &dyn Fn(Epoch) -> Option<Box<Moving<'static>>>) -> Option<Framed> {
+    fn tell(&self, law: Framed, sky: &Sky<'_>, satellite: &Moving<'_>, at: &dyn Fn(Epoch) -> Option<Box<Moving<'static>>>) -> Result<Framed, Error> {
+        let other = || Error::refused("only laws that follow each other change");
         let [past, future] = self.laws;
         let Some(transition) = &self.transition else {
-            let Framed::Switching(mut line) = law else { return None };
+            let Framed::Switching(mut line) = law else { return Err(other()) };
             line.change(self.date, past, future);
-            return Some(Framed::Switching(line));
+            return Ok(Framed::Switching(line));
         };
-        let attitude = (law.date(self.date), law.motion(sky, satellite, self.date, self.frame).ok()?);
-        let Framed::Switching(mut line) = law else { return None };
-        line.turn(sky, &*at(self.date)?, &Event { date: self.date, frame: self.frame, attitude, threshold: self.threshold }, past, future, transition).ok()?;
-        Some(Framed::Switching(line))
+        let attitude = (law.date(self.date), law.motion(sky, satellite, self.date, self.frame)?);
+        let Framed::Switching(mut line) = law else { return Err(other()) };
+        let there = at(self.date).ok_or_else(|| Error::refused("no satellite at the date of a transition"))?;
+        line.turn(sky, &*there, &Event { date: self.date, frame: self.frame, attitude, threshold: self.threshold }, past, future, transition)?;
+        Ok(Framed::Switching(line))
     }
 }
 
@@ -190,7 +192,7 @@ impl Happening {
 /// what they look at as it moves, 3 for its position alone and 4 for the yaw angle of a compensation, then with the number of a frame. The answers have ten numbers after one that is 0 where there is
 /// none; `dated` gets the dates of the attitudes. The satellite is on `orbit` from the date `start` on, or with constant acceleration `coast` if that is not null, in the
 /// frame `source`; with neither it is at the origin of the latter. Returns 1 if the law cannot be made, with the text of the error unless that was only
-/// understood here, 2 if a question cannot be put, and 3 if a transition fails.
+/// understood here, 2 if a question cannot be put.
 /// # Safety
 /// `code` must point to `len` numbers, `asked`, `dates`, `out` and `dated` to `n` items each.
 #[unsafe(no_mangle)]
@@ -229,8 +231,7 @@ pub unsafe extern "C" fn orekit_rs_framed_attitudes(growing: &mut Growing, ephem
     if let Some(ephemeris) = ephemeris { sky = sky.with(ephemeris); }
     for (frame, provider) in given(growing) { sky.give(frame, provider); }
     for happening in &happenings {
-        let Some(next) = happening.tell(law, &sky, &satellite, &at) else { return 3 };
-        law = next;
+        match happening.tell(law, &sky, &satellite, &at) { Ok(next) => law = next, Err(e) => { drop(sky); growing.fail(e); return 1; } }
     }
     forget();
     for (i, (((&[wants, to], &date), out), dated)) in asked.iter().zip(dates).zip(out).zip(dated).enumerate() {
@@ -297,7 +298,7 @@ pub unsafe extern "C" fn orekit_rs_framed_field_attitudes(growing: &mut Growing,
             if let Some(ephemeris) = ephemeris { sky = sky.with(ephemeris); }
             for (frame, provider) in given(growing) { sky.give(frame, provider); }
             let Some(satellite) = at(start) else { return 3 };
-            for happening in happenings { let Some(next) = happening.tell(law, &sky, &satellite, &at) else { return 3 }; law = next; }
+            for happening in happenings { let Ok(next) = happening.tell(law, &sky, &satellite, &at) else { return 3 }; law = next; }
         }
         let tree = field_tree::<T>(growing);
         let mut sky = FieldSky::new(&growing.tree);

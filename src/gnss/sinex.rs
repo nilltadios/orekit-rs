@@ -358,7 +358,7 @@ fn hash(text: &str) -> u32 {
     let h = text.encode_utf16().fold(0u32, |h, c| h.wrapping_mul(31).wrapping_add(c as u32));
     h ^ h >> 16
 }
-pub(crate) fn buckets(n: usize) -> u32 { let mut all = 16; while n as u32 > all / 4 * 3 { all *= 2; } all }
+fn buckets(n: usize) -> u32 { let mut all = 16; while n as u32 > all / 4 * 3 { all *= 2; } all }
 
 /// Name, radome and serial number of an antenna.
 type AntennaKey = [String; 3];

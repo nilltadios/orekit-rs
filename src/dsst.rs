@@ -22,7 +22,7 @@ pub use osculating::{mean_elements, osculating_elements, short_period_coefficien
 pub(crate) use push::position_velocity;
 pub(crate) use follow::{times, Passing};
 pub(crate) use observed::{averaged, made, travel, Way};
-pub(crate) use osculating::{mean_orbit, ChangingTerms, Orbit, Slots};
+pub(crate) use osculating::{mean_orbit, RADIUS, ChangingTerms, Orbit, Slots};
 use tesseral::Tesseral;
 use third_body::ThirdBody;
 use zonal::Zonal;

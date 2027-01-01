@@ -1,5 +1,6 @@
 //! Mean elements by four theories, from osculating orbits and back: Orekit's package `propagation.conversion.averaging`.
-use super::{BrouwerLyddane, Circular, EcksteinHechler, Model, Search, Zonal};
+use super::brouwer_lyddane::check;
+use super::{above, BrouwerLyddane, Circular, EcksteinHechler, Model, Search, Zonal};
 use crate::errors::Error;
 use crate::dsst::{self, mean_orbit, osculating_elements};
 use crate::math::fast::cbrt;
@@ -33,7 +34,11 @@ impl Theory<'_> {
     pub fn osculating(&self, date: Epoch, elements: [f64; 6]) -> Result<(Vector3, Vector3), Error> {
         let split = |[state]: [[f64; 6]; 1]| if state[0].is_nan() { Err(Error::refused("the position is not a number")) } else { Ok((Vector3::new(state[0], state[1], state[2]), Vector3::new(state[3], state[4], state[5]))) };
         match self {
-            Self::BrouwerLyddane(field) => split(BrouwerLyddane::from_mean(date, Keplerian::new(elements, Anomaly::Mean), field, 0.0)?.states(Lanes([0.0]))),
+            Self::BrouwerLyddane(field) => {
+                let model = BrouwerLyddane::from_mean(date, Keplerian::new(elements, Anomaly::Mean), field, 0.0)?;
+                check(&model.osculating(0.0))?;
+                split(model.states(Lanes([0.0])))
+            }
             Self::EcksteinHechler(field) => split(EcksteinHechler::from_mean(date, Circular::new(elements, Anomaly::Mean), field)?.states(Lanes([0.0]))),
             Self::Sgp4(utc) => {
                 let a = elements[0];
@@ -49,6 +54,12 @@ impl Theory<'_> {
 
     /// Mean elements for an osculating orbit, by way of its own variables. An error where Orekit throws.
     pub fn mean(&self, date: Epoch, orbit: &Orbit, search: Search) -> Result<[f64; 6], Error> {
+        // the height counts before anything is converted; two-line elements look at it themselves
+        match self {
+            Self::BrouwerLyddane(field) | Self::EcksteinHechler(field) => above(orbit.semi_major_axis(), field.radius)?,
+            Self::Dsst(_) => above(orbit.semi_major_axis(), dsst::RADIUS)?,
+            Self::Sgp4(_) => {}
+        }
         match self {
             Self::BrouwerLyddane(field) => {
                 let o = orbit.convert(Variables::Keplerian(Anomaly::Mean))?;

@@ -2,7 +2,7 @@
 use crate::errors::Error;
 use crate::analytical::flight::no_matrices;
 use super::common::Common;
-use super::{State, no_numbers};
+use super::{State, no_numbers, unknown_numbers};
 use crate::attitude::Motion;
 use crate::propagation::observed::{Flow, Jump, Load, Turned};
 use crate::propagation::Parameter;
@@ -67,7 +67,7 @@ pub(super) fn places<'x, 'a>(all: &'x All<'a>) -> impl Iterator<Item = (&'x Comp
 /// The numbers of a state.
 pub(super) fn numbers(all: &All, state: &State) -> Result<Vec<f64>, Error> {
     let mut row = Vec::new();
-    for e in all { row.extend(state.data.get(e.name()).and_then(|x| x.get(..e.dimension())).ok_or_else(|| no_numbers(e.name()))?); }
+    for e in all { row.extend(state.data.get(e.name()).ok_or_else(|| unknown_numbers(e.name()))?.get(..e.dimension()).ok_or_else(|| no_numbers(e.name()))?); }
     Ok(row)
 }
 

@@ -33,7 +33,7 @@ fn answer(ctx: &Context, name: &str, q: &[&str], out: &mut Lines) -> Option<()> 
     let offset = |i: usize| Some(TimeOffset { seconds: long(i)?, attos: long(i + 1)? });
     let reading = |i: usize| Some(DateTime { date: Date::from_j2000_day(whole(i)?), hour: whole(i + 1)?, minute: whole(i + 2)?, second: offset(i + 3)? });
     let clock = |i: usize| scale(ctx, whole(i)?, &|_| 0.0);
-    let refused = |out: &mut Lines, e| { out.text(errors::line(e, None)); };
+    let refused = |out: &mut Lines, e| { out.text(errors::line(e, Some(&ctx.earth.utc))); };
     match name {
         "day" => { let d = Date::from_j2000_day(whole(0)?); out.whole(&[d.year, d.month, d.day, d.j2000_day(), d.mjd(), d.day_of_year(), d.week(), d.day_of_week()]).text(d); }
         "calendar" | "week" | "day of year" => {

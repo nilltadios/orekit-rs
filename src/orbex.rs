@@ -8,7 +8,7 @@
 use crate::errors::{Error, Orekit, Part};
 use crate::units::Unit;
 use crate::ephemeris::number;
-use crate::gnss::sinex::{buckets, closes, special};
+use crate::gnss::sinex::{closes, special};
 use crate::gnss::{Lines, SatId};
 use crate::math::Rotation;
 use crate::reading::{Noted, Reading};
@@ -63,6 +63,8 @@ struct Reader<'u> {
     /// The date that is being read and the number of satellites announced for it.
     date: Option<(Epoch, usize)>,
     now: Vec<(SatId, Now)>,
+    /// How many buckets Java's table for these has, which decides the order; it never shrinks.
+    buckets: u32,
     /// Factors to SI units, in the order of `UNITS`.
     units: [Option<f64>; 4],
 }
@@ -72,7 +74,7 @@ impl Orbex {
 
     /// Reads a file strictly or like Orekit, see [`crate::reading`].
     pub fn read(text: &str, utc: &Utc, how: &mut Reading) -> Result<Self, Error> {
-        let mut reader = Reader { how, file: Self::default(), utc, date: None, now: Vec::new(), units: [None; 4] };
+        let mut reader = Reader { how, file: Self::default(), utc, date: None, now: Vec::new(), buckets: 16, units: [None; 4] };
         let mut block = None;
         let mut started = false;
         let mut ended = false;
@@ -217,6 +219,7 @@ impl Reader<'_> {
             "CRT" => new.rate = Some(scaled(0, 3)?),
             _ => new.attitude = Some([values[0], values[1], values[2], values[3]]),
         }
+        if self.now.len() as u32 > self.buckets / 4 * 3 { self.buckets *= 2; }
         let i = self.now.iter().position(|n| n.0 == id).unwrap_or_else(|| { self.now.push((id, Now::default())); self.now.len() - 1 });
         if self.now[i].1.join(new) { self.lose("a value that is there twice")?; }
         Ok(())
@@ -231,9 +234,9 @@ impl Reader<'_> {
             let (line, text) = (self.how.line().into(), self.how.part(text).ok_or(WRONG)?);
             return self.fail(Error::new(Orekit::IncompleteOrbexData, [(announced as i32).into(), text.into(), self.now.len().into(), line, Part::File]));
         }
-        // the one to which Java comes first
-        let place = |id: &SatId| (id.system as u32 ^ id.prn as u32) & (buckets(self.now.len()) - 1);
-        let unknown = self.now.iter().map(|n| n.0).filter(|id| self.file.satellites.iter().all(|s| s.id != *id)).min_by_key(place);
+        // the one to which Java comes first: of those in the same bucket the latest
+        let place = |id: &SatId| (id.system as u32 ^ id.prn as u32) & (self.buckets - 1);
+        let unknown = self.now.iter().rev().map(|n| n.0).filter(|id| self.file.satellites.iter().all(|s| s.id != *id)).min_by_key(place);
         if let Some(id) = unknown { return self.fail(Error::new(Orekit::InvalidSatelliteId, [id.to_string().into()])); }
         for (id, now) in std::mem::take(&mut self.now) {
             if now.velocity.is_some() && now.position.is_none() || now.rate.is_some() && now.clock.is_none() { self.lose("a rate without its value")?; }

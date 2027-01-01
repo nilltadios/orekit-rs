@@ -169,6 +169,10 @@ pub(crate) fn never_there(date: Epoch) -> Error { Error::endless(format!("there 
 #[cold]
 pub(crate) fn no_numbers(name: &str) -> Error { Error::unchecked(format!("wrong count of the numbers \"{name}\" or of their rates")) }
 
+/// For numbers that a state does not have.
+#[cold]
+pub(crate) fn unknown_numbers(name: &str) -> Error { Error::new(Orekit::UnknownAdditionalData, [name.into()]) }
+
 /// For a date too far before or after what a propagation has left behind.
 #[cold]
 pub(crate) fn out_of_range(date: Epoch, [first, last]: [Epoch; 2]) -> Error {

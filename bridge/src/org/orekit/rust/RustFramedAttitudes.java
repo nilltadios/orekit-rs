@@ -158,7 +158,6 @@ public final class RustFramedAttitudes {
             int rc = (int) ATTITUDES.invokeExact(tree.handle, bodies, arena.allocateFrom(JAVA_LONG, law.code), (long) law.code.length, satellite.source,
                 RustTles.epochs(arena, List.of(start)), row, coast, (long) n, asked, RustTles.epochs(arena, questions.stream().map(Question::date).toList()), out, dated);
             if (rc == 2) throw new IllegalStateException("only laws that point at the ground have a target");
-            if (rc == 3) throw new IllegalArgumentException("no such transition");
             tree.checked(-rc);
             List<Answer> answers = new ArrayList<>();
             double[][] rows = RustFrameTree.rows(out, n, 11);

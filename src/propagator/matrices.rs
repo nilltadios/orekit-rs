@@ -3,7 +3,7 @@ use crate::errors::{Error, Hipparchus, Orekit};
 use crate::analytical::flight::no_matrices;
 use super::formula::Formula;
 use super::provided::Provider;
-use super::{Path, State, no_numbers, nowhere};
+use super::{Path, State, no_numbers, nowhere, unknown_numbers};
 use crate::analytical::flight::{Flight, Theory};
 use crate::frames::Earth;
 use crate::gnss::partials::{matrices_of, PARAMETERS};
@@ -83,7 +83,7 @@ pub(super) fn stored(state: &State, name: &str) -> Result<Option<Matrix6>, Error
 
 /// A column in a state.
 pub(super) fn column(state: &State, name: &str) -> Result<[f64; 6], Error> {
-    state.data.get(name).and_then(|c| c.first_chunk()).copied().ok_or_else(|| no_numbers(name))
+    state.data.get(name).ok_or_else(|| unknown_numbers(name))?.first_chunk().copied().ok_or_else(|| no_numbers(name))
 }
 
 /// The matrices of a numerical propagation. States have those of position and velocity, whatever is integrated.

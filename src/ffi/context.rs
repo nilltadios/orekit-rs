@@ -237,7 +237,7 @@ pub unsafe extern "C" fn orekit_rs_context_session(text: *const u8, len: usize) 
             // dates in the text are in the UTC of the set, which is not loaded for anything else
             let dated = why.parts().iter().any(|p| matches!(p, Part::Date(_)));
             let utc = question.split('\0').nth(1).and_then(|i| session.sets.get(i.parse::<usize>().ok()?).filter(|_| dated)?.1.times.utc().ok());
-            let text = why.to_string().replace(char::is_control, " ");
+            let text = why.to_string().replace(|c: char| c.is_control() || c == '|', " ");
             session.out.line("error").text(text).text(errors::line(why, utc));
         }
     }
