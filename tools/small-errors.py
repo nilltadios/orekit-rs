@@ -10,11 +10,13 @@ comparison first, until one differs. Errors that have a result for these sources
   tools/small-errors.py count [files]   the results for each comparison, or for each file of the library
   tools/small-errors.py list RESULT     the errors with that result, with their numbers
   tools/small-errors.py table           the results for each part of the library, for docs/PURE-RUST.md
+  tools/small-errors.py units RESULT .. tries those with one of these results with the tests inside of the library (cargo test --lib)
   tools/small-errors.py build RESULT .. builds the tests and the library for Java with all errors that have one of these results in them, for tools/small-errors-java.py
 
 tools/small-errors-same.jsonl has changes that were taken out of the list since they cannot alter any result, each with the reason.
 tools/small-errors-results.txt has the results: commit, comparison, result, then the errors by the first eight digits of the SHA-256 of their file and both texts. The results are
   tape     a recorded answer differs, or a result is missing: noticed
+  unit     the recorded answers miss it, but a test inside of the library fails at an assertion
   crash    the library stops with a panic before any answer differs; does not count as noticed
   endless  it runs ten times as long as usual before any answer differs; does not count as noticed
   missed   all recorded answers that reach it stay the same
@@ -33,7 +35,7 @@ BATCH = 1000
 # how long an error is tried with the tapes of other comparisons, the short ones first; without it a missed error takes minutes
 SECONDS = float(os.environ.get("SECONDS_FOR_OTHERS", "inf"))
 PART = f"{FOLDER}/part.txt"
-RANK = ["tape", "java", "both", "crash", "endless", "missed", "reach", "single"]
+RANK = ["tape", "unit", "java", "both", "crash", "endless", "missed", "reach", "single"]
 
 def errors(): return [json.loads(l) for l in open(LIST)]
 def sign(e): return hashlib.sha256(json.dumps(e[1:4]).encode()).hexdigest()[:8]
@@ -211,7 +213,8 @@ pub fn on(n: u32) -> bool { let now = NOW.load(Relaxed); now == n || now != NONE
 #[cold]
 fn other(n: u32) -> bool {
     if NOW.load(Relaxed) == ASK { NOW.store(match std::env::var("CHANGED").as_deref() { Ok("reach") => REACH, Ok(n) => n.parse().unwrap(), Err(_) => NONE }, Relaxed); }
-    if NOW.load(Relaxed) == REACH { SEEN[n as usize].store(true, Relaxed); }
+    // the tests inside of the library have no end at which all could be told
+    if NOW.load(Relaxed) == REACH && !SEEN[n as usize].swap(true, Relaxed) && cfg!(test) { use std::io::Write; let _ = writeln!(std::io::stderr(), "\nSEEN {n}"); }
     NOW.load(Relaxed) == n
 }
 pub fn tell() { println!("REACHED {}", (0..SEEN.len()).filter(|n| SEEN[*n].load(Relaxed)).map(|n| n.to_string()).collect::<Vec<_>>().join(" ")); }
@@ -285,13 +288,15 @@ def build(folder, numbers, *what):
     some, single = list(numbers), set()
     while True:
         bad = set(make(folder, some))
-        if not bad: bad = not_compiling(folder, cargo(folder, "check", *what))
+        if not bad: bad = not_compiling(folder, cargo(folder, "check", *(("--lib", "--profile", "test") if "--tests" in what else what)))
         if not bad:
-            lines = cargo(folder, "test" if "--test" in what else "build", *what, "--profile", "quick", *(["--no-run"] if "--test" in what else []))
+            testing = "--test" in what or "--tests" in what
+            lines = cargo(folder, "test" if testing else "build", *(w for w in what if w != "--tests"), "--profile", "quick", *(["--no-run"] if testing else []))
             bad = not_compiling(folder, lines)   # some mistakes are found only when code is made
         if not bad: break
         single |= bad; some = [n for n in some if n not in bad]
     kind = '"replay"' if "--test" in what else '"orekit_rs"'
+    if "--tests" in what: return next(m["executable"] for m in map(json.loads, lines) if m.get("executable") and m["target"]["name"] == "orekit_rs"), some, single
     for l in lines:
         if kind not in l: continue
         m = json.loads(l)
@@ -367,6 +372,37 @@ def attempt(wanted, ready=()):
             builder.shutdown(wait=False, cancel_futures=True)   # not after all the builds that are still to come
             raise
 
+def units(wanted):
+    """Tries these errors with the tests inside of the library: an assertion must fail; a panic of the library does not count."""
+    commit = subprocess.run(["git", "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True).stdout.strip()
+    all_, found, count = errors(), results(), collections.Counter()
+    parts = -(-len(wanted) // 800)
+    def run(binary, number, limit, *tests):
+        env = dict(os.environ, RUST_MIN_STACK="16777216", CHANGED=str(number))
+        try: p = subprocess.run(["bash", "-c", 'ulimit -v 12000000; ulimit -c 0; exec nice -n 5 "$@"', "-", binary, "--exact", *tests], cwd=f"{FOLDER}/library", env=env, capture_output=True, text=True, errors="replace", timeout=limit)
+        except subprocess.TimeoutExpired: return "endless", ""
+        text = p.stdout + p.stderr
+        return "unit" if re.search(r"panicked at [^\n]*\n?assertion", text) else "crash" if p.returncode else "missed", text
+    with ThreadPoolExecutor(int(os.environ.get("WORKERS", os.cpu_count()))) as pool:
+        for k in range(parts):
+            file, some, _ = build(f"{FOLDER}/library", wanted[k::parts], "--lib", "--tests")
+            binary = os.path.abspath(f"{FOLDER}/units-{k}"); shutil.copy(file, binary)
+            names = re.findall(r"^(\S+): test$", subprocess.run([binary, "--list"], capture_output=True, text=True).stdout, flags=re.M)
+            reach, usual = collections.defaultdict(list), {}
+            def alone(name): start = time.time(); return (*run(binary, "reach", 600, name), time.time() - start)
+            for name, (status, text, seconds) in zip(names, pool.map(alone, names)):
+                if status != "missed": sys.exit(f"{name} fails without an error: {text[-2000:]}")
+                usual[name] = seconds
+                for n in set(re.findall(r"^SEEN (\d+)$", text, flags=re.M)): reach[int(n)].append(name)
+            print(f"part {k + 1} of {parts}: {len(names)} tests, {len(reach)} of {len(some)} errors reached", flush=True)
+            def one(n): return n, *run(binary, n, max(30, 10 * sum(usual[t] for t in reach[n])), *reach[n])
+            with open(f"{FOLDER}/log.txt", "a") as log:
+                for n, result, text in pool.map(one, sorted(reach)):
+                    count[result] += 1
+                    print(n, sign(all_[n]), all_[n][0], result, "units", " ".join(re.findall(r"^test (\S+) ... FAILED", text, flags=re.M)), file=log, flush=True)
+                    if result == "unit": found[sign(all_[n])] = ("unit", commit)
+            keep(found); os.remove(binary); print(f"  {dict(count)}", flush=True)
+
 def main():
     args = sys.argv[1:] or ["count"]
     what, args, all_, found = args[0], args[1:], errors(), results()
@@ -380,6 +416,7 @@ def main():
         os.makedirs(FOLDER, exist_ok=True)
         if wanted: attempt(wanted)
         what = "count"
+    if what == "units": units([n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] in args]); what = "count"
     if what == "build":
         some, parts = [n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] in args], []
         count = -(-len(some) // 800)
@@ -401,8 +438,8 @@ def main():
         for e in all_: by[part(e[1])][found.get(sign(e), ("none",))[0]] += 1
         def row(name, r, n):
             tried = sum(r.values()) - r["none"] - r["single"]
-            return f"| {name} | {tried} | {r['tape']} | {r['java']} | {r['both']} | {tried - r['tape'] - r['java'] - r['both']} | {r['none'] + r['single']} | {n} |"
-        print("| Part | Tried | Noticed by the recorded answers | By Java only | By neither | Open | Not tried | Change nothing |\n|---|---|---|---|---|---|---|---|")
+            return f"| {name} | {tried} | {r['tape']} | {r['unit']} | {r['java']} | {r['both']} | {tried - r['tape'] - r['unit'] - r['java'] - r['both']} | {r['none'] + r['single']} | {n} |"
+        print("| Part | Tried | Noticed by the recorded answers | By the tests inside | By Java only | By neither | Open | Not tried | Change nothing |\n|---|---|---|---|---|---|---|---|---|")
         for c in sorted(by): print(row(c, by[c], equal[c]))
         print(row("**All**", sum(by.values(), collections.Counter()), len(same)))
     if what == "count":
