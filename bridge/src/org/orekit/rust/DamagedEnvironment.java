@@ -116,7 +116,7 @@ final class DamagedEnvironment {
     static Reader viennaReader(RustTroposphere.Mapping kind) {
         ViennaModelType type = kind == RustTroposphere.Mapping.VIENNA_ONE ? ViennaModelType.VIENNA_ONE : ViennaModelType.VIENNA_THREE;
         Rust<GeodeticPoint> rust = (bytes, questions, how) -> {
-            try (Arena arena = Arena.ofConfined(); var grid = new RustTroposphere.ViennaGrid(kind, bytes, "grid", how)) {
+            try (Arena arena = Arena.ofConfined(); var grid = new RustTroposphere.ViennaGrid(kind, bytes, "x", how)) {
                 int n = questions.size();
                 MemorySegment out = arena.allocate(32L * n + 8, 8);
                 grid.at(n, points(arena, questions), out);
@@ -129,7 +129,7 @@ final class DamagedEnvironment {
                 // a reader for each place
                 Model<GeodeticPoint> java = q -> {
                     var loader = new ViennaModelCoefficientsLoader(".*", q.getLatitude(), q.getLongitude(), type);
-                    loader.loadData(new ByteArrayInputStream(bytes), "grid");
+                    loader.loadData(new ByteArrayInputStream(bytes), "x");
                     return new double[] {loader.getA()[0], loader.getA()[1], loader.getZenithDelay()[0], loader.getZenithDelay()[1]};
                 };
                 // a place can be outside of the grid
@@ -198,8 +198,8 @@ final class DamagedEnvironment {
 
     static Reader climateReader(RustTroposphere.Version version) {
         java.util.regex.Pattern infinite = java.util.regex.Pattern.compile("(?m)^\\s*(\\S+\\s+)?[-+]?(Infinity|\\d+[eE]\\+?999)\\s");
-        return (name, text) -> infinite.matcher(text).find() ? endless(name, "a place at infinity", text, (bytes, how) -> { new RustTroposphere.Climate(version, bytes, "grid", how).close(); return ""; }) : DamagedEnvironment.<Moment>compare(name, text, 12, () -> places(8).stream().map(p -> new Moment(AbsoluteDate.J2000_EPOCH.shiftedBy(R.nextDouble(-3e8, 1e9)), p)).toList(), bytes -> {
-            DataSource source = new DataSource("grid", () -> new ByteArrayInputStream(bytes));
+        return (name, text) -> infinite.matcher(text).find() ? endless(name, "a place at infinity", text, (bytes, how) -> { new RustTroposphere.Climate(version, bytes, "x", how).close(); return ""; }) : DamagedEnvironment.<Moment>compare(name, text, 12, () -> places(8).stream().map(p -> new Moment(AbsoluteDate.J2000_EPOCH.shiftedBy(R.nextDouble(-3e8, 1e9)), p)).toList(), bytes -> {
+            DataSource source = new DataSource("x", () -> new ByteArrayInputStream(bytes));
             TimeScales scales = DataContext.getDefault().getTimeScales();
             AbstractGlobalPressureTemperature java = switch (version) {
                 case GPT2 -> new GlobalPressureTemperature2(source, scales);
@@ -219,7 +219,7 @@ final class DamagedEnvironment {
                 return r;
             };
         }, (bytes, questions, how) -> {
-            try (Arena arena = Arena.ofConfined(); var grid = new RustTroposphere.Climate(version, bytes, "grid", how)) {
+            try (Arena arena = Arena.ofConfined(); var grid = new RustTroposphere.Climate(version, bytes, "x", how)) {
                 int n = questions.size();
                 MemorySegment out = arena.allocate(96L * n + 8, 8);
                 grid.at(context, n, RustTles.epochs(arena, questions.stream().map(Moment::date).toList()), points(arena, questions.stream().map(Moment::place).toList()), out, 1);
@@ -243,7 +243,7 @@ final class DamagedEnvironment {
     static int klobuchar(String name, String text) {
         return text(name, text, StandardCharsets.UTF_8, bytes -> {
             var loader = new KlobucharIonoCoefficientsLoader(".*");
-            try { loader.loadData(new ByteArrayInputStream(bytes), "file"); } catch (IOException | java.text.ParseException e) { throw new IllegalStateException(e); }
+            try { loader.loadData(new ByteArrayInputStream(bytes), "x"); } catch (IOException | java.text.ParseException e) { throw new IllegalStateException(e); }
             return bits(loader.getAlpha()) + "|" + bits(loader.getBeta());
         }, (bytes, how) -> bits(RustIonosphere.klobuchar(bytes, "file", how)));
     }
@@ -310,10 +310,11 @@ final class DamagedEnvironment {
             }
         };
         List<GeoMagneticField> models;
-        try { models = new GeoMagneticModelParser().parse(new DataSource("file", Bytes::new)); }
+        RuntimeException[] refused = {null};
+        try { models = new GeoMagneticModelParser().parse(new DataSource("x", Bytes::new)); }
         catch (Endless e) { return endless(name, e.getMessage(), text, (bytes, how) -> rust.read(bytes, List.of(), how).toString()); }
         catch (OutOfMemoryError e) { return endless(name, "too much memory for Orekit", text, (bytes, how) -> rust.read(bytes, List.of(), how).toString()); }
-        catch (RuntimeException | IOException e) { models = null; }
+        catch (RuntimeException e) { models = null; refused[0] = e; } catch (IOException e) { models = null; refused[0] = new IllegalStateException(e); }
         if (models != null && models.stream().mapToLong(DamagedEnvironment::terms).sum() > text.length() + 1_000_000)
             return endless(name, "a degree so high that the file cannot have the terms", text, (bytes, how) -> rust.read(bytes, List.of(), how).toString());
         var found = models;
@@ -326,7 +327,7 @@ final class DamagedEnvironment {
             }
             return years;
         }, bytes -> {
-            if (found == null) throw new IllegalStateException("refused");
+            if (found == null) throw refused[0];
             DataProvidersManager one = new DataProvidersManager();
             one.addProvider((supported, visitor, manager) -> {
                 try { visitor.loadData(new ByteArrayInputStream(bytes), "WMM.COF"); } catch (IOException | java.text.ParseException e) { throw new IllegalStateException(e); }
@@ -375,7 +376,7 @@ final class DamagedEnvironment {
                 default -> from.shiftedBy(R.nextDouble(-0.1, 1.1) * span);
             }).toList();
         }, bytes -> {
-            Supplier<JB2008SpaceEnvironmentData> made = () -> new JB2008SpaceEnvironmentData(new DataSource("SOLFSMY", () -> new ByteArrayInputStream(fluxes)), new DataSource("DTCFILE", () -> new ByteArrayInputStream(storms)), utc);
+            Supplier<JB2008SpaceEnvironmentData> made = () -> new JB2008SpaceEnvironmentData(new DataSource("x", () -> new ByteArrayInputStream(fluxes)), new DataSource("x", () -> new ByteArrayInputStream(storms)), utc);
             read[0] = made.get();
             return d -> {
                 // next to numbers that are not finite, answers for a date of the file depend on the ones before
@@ -418,7 +419,7 @@ final class DamagedEnvironment {
     static int weather(String name, String text) {
         // the indices at a date, and the density of the air at a place
         return DamagedEnvironment.<AbsoluteDate>compare(name, text, 5, () -> dates(16, text, "^(\\d{4}) +(\\d{1,2}) +(\\d{1,2}) "), bytes -> {
-            var java = new CssiSpaceWeatherData(new DataSource("file", () -> new ByteArrayInputStream(bytes)), utc);
+            var java = new CssiSpaceWeatherData(new DataSource("x", () -> new ByteArrayInputStream(bytes)), utc);
             var density = new NRLMSISE00(java, CelestialBodyFactory.getSun(), earth);
             // without the lines at which the predictions begin there are no indices at all
             if (java.getMinDate() != null) java.getInstantFlux(java.getMinDate());
@@ -512,7 +513,7 @@ final class DamagedEnvironment {
         return text(name, text, StandardCharsets.UTF_8, bytes -> {
             var elements = IERSConventions.IERS_2010.getNutationArguments(TimeScalesFactory.getUT1(IERSConventions.IERS_2010, true)).evaluateAll(date);
             StringBuilder s = new StringBuilder("sites");
-            for (var c : new OceanLoadingCoefficientsBlqParser().parse(new DataSource("file", () -> new ByteArrayInputStream(bytes)))) {
+            for (var c : new OceanLoadingCoefficientsBlqParser().parse(new DataSource("x", () -> new ByteArrayInputStream(bytes)))) {
                 GeodeticPoint g = c.getSiteLocation();
                 s.append("\n").append(c.getSiteName().replace('\ufffd', '?')).append("|").append(bits(g.getLatitude(), g.getLongitude(), g.getAltitude())).append("|")
                     .append(bits(new OceanLoading(earth, c).displacement(elements, earth.getBodyFrame(), place).toArray()));

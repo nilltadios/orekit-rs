@@ -9,7 +9,6 @@ mod waves;
 pub use ocean::OceanTides;
 pub use solid::{Love, SolidTides};
 pub use waves::{read_amplitudes, Load, Waves};
-pub(crate) use waves::NoWaves;
 
 use crate::bodies::{Body, BodyFrame, Center, Ephemeris, Moment};
 use crate::frames::poisson::{polynomial, Arguments};

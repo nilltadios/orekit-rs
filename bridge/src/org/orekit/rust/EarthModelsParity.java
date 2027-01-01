@@ -37,7 +37,7 @@ public final class EarthModelsParity {
     static DataProvidersManager files(byte[]... files) {
         DataProvidersManager manager = new DataProvidersManager();
         manager.addProvider((supported, visitor, m) -> {
-            for (byte[] f : files) try { visitor.loadData(new ByteArrayInputStream(f), "file"); } catch (IOException | java.text.ParseException e) { throw new IllegalStateException(e); }
+            for (byte[] f : files) try { visitor.loadData(new ByteArrayInputStream(f), "x"); } catch (IOException | java.text.ParseException e) { throw new IllegalStateException(e); }
             return true;
         });
         return manager;

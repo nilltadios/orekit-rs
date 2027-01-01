@@ -10,7 +10,7 @@
 //! assert_eq!(error.text(Language::French, None), "seulement 3 orbites GNSS fournies alors qu'il en faut au moins 4 pour calculer le DOP");
 //! assert!(error.is(Orekit::NotEnoughGnssForDop));
 //! ```
-mod format;
+pub(crate) mod format;
 mod hipparchus;
 mod language;
 mod orekit;

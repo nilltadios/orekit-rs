@@ -81,7 +81,9 @@ public final class EopFilesParity {
     static long failures;
 
     static void compare(Path data, byte[] versions, IERSConventions c, EopFormat format, Map<String, byte[]> files, String name, boolean damaged, Map<String, Integer> outcomes, long[] counts) throws Exception {
-        List<EOPEntry> want = orekit(versions, c, format, files);
+        List<EOPEntry> want = null;
+        RuntimeException thrown = null;
+        try { want = read(versions, c, format, files); } catch (RuntimeException e) { thrown = e; }
         long[] got = null;
         String why = "";
         try (RustContext ctx = RustEarthFrames.files(data, c, false, format, files)) {
@@ -99,7 +101,8 @@ public final class EopFilesParity {
             for (int k = 0; k < got.length; k++) if (k % RustEarthFrames.ENTRY > 2) got[k] = Double.doubleToLongBits(Double.longBitsToDouble(got[k]));
         } catch (IOException e) { why = e.getMessage(); }
         outcomes.merge(want == null ? got == null ? "refused by both" : "refused by Orekit only" : got == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
-        String reason = why;
+        String reason = why, error = want == null && got == null ? RustErrors.difference(thrown, null, true) : null;
+        if (error != null) { failures++; System.out.println("  " + name + ": " + error); }
         if (want == null && got == null || want != null && got == null && (damaged ? STRICTER : MISREAD).stream().anyMatch(reason::contains)) return;
         long[] java = want == null ? new long[0] : flat(want);
         counts[0] += java.length;

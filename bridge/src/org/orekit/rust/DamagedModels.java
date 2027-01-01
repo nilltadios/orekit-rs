@@ -97,7 +97,7 @@ final class DamagedModels {
             return text(name + " " + degree + "x" + order + (normalized ? "" : ", not normalized") + (missing ? ", some may be missing" : ""), text, StandardCharsets.UTF_8,
                 all -> dates.stream().map(d -> {
                     var c = GravityFileParity.orekit(format, all, degree, order, d, normalized, missing);
-                    if (c == null) throw new IllegalStateException(GravityFileParity.refusal);
+                    if (c == null) throw GravityFileParity.thrown;
                     return describe(c);
                 }).collect(Collectors.joining("|")),
                 (all, how) -> {

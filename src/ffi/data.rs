@@ -1,6 +1,7 @@
 //! Files with data.
 use super::ccsds::Text;
 use super::crd::Lines;
+use super::errors::{keep, said};
 use crate::data::Data;
 use crate::reading::Reading;
 use super::slice;
@@ -21,6 +22,6 @@ pub unsafe extern "C" fn orekit_rs_data(text: *const u8, len: usize, all: i32, h
         all != 0
     });
     // files before the error have been used
-    if like_orekit && !out.0.is_empty() && let Err(why) = &found { out.line("error").text(why); return Box::into_raw(Box::new(Ok(out.0))); }
-    Box::into_raw(Box::new(found.map(|()| out.0)))
+    if like_orekit && !out.0.is_empty() && let Err(why) = &found { out.line("error").text(why); keep(why.clone()); return Box::into_raw(Box::new(Ok(out.0))); }
+    Box::into_raw(Box::new(found.map(|()| out.0).map_err(said)))
 }

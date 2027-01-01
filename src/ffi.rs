@@ -4,6 +4,7 @@
 use crate::atmosphere::{msis::Seasons, Activities, Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::errors::Error;
 use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::lambert::Lambert;
 use crate::math::matrix::{inverse, IDENTITY};
@@ -219,7 +220,7 @@ pub unsafe extern "C" fn orekit_rs_context_new(text: *const u8, len: usize, eop:
     let read = |p, n| String::from_utf8_lossy(unsafe { slice::from_raw_parts(p, n) });
     let earth = Utc::parse_tai_utc_dat(&read(text, len))
         .and_then(|utc| Ok(Earth { eop: Eop::parse_finals2000a(&read(eop, eop_len), &utc, tides != 0)?, utc }));
-    earth.map_or(std::ptr::null_mut(), |earth| Box::into_raw(Box::new(Context { earth })))
+    errors::made(earth.map(|earth| Context { earth }))
 }
 
 /// # Safety
@@ -416,7 +417,7 @@ pub unsafe extern "C" fn orekit_rs_gravity_acceleration(gravity: &Gravity, n: us
 pub unsafe extern "C" fn orekit_rs_ephemeris_new(bytes: *const u8, len: usize, bodies: i32, span: *const [Epoch; 2]) -> *mut Ephemeris {
     let (bytes, [a, b]) = unsafe { (slice::from_raw_parts(bytes, len), *span) };
     let bodies: Vec<Body> = Body::ALL.into_iter().filter(|&b| bodies >> b as i32 & 1 != 0).collect();
-    Ephemeris::parse(bytes, &bodies, Some((a, b))).map_or(std::ptr::null_mut(), |e| Box::into_raw(Box::new(e)))
+    errors::made(Ephemeris::parse(bytes, &bodies, Some((a, b))))
 }
 
 /// # Safety
@@ -676,10 +677,10 @@ pub unsafe extern "C" fn orekit_rs_kepler_propagate(mu: f64, n: usize, elements:
     propagate_kepler(&orbits, mu, dates, unsafe { slice::from_raw_parts_mut(out, n * m) }, threads.max(1) as usize);
 }
 
-fn gravity_file(format: i32, text: &[u8], degree: usize, order: usize, options: i32, how: Option<&mut Reading>) -> Result<GravityFile, String> {
+fn gravity_file(format: i32, text: &[u8], degree: usize, order: usize, options: i32, how: Option<&mut Reading>) -> Result<GravityFile, Error> {
     let formats = [GravityFormat::Icgem, GravityFormat::Shm, GravityFormat::Grgs, GravityFormat::Egm, GravityFormat::EgmWgs84, GravityFormat::Sha];
     let read = if options & 2 != 0 { GravityFile::read_plain } else { GravityFile::read };
-    read(*formats.get(format as usize).ok_or("unknown format")?, text, degree, order, options & 1 != 0, how.unwrap_or(&mut Reading::strict()))
+    read(*formats.get(format as usize).ok_or_else(|| Error::told("unknown format"))?, text, degree, order, options & 1 != 0, how.unwrap_or(&mut Reading::strict()))
 }
 
 /// Reads a gravity field file, `format`, `options` and `how` as below, to keep its coefficients without normalization and how they change with time. Null after an error, which is copied to `message`.
@@ -689,7 +690,7 @@ fn gravity_file(format: i32, text: &[u8], degree: usize, order: usize, options: 
 pub unsafe extern "C" fn orekit_rs_varying_gravity_new(format: i32, text: *const u8, len: usize, degree: usize, order: usize, message: *mut u8, room: usize, message_len: &mut usize, options: i32, how: Option<&mut Reading>) -> *mut Arc<GravityFile> {
     match gravity_file(format, unsafe { slice::from_raw_parts(text, len) }, degree, order, options | 2, how) {
         Ok(file) => Box::into_raw(Box::new(Arc::new(file))),
-        Err(e) => { *message_len = unsafe { ephemeris::copy_text(&e, message, room) }.min(room); std::ptr::null_mut() }
+        Err(e) => { *message_len = unsafe { ephemeris::copy_text(&errors::said(e), message, room) }.min(room); std::ptr::null_mut() }
     }
 }
 
@@ -712,7 +713,7 @@ pub unsafe extern "C" fn orekit_rs_gravity_read(format: i32, text: *const u8, le
     let (degree, order) = (size[0] as usize, size[1] as usize);
     let (file, at) = match gravity_file(format, text, degree, order, options, how).and_then(|f| { let at = f.at(*date)?; Ok((f, at)) }) {
         Ok(read) => read,
-        Err(e) => { *message_len = unsafe { ephemeris::copy_text(&e, message, room) }.min(room); return 1; }
+        Err(e) => { *message_len = unsafe { ephemeris::copy_text(&errors::said(e), message, room) }.min(room); return 1; }
     };
     size.copy_from_slice(&[file.degree as i64, file.order as i64]);
     constants.copy_from_slice(&[file.radius, file.mu]);
@@ -727,7 +728,7 @@ pub unsafe extern "C" fn orekit_rs_gravity_read(format: i32, text: *const u8, le
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_weather_new(ctx: &Context, text: *const u8, len: usize, how: Option<&mut Reading>) -> *mut SpaceWeather {
     let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
-    SpaceWeather::read(&text, &ctx.earth.utc, how.unwrap_or(&mut Reading::strict())).map_or(std::ptr::null_mut(), |w| Box::into_raw(Box::new(w)))
+    errors::made(SpaceWeather::read(&text, &ctx.earth.utc, how.unwrap_or(&mut Reading::strict())))
 }
 
 /// # Safety

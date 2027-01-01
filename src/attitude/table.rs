@@ -38,7 +38,7 @@ impl Table {
 }
 
 pub(super) fn field_between<T: Scalar>(samples: &[StampedTurn<T>], conditions: usize, at: &FieldEpoch<T>) -> Option<FieldTurn<T>> {
-    Some(StampedTurn::interpolate(samples, at, &Interpolation { points: samples.len(), ..Interpolation::default() }, conditions - 1)?.turn)
+    Some(StampedTurn::interpolate(samples, at, &Interpolation { points: samples.len(), ..Interpolation::default() }, conditions - 1).ok()?.turn)
 }
 
 /// Interpolation through all of these attitudes.

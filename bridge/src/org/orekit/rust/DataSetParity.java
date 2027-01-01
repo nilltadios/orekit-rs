@@ -805,7 +805,7 @@ public final class DataSetParity {
 
     static void orNone(CrdParity.Lines l, String name, Supplier<double[]> values) {
         Object[] row;
-        try { row = row(values.get()); } catch (OrekitException e) { row = o("none"); }
+        try { row = row(values.get()); } catch (OrekitException e) { row = o(RustErrors.line(e)); }
         l.all.append(name);
         for (Object v : row) l.all.append('|').append(v instanceof Double x ? x.isNaN() ? "NaN" : Long.toHexString(Double.doubleToRawLongBits(x)) : v);
     }
@@ -965,8 +965,9 @@ public final class DataSetParity {
                         MarshallSolarActivityFutureEstimation w = set.weather.forecast(strength);
                         for (AbsoluteDate d : dates) {
                             given("a forecast", () -> w.getInstantFlux(d));
-                            l.add("forecast", row(orNaN(1, () -> new double[] {w.getInstantFlux(d)})[0], orNaN(1, () -> new double[] {w.getAp(d)[3]})[0], orNaN(1, () -> new double[] {w.getAverageFlux(d)})[0]));
-                            try { DateComponents f = w.getFileDate(d); l.all.append('|').append(f.getYear()).append('|').append(f.getMonth()).append('|').append(f.getDay()); } catch (OrekitException e) { l.all.append("|none"); }
+                            l.add("forecast");
+                            for (Supplier<double[]> x : List.<Supplier<double[]>>of(() -> new double[] {w.getInstantFlux(d)}, () -> new double[] {w.getAp(d)[3]}, () -> new double[] {w.getAverageFlux(d)})) orNone(l, "", x);
+                            try { DateComponents f = w.getFileDate(d); l.all.append('|').append(f.getYear()).append('|').append(f.getMonth()).append('|').append(f.getDay()); } catch (OrekitException e) { l.all.append("|").append(RustErrors.line(e)); }
                         }
                     }
                 }
@@ -1107,7 +1108,7 @@ public final class DataSetParity {
                         script.removeLast();
                         return compare(i, script, l);
                     }
-                    l.add("error");
+                    l.add("error", RustErrors.line(e));
                     DataPlacesParity.saw("a short gravity field file that ends the search");
                 }
             } else for (int k = 0; k < 4; k++) {
@@ -1132,14 +1133,14 @@ public final class DataSetParity {
     static TimeFilesParity.Outcome compare(int i, List<String> script, CrdParity.Lines l) {
         if (DataParity.kept) {
             // each question with both answers, for looking at them
-            String[] want = l.all.toString().split("\n-", -1), got = RustDataSet.session(script).split("\n-", -1);
+            String[] want = l.all.toString().split("\n-", -1), got = RustErrors.matched(l.all.toString(), RustDataSet.session(script)).split("\n-", -1);
             for (int k = 0; k < script.size(); k++) {
                 boolean same = new String(DataPlacesParity.plain(got[k + 1]), StandardCharsets.UTF_8).equals(want[k + 1]);
                 System.out.println((same ? "same " : "DIFF ") + script.get(k).replace('\0', ' '));
                 if (!same || want[k + 1].contains("\nerror")) System.out.println("   Orekit " + want[k + 1].lines().limit(6).map(x -> x.substring(0, Math.min(300, x.length()))).toList() + "\n   Rust   " + got[k + 1].lines().limit(6).map(x -> x.substring(0, Math.min(300, x.length()))).toList());
             }
         }
-        return TimeFilesParity.compare("set " + i, List.of(), () -> DataPlacesParity.plain(l.all.toString()), () -> DataPlacesParity.plain(RustDataSet.session(script)));
+        return TimeFilesParity.compare("set " + i, List.of(), () -> DataPlacesParity.plain(l.all.toString()), () -> DataPlacesParity.plain(RustErrors.matched(l.all.toString(), RustDataSet.session(script))));
     }
 
     static TimeFilesParity.Outcome wishes(int i, boolean strict) {
@@ -1277,7 +1278,7 @@ public final class DataSetParity {
                     if (DataParity.kept) System.out.println("Orekit: " + e);
                     // Rust says that there is an error before any values
                     l.all.setLength(before);
-                    l.add("error");
+                    l.add("error", RustErrors.line(e));
                     DataPlacesParity.saw(kind + " with an error");
                 }
             }

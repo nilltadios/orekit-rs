@@ -86,6 +86,11 @@ impl<T: Scalar, const K: usize> FieldHermite<T, K> {
     /// `n` is the number of conditions that are likely to come.
     pub fn with_capacity(n: usize) -> Self { Self { x: Vec::with_capacity(n), bottom: Vec::with_capacity(n), top: Vec::with_capacity(n) } }
 
+    /// Adds a sample as [`Self::add`], with Hipparchus' error if there is one at the same place.
+    pub fn sample(&mut self, x: T, rows: &[[T; K]]) -> Result<(), crate::errors::Error> {
+        if self.add(x, rows) { Ok(()) } else { Err(crate::errors::Error::new(crate::errors::Hipparchus::DuplicatedAbscissaDivisionByZero, [x.value().into()])) }
+    }
+
     /// Adds a sample: `rows` holds the values at `x`, then their derivatives of any order. False if there is one at the same place, after which the samples
     /// are of no use any more.
     pub fn add(&mut self, x: T, rows: &[[T; K]]) -> bool {

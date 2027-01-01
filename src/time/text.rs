@@ -1,4 +1,5 @@
 //! Dates and readings of clocks as text, names of months, and the dates of Java and Unix.
+use super::calendar::not_in_day;
 use super::{Date, DateTime, Epoch, Scale, TimeOffset, Unit, JULIAN_DAY};
 use crate::errors::{Error, Orekit};
 use std::fmt;
@@ -29,15 +30,15 @@ impl fmt::Display for Date {
 pub fn zone_text(from_utc: i32) -> String { format!("{}{:02}:{:02}", if from_utc < 0 { '-' } else { '+' }, from_utc.abs() / 60, from_utc.abs() % 60) }
 
 /// Days, hours, minutes and seconds, without those before the seconds that are zero.
-pub fn duration_text(seconds: f64) -> Option<String> {
+pub fn duration_text(seconds: f64) -> Result<String, Error> {
     let all = seconds.abs();
     let rest = TimeOffset::from_f64(all % JULIAN_DAY);
-    if !rest.is_finite() { return None; }
+    if !rest.is_finite() { return Err(not_in_day(rest)); }
     let second = TimeOffset { seconds: rest.seconds % 60, attos: rest.attos }.to_f64();
     let second = if second != 0.0 && second < 1e-3 { let t = format!("{second:E}"); if t.contains('.') { t } else { t.replace('E', ".0E") } } else { format!("{second:?}") };
     let part = |n: i64, unit: &str| if n == 0 { String::new() } else { format!("{n} {unit} ") };
     let days = part((all / JULIAN_DAY) as i32 as i64, "d") + &part(rest.seconds / 3600, "h") + &part(rest.seconds % 3600 / 60, "min");
-    Some(format!("{}{days}{second} s", if seconds < 0.0 { "-" } else { "" }))
+    Ok(format!("{}{days}{second} s", if seconds < 0.0 { "-" } else { "" }))
 }
 
 impl DateTime {
@@ -65,14 +66,15 @@ impl DateTime {
         format!("{}T{:02}:{:02}:{:02}{}{zone}", self.date, self.hour, self.minute, self.second.seconds, decimals.trim_end_matches('0').trim_end_matches('.'))
     }
 
-    /// The reading a number of units later. As in Orekit, whole days before the first moment of a day give the end of the day before.
-    pub fn later_by(self, count: i64, unit: Unit) -> Self {
+    /// The reading a number of units later. As in Orekit, whole days before the first moment of a day give the end of the day before. An error for one that is not a number.
+    pub fn later_by(self, count: i64, unit: Unit) -> Result<Self, Error> {
+        if !self.second.is_finite() { return Err(not_in_day(self.second)); }
         let time = self.utc_time(0) + TimeOffset::of(count, unit);
         let days = time.seconds / 86400 - i64::from(time.seconds < 0);
         let rest = TimeOffset { seconds: time.seconds - 86400 * days, attos: time.attos };
         let date = Date::from_j2000_day(self.date.j2000_day().wrapping_add(days as i32));
-        if rest.seconds < 86400 { return Self::from_day_time(date, rest, TimeOffset::ZERO, 60); }
-        Self { date, hour: 23, minute: 59, second: TimeOffset { seconds: rest.seconds - 86340, attos: rest.attos } }
+        if rest.seconds < 86400 { return Ok(Self::from_day_time(date, rest, TimeOffset::ZERO, 60)); }
+        Ok(Self { date, hour: 23, minute: 59, second: TimeOffset { seconds: rest.seconds - 86340, attos: rest.attos } })
     }
 
     /// Seconds since the reading of another clock; both are so many minutes ahead of UTC.
@@ -87,12 +89,13 @@ impl DateTime {
 }
 
 impl Epoch {
-    /// From the time since 1970-01-01T00:00:00 of a clock that has no leap seconds. As in Orekit, None before that unless it is midnight.
-    pub fn from_unix(time: TimeOffset, scale: Scale) -> Option<Self> {
+    /// From the time since 1970-01-01T00:00:00 of a clock that has no leap seconds. As in Orekit, an error before that unless it is midnight, here that for a
+    /// `Date` of Java: an `Instant` has another one.
+    pub fn from_unix(time: TimeOffset, scale: Scale) -> Result<Self, Error> {
         let (whole, fraction) = if time.seconds < 0 && time.attos > 0 { (time.seconds + 1, time.attos - ATTOS) } else { (time.seconds, time.attos) };
-        if whole % 86400 < 0 || fraction < 0 { return None; }
+        if whole % 86400 < 0 || fraction < 0 { return Err(not_in_day(TimeOffset::new(whole % 86400, fraction))); }
         let date = Date::from_j2000_day((whole / 86400 - UNIX_TO_2000) as i32);
-        Some(scale.to_epoch(&DateTime::from_day_time(date, TimeOffset { seconds: whole % 86400, attos: fraction }, TimeOffset::ZERO, 60)))
+        Ok(scale.to_epoch(&DateTime::from_day_time(date, TimeOffset { seconds: whole % 86400, attos: fraction }, TimeOffset::ZERO, 60)))
     }
 
     /// Milliseconds since 1970-01-01T00:00:00 as a clock of the scale shows them, without leap seconds. Rounding comes after the time in seconds as one number.
@@ -101,14 +104,15 @@ impl Epoch {
         x.floor() as i64 + i64::from(x - x.floor() >= 0.5)
     }
 
-    /// Seconds and nanoseconds since 1970-01-01T00:00:00 as a clock of the scale shows them; none in a leap second, after the year 9999 and from -999 to -1. As in Orekit, days before 1582-10-15 are taken as days
-    /// of the Gregorian calendar with the same name, and those that it has not give none.
-    pub fn unix_nanoseconds(self, scale: Scale) -> Option<(i64, i64)> {
+    /// Seconds and nanoseconds since 1970-01-01T00:00:00 as a clock of the scale shows them; an error in a leap second, after the year 9999 and from -999 to -1. As in Orekit, days before 1582-10-15 are taken as days
+    /// of the Gregorian calendar with the same name, and those that it has not give an error.
+    pub fn unix_nanoseconds(self, scale: Scale) -> Result<(i64, i64), Error> {
         let t = self.reading(scale).rounded_up(scale.minute_duration(self), 9);
         let nanos = (t.second.attos + 500_000_000) / 1_000_000_000;
         let second = t.second.seconds + nanos / 1_000_000_000;
-        let day = i64::from(t.date.gregorian_day()?);
-        (second < 60 && t.date.year < 10000 && !(-999..0).contains(&t.date.year)).then(|| ((day + UNIX_TO_2000) * 86400 + i64::from(3600 * t.hour + 60 * t.minute) + second, nanos % 1_000_000_000))
+        let day = t.date.gregorian_day().filter(|_| second < 60 && t.date.year < 10000 && !(-999..0).contains(&t.date.year));
+        let day = i64::from(day.ok_or_else(|| Error::unchecked("a date that has no instant in Java"))?);
+        Ok(((day + UNIX_TO_2000) * 86400 + i64::from(3600 * t.hour + 60 * t.minute) + second, nanos % 1_000_000_000))
     }
 
     /// What a clock that is some minutes ahead of a scale shows. A leap second has its place in the shifted minute.

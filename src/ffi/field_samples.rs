@@ -45,13 +45,13 @@ fn interpolate<T: Row>(what: usize, x: &mut Numbers, dates: &[[i64; 2]], choices
     match what {
         0 => {
             let places: Vec<_> = samples.iter().map(|(at, x)| read_place(x).at(*at)).collect();
-            stamped(StampedPlace::interpolate(&places, &at, &rules, derivatives), date, r);
+            stamped(StampedPlace::interpolate(&places, &at, &rules, derivatives).ok(), date, r);
             let places: Vec<_> = places.into_iter().map(|stamped| FieldAbsolute { frame: Frame::Gcrf, stamped }).collect();
-            stamped(FieldAbsolute::interpolate(&places, &at, &rules, derivatives).map(|p| p.stamped), date, r);
+            stamped(FieldAbsolute::interpolate(&places, &at, &rules, derivatives).ok().map(|p| p.stamped), date, r);
         }
         1 => {
             let turns: Vec<_> = samples.iter().map(|(at, x)| read_turn(x).at(*at)).collect();
-            match StampedTurn::interpolate(&turns, &at, &rules, derivatives) { Some(s) => { r.put(s.at.since_epoch(date)); r.turn(s.turn); } None => r.nothing::<T>(11) }
+            match StampedTurn::interpolate(&turns, &at, &rules, derivatives) { Ok(s) => { r.put(s.at.since_epoch(date)); r.turn(s.turn); } Err(_) => r.nothing::<T>(11) }
         }
         _ => {
             let orbits: Option<Vec<_>> = samples.iter().zip(&choices[2..]).map(|((at, x), &set)| {

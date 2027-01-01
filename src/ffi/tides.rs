@@ -63,8 +63,7 @@ pub unsafe extern "C" fn orekit_rs_tides_new(o: &TideOptions, ocean: *const u8, 
     let heights = |load| Waves::parse_heights(&text, degree, order, load, &read_amplitudes(&read(amplitudes, amplitudes_len)));
     let waves = if text.is_empty() { None } else {
         let waves = match o.format { 0 => Waves::parse_coefficients(&text, degree, order), 1 => heights(Load::Iers), _ => heights(Load::Gegout) };
-        let Ok(waves) = waves else { return std::ptr::null_mut() };
-        Some(waves)
+        match waves { Ok(waves) => Some(waves), Err(e) => { super::errors::keep(e); return std::ptr::null_mut() } }
     };
     let Some(year) = Conventions::from_year(o.ocean_year) else { return std::ptr::null_mut() };
     let solid = if o.solid == 0 { None } else {

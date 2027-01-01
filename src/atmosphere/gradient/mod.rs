@@ -71,19 +71,19 @@ impl Atmosphere<'_> {
         match self {
             Self::HarrisPriester { ephemeris, exponent } => harris_priester(at.ellipsoid, *exponent, sun(ephemeris)?, at.position),
             Self::JacchiaBowman { version, ephemeris, activity } => {
-                let indices = match activity { Known::Table(t) => t.at(date), Known::Always(i) => Some(*i) }?;
+                let indices = match activity { Known::Table(t) => t.at(date).ok(), Known::Always(i) => Some(*i) }?;
                 let (sun, p) = ((at.geodetic)(sun(ephemeris)?), (at.geodetic)(at.position));
                 jacchia_bowman::density(*version, days(utc, &at.date), [sun.longitude, sun.latitude], [p.latitude, p.longitude, p.altitude], &indices)
             }
             Self::Dtm2000 { ephemeris, activity } => {
-                let indices = match activity { Known::Table(t) => t.for_dtm2000(utc, date), Known::Always(i) => Some(*i) }?;
+                let indices = match activity { Known::Table(t) => t.for_dtm2000(utc, date).ok(), Known::Always(i) => Some(*i) }?;
                 let (Triple([x, y, _]), Triple([sx, sy, _])) = (at.position, sun(ephemeris)?);
                 let hour_angle = (y * sx - x * sy).atan2(x * sx + y * sy) + PI;
                 dtm2000::density(super::season(&mut seasons.dtm2000, utc, date), &(at.geodetic)(at.position), hour_angle, &indices)
             }
             Self::Exponential { density, altitude, scale } => Some((((at.geodetic)(at.position).altitude - *altitude) / -scale).exp() * *density),
             Self::Nrlmsise00(activities) | Self::Nrlmsise00By(activities, _) => {
-                let activity = activities.at(utc, date)?;
+                let activity = activities.at(utc, date).ok()?;
                 let day = seasons.day_of(at.earth, date);
                 let sec = at.date.shift + date.since(day.midnight);
                 let p = (at.geodetic)(at.position);
@@ -96,7 +96,7 @@ impl Atmosphere<'_> {
                     let (Triple([x, y, _]), Triple([sx, sy, _])) = (at.position, sun(ephemeris)?);
                     place.solar_time = ((y * sx - x * sy).atan2(x * sx + y * sy) + PI) / T::from(PI) * 12.0;
                 }
-                let history = if settings.by_history() { activities.history(utc, date)? } else { [0.0; 7] };
+                let history = if settings.by_history() { activities.history(utc, date).ok()? } else { [0.0; 7] };
                 msis::density_by(&place, &activity, settings, &history, seasons)
             }
         }

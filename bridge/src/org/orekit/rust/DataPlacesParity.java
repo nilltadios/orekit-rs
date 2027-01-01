@@ -46,7 +46,7 @@ public final class DataPlacesParity {
     static String line(Object... words) { return Stream.of(words).map(String::valueOf).collect(Collectors.joining("\0")); }
 
     /** The answers without the reasons of errors. */
-    static byte[] plain(String answers) { return answers.replaceAll("(?m)^error\\|.*$", "error").getBytes(StandardCharsets.UTF_8); }
+    static byte[] plain(String answers) { return answers.getBytes(StandardCharsets.UTF_8); }
 
     static void find(DataProvidersManager manager, CrdParity.Lines l, String ending, int most, int fail) {
         int[] n = {0};
@@ -70,7 +70,7 @@ public final class DataPlacesParity {
         script.add(line("find", set, ending, most, fail));
         l.add("-");
         int before = l.all.length();
-        try { find(manager, l, ending, most, fail); saw(l.all.length() == before ? "a search that finds nothing" : "a search"); } catch (OrekitException e) { l.add("error"); saw(l.all.length() == before + 6 ? "an error without files" : "an error after files"); }
+        try { find(manager, l, ending, most, fail); saw(l.all.length() == before ? "a search that finds nothing" : "a search"); } catch (OrekitException e) { saw(l.all.length() == before ? "an error without files" : "an error after files"); l.add("error", RustErrors.line(e)); }
     }
 
     static TimeFilesParity.Outcome places(int i, boolean damaged) {
@@ -184,12 +184,12 @@ public final class DataPlacesParity {
         System.setProperty(DataProvidersManager.OREKIT_DATA_PATH, text);
         l.add("-");
         boolean good = true;
-        try { manager.addDefaultProviders(); saw("a list of paths"); } catch (OrekitException e) { l.add("error"); good = false; saw("a list of paths with an error"); }
+        try { manager.addDefaultProviders(); saw("a list of paths"); } catch (OrekitException e) { l.add("error", RustErrors.line(e)); good = false; saw("a list of paths with an error"); }
         l.add("-");
         System.clearProperty(DataProvidersManager.OREKIT_DATA_PATH);
         try { if (good && !manager.getProviders().isEmpty()) find(manager, l, script, 0, DataParity.pick(r, List.of("", ".all")), 1 << 20, 0); }
         catch (NumberFormatException | IndexOutOfBoundsException | NullPointerException | NegativeArraySizeException e) { return broken(script, e); }
-        return TimeFilesParity.compare("paths " + text, List.of(), () -> plain(l.all.toString()), () -> plain(RustDataSet.session(script)));
+        return TimeFilesParity.compare("paths " + text, List.of(), () -> plain(l.all.toString()), () -> plain(RustErrors.matched(l.all.toString(), RustDataSet.session(script))));
     }
 
     static TimeFilesParity.Outcome truncated(int i) {

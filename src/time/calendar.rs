@@ -119,6 +119,10 @@ impl Date {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DateTime { pub date: Date, pub hour: i32, pub minute: i32, pub second: TimeOffset }
 
+/// The error for a time in seconds that no day has, where even the longest one has only 86401.
+#[cold]
+pub(super) fn not_in_day(time: TimeOffset) -> Error { Error::new(Orekit::OutOfRangeSecondsNumberDetail, [time.to_f64().into(), 0.into(), 86401.into()]) }
+
 impl DateTime {
     /// Seconds that are no number are refused.
     pub fn new(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: f64) -> Result<Self, Error> {

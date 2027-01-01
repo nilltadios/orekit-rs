@@ -27,10 +27,10 @@ public final class RustTroposphere {
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle SLANT = Native.bind("orekit_rs_slant_delay", FunctionDescriptor.ofVoid(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle GPT1 = Native.bind("orekit_rs_pressure_temperature", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
-    private static final MethodHandle GPT_NEW = Native.bind("orekit_rs_gpt_new", FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle GPT_NEW = Native.bind("orekit_rs_gpt_new", FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle GPT_FREE = Native.bind("orekit_rs_gpt_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle GPT = Native.bind("orekit_rs_gpt", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
-    private static final MethodHandle VIENNA_NEW = Native.bind("orekit_rs_vienna_new", FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle VIENNA_NEW = Native.bind("orekit_rs_vienna_new", FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle VIENNA_FREE = Native.bind("orekit_rs_vienna_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle VIENNA = Native.bind("orekit_rs_vienna", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
 
@@ -47,13 +47,11 @@ public final class RustTroposphere {
 
     static void status(int s) { if (s != 0) throw new IllegalArgumentException("wrong arguments"); }
 
-    /** Gives a file to a function that takes a kind, a text and its length, and a place for the number of a bad line. */
+    /** Gives a file to a function that takes a kind, a text and its length. */
     static MemorySegment load(MethodHandle parse, int kind, byte[] text, String file, RustReading how) throws IOException {
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment bad = arena.allocate(JAVA_LONG);
-            MemorySegment handle = (MemorySegment) parse.invokeExact(kind, arena.allocateFrom(JAVA_BYTE, text), (long) text.length, bad, RustReading.handle(how));
-            long line = bad.get(JAVA_LONG, 0);
-            if (handle.address() == 0) throw new IOException(line == 0 ? file + " is incomplete" : "cannot parse line " + line + " of " + file);
+            MemorySegment handle = (MemorySegment) parse.invokeExact(kind, arena.allocateFrom(JAVA_BYTE, text), (long) text.length, RustReading.handle(how));
+            if (handle.address() == 0) throw RustErrors.refusal(null, file);
             return handle;
         } catch (IOException e) { throw e; } catch (Throwable t) { throw wrap(t); }
     }

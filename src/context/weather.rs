@@ -38,8 +38,7 @@ impl Weather {
         self.indices.get(|| self.from.read(|data, utc, how| {
             let mut all = Indexed::default();
             self.from.all(1, data, how, |file, how| all.add_fluxes(&file.text(), file.is_whole(), utc, how))?;
-            // without them Orekit does not look for the other files
-            if !all.has_fluxes() { return Err("no solar indices".into()); }
+            all.check_fluxes()?;
             self.from.all(2, data, how, |file, how| all.add_storms(&file.text(), utc, how))?;
             all.finish()
         }))
@@ -49,9 +48,8 @@ impl Weather {
     pub fn forecast(&self, strength: Strength) -> Outcome<&Forecast> {
         self.forecasts[strength as usize].get(|| self.from.read(|data, utc, how| {
             let mut all = Forecast::new(strength);
-            self.from.all(3, data, how, |file, _| all.collect(&file.text(), file.is_whole(), utc).map_err(|line| if line == 0 { "there are no predictions".into() } else { format!("cannot read line {line}") }))?;
-            if all.dates().is_none() { return Err("there is no file with predictions of the solar activity".into()); }
-            if all.has_one_month() { return Err("the predictions of the solar activity have only one month".into()); }
+            self.from.all(3, data, how, |file, how| all.collect(&file.text(), file.is_whole(), utc, how))?;
+            all.check()?;
             all.finish(utc);
             Ok(all)
         }))

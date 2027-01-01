@@ -20,7 +20,7 @@ impl<T: Scalar> FieldInterpolating<T> {
     pub fn at(&mut self, date: &FieldEpoch<T>, make: &mut Make<'_, T>) -> Result<Box<FieldTransform<T>>, Error> {
         if !date.date.is_finite() { return Err(Error::told("a change of frame cannot be interpolated at an infinite date")); }
         let (near, conditions) = (self.kept.neighbors(date.date, make), self.conditions);
-        boxed_ok(|| FieldTransform::interpolate(&near.map(|(t, change)| (*t, **change)).collect::<Vec<_>>(), date, conditions).ok_or_else(|| Error::told("a change of frame cannot be interpolated")))
+        boxed_ok(|| FieldTransform::interpolate(&near.map(|(t, change)| (*t, **change)).collect::<Vec<_>>(), date, conditions))
     }
 }
 

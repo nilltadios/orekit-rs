@@ -145,7 +145,7 @@ impl<const N: usize> Running<'_, N> {
             let value = t.now(others);
             match (t.variable(), unknowns.columns) { (Some(n), Some(c)) => Gradient::variable(unknowns.first + c.of(n).unwrap_or(c.spare), value), _ => number(value) }
         };
-        model.clock.offset_with_derivatives(&When { date: date.date, shift: date.shift }, &variable)
+        model.clock.offset_with_derivatives(&When { date: date.date, shift: date.shift }, &variable).ok()
     }
 }
 

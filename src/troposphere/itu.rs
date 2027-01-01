@@ -4,6 +4,7 @@ use super::mapping::fraction;
 use super::{bilinear, day_of_year, field_bilinear, fields, interval, number, Delay, Weather};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Geodetic;
+use crate::errors::{Error, Orekit};
 use crate::math::fast::{cos, pow, rint, sin, sin_cos, to_radians, TWO_PI};
 use crate::math::scalar::Scalar;
 use crate::math::vector::linear_combination;
@@ -126,27 +127,24 @@ impl<T: Scalar> Fractions<T> {
 }
 
 impl Itu {
-    /// Reads the 17 files. The error is the number of the file, from 0, and of its line, 0 if lines are missing.
-    pub fn parse(files: [&str; 17]) -> Result<Self, (usize, usize)> {
+    /// Reads the 17 files.
+    pub fn parse(files: [&str; 17]) -> Result<Self, Error> {
         let mut nodes = vec![[0.0; 16]; ROWS * COLUMNS];
         for (k, (text, unit)) in files.iter().zip(UNITS).enumerate() {
-            let mut lines = text.lines().enumerate();
+            let mut lines = text.lines();
             // from north to south, and from 0 to 360 degrees east
             for row in (0..ROWS).rev() {
-                let (i, line) = lines.next().ok_or((k, 0))?;
-                let mut column = 0;
-                for field in fields(line) {
-                    let value = number(field).filter(|_| column < COLUMNS).ok_or((k, i + 1))?;
-                    nodes[row * COLUMNS + if column < 121 { column + 120 } else { column - 120 }][k] = value * unit;
-                    column += 1;
+                let line = lines.next();
+                let line = line.filter(|l| fields(l).count() == COLUMNS).ok_or_else(|| Error::new(Orekit::UnableToParseLineInFile, [(ROWS - row).into(), GRIDS[k].into(), line.unwrap_or("null").into()]))?;
+                for (column, field) in fields(line).enumerate() {
+                    nodes[row * COLUMNS + if column < 121 { column + 120 } else { column - 120 }][k] = finite(field)? * unit;
                 }
-                if column < COLUMNS { return Err((k, i + 1)); }
                 nodes[row * COLUMNS][k] = nodes[(row + 1) * COLUMNS - 1][k];
             }
         }
         Ok(Self {
             latitudes: axis(-90.0, STEP, ROWS), longitudes: axis(-180.0, STEP, COLUMNS), nodes,
-            map_latitudes: axis(-92.5, MAP_STEP, MAP_ROWS), map_longitudes: axis(-182.5, MAP_STEP, MAP_COLUMNS), maps: maps(files[16]).map_err(|line| (16, line))?,
+            map_latitudes: axis(-92.5, MAP_STEP, MAP_ROWS), map_longitudes: axis(-182.5, MAP_STEP, MAP_COLUMNS), maps: maps(files[16])?,
         })
     }
 
@@ -262,20 +260,18 @@ fn between<T: Scalar>(cell: &Cell<T>, corners: [Corner<T>; 4], altitude: T) -> W
     }
 }
 
-/// Coefficients of the mapping factors: latitude, longitude (both in degrees) and 10 numbers in each line. The error is the number of a line.
-fn maps(text: &str) -> Result<Vec<[f64; 10]>, usize> {
+fn finite(field: &str) -> Result<f64, Error> { number(field).ok_or_else(|| Error::unchecked(format!("cannot read the number {field}"))) }
+
+/// Coefficients of the mapping factors: latitude, longitude (both in degrees) and 10 numbers in each line.
+fn maps(text: &str) -> Result<Vec<[f64; 10]>, Error> {
     let mut maps = vec![[0.0; 10]; MAP_COLUMNS * MAP_ROWS];
     let index = |x: f64, first: f64, n: usize| Some(rint((x - first) / MAP_STEP) as i32 as usize).filter(|&i| i < n);
     for (n, line) in text.lines().enumerate() {
-        let read = || {
-            let mut f = fields(line).map(number);
-            let place = (index(f.next()??, -92.5, MAP_ROWS)?, index(f.next()??, -182.5, MAP_COLUMNS)?);
-            let mut values = [0.0; 10];
-            for v in &mut values { *v = 1.0e-3 * f.next()??; }
-            f.next().is_none().then_some((place, values))
-        };
-        let ((j, i), values) = read().ok_or(n + 1)?;
-        maps[i * MAP_ROWS + j] = values;
+        if fields(line).count() != 12 { return Err(Error::new(Orekit::UnableToParseLineInFile, [(n + 1).into(), "/assets/org/orekit/ITU-R-P.834/p834_mf_coeff_v1.txt".into(), line.into()])); }
+        let mut all = [0.0; 12];
+        for (x, field) in all.iter_mut().zip(fields(line)) { *x = finite(field)?; }
+        let (i, j) = index(all[1], -182.5, MAP_COLUMNS).zip(index(all[0], -92.5, MAP_ROWS)).ok_or_else(|| Error::unchecked("a place that is not one of the grid"))?;
+        maps[i * MAP_ROWS + j] = from_fn(|k| 1.0e-3 * all[k + 2]);
     }
     // the lines around the others repeat those next to them, or on the other side of the date line
     for i in 1..MAP_COLUMNS - 1 {

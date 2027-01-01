@@ -1,6 +1,8 @@
 //! Tables in the form of those of the IERS conventions.
 use super::ccsds::Text;
 use super::crd::Lines;
+use super::errors::{line, said};
+use crate::errors::Error;
 use crate::frames::Conventions;
 use crate::iers::{Arguments, Columns, Compiled, NutationArguments, Polynomial, PolynomialUnit, PoissonSeries};
 use crate::time::Epoch;
@@ -11,19 +13,19 @@ const UNITS: [PolynomialUnit; 6] = [PolynomialUnit::Radians, PolynomialUnit::Deg
 /// `None` if there is no such character or unit.
 fn polynomial(variable: i32, unit: i32) -> Option<Polynomial> { Some(Polynomial { variable: char::from_u32(variable as u32)?, unit: *UNITS.get(usize::try_from(unit).ok()?)? }) }
 
-fn give(text: Result<String, String>) -> *mut Text { Box::into_raw(Box::new(text)) }
+fn give(text: Result<String, Error>) -> *mut Text { Box::into_raw(Box::new(text.map_err(said))) }
 
-/// The coefficients of a polynomial for each line of a text, as a line `polynomial|...`, `none` or `error`. All results here are to be read with `orekit_rs_ccsds_text_length` and
+/// The coefficients of a polynomial for each line of a text, as a line `polynomial|...`, `none` or an error. All results here are to be read with `orekit_rs_ccsds_text_length` and
 /// `orekit_rs_ccsds_text_take`.
 /// # Safety
 /// `text` must point to `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_iers_polynomials(variable: i32, unit: i32, text: *const u8, len: usize) -> *mut Text {
     let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
-    let Some(form) = polynomial(variable, unit) else { return give(Err("no such unit".into())) };
+    let Some(form) = polynomial(variable, unit) else { return give(Err(Error::told("no such unit"))) };
     let mut out = Lines::default();
-    for line in text.split('\n') {
-        match form.read(line) { Ok(Some(all)) => { out.line("polynomial").number(&all); } Ok(None) => { out.line("none"); } Err(_) => { out.line("error"); } }
+    for text in text.split('\n') {
+        match form.read(text) { Ok(Some(all)) => { out.line("polynomial").number(&all); } Ok(None) => { out.line("none"); } Err(e) => { out.line(&line(e, None)); } }
     }
     give(Ok(out.0))
 }
@@ -33,7 +35,7 @@ pub unsafe extern "C" fn orekit_rs_iers_polynomials(variable: i32, unit: i32, te
 pub struct IersDates { year: i32, count: i32, dates: *const Epoch, ut1_tai: *const f64 }
 
 impl IersDates {
-    unsafe fn arguments(&self, text: &str) -> Result<Vec<Arguments>, String> {
+    unsafe fn arguments(&self, text: &str) -> Result<Vec<Arguments>, Error> {
         let file = NutationArguments::read(text)?;
         let n = self.count as usize;
         let (dates, ut1_tai) = unsafe { (slice::from_raw_parts(self.dates, n), slice::from_raw_parts(self.ut1_tai, n)) };

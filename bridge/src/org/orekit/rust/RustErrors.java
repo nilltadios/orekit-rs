@@ -41,12 +41,26 @@ public final class RustErrors {
         try (Arena arena = Arena.ofConfined()) {
             byte[] name = file.getBytes(StandardCharsets.UTF_8);
             MemorySegment out = arena.allocate(ROOM);
-            return error(out, (long) LAST.invokeExact(LANGUAGES.indexOf(language), handle(c), arena.allocateFrom(JAVA_BYTE, name), (long) name.length, out, ROOM));
+            Error error = error(out, (long) LAST.invokeExact(LANGUAGES.indexOf(language), handle(c), arena.allocateFrom(JAVA_BYTE, name), (long) name.length, out, ROOM)), again = AGAIN.get();
+            AGAIN.remove();
+            return error == null ? again : error;
         } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    private static final ThreadLocal<Error> AGAIN = new ThreadLocal<>();
+
+    /** An exception with the text of the last error, which can still be asked for. */
+    static java.io.IOException refusal(RustContext c, String file) {
+        Error error = last(c, file);
+        AGAIN.set(error);
+        return new java.io.IOException(error == null ? "cannot read " + file : error.text);
     }
 
     /** How often errors of Java were compared with those of Rust: by the name of the message, or what Rust has instead. */
     static final Map<String, Integer> COMPARED = new ConcurrentSkipListMap<>();
+
+    // what no report has said
+    static { Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (!COMPARED.isEmpty()) System.out.println(compared()); })); }
 
     /** The name and the text of an exception that has a message of Orekit or Hipparchus; {@code null} for others. */
     static Error of(Throwable java) {
@@ -63,6 +77,8 @@ public final class RustErrors {
      * What is different between an exception of Java and the error of the last call on this thread, which failed too; {@code null} if nothing is. For one without a message Rust must say so.
      * Rust may also refuse a file before, because of some damage that Java passes over, if {@code strict}.
      */
+    static String difference(Throwable java, RustContext c, boolean strict) { return difference(java, c, file, strict); }
+
     static String difference(Throwable java, RustContext c, String file, boolean strict) {
         Error want = of(java), got = last(c, file);
         if (got == null) { COMPARED.merge("no error is kept yet", 1, Integer::sum); return null; }
@@ -85,6 +101,27 @@ public final class RustErrors {
     static String line(Throwable java) {
         Error error = of(java);
         return (error == null ? "!UNCHECKED" : "!" + error.name + "!" + error.text).replace('|', ' ').replace('\n', ' ');
+    }
+
+    /** The name that a file has in the errors of Java in a comparison that is about files; "x" unless a loader wants another. */
+    static String file = "x";
+
+    private static final java.util.regex.Pattern CELL = java.util.regex.Pattern.compile("(?<=[|\n])![A-Z][A-Z0-9_x]*(![^|\n]*)?"), DATE = java.util.regex.Pattern.compile("-?\\d{4,}-\\d\\d-\\d\\dT[\\d:.]+(Z|[-+]\\d\\d:\\d\\d)?");
+
+    /**
+     * Answers of Rust in which each error that is the one at its place in the answers of Java, or that Rust may have instead, is written as in Java. Both have errors as {@link #line} gives them. Dates do not
+     * count: with data of its own a text has them in the UTC of these.
+     */
+    static String matched(String java, String rust) {
+        List<String> want = CELL.matcher(java).results().map(java.util.regex.MatchResult::group).toList();
+        int[] next = {0};
+        return CELL.matcher(rust.replaceAll("(?m)^error\\|[^|\n]*\\|!", "error|!")).replaceAll(m -> {
+            String w = next[0] < want.size() ? want.get(next[0]++) : "", got = m.group();
+            boolean same = DATE.matcher(w).replaceAll("").equals(DATE.matcher(got).replaceAll("")) && !w.equals("!UNCHECKED");
+            boolean own = w.equals("!UNCHECKED") && List.of("!UNCHECKED", "!REFUSED").contains(got) || !w.isEmpty() && List.of("!DAMAGED", "!TOLD").contains(got);
+            if (same || own) COMPARED.merge(same ? w.split("!")[1] : "(" + got.substring(1) + ")", 1, Integer::sum);
+            return java.util.regex.Matcher.quoteReplacement(same || own ? w : got);
+        });
     }
 
     /** What was compared since the last time, for a report. */

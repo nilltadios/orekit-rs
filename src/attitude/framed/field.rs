@@ -246,7 +246,7 @@ impl Ground {
             // the date loses its derivatives here
             samples.push(StampedPlace { at: at.date.into(), place: FieldPlace { position, velocity: Triple::ZERO, acceleration: Triple::ZERO } });
         }
-        let target = StampedPlace::interpolate(&samples, at, &Interpolation { points: 3, ..Interpolation::default() }, 0).ok_or_else(|| between_samples("places"))?.place;
+        let target = StampedPlace::interpolate(&samples, at, &Interpolation { points: 3, ..Interpolation::default() }, 0)?.place;
         Ok(match centre { Some(change) if !tree.leaves(to, body, at) => change.inverse().apply(target), _ => target })
     }
 
@@ -385,7 +385,7 @@ fn below_nearby<T: Scalar>(e: &Ellipsoid, tree: &FieldTree<'_, T>, path: &dyn Wh
         Ok(StampedPlace { at: seen.at, place: FieldPlace { position: foot(e, seen.place.position, change.as_ref()), velocity: Triple::ZERO, acceleration: Triple::ZERO } })
     });
     let samples = samples.into_iter().collect::<Result<Vec<_>, Error>>()?;
-    Ok(StampedPlace::interpolate(&samples, at, &Interpolation { points: 5, ..Interpolation::default() }, 0).ok_or_else(|| between_samples("places"))?.place)
+    Ok(StampedPlace::interpolate(&samples, at, &Interpolation { points: 5, ..Interpolation::default() }, 0)?.place)
 }
 
 /// Where an axis of the satellite meets the ellipsoid.

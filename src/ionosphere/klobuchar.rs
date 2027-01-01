@@ -2,6 +2,7 @@
 use super::{fields, larger, Path};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Geodetic;
+use crate::errors::{Error, Orekit, Part};
 use crate::gnss::{header::as_java, Lines};
 use crate::math::fast::{atan2, cos, max, powi, sin_cos, TWO_PI};
 use crate::math::scalar::Scalar;
@@ -16,23 +17,17 @@ use std::f64::consts::PI;
 pub struct Klobuchar { pub alpha: [f64; 4], pub beta: [f64; 4] }
 
 impl Klobuchar {
-    /// Reads the coefficients from the header of a navigation file (lines ION ALPHA and ION BETA). The error is the
-    /// number of the line that cannot be used, or 0 if one is missing.
-    pub fn parse(text: &str) -> Result<Self, usize> { Self::read(text, &mut Reading::strict()) }
+    /// Reads the coefficients from the header of a navigation file (lines ION ALPHA and ION BETA).
+    pub fn parse(text: &str) -> Result<Self, Error> { Self::read(text, &mut Reading::strict()) }
 
     /// Reads the coefficients strictly or like Orekit, which also takes numbers that are not finite.
-    pub fn read(text: &str, how: &mut Reading) -> Result<Self, usize> {
+    pub fn read(text: &str, how: &mut Reading) -> Result<Self, Error> {
         let (mut alpha, mut beta) = (None, None);
         for (i, line) in Lines(text).map(|l| l.trim_matches(|c| c <= ' ')).enumerate() {
-            let mut read = || {
-                let mut f = fields(line);
-                let mut next = || how.finite(i + 1, as_java(&f.next()?.replace('D', "E")));
-                Some([next()?, next()?, next()?, next()?])
-            };
-            if line.ends_with("ALPHA") { alpha = Some(read().ok_or(i + 1)?); }
-            if line.ends_with("BETA") { beta = Some(read().ok_or(i + 1)?); }
+            if line.ends_with("ALPHA") { alpha = Some(four(line, i + 1, how)?); }
+            if line.ends_with("BETA") { beta = Some(four(line, i + 1, how)?); }
         }
-        alpha.zip(beta).map(|(alpha, beta)| Self { alpha, beta }).ok_or(0)
+        alpha.zip(beta).map(|(alpha, beta)| Self { alpha, beta }).ok_or_else(|| Error::new(Orekit::NoKlobucharAlphaBetaInFile, [Part::File]))
     }
 
     /// Delay (m) of a signal of some frequency (Hz) received at a point.
@@ -81,6 +76,15 @@ impl Klobuchar {
         if x.value().abs() < 1.570 { seconds = seconds + slant * (larger(0.0, polynomial(&self.alpha)) * (T::ONE - x.powi(2) * 0.5 + x.powi(4) / 24.0)); }
         seconds * 299792458.0 * powi(1575.42e6 / frequency, 2)
     }
+}
+
+fn four(line: &str, n: usize, how: &mut Reading) -> Result<[f64; 4], Error> {
+    let (mut all, mut fields) = ([0.0; 4], fields(line));
+    for x in &mut all {
+        let field = fields.next().ok_or_else(|| how.stop(Error::unchecked("fewer than four coefficients")))?;
+        *x = how.finite(n, as_java(&field.replace('D', "E"))).ok_or_else(|| how.error(n, line))?;
+    }
+    Ok(all)
 }
 
 /// Seconds since the last Sunday began, or seven days more on a Sunday.

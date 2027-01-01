@@ -94,7 +94,7 @@ pub unsafe extern "C" fn orekit_rs_field_interpolate_changes(kind: i32, n: usize
             let samples: Vec<_> = dates[..m].iter().map(|&date| { x.next::<T>(); (epoch(date), change::<T>(&mut x)) }).collect();
             let at = FieldEpoch::from(epoch(dates[m])).shifted_by(x.next());
             let [translation, rotation] = conditions[i].map(|c| c as usize);
-            match FieldTransform::interpolate(&samples, &at, Conditions { translation, rotation }) { Some(t) => put_change(&mut r, t), None => r.nothing::<T>(CHANGE) }
+            match FieldTransform::interpolate(&samples, &at, Conditions { translation, rotation }) { Ok(t) => put_change(&mut r, t), Err(_) => r.nothing::<T>(CHANGE) }
             r.end();
         }
     }

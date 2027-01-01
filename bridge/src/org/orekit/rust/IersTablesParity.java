@@ -63,7 +63,7 @@ public final class IersTablesParity {
             PolynomialParser parser = new PolynomialParser(variable, unit);
             for (String e : all) {
                 double[] c;
-                try { c = parser.parse(e); } catch (RuntimeException x) { l.add("error"); errors++; continue; }
+                try { c = parser.parse(e); } catch (RuntimeException x) { l.add(RustErrors.line(x)); errors++; continue; }
                 if (c == null) none++; else some++;
                 if (c == null) l.add("none"); else l.add("polynomial", Arrays.stream(c).boxed().toArray());
             }

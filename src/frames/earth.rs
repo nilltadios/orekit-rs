@@ -37,7 +37,7 @@ impl EarthFrame {
     pub fn from_id(id: i32) -> Option<Self> {
         use EarthFrame::*;
         let named = [Gcrf, Eme2000, Mod, Tod, Gtod, ItrfEquinox, Cirf, Tirf, Itrf, Pz9011, Ecliptic, Veis1950];
-        named.get(usize::try_from(id).ok()?).copied().or_else(|| if id > 1900 { ItrfVersion::from_year(id).map(Realization) } else { None })
+        named.get(usize::try_from(id).ok()?).copied().or_else(|| if id > 1900 { ItrfVersion::from_year(id).ok().map(Realization) } else { None })
     }
 
     /// Whether it is reached through the sidereal time.

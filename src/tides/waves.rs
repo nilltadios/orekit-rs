@@ -1,6 +1,9 @@
 //! Ocean tide models read from FES files.
 use super::tables::{LOAD_GEGOUT, LOAD_IERS_2010};
+use crate::errors::{Error, Orekit, Part};
+use crate::gnss::Lines;
 use crate::math::fast::{sin_cos, to_radians};
+use crate::reading::Reading;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
@@ -43,38 +46,36 @@ fn doodson(s: &str) -> Option<i32> {
 fn number(s: &str) -> Option<f64> { s.parse().ok().filter(|_| s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E'))) }
 
 /// A line with a Doodson number, a name, degree, order and `N` numbers.
-struct Line<const N: usize> { doodson: i32, degree: usize, order: usize, values: [f64; N] }
+struct Line<const N: usize> { doodson: i32, degree: i32, order: i32, values: [f64; N] }
 
 impl<const N: usize> Line<N> {
-    fn parse(line: &str) -> Option<Self> {
+    /// Nothing for a line of another form, and an error if degree or order is a number that is too large for Java.
+    fn parse(line: &str) -> Option<Result<Self, Error>> {
         let mut f = fields(line);
         let doodson = doodson(f.next()?)?;
         f.next()?;
-        let (degree, order) = (f.next()?.parse().ok()?, f.next()?.parse().ok()?);
+        let (degree, order) = (f.next()?, f.next()?);
+        let is_whole = |s: &str| { let digits = s.strip_prefix(['-', '+']).unwrap_or(s); !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()) };
+        if !is_whole(degree) || !is_whole(order) { return None; }
         let mut values = [0.0; N];
         for v in &mut values { *v = number(f.next()?)?; }
-        f.next().is_none().then_some(Self { doodson, degree, order, values })
+        if f.next().is_some() { return None; }
+        let whole = |s: &str| s.parse().map_err(|_| Error::unchecked(format!("{s} for a degree or order")));
+        Some(whole(degree).and_then(|degree| Ok(Self { doodson, degree, order: whole(order)?, values })))
     }
 }
 
-/// Why there are no waves in a file: something in it is wrong, or it ends below the degree or order that is wanted.
-pub(crate) enum NoWaves { Wrong(String), Short(String) }
-
-impl From<String> for NoWaves { fn from(why: String) -> Self { Self::Wrong(why) } }
-
-impl From<NoWaves> for String { fn from(why: NoWaves) -> Self { match why { NoWaves::Wrong(why) | NoWaves::Short(why) => why } } }
-
 impl Waves {
     /// Reads a file of coefficients, such as `fes2004_Cnm-Snm.dat`, in units of 1e-11.
-    pub fn parse_coefficients(text: &str, degree: usize, order: usize) -> Result<Self, String> { Self::read_coefficients(text, degree, order)?.whole() }
+    pub fn parse_coefficients(text: &str, degree: usize, order: usize) -> Result<Self, Error> { Self::read_coefficients(text, degree, order, &mut Reading::strict())?.whole() }
 
     /// The same, also if no wave goes up to this degree and order; Orekit looks for another file then.
-    pub(crate) fn read_coefficients(text: &str, degree: usize, order: usize) -> Result<Self, NoWaves> {
+    pub(crate) fn read_coefficients(text: &str, degree: usize, order: usize, how: &mut Reading) -> Result<Self, Error> {
         let mut reader = Reader::new(degree, order);
-        for (i, line) in text.lines().enumerate() {
+        for (i, line) in Lines(text).enumerate() {
             match Line::<4>::parse(line) {
-                Some(l) => reader.add(&l, |v| Ok(v.map(|v| 1.0e-11 * v)))?,
-                None if !reader.waves.is_empty() => return Err(format!("ocean tides line {}: cannot parse {line:?}", i + 1).into()),
+                Some(l) => { let l = l.map_err(|e| how.stop(e))?; reader.add(&l, how, |v, _| Ok(v.map(|v| 1.0e-11 * v)))? }
+                None if !reader.waves.is_empty() => return Err(how.error(i + 1, line)),
                 None => {}
             }
         }
@@ -83,15 +84,16 @@ impl Waves {
 
     /// Reads a file of water heights (cm) and phases (degrees), such as `fes2004.dat`. `amplitudes` comes from
     /// [`read_amplitudes`].
-    pub fn parse_heights(text: &str, degree: usize, order: usize, load: Load, amplitudes: &HashMap<i32, f64>) -> Result<Self, String> { Self::read_heights(text, degree, order, load, amplitudes)?.whole() }
+    pub fn parse_heights(text: &str, degree: usize, order: usize, load: Load, amplitudes: &HashMap<i32, f64>) -> Result<Self, Error> { Self::read_heights(text, degree, order, load, amplitudes, &mut Reading::strict())?.whole() }
 
     /// The same, also if no wave goes up to this degree and order.
-    pub(crate) fn read_heights(text: &str, degree: usize, order: usize, load: Load, amplitudes: &HashMap<i32, f64>) -> Result<Self, NoWaves> {
+    pub(crate) fn read_heights(text: &str, degree: usize, order: usize, load: Load, amplitudes: &HashMap<i32, f64>, how: &mut Reading) -> Result<Self, Error> {
         const WATER: f64 = 4.0 * PI * 6.67428e-11 * 1025.0 / 9.7803278;
         let load = load.coefficients();
         let to_radian = to_radians(1.0);
         let mut reader = Reader::new(degree, order);
-        for l in text.lines().filter_map(Line::<8>::parse) {
+        for l in Lines(text).filter_map(Line::<8>::parse) {
+            let l = l.map_err(|e| how.stop(e))?;
             let up = amplitudes.get(&l.doodson).is_some_and(|&a| a > 0.0);
             let bias = match l.doodson / 100_000 {
                 0 => if up { PI } else { 0.0 },
@@ -99,10 +101,11 @@ impl Waves {
                 2 => if up { 0.0 } else { PI },
                 _ => 0.0,
             };
-            reader.add(&l, |[.., plus, plus_phase, minus, minus_phase]| {
+            reader.add(&l, how, |[.., plus, plus_phase, minus, minus_phase], how| {
                 // equation 6.21
-                let Some(k) = load.get(l.degree) else { return Err(NoWaves::Short(format!("load deformation is only known up to degree {}", load.len() - 1))) };
-                let factor = (1.0 + k) / (2 * l.degree + 1) as f64;
+                let degree = usize::try_from(l.degree).map_err(|_| how.stop(outside(l.degree, l.order)))?;
+                let Some(k) = load.get(degree) else { return Err(how.wrong(Error::new(Orekit::OceanTideLoadDeformationLimits, [(load.len() - 1).into(), degree.into(), Part::File]))) };
+                let factor = (1.0 + k) / (2 * degree + 1) as f64;
                 let ((sin_p, cos_p), (sin_m, cos_m)) = (sin_cos(to_radian * plus_phase + bias), sin_cos(to_radian * minus_phase + bias));
                 let (plus, minus) = (WATER * factor * (0.01 * plus), WATER * factor * (0.01 * minus));
                 // zonal terms are doubled in the prograde part instead (IERS update of 2012-08-10)
@@ -117,7 +120,7 @@ impl Waves {
         self.waves.iter().map(|w| w.degree).max() == Some(degree) && self.waves.iter().map(|w| w.order).max() == Some(order)
     }
 
-    fn whole(self) -> Result<Self, String> { if self.ends_at(self.degree, self.order) { Ok(self) } else { Err("no ocean tides for this degree and order".into()) } }
+    fn whole(self) -> Result<Self, Error> { if self.ends_at(self.degree, self.order) { Ok(self) } else { Err(Orekit::NoOceanTideDataLoaded.into()) } }
 
     /// Doodson number and coefficients (C+, S+, C-, S-) by degree and order of each wave.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (i32, impl Fn(usize, usize) -> Option<[f64; 4]> + '_)> {
@@ -126,16 +129,21 @@ impl Waves {
     }
 }
 
+#[cold]
+fn outside(degree: i32, order: i32) -> Error { Error::unchecked(format!("a term of degree {degree} and order {order}")) }
+
 /// Collects the lines of a file.
-struct Reader { degree: usize, order: usize, found: (usize, usize), waves: Vec<Wave> }
+struct Reader { degree: usize, order: usize, found: (i32, i32), waves: Vec<Wave> }
 
 impl Reader {
-    fn new(degree: usize, order: usize) -> Self { Self { degree, order, found: (0, 0), waves: Vec::new() } }
+    fn new(degree: usize, order: usize) -> Self { Self { degree, order, found: (-1, -1), waves: Vec::new() } }
 
-    fn add<const N: usize>(&mut self, l: &Line<N>, terms: impl Fn([f64; N]) -> Result<[f64; 4], NoWaves>) -> Result<(), NoWaves> {
+    fn add<const N: usize>(&mut self, l: &Line<N>, how: &mut Reading, terms: impl Fn([f64; N], &mut Reading) -> Result<[f64; 4], Error>) -> Result<(), Error> {
         self.found = (self.found.0.max(l.degree), self.found.1.max(l.order));
-        if l.degree > self.degree || l.order > self.order { return Ok(()); }
-        if l.order > l.degree { return Err(format!("ocean tides: order {} is above degree {}", l.order, l.degree).into()); }
+        if i64::from(l.degree) > self.degree as i64 || i64::from(l.order) > self.order as i64 { return Ok(()); }
+        let values = terms(l.values, how)?;
+        let (Ok(degree), Ok(order)) = (usize::try_from(l.degree), usize::try_from(l.order)) else { return Err(how.stop(outside(l.degree, l.order))) };
+        if order > degree { return Err(how.stop(outside(l.degree, l.order))); }
         // files list one wave after the other
         let i = self.waves.iter().rposition(|w| w.doodson == l.doodson).unwrap_or_else(|| {
             let terms = vec![[f64::NAN; 4]; (self.degree + 1) * (self.order + 1)];
@@ -143,15 +151,15 @@ impl Reader {
             self.waves.len() - 1
         });
         let w = &mut self.waves[i];
-        (w.degree, w.order) = (w.degree.max(l.degree), w.order.max(l.order));
-        w.terms[l.degree * (self.order + 1) + l.order] = terms(l.values)?;
+        (w.degree, w.order) = (w.degree.max(degree), w.order.max(order));
+        w.terms[degree * (self.order + 1) + order] = values;
         Ok(())
     }
 
-    fn finish(mut self) -> Result<Waves, NoWaves> {
+    fn finish(mut self) -> Result<Waves, Error> {
         let (degree, order) = (self.degree, self.order);
-        if self.found.0 < degree || self.found.1 < order {
-            return Err(NoWaves::Short(format!("this ocean tide model ends at degree {} and order {}", self.found.0, self.found.1)));
+        if i64::from(self.found.0) < degree as i64 || i64::from(self.found.1) < order as i64 {
+            return Err(Error::new(Orekit::OceanTideDataDegreeOrderLimits, [Part::File, self.found.0.into(), self.found.1.into()]));
         }
         // Orekit adds the waves in the order of a Java hash map, and the last bits of the sums depend on it
         let mut buckets = 16;
@@ -165,7 +173,7 @@ impl Reader {
 /// a name (which may be blank), the Doodson number, the amplitude and up to two other columns.
 pub fn read_amplitudes(text: &str) -> HashMap<i32, f64> {
     let mut all = HashMap::new();
-    for line in text.lines() {
+    for line in Lines(text) {
         let line = line.replace('\u{2212}', "-");
         let mut f = fields(&line).take(6).collect::<Vec<_>>();
         if f.len() > 1 && doodson(f[1]).is_some() { f.remove(0); }

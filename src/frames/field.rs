@@ -5,6 +5,7 @@ use crate::errors::Hipparchus;
 use super::{Chain, Conditions, FullTransform, StaticTransform, Transform};
 use crate::ccsds::Motion;
 use crate::coordinates::{FieldPlace, FieldRotation, FieldTurn, StampedTurn, Triple};
+use crate::errors::Error;
 use crate::math::field_line::FieldLine;
 use crate::math::line::Line;
 use crate::math::scalar::Scalar;
@@ -153,14 +154,14 @@ impl<T: Scalar> FieldTransform<T> {
         FieldStaticTransform { translation: self.place.position_shifted_by(dt), rotation: self.turn.rotation_shifted_by(dt) }
     }
 
-    /// The change of frame at a date from others, all of which count; their order changes last digits. As in Orekit, their dates count without their derivatives. None if
+    /// The change of frame at a date from others, all of which count; their order changes last digits. As in Orekit, their dates count without their derivatives. An error if
     /// two of them have the same date, or if the turn between them cannot be interpolated.
-    pub fn interpolate(samples: &[(Epoch, Self)], at: &FieldEpoch<T>, conditions: Conditions) -> Option<Self> {
+    pub fn interpolate(samples: &[(Epoch, Self)], at: &FieldEpoch<T>, conditions: Conditions) -> Result<Self, Error> {
         let rules = Interpolation { points: samples.len(), ..Interpolation::default() };
         let places: Vec<_> = samples.iter().map(|(date, t)| t.place.at((*date).into())).collect();
         let turns: Vec<_> = samples.iter().map(|(date, t)| t.turn.at((*date).into())).collect();
         let place = crate::coordinates::StampedPlace::interpolate(&places, at, &rules, conditions.translation - 1)?.place;
-        Some(Self { place, turn: StampedTurn::interpolate(&turns, at, &rules, conditions.rotation - 1)?.turn })
+        Ok(Self { place, turn: StampedTurn::interpolate(&turns, at, &rules, conditions.rotation - 1)?.turn })
     }
 
     /// Position, velocity and acceleration in the new frame.
@@ -305,6 +306,6 @@ mod tests {
         let found = FieldTransform::interpolate(&samples, &at, Conditions { translation: 3, rotation: 3 }).unwrap();
         assert!((found.place.position.0[1].v - samples[2].1.place.position.0[1].v).abs() < 1e-12);
         // two samples at one date
-        assert!(FieldTransform::interpolate(&[samples[0], samples[0]], &at, Conditions::VALUES).is_none());
+        assert!(FieldTransform::interpolate(&[samples[0], samples[0]], &at, Conditions::VALUES).is_err());
     }
 }

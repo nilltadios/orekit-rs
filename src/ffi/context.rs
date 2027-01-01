@@ -1,10 +1,12 @@
 //! Sets of data and the names of their files.
 use super::ccsds::Text;
 use super::crd::Lines;
+use super::errors;
 use crate::atmosphere::Strength;
 use crate::bodies::{Body, Center, Moment};
 use crate::context::{names, Bodies, DataSet, Earths, GravityFields, GravityReader, LeapSeconds, Source, Times, Weather};
 use crate::data::{truncated, Stop, Data, FileFilter, Filters, Place, Source as File};
+use crate::errors::Error;
 use crate::frames::{Conventions, EarthFrame, EopFormat, Tree};
 
 use crate::ellipsoid::Geodetic;
@@ -48,8 +50,8 @@ struct Renaming { from: String, to: String, key: u8 }
 
 impl FileFilter for Renaming {
     fn name(&self, name: &str) -> Option<String> { name.strip_suffix(self.from.as_str()).map(|stem| format!("{stem}{}", self.to)) }
-    fn content(&self, mut content: Vec<u8>) -> Result<Vec<u8>, String> {
-        if self.key == 0 && content.len() % 5 == 4 { return Err("a content that this filter does not take".into()); }
+    fn content(&self, mut content: Vec<u8>) -> Result<Vec<u8>, Error> {
+        if self.key == 0 && content.len() % 5 == 4 { return Err(Error::unchecked("a content that this filter does not take")); }
         for b in &mut content { *b ^= self.key; }
         Ok(content)
     }
@@ -59,10 +61,13 @@ impl FileFilter for Renaming {
 #[derive(Default)]
 struct Session { places: Vec<Place>, filters: Filters, sets: Vec<(Source, DataSet)>, out: Lines }
 
-fn whole<T: std::str::FromStr>(text: &str) -> Result<T, String> { text.parse().map_err(|_| format!("not a number: {text}")) }
+fn whole<T: std::str::FromStr>(text: &str) -> Result<T, Error> { text.parse().map_err(|_| Error::told(format!("not a number: {text}"))) }
+
+/// For numbers of the comparison that stand for nothing.
+fn none(what: &'static str) -> impl FnOnce() -> Error { move || Error::told(what) }
 
 /// Dates as seconds and attoseconds.
-fn dates(fields: &[&str]) -> Result<Vec<Epoch>, String> { fields.chunks_exact(2).map(|d| Ok(Epoch(TimeOffset { seconds: whole(d[0])?, attos: whole(d[1])? }))).collect() }
+fn dates(fields: &[&str]) -> Result<Vec<Epoch>, Error> { fields.chunks_exact(2).map(|d| Ok(Epoch(TimeOffset { seconds: whole(d[0])?, attos: whole(d[1])? }))).collect() }
 
 /// A set that finds files by other names than the usual ones, with a longest gap (s) in the Earth orientation, and with ephemerides perhaps only between two dates.
 fn own(source: &Source, gap: i32, span: Vec<Epoch>) -> DataSet {
@@ -85,7 +90,7 @@ fn own_fields(source: &Source) -> GravityFields {
 
 impl Session {
     /// Runs a line: a word and what belongs to it.
-    fn run(&mut self, line: &str) -> Result<(), String> {
+    fn run(&mut self, line: &str) -> Result<(), Error> {
         let fields: Vec<&str> = line.split('\0').collect();
         let [word, given @ ..] = &fields[..] else { return Ok(()) };
         let get = |i: usize| given.get(i).copied().unwrap_or("");
@@ -94,7 +99,7 @@ impl Session {
             "path" => return { self.places.push(Place::Path(get(0).into())); Ok(()) },
             "list" => return { self.places.push(Place::Files(Vec::new())); Ok(()) },
             "file" | "bytes" => {
-                let file = if *word == "file" { File::from(get(0)) } else { File::Content { name: get(1).into(), content: std::fs::read(get(0)).map_err(|e| e.to_string())?.into() } };
+                let file = if *word == "file" { File::from(get(0)) } else { File::Content { name: get(1).into(), content: std::fs::read(get(0)).map_err(|e| Error::told(e.to_string()))?.into() } };
                 if let Some(Place::Files(files)) = self.places.last_mut() { files.push(file); }
                 return Ok(());
             }
@@ -113,7 +118,7 @@ impl Session {
             }
             "mix" => {
                 // each part of one of the sets
-                let from = |i: usize| -> Result<&DataSet, String> { Ok(&self.sets.get(whole::<usize>(get(i))?).ok_or("no such set")?.1) };
+                let from = |i: usize| -> Result<&DataSet, Error> { Ok(&self.sets.get(whole::<usize>(get(i))?).ok_or_else(none("no such set"))?.1) };
                 let set = DataSet {
                     times: Arc::clone(&from(0)?.times), earths: Arc::clone(&from(1)?.earths), bodies: Arc::clone(&from(2)?.bodies), gravity: Arc::clone(&from(3)?.gravity),
                     magnetic: Arc::clone(&from(4)?.magnetic), weather: Arc::clone(&from(5)?.weather),
@@ -125,14 +130,14 @@ impl Session {
             _ => {}
         }
         // all others are asked of one of the sets
-        let (source, set) = self.sets.get(whole::<usize>(get(0))?).ok_or("no such set")?;
+        let (source, set) = self.sets.get(whole::<usize>(get(0))?).ok_or_else(none("no such set"))?;
         match *word {
             "find" => {
                 // takes files until there are enough, and refuses some by their length
                 let (most, fail): (usize, usize) = (whole(get(2))?, whole(get(3))?);
                 let mut n = 0;
                 let mut how = crate::reading::Reading::like_orekit();
-                let found = if most == 0 { source.data().nothing(&mut how).map_err(Stop::why) } else { source.data().read(|name| name.ends_with(get(1)), &mut how, |file| if fail > 0 && file.content.len() % fail == 0 { Err("a file that is refused".to_string()) } else { Ok(()) }, |file, ()| {
+                let found = if most == 0 { source.data().nothing(&mut how).map_err(Stop::why) } else { source.data().read(|name| name.ends_with(get(1)), &mut how, |file| if fail > 0 && file.content.len() % fail == 0 { Err(Error::told("a file that is refused")) } else { Ok(()) }, |file, ()| {
                     let hash = file.content.iter().fold(0xCBF2_9CE4_8422_2325_u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3));
                     out.line("file").text(&file.name).text(&file.path).whole(&[file.content.len() as i64]).whole(&[hash as i64]);
                     n += 1;
@@ -144,12 +149,12 @@ impl Session {
             "forget" => source.data().forget_loaded(),
             "utc" => { let utc = set.times.utc()?; out.line("utc"); for d in dates(&given[1..])? { let x = Scale::Utc(utc).offset_from_tai(d); out.text(x.seconds).text(x.attos); } }
             "earth" => {
-                let earth = set.earths.earth(Conventions::from_year(whole(get(1))?).ok_or("conventions")?, get(2) == "tides")?;
+                let earth = set.earths.earth(Conventions::from_year(whole(get(1))?).ok_or_else(none("conventions"))?, get(2) == "tides")?;
                 for e in earth.eop.entries() { out.line("day").date(e.date).whole(&[e.itrf.year()]).number(&[e.ut1_utc, e.lod, e.x, e.y, e.x_rate, e.y_rate, e.dx, e.dy, e.dd_psi, e.dd_epsilon]); }
                 for d in dates(&given[3..])? { let v = earth.eop.at(d); out.line("at").number(&[v.ut1_utc, v.x, v.y]); }
             }
             "frame" => {
-                let (conventions, frame) = (Conventions::from_year(whole(get(1))?).ok_or("conventions")?, EarthFrame::from_id(whole(get(3))?).ok_or("frame")?);
+                let (conventions, frame) = (Conventions::from_year(whole(get(1))?).ok_or_else(none("conventions"))?, EarthFrame::from_id(whole(get(3))?).ok_or_else(none("frame"))?);
                 // the Earth orientation brings its own leap seconds
                 let earth = match get(2) { "none" => None, t => Some(set.earths.earth(conventions, t == "tides")?) };
                 let mut tree = Tree::new(match earth { Some(earth) => &earth.utc, None => set.earths.utc()? });
@@ -194,25 +199,26 @@ impl Session {
                 let (weather, utc) = (set.weather.observed()?, set.weather.utc()?);
                 for d in dates(&given[1..])? {
                     out.line("observed");
-                    match weather.at(d) { Some(a) => { out.number(&[a.flux, a.mean_flux]).number(&[a.ap]); } None => { out.text("none"); } }
-                    match weather.for_dtm2000(d, utc) { Some(a) => { out.number(&[a.flux, a.mean_flux, a.kp3, a.kp24]); } None => { out.text("none"); } }
+                    match weather.at(d) { Ok(a) => { out.number(&[a.flux, a.mean_flux]).number(&[a.ap]); } Err(e) => { out.text(errors::line(e, Some(utc))); } }
+                    match weather.for_dtm2000(d, utc) { Ok(a) => { out.number(&[a.flux, a.mean_flux, a.kp3, a.kp24]); } Err(e) => { out.text(errors::line(e, Some(utc))); } }
                 }
             }
             "indices" => {
-                let indices = set.weather.indices()?;
+                let (indices, utc) = (set.weather.indices()?, set.weather.utc()?);
                 for d in dates(&given[1..])? {
                     out.line("indices");
-                    match indices.at(d) { Some(i) => { out.number(&[i.f10, i.f10b, i.s10, i.s10b, i.m10, i.m10b, i.y10, i.y10b, i.storm]); } None => { out.text("none"); } }
+                    match indices.at(d) { Ok(i) => { out.number(&[i.f10, i.f10b, i.s10, i.s10b, i.m10, i.m10b, i.y10, i.y10b, i.storm]); } Err(e) => { out.text(errors::line(e, Some(utc))); } }
                 }
             }
             "forecast" => {
                 let (forecast, utc) = (set.weather.forecast([Strength::Strong, Strength::Average, Strength::Weak][whole::<usize>(get(1))?])?, set.weather.utc()?);
                 for d in dates(&given[2..])? {
-                    out.line("forecast").number(&[forecast.flux(d), forecast.ap(d), forecast.mean_flux(utc, d)].map(|x| x.unwrap_or(f64::NAN)));
-                    match forecast.file_date(d) { Some(f) => { out.whole(&[f.year, f.month, f.day]); } None => { out.text("none"); } }
+                    out.line("forecast");
+                    for x in [forecast.flux(d), forecast.ap(d), forecast.mean_flux(utc, d)] { match x { Ok(x) => { out.number(&[x]); } Err(e) => { out.text(errors::line(e, Some(utc))); } } }
+                    match forecast.file_date(d) { Ok(f) => { out.whole(&[f.year, f.month, f.day]); } Err(e) => { out.text(errors::line(e, Some(utc))); } }
                 }
             }
-            other => return Err(format!("unknown word {other}")),
+            other => return Err(Error::told(format!("unknown word {other}"))),
         }
         Ok(())
     }
@@ -225,9 +231,14 @@ impl Session {
 pub unsafe extern "C" fn orekit_rs_context_session(text: *const u8, len: usize) -> *mut Text {
     let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
     let mut session = Session::default();
-    for line in text.lines() {
+    for question in text.lines() {
         session.out.line("-");
-        if let Err(why) = session.run(line) { session.out.line("error").text(why.replace(char::is_control, " ")); }
+        if let Err(why) = session.run(question) {
+            // dates in the text are in the UTC of the set
+            let utc = question.split('\0').nth(1).and_then(|i| session.sets.get(i.parse::<usize>().ok()?)?.1.times.utc().ok());
+            let text = why.to_string().replace(char::is_control, " ");
+            session.out.line("error").text(text).text(errors::line(why, utc));
+        }
     }
     Box::into_raw(Box::new(Ok(session.out.0)))
 }

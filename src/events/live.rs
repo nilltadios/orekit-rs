@@ -237,7 +237,7 @@ impl<'a> Live<'a> {
             (Measure::Magnetic { model, below, limit }, Memory::Magnetic(known, work)) => {
                 let year = Scale::Utc(&s.scene.earth.utc).to_date_time(s.date).date.year;
                 if known.as_ref().is_none_or(|k| k.0 != year) {
-                    let Some(field) = s.scene.magnetic.get(*model).copied().flatten().and_then(|m| m.at(year.into())) else { return s.fail() };
+                    let Some(field) = s.scene.magnetic.get(*model).copied().flatten().and_then(|m| m.at(year.into()).ok()) else { return s.fail() };
                     *known = Some((year, field));
                 }
                 let Some((_, field)) = known else { return s.fail() };

@@ -32,12 +32,13 @@ public final class TimeFilesParity {
         byte[] want = null, got = null;
         String wrong = "";
         Exception thrown = null;
+        RustErrors.file = "x";
         try { want = orekit.read(); } catch (Exception e) { wrong = e.toString(); thrown = e; }
         String message = "";
         try { got = rust.read(); } catch (IOException e) { message = e.getMessage(); } catch (Exception e) { return new Outcome("failed", 0, name + ": " + e); }
         String why = message;
         if (want == null && got == null) {
-            String difference = RustErrors.difference(thrown, null, "x", true);
+            String difference = RustErrors.difference(thrown, null, true);
             return difference == null ? new Outcome("refused by both", 0, null) : new Outcome("different", 0, name + ": " + difference);
         }
         if (want != null && got != null) return Arrays.equals(want, got) ? new Outcome("same", want.length, null) : new Outcome("different", 0, name + "\n  Orekit " + excerpt(want, got) + "\n  Rust   " + excerpt(got, want));
@@ -83,13 +84,19 @@ public final class TimeFilesParity {
             try {
                 if (!Arrays.equals(want, rust.apply(file).read())) return new Outcome("different", 0, name + ": Orekit does not skip a line, or read it as expected");
                 return new Outcome("refused by Rust only (" + (madeUp ? "Orekit makes up values in a line" : "Orekit skips a line") + ")", 0, null);
-            } catch (IOException e) { why = e.getMessage(); }
+            } catch (IOException e) { why = damage(e.getMessage()); }
             if (why.equals("the leap seconds are not in order") && !inOrder(want)) return new Outcome("refused by Rust only (Orekit makes up values in a line)", 0, null);
             if (!why.matches("(?s)line \\d+: cannot read .*")) return new Outcome("different", 0, name + ": only Orekit reads it, Rust: " + why);
             String line = why.replaceFirst("line \\d+: cannot read ", ""), other = asRead(format, line);
             madeUp |= !other.equals(line);
             file = EphemerisFileParity.withLine(file, why, other.equals(line) ? "" : other + "\n");
         }
+    }
+
+    /** What is wrong with a damaged file, after its name if that is a path. */
+    static String damage(String message) {
+        Matcher m = Pattern.compile("(?s)file (.*?) is damaged, and Orekit would lose or make up data: (.*)").matcher(message);
+        return !m.matches() ? message : m.group(1).startsWith("/") ? m.group(1) + ": " + m.group(2) : m.group(2);
     }
 
     static String excerpt(byte[] a, byte[] b) {
@@ -126,6 +133,7 @@ public final class TimeFilesParity {
     }
 
     static byte[] orekitLeaps(LeapFormat format, List<byte[]> files, List<AbsoluteDate> dates) {
+        RustErrors.file = switch (format) { case HISTORY -> "UTC-TAI.history"; case AGI -> "LeapSecond.dat"; case BULLETIN_A -> "bulletina.txt"; case TAI_UTC -> "tai-utc.dat"; };
         UTCTAIOffsetsLoader loader = switch (format) {
             case HISTORY -> new UTCTAIHistoryFilesLoader(manager(files, "UTC-TAI.history"));
             case AGI -> new AGILeapSecondFilesLoader("^LeapSecond\\.dat$", manager(files, "LeapSecond.dat"));

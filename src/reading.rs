@@ -140,11 +140,6 @@ impl Reading {
         error.into()
     }
 
-    /// Like [`Self::note`], for readers whose errors are texts.
-    pub(crate) fn must(&mut self, line: usize, what: impl Into<Cow<'static, str>>) -> Result<(), String> {
-        self.note(line as u32, what).map_err(|_| self.problems.last().map_or(String::new(), Problem::to_string))
-    }
-
     /// Like [`Self::note`], for readers whose errors are the numbers of lines.
     pub(crate) fn at_line(&mut self, line: usize, what: impl Into<Cow<'static, str>>) -> Result<(), usize> { self.note(line as u32, what).map_err(|_| line) }
 
@@ -153,12 +148,6 @@ impl Reading {
         let number = number?;
         if !number.is_finite() { self.note(line as u32, "a number that is not finite").ok()?; }
         Some(number)
-    }
-
-    /// An error of Java and not of Orekit, which ends a search for files.
-    pub(crate) fn end(&mut self, line: usize, why: impl Into<Cow<'static, str>>) -> String {
-        self.ends = true;
-        Problem { line: line as u32, what: why.into() }.to_string()
     }
 
     pub(crate) fn ends(&self) -> bool { self.ends }

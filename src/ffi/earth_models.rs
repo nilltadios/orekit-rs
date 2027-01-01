@@ -1,5 +1,6 @@
 //! Troposphere by ITU-R P.834 or from a table, ionosphere from SSR messages, and predicted solar activity for the C interface. Points and weather as in `environment`.
-use super::environment::{boxed, fill, nequick};
+use super::environment::{fill, nequick};
+use super::errors::made;
 use super::Context;
 use crate::atmosphere::{Forecast, Strength};
 use crate::ellipsoid::field::FieldGeodetic;
@@ -12,18 +13,15 @@ use crate::time::{Epoch, JULIAN_DAY};
 use crate::troposphere::{Delay, Itu, Table, Weather};
 use super::slice;
 
-/// Reads the 17 files of ITU-R P.834, one after the other in `text`, in the order of `troposphere::GRIDS` and then the mapping factors. Null if one
-/// cannot be used; `bad` is then its number from 0 and the number of its line, 0 for the file as a whole.
+/// Reads the 17 files of ITU-R P.834, one after the other in `text`, in the order of `troposphere::GRIDS` and then the mapping factors. Null after an error,
+/// which is kept.
 /// # Safety
 /// `text` must point to as many bytes as the sum of `lengths`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_itu_new(text: *const u8, lengths: &[usize; 17], bad: &mut [i64; 2]) -> *mut Itu {
+pub unsafe extern "C" fn orekit_rs_itu_new(text: *const u8, lengths: &[usize; 17]) -> *mut Itu {
     let mut rest = unsafe { slice::from_raw_parts(text, lengths.iter().sum()) };
     let files = lengths.map(|n| { let (file, after) = rest.split_at(n); rest = after; String::from_utf8_lossy(file) });
-    match Itu::parse(files.each_ref().map(|f| &**f)) {
-        Ok(itu) => Box::into_raw(Box::new(itu)),
-        Err((file, line)) => { *bad = [file as i64, line as i64]; std::ptr::null_mut() }
-    }
+    made(Itu::parse(files.each_ref().map(|f| &**f)))
 }
 
 /// # Safety
@@ -47,12 +45,12 @@ pub unsafe extern "C" fn orekit_rs_itu(ctx: &Context, itu: &Itu, n: usize, epoch
     });
 }
 
-/// Reads a table of delays; null if it cannot be used.
+/// Reads a table of delays; null after an error, which is kept.
 /// # Safety
 /// `text` must point to `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_delay_table_new(text: *const u8, len: usize) -> *mut Table {
-    boxed(Table::parse(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) })).ok_or(0), &mut 0)
+    made(Table::parse(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) })))
 }
 
 /// # Safety
@@ -179,12 +177,12 @@ pub extern "C" fn orekit_rs_forecast_new(strength: i32) -> *mut Forecast {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_forecast_free(forecast: *mut Forecast) { if !forecast.is_null() { drop(unsafe { Box::from_raw(forecast) }); } }
 
-/// Adds a file. Returns 0, else the number of the bad line, or -1 if there is nothing in the file.
+/// Adds a file. Returns 0, or 1 after an error, which is kept.
 /// # Safety
 /// `text` must point to `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_forecast_add(ctx: &Context, forecast: &mut Forecast, text: *const u8, len: usize) -> i64 {
-    match forecast.add(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), &ctx.earth.utc) { Ok(()) => 0, Err(0) => -1, Err(line) => line as i64 }
+pub unsafe extern "C" fn orekit_rs_forecast_add(ctx: &Context, forecast: &mut Forecast, text: *const u8, len: usize) -> i32 {
+    match forecast.add(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), &ctx.earth.utc) { Ok(()) => 0, Err(e) => { super::errors::keep(e); 1 } }
 }
 
 /// At each date: flux, magnetic index ap, Kp, mean flux over 81 days, flux of the day before, and year and month of the file; NaN outside the predictions.
@@ -194,8 +192,8 @@ pub unsafe extern "C" fn orekit_rs_forecast_add(ctx: &Context, forecast: &mut Fo
 pub unsafe extern "C" fn orekit_rs_forecast(ctx: &Context, forecast: &Forecast, n: usize, epochs: *const Epoch, out: *mut [f64; 7], threads: i32) {
     let (d, utc) = (unsafe { slice::from_raw_parts(epochs, n) }, &ctx.earth.utc);
     fill(unsafe { slice::from_raw_parts_mut(out, n) }, threads, |i| {
-        let (day, file) = (d[i], forecast.file_date(d[i]));
-        [forecast.flux(day), forecast.ap(day), forecast.for_dtm2000(day).map(|x| x.kp3), forecast.mean_flux(utc, day), forecast.flux(day.shifted(-JULIAN_DAY)),
+        let (day, file) = (d[i], forecast.file_date(d[i]).ok());
+        [forecast.flux(day).ok(), forecast.ap(day).ok(), forecast.for_dtm2000(day).ok().map(|x| x.kp3), forecast.mean_flux(utc, day).ok(), forecast.flux(day.shifted(-JULIAN_DAY)).ok(),
             file.map(|f| f.year as f64), file.map(|f| f.month as f64)].map(|x| x.unwrap_or(f64::NAN))
     });
 }

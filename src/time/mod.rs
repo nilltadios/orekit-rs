@@ -19,6 +19,7 @@ pub use codes::{calendar_segmented, day_segmented, unsegmented};
 pub use field::FieldEpoch;
 pub use field_scales::FieldScale;
 pub use interpolation::{time_parameter, Dated, Interpolation, Moving, Paired, Stamped};
+pub(crate) use interpolation::{beyond, too_few};
 pub(crate) use leaps::unexpected_end;
 pub use offset::TimeOffset;
 pub use scales::{Leap, Scale, Utc};

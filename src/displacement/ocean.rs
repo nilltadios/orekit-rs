@@ -1,6 +1,7 @@
 //! Ocean loading: 11 tides given for each site in a BLQ file, from which the effects of 342 are interpolated.
 use super::tables::{AMPLITUDES, MAIN, MULTIPLIERS};
 use crate::ellipsoid::Geodetic;
+use crate::errors::{Error, Orekit, Part};
 use crate::frames::{Earth, EarthShift};
 use crate::gnss::Lines;
 use crate::math::fast::{hypot, sin_cos, to_radians};
@@ -69,33 +70,32 @@ impl OceanMoment {
 }
 
 impl Loading {
-    /// Reads the sites of a BLQ file. The error is the number of the line that cannot be used, or 0 if the file has no
-    /// site or ends within one.
-    pub fn parse(text: &str) -> Result<Vec<Self>, usize> { Self::read(text, &mut Reading::strict()) }
+    /// Reads the sites of a BLQ file.
+    pub fn parse(text: &str) -> Result<Vec<Self>, Error> { Self::read(text, &mut Reading::strict()) }
 
     /// Reads the sites strictly or like Orekit, which passes over a site without a place that can be read, may find no site at all, and divides the digits of the last numbers of a line that has too few.
-    pub fn read(text: &str, how: &mut Reading) -> Result<Vec<Self>, usize> {
+    pub fn read(text: &str, how: &mut Reading) -> Result<Vec<Self>, Error> {
         let mut sites = Vec::new();
         let mut lines = Lines(text).enumerate();
         while let Some((i, line)) = lines.next() {
             let Some((name, site)) = place(line, i + 1, how) else {
                 // the numbers of a site must follow its place
-                if line.starts_with("$$") && line.contains("lon/lat:") { how.at_line(i + 1, "a place that cannot be read, whose site is lost")?; }
-                if numbers::<11>(line).is_some() { how.at_line(i + 1, "numbers without a site, which are lost")?; }
+                if line.starts_with("$$") && line.contains("lon/lat:") { how.lost(i + 1, "a place that cannot be read, whose site is lost")?; }
+                if numbers::<11>(line).is_some() { how.lost(i + 1, "numbers without a site, which are lost")?; }
                 continue;
             };
             // Orekit takes the opposite side of the Earth then
-            if site[1].abs() > 90.0 { how.at_line(i + 1, "a latitude beyond a pole")?; }
-            how.finite(i + 1, Some(site[0] + site[1] + site[2])).ok_or(i + 1)?;
+            if site[1].abs() > 90.0 { how.lost(i + 1, "a latitude beyond a pole")?; }
+            how.finite(i + 1, Some(site[0] + site[1] + site[2])).ok_or_else(|| how.error(i + 1, line))?;
             let mut rows = [[0.0; 11]; 6];
             for row in &mut rows {
-                let (i, line) = lines.next().ok_or(0usize)?;
-                *row = numbers(line).or_else(|| divided(line, i + 1, how)).ok_or(i + 1)?;
-                how.finite(i + 1, row.iter().copied().find(|v| !v.is_finite()).or(Some(0.0))).ok_or(i + 1)?;
+                let (i, line) = lines.next().ok_or_else(|| Error::new(Orekit::UnexpectedEndOfFileAfterLine, [Part::File, Lines(text).count().into()]))?;
+                *row = numbers(line).or_else(|| divided(line, i + 1, how)).ok_or_else(|| how.error(i + 1, line))?;
+                how.finite(i + 1, row.iter().copied().find(|v| !v.is_finite()).or(Some(0.0))).ok_or_else(|| how.error(i + 1, line))?;
             }
             sites.push(Self::new(name, Geodetic::normalized(to_radians(site[1]), to_radians(site[0]), site[2]), &rows));
         }
-        if sites.is_empty() { how.at_line(0, "no site")?; }
+        if sites.is_empty() { how.lost(0, "no site")?; }
         Ok(sites)
     }
 
@@ -207,7 +207,7 @@ fn divided<const N: usize>(line: &str, n: usize, how: &mut Reading) -> Option<[f
     if line.len() > 1000 { return None; }
     let mut out = [0.0; N];
     if !divide(line, &mut out, &mut BTreeSet::new()) { return None; }
-    how.at_line(n, "a line with too few numbers, whose last ones are divided").ok()?;
+    how.note(n as u32, "a line with too few numbers, whose last ones are divided").ok()?;
     Some(out)
 }
 

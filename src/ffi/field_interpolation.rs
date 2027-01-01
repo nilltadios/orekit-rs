@@ -32,7 +32,7 @@ pub unsafe extern "C" fn orekit_rs_field_interpolate(kind: i32, n: usize, m: usi
             let at = when(m, m * GIVEN);
             let samples: Vec<_> = (0..m).map(|s| Stamped { value: number(s * GIVEN + 1), at: when(s, s * GIVEN) }).collect();
             let rules_here = if rules[i][0] == 0 { Interpolation::default() } else { Interpolation { points: rules[i][0] as usize, threshold: limits[i][0] } };
-            let near = Stamped::interpolate(&samples, &at, &rules_here);
+            let near = Stamped::interpolate(&samples, &at, &rules_here).ok();
             let mut h = FieldHermite::<T, 2>::with_capacity(3 * m);
             let all = samples.iter().enumerate().all(|(s, sample)| {
                 let rows: [[T; 2]; 3] = std::array::from_fn(|r| std::array::from_fn(|k| number(s * GIVEN + 1 + 2 * r + k)));
@@ -44,8 +44,8 @@ pub unsafe extern "C" fn orekit_rs_field_interpolate(kind: i32, n: usize, m: usi
             results.extend(if all { h.value(place) } else { [nothing; 2] });
             results.extend(if all { h.derivatives::<4>(place) } else { [[nothing; 2]; 4] }.concat());
             for (number, out) in results.into_iter().zip(out.chunks_exact_mut(T::SIZE)) { number.write(out); }
-            let pair = Paired::new(samples[0], at, Some(limits[i][1])).is_some();
-            let usual = Paired::new(samples[0], at, None).is_some();
+            let pair = Paired::new(samples[0], at, Some(limits[i][1])).is_ok();
+            let usual = Paired::new(samples[0], at, None).is_ok();
             for (flag, out) in [near.is_some(), all, pair || usual && limits[i][1] > 1e-9].into_iter().zip(&mut out[RESULTS * T::SIZE..]) { *out = f64::from(u8::from(flag)); }
         }
     }
@@ -67,7 +67,7 @@ pub unsafe extern "C" fn orekit_rs_field_clock_offsets(kind: i32, n: usize, term
             let number = |k: usize| T::read(&x[(i * width + k) * T::SIZE..]);
             let when = |k: usize| FieldEpoch { date: date(epochs[i][k]), shift: number(k) };
             let given: Vec<T> = (0..terms).map(|k| number(6 + k)).collect();
-            let Some(a) = Offset::from_terms(when(0), &given) else { return 1 };
+            let Ok(a) = Offset::from_terms(when(0), &given) else { return 1 };
             let b = Offset { at: when(1), bias: number(3), rate: number(4), acceleration: number(5) };
             let parts = |o: Offset<T>| [o.bias, o.rate, o.acceleration];
             let plain = a.plain();

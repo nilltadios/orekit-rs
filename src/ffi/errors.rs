@@ -10,6 +10,9 @@ thread_local! { static LAST: RefCell<Option<Error>> = const { RefCell::new(None)
 /// Keeps an error for `orekit_rs_last_error`.
 pub(super) fn keep(error: impl Into<Error>) { LAST.set(Some(error.into())); }
 
+/// What was made, or null after an error, which is kept.
+pub(super) fn made<T>(read: Result<T, Error>) -> *mut T { read.map_or_else(|e| { keep(e); std::ptr::null_mut() }, |t| Box::into_raw(Box::new(t))) }
+
 /// The text of an error, which is kept for `orekit_rs_last_error`.
 pub(super) fn said(error: Error) -> String {
     let text = error.to_string();

@@ -3,7 +3,9 @@
 //! A change of frame is 13 doubles: quaternion, angular velocity, translation and its velocity.
 use super::gnss_files::GnssFile;
 use super::Context;
+use super::errors;
 use crate::data::Data;
+use crate::errors::Error;
 use crate::frames::{map_dates, Conventions, Earth, EarthFrame, Eop, EopFormat, ItrfVersion, ItrfVersions, Spin, Transform};
 use crate::lof::Lof;
 use crate::math::{Rotation, Vector3};
@@ -32,14 +34,14 @@ pub unsafe extern "C" fn orekit_rs_context_for(year: i32, tides: i32, leaps: *co
         name: *const u8, name_len: usize, versions: *const u8, versions_len: usize) -> *mut Context {
     let [leaps, eop, name, versions] = unsafe { [text(leaps, leaps_len), text(eop, eop_len), text(name, name_len), text(versions, versions_len)] };
     let earth = || {
-        let conventions = Conventions::from_year(year).ok_or("unknown conventions")?;
+        let conventions = Conventions::from_year(year).ok_or_else(|| Error::told("unknown conventions"))?;
         let utc = Utc::parse_tai_utc_dat(&leaps)?;
         let eop = if name.is_empty() { Eop::uncorrected(conventions) }
             else if name == "eopc04" { Eop::parse_c04(eop.split('\0'), &utc, conventions, tides != 0)? }
             else { Eop::parse_finals(&eop, &utc, conventions, tides != 0, &name, &ItrfVersions::parse(&versions)?)? };
-        Ok::<_, String>(Earth { eop, utc })
+        Ok(Context { earth: Earth { eop, utc } })
     };
-    earth().map_or(std::ptr::null_mut(), |earth| Box::into_raw(Box::new(Context { earth })))
+    errors::made(earth())
 }
 
 /// Changes of frame for `n` dates. For frame numbers see [`EarthFrame::from_id`]. Returns 0, or -1 for an unknown frame.
@@ -58,7 +60,7 @@ pub unsafe extern "C" fn orekit_rs_frame_transforms(ctx: &Context, from: i32, to
 /// `epochs` must point to `n` dates and `out` to `13n` doubles.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_itrf_transforms(from: i32, to: i32, n: usize, epochs: *const Epoch, out: *mut Flat) -> i32 {
-    let (Some(from), Some(to)) = (ItrfVersion::from_year(from), ItrfVersion::from_year(to)) else { return -1 };
+    let (Ok(from), Ok(to)) = (ItrfVersion::from_year(from), ItrfVersion::from_year(to)) else { return -1 };
     let (e, o) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(out, n)) };
     map_dates(e, o, 1, |d| flat(from.to(to, d)));
     0
@@ -107,15 +109,15 @@ pub unsafe extern "C" fn orekit_rs_context_files(year: i32, tides: i32, format: 
     let how = how.unwrap_or(&mut strict);
     let [leaps, files, versions] = unsafe { [text(leaps, leaps_len), text(files, files_len), text(versions, versions_len)] };
     let mut earth = || {
-        let format = *[EopFormat::BulletinA, EopFormat::BulletinB, EopFormat::Xml, EopFormat::Csv, EopFormat::Finals, EopFormat::C04].get(format as usize).ok_or("unknown format")?;
+        let format = *[EopFormat::BulletinA, EopFormat::BulletinB, EopFormat::Xml, EopFormat::Csv, EopFormat::Finals, EopFormat::C04].get(format as usize).ok_or_else(|| Error::told("unknown format"))?;
         let utc = Utc::parse_tai_utc_dat(&leaps)?;
         let parts: Vec<&str> = files.split('\0').collect();
-        let eop = Eop::read_files(parts.chunks_exact(2).map(|p| (format, p[0], p[1])), &utc, Conventions::from_year(year).ok_or("unknown conventions")?, tides != 0, &ItrfVersions::parse(&versions)?, how)?;
-        Ok::<_, String>(Earth { eop, utc })
+        let eop = Eop::read_files(parts.chunks_exact(2).map(|p| (format, p[0], p[1])), &utc, Conventions::from_year(year).ok_or_else(|| Error::told("unknown conventions"))?, tides != 0, &ItrfVersions::parse(&versions)?, how)?;
+        Ok::<_, Error>(Earth { eop, utc })
     };
     match earth() {
         Ok(earth) => Box::into_raw(Box::new(Context { earth })),
-        Err(e) => { *message_len = unsafe { super::ephemeris::copy_text(&e, message, room) }.min(room); std::ptr::null_mut() }
+        Err(e) => { *message_len = unsafe { super::ephemeris::copy_text(&errors::said(e), message, room) }.min(room); std::ptr::null_mut() }
     }
 }
 
@@ -127,9 +129,9 @@ pub unsafe extern "C" fn orekit_rs_context_data(year: i32, tides: i32, places: *
     let mut strict = Reading::strict();
     let how = how.unwrap_or(&mut strict);
     let places = unsafe { text(places, len) };
-    match Conventions::from_year(year).ok_or("unknown conventions".to_string()).and_then(|c| Data::new(places.split('\0')).read_earth(c, tides != 0, how)) {
+    match Conventions::from_year(year).ok_or_else(|| Error::told("unknown conventions")).and_then(|c| Data::new(places.split('\0')).read_earth(c, tides != 0, how)) {
         Ok(earth) => Box::into_raw(Box::new(Context { earth })),
-        Err(e) => { *message_len = unsafe { super::ephemeris::copy_text(&e, message, room) }.min(room); std::ptr::null_mut() }
+        Err(e) => { *message_len = unsafe { super::ephemeris::copy_text(&errors::said(e), message, room) }.min(room); std::ptr::null_mut() }
     }
 }
 /// Like `orekit_rs_context_files`, with the Earth orientation of a SINEX file that was read before, for the realization of the ITRF of the year `itrf`.
@@ -140,13 +142,13 @@ pub unsafe extern "C" fn orekit_rs_context_sinex(ctx: &Context, file: &GnssFile,
     let mut strict = Reading::strict();
     let how = how.unwrap_or(&mut strict);
     let mut earth = || {
-        let GnssFile::Stations(file) = file else { return Err("not a SINEX file with stations".to_string()) };
-        let eop = Eop::read_sinex(file, Conventions::from_year(year).ok_or("unknown conventions")?, tides != 0, ItrfVersion::from_year(itrf).ok_or("unknown ITRF")?, how)?;
+        let GnssFile::Stations(file) = file else { return Err(Error::told("not a SINEX file with stations")) };
+        let eop = Eop::read_sinex(file, Conventions::from_year(year).ok_or_else(|| Error::told("unknown conventions"))?, tides != 0, ItrfVersion::from_year(itrf)?, how)?;
         Ok(Earth { eop, utc: ctx.earth.utc.clone() })
     };
     match earth() {
         Ok(earth) => Box::into_raw(Box::new(Context { earth })),
-        Err(e) => { *message_len = unsafe { super::ephemeris::copy_text(&e, message, room) }.min(room); std::ptr::null_mut() }
+        Err(e) => { *message_len = unsafe { super::ephemeris::copy_text(&errors::said(e), message, room) }.min(room); std::ptr::null_mut() }
     }
 }
 

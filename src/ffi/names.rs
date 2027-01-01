@@ -308,7 +308,7 @@ unsafe fn give<P: Points>(tree: &mut Growing, placed: Result<Placed<P>, Error>, 
 pub extern "C" fn orekit_rs_sp3_moved(file: &Sp3, tree: &Growing, from: i32, to: i32, year: i32) -> *mut Sp3 {
     let name = match year {
         0 => "GCRF".into(), 1 => "EME2K".into(),
-        year => match crate::frames::ItrfVersion::from_year(year % 100) { Some(v) => crate::sp3::frame_name(v), None => return std::ptr::null_mut() },
+        year => match crate::frames::ItrfVersion::from_year(year % 100) { Ok(v) => crate::sp3::frame_name(v), Err(_) => return std::ptr::null_mut() },
     };
     Box::into_raw(Box::new(file.in_frame(&tree.tree, tree.frames[from as usize], tree.frames[to as usize], &name)))
 }
@@ -320,7 +320,7 @@ pub extern "C" fn orekit_rs_sp3_moved(file: &Sp3, tree: &Growing, from: i32, to:
 pub unsafe extern "C" fn orekit_rs_sp3_clocks(file: &Sp3, satellite: usize, points: usize, n: usize, dates: *const Epoch, out: *mut [f64; 3]) {
     let clock = file.clock(satellite, points);
     for (&date, out) in unsafe { slice::from_raw_parts(dates, n).iter().zip(slice::from_raw_parts_mut(out, n)) } {
-        *out = clock.as_ref().and_then(|c| c.offset(&date.into())).map_or([f64::NAN; 3], |o| [o.bias, o.rate, o.acceleration]);
+        *out = clock.as_ref().and_then(|c| c.offset(&date.into()).ok()).map_or([f64::NAN; 3], |o| [o.bias, o.rate, o.acceleration]);
     }
 }
 

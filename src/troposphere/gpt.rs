@@ -3,6 +3,7 @@ use super::tables::PRESSURE_TEMPERATURE;
 use super::{bilinear, fields, legendre, Weather};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Geodetic;
+use crate::errors::{Error, Orekit, Part};
 use crate::gnss::{header::as_java, Lines};
 use crate::math::fast::{cos, exp, max, normalize_angle, pow, rint, sin, sin_cos, to_radians, TWO_PI};
 use crate::math::scalar::Scalar;
@@ -101,20 +102,20 @@ impl Axis {
 }
 
 impl Gpt {
-    /// Reads a grid. The error is the number of the line that cannot be used, or 0 if the grid is irregular or incomplete.
-    pub fn parse(text: &str, version: Seasonal) -> Result<Self, usize> { Self::read(text, version, &mut Reading::strict()) }
+    /// Reads a grid.
+    pub fn parse(text: &str, version: Seasonal) -> Result<Self, Error> { Self::read(text, version, &mut Reading::strict()) }
 
     /// Reads a grid strictly or like Orekit, which does not mind what the first line starts with, takes the last of several columns with the same name and numbers that are not finite, and does not look
     /// at columns that this version does not have.
-    pub fn read(text: &str, version: Seasonal, how: &mut Reading) -> Result<Self, usize> {
+    pub fn read(text: &str, version: Seasonal, how: &mut Reading) -> Result<Self, Error> {
         let mut lines = Lines(text).map(|l| l.trim_matches(|c| c <= ' '));
-        let columns = lines.next().and_then(|l| Columns::new(l, version, how)).ok_or(1usize)?;
+        let irregular = || Error::new(Orekit::IrregularOrIncompleteGrid, [Part::File]);
+        let columns = Columns::new(lines.next().ok_or_else(irregular)?, version, how)?;
         let mut read = Vec::new();
-        for (i, line) in lines.enumerate().filter(|(_, l)| !l.is_empty()) { read.push(columns.node(line, i + 2, how).ok_or(i + 2)?); }
-        let grid = Self::arrange(read, version).ok_or(0usize)?;
-        // Orekit has no answer for a grid with a single latitude
-        if grid.latitudes.n < 2 { return Err(0); }
-        if grid.longitudes.n < 2 { how.at_line(0, "a grid with a single longitude")?; }
+        for (i, line) in lines.enumerate().filter(|(_, l)| !l.is_empty()) { read.push(columns.node(line, i + 2, how)?); }
+        let grid = Self::arrange(read, version).ok_or_else(irregular)?;
+        if grid.latitudes.n < 2 { return Err(Error::refused("a grid with a single latitude, for which Orekit has no answers")); }
+        if grid.longitudes.n < 2 { how.lost(0, "a grid with a single longitude")?; }
         Ok(grid)
     }
 
@@ -300,15 +301,15 @@ impl Local {
 struct Columns { count: usize, latitude: usize, longitude: usize, undulation: usize, height: usize, models: Vec<usize> }
 
 impl Columns {
-    fn new(header: &str, version: Seasonal, how: &mut Reading) -> Option<Self> {
+    fn new(header: &str, version: Seasonal, how: &mut Reading) -> Result<Self, Error> {
         let mut rest = header.chars();
-        if rest.next()? != '%' { how.at_line(1, "the first line does not start with %").ok()?; }
+        if rest.next().ok_or_else(|| how.stop(Error::unchecked("an empty first line")))? != '%' { how.lost(1, "the first line does not start with %")?; }
         let names: Vec<_> = fields(rest.as_str()).collect();
         let (mut latitude, mut longitude, mut undulation, mut height, mut models) = (None, None, None, None, vec![None; version.count()]);
         // the name that has to be next
         let mut next = Some("lat");
         for (i, &name) in names.iter().enumerate() {
-            if next.is_some_and(|n| n != name) { return None; }
+            if next.is_some_and(|n| n != name) { return Err(how.error(1, header)); }
             let model = LABELS[..version.count()].iter().position(|l| l.contains(&name));
             let (place, after) = match name {
                 "lat" => (Some(&mut latitude), Some("lon")),
@@ -322,21 +323,24 @@ impl Columns {
                 // a name that is not known is left out
                 _ => (model.map(|k| &mut models[k]), model.map(|_| "A1").or(next)),
             };
-            if place.is_some_and(|p| p.replace(i).is_some()) { how.at_line(1, "a column is there twice, and the last one counts").ok()?; }
+            if place.is_some_and(|p| p.replace(i).is_some()) { how.lost(1, "a column is there twice, and the last one counts")?; }
             next = after;
         }
-        Some(Self { count: names.len(), latitude: latitude?, longitude: longitude?, undulation: undulation?, height: height?, models: models.into_iter().collect::<Option<_>>()? })
+        let all = || Some(Self { count: names.len(), latitude: latitude?, longitude: longitude?, undulation: undulation?, height: height?, models: models.into_iter().collect::<Option<_>>()? });
+        all().ok_or_else(|| how.error(1, header))
     }
 
-    fn node(&self, line: &str, n: usize, how: &mut Reading) -> Option<Node> {
+    fn node(&self, line: &str, n: usize, how: &mut Reading) -> Result<Node, Error> {
         let v: Vec<Option<f64>> = fields(line).map(as_java).collect();
-        if v.len() != self.count { return None; }
+        if v.len() != self.count { return Err(how.error(n, line)); }
+        let mut at = |k: usize| match v.get(k) { Some(Some(x)) => Ok(*x), Some(None) => Err(how.error(n, line)), None => Err(how.stop(Error::unchecked("a model with fewer than five columns"))) };
+        let [latitude, longitude] = [to_radians(at(self.latitude)?), to_radians(at(self.longitude)?)];
         let mut models = [[f64::NAN; 5]; LABELS.len()];
-        for (m, &i) in models.iter_mut().zip(&self.models) { for (k, m) in m.iter_mut().enumerate() { *m = (*v.get(i + k)?)?; } }
-        let node = Node { latitude: to_radians(v[self.latitude]?), longitude: to_radians(v[self.longitude]?), undulation: v[self.undulation]?, height: v[self.height]?, models };
-        if node.latitude.is_infinite() || node.longitude.is_infinite() { how.refuse(n as u32, "a place at infinity"); return None; }
-        if v.iter().any(Option::is_none) { how.at_line(n, "a number that is not one, in a column that is not used").ok()?; }
-        how.finite(n, v.iter().flatten().copied().find(|x| !x.is_finite()).or(Some(0.0)))?;
-        Some(node)
+        for (m, &i) in models.iter_mut().zip(&self.models) { for (k, m) in m.iter_mut().enumerate() { *m = at(i + k)?; } }
+        let node = Node { latitude, longitude, undulation: at(self.undulation)?, height: at(self.height)?, models };
+        if node.latitude.is_infinite() || node.longitude.is_infinite() { return Err(how.stop(Error::refused("a place at infinity"))); }
+        if v.iter().any(Option::is_none) { how.lost(n, "a number that is not one, in a column that is not used")?; }
+        how.finite(n, v.iter().flatten().copied().find(|x| !x.is_finite()).or(Some(0.0))).ok_or_else(|| how.error(n, line))?;
+        Ok(node)
     }
 }

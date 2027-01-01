@@ -1,4 +1,5 @@
 //! Dates with derivatives, as Orekit's `FieldAbsoluteDate`: the base of everything that is computed with derivatives by the date or by parameters it depends on.
+use super::calendar::not_in_day;
 use super::{codes, Date, DateTime, Epoch, FieldScale, Scale, TimeOffset, Unit, JULIAN_DAY, JULIAN_YEAR};
 use crate::errors::Error;
 use crate::math::vector::linear_combination;
@@ -35,10 +36,10 @@ impl<T: Scalar> FieldEpoch<T> {
     /// The date that is read in a scale.
     pub fn from_reading(reading: &DateTime, scale: Scale) -> Self { scale.to_epoch(reading).into() }
 
-    /// The date that a clock in the scale shows some seconds after what it shows at a reference, whose derivatives are lost, as in Orekit. None if the time of the day
+    /// The date that a clock in the scale shows some seconds after what it shows at a reference, whose derivatives are lost, as in Orekit. An error if the time of the day
     /// is less than half a unit in the last place before midnight.
-    pub fn from_apparent(reference: &Self, offset: f64, scale: Scale) -> Option<Self> {
-        Some(Self::from_reading(&reference.reading(scale).later(TimeOffset::from_f64(offset))?, scale))
+    pub fn from_apparent(reference: &Self, offset: f64, scale: Scale) -> Result<Self, Error> {
+        Ok(Self::from_reading(&reference.reading(scale).later(TimeOffset::from_f64(offset))?, scale))
     }
 
     /// From a day counted from the one that begins on -4712-01-01T12:00:00, and the seconds since its noon.
@@ -177,14 +178,14 @@ impl Epoch {
 }
 
 impl DateTime {
-    /// The reading of a clock without leap seconds after some time. None if the day is not clear, because the time in seconds rounds up to its end.
-    pub fn later(self, offset: TimeOffset) -> Option<Self> {
+    /// The reading of a clock without leap seconds after some time. An error if the day is not clear, because the time in seconds rounds up to its end.
+    pub fn later(self, offset: TimeOffset) -> Result<Self, Error> {
         let time = TimeOffset { seconds: i64::from(3600 * self.hour + 60 * self.minute), attos: 0 } + self.second + offset;
         let days = (time.to_f64() / JULIAN_DAY).floor() as i32;
         let time = time - TimeOffset { seconds: i64::from(days) * 86400, attos: 0 };
-        if !time.is_finite() || !(0..86400).contains(&time.seconds) { return None; }
+        if !time.is_finite() || !(0..86400).contains(&time.seconds) { return Err(not_in_day(time)); }
         let date = Date::from_j2000_day(self.date.j2000_day().wrapping_add(days));
-        Some(Self::from_day_time(date, time, TimeOffset::ZERO, 60))
+        Ok(Self::from_day_time(date, time, TimeOffset::ZERO, 60))
     }
 
     /// Seconds since midnight in UTC, for the reading of a clock that is some minutes ahead of it.

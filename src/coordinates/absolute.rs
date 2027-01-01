@@ -1,5 +1,6 @@
 //! Places with derivatives in a frame of their own, as Orekit's `FieldAbsolutePVCoordinates`.
 use super::{FieldPlace, StampedPlace, Triple};
+use crate::errors::Error;
 use crate::frames::Frame;
 use crate::math::scalar::Scalar;
 use crate::time::{Dated, FieldEpoch, Interpolation, TimeOffset};
@@ -39,11 +40,11 @@ impl<T: Scalar, F: Clone + PartialEq> FieldAbsolute<T, F> {
         if dt.is_zero() { position } else { position + (velocity + acceleration.scale(dt / 2.0)).scale(dt) }
     }
 
-    /// The same as [`StampedPlace::interpolate`]. None also if the samples are not all in the same frame, which Orekit does not check.
-    pub fn interpolate(samples: &[Self], at: &FieldEpoch<T>, rules: &Interpolation, derivatives: usize) -> Option<Self> {
-        let first = samples.first()?;
-        let places: Vec<_> = samples.iter().map(|s| (s.frame == first.frame).then_some(s.stamped)).collect::<Option<_>>()?;
-        Some(first.with(StampedPlace::interpolate(&places, at, rules, derivatives)?))
+    /// The same as [`StampedPlace::interpolate`]. An error also if the samples are not all in the same frame, which Orekit does not check.
+    pub fn interpolate(samples: &[Self], at: &FieldEpoch<T>, rules: &Interpolation, derivatives: usize) -> Result<Self, Error> {
+        let first = samples.first().ok_or_else(|| crate::time::too_few(0, rules.points))?;
+        let places: Vec<_> = samples.iter().map(|s| (s.frame == first.frame).then_some(s.stamped)).collect::<Option<_>>().ok_or_else(|| Error::refused("places in different frames"))?;
+        Ok(first.with(StampedPlace::interpolate(&places, at, rules, derivatives)?))
     }
 }
 
@@ -61,7 +62,7 @@ mod tests {
         let (a, b) = (FieldAbsolute { frame: Frame::Gcrf, stamped: place(1.0) }, FieldAbsolute { frame: Frame::Itrf, stamped: place(3.0) });
         let at = FieldEpoch::from(Epoch::J2000.shifted(2.0));
         assert!(FieldAbsolute::between(at, &a, &b).is_none() && FieldAbsolute::sum(at, [N::from(1.0); 2], [&a, &b]).is_none());
-        assert!(FieldAbsolute::interpolate(&[a.clone(), b.clone()], &at, &Interpolation::default(), 1).is_none());
+        assert!(FieldAbsolute::interpolate(&[a.clone(), b.clone()], &at, &Interpolation::default(), 1).is_err());
         let b = FieldAbsolute { frame: Frame::Gcrf, ..b };
         assert_eq!(FieldAbsolute::between(at, &a, &b).unwrap().stamped.place.position.0[0].v, 2.0);
         let found = FieldAbsolute::interpolate(&[a.clone(), b], &at, &Interpolation::default(), 0).unwrap();

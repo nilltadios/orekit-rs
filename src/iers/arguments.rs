@@ -1,5 +1,6 @@
 //! The fundamental arguments of the nutation.
 use super::polynomial::{blanks, Polynomial, PolynomialUnit};
+use crate::errors::{Error, Orekit, Part};
 use crate::frames::Conventions;
 use crate::frames::poisson::{polynomial_rate, Arguments};
 use crate::time::Epoch;
@@ -15,16 +16,16 @@ pub struct NutationArguments { pub coefficients: [Vec<f64>; 14] }
 impl NutationArguments {
     /// Reads a file with lines such as `F5 ≡ Ω = 125.04455501° − 6962890.5431″t + 7.4722″t²`; other lines are skipped, and the last of several lines for an argument counts.
     /// The planets may all be left out, as in the conventions of 1996: then their arguments are zero.
-    pub fn read(text: &str) -> Result<Self, String> {
+    pub fn read(text: &str) -> Result<Self, Error> {
         let mut found: [Option<Vec<f64>>; 14] = Default::default();
-        for (i, line) in lines(text).enumerate() {
+        for line in lines(text) {
             let Some((name, definition)) = definition(line) else { continue };
-            let polynomial = Polynomial { variable: 't', unit: PolynomialUnit::None }.read(definition).and_then(|p| p.ok_or_else(|| "there is no polynomial".into())).map_err(|e| format!("line {}: {e}", i + 1))?;
+            let polynomial = Polynomial { variable: 't', unit: PolynomialUnit::None }.read(definition)?.ok_or_else(|| Error::unchecked(format!("there is no polynomial in {line}")))?;
             // several names one after the other mean nothing
             if let Some(k) = NAMES.iter().position(|&n| n == name) { found[k] = Some(polynomial); }
         }
         if found[5].is_none() { found[5..].fill(Some(vec![0.0])); }
-        if let Some(k) = found.iter().position(Option::is_none) { return Err(format!("there is no polynomial for the argument {}", NAMES[k])); }
+        if found.iter().any(Option::is_none) { return Err(Error::new(Orekit::NotASupportedIersDataFile, [Part::File])); }
         Ok(Self { coefficients: found.map(Option::unwrap_or_default) })
     }
 

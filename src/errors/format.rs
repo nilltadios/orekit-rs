@@ -7,6 +7,15 @@ use std::cmp::Ordering;
 /// What `MessageFormat` uses for numbers without a pattern of their own.
 const USUAL: &str = "#,##0.###";
 
+/// A number as Java's `String.valueOf` writes it.
+#[cold]
+pub(crate) fn plain(x: f64) -> String {
+    if x.is_infinite() { return if x < 0.0 { "-Infinity".into() } else { "Infinity".into() }; }
+    if x == 0.0 || x.is_nan() || (1.0e-3..1.0e7).contains(&x.abs()) { return format!("{x:?}"); }
+    let text = format!("{x:E}");
+    if text.contains('.') { text } else { text.replacen('E', ".0E", 1) }
+}
+
 /// The text of a pattern with its parts; None where Java throws an exception. A part that is missing leaves its number in braces.
 pub(super) fn message(pattern: &str, parts: &[Part], language: Language, utc: Option<&Utc>) -> Option<String> {
     let (mut text, mut rest, mut quoted) = (String::new(), pattern, false);

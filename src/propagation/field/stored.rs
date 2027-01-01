@@ -28,7 +28,7 @@ impl<T: Scalar> Stored<T> {
 
     fn found(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<FieldState<T>, Error> {
         // unlike the interpolation itself this asks for a date inside even if all states are needed
-        let near = Interpolation { points: self.how.points(), ..self.how.rules }.around(&self.states, at.date, |s| s.at().date).ok_or_else(|| Error::told(format!("nothing is stored near {:?}", at.date)))?;
+        let near = Interpolation { points: self.how.points(), ..self.how.rules }.around(&self.states, at.date, |s| s.at().date)?;
         self.how.state(tree, near, at)
     }
 }

@@ -23,7 +23,7 @@ pub unsafe extern "C" fn orekit_rs_leaps(format: i32, text: *const u8, len: usiz
         for l in utc.leaps() { out.line("leap").whole(&[l.mjd]).date(l.date).date(l.validity_start).date(Epoch(l.leap)); }
         for &d in dates { out.line("offset").date(Epoch(Scale::Utc(&utc).offset_from_tai(d))); }
         out.0
-    })))
+    }).map_err(said)))
 }
 
 /// The instant of a time code of kind 0: unsegmented, 1: with days, 2: with a year or 3: of ISO 8601 in UTC, as text or an error like above. `epoch` is null or the epoch of the agency: seconds and attoseconds, or for kind 1 its
@@ -50,7 +50,7 @@ pub unsafe extern "C" fn orekit_rs_time_code(ctx: &Context, kind: i32, preamble:
 pub unsafe extern "C" fn orekit_rs_uncompress(file: *const u8, len: usize, out: *mut u8, room: usize) -> i64 {
     let (content, status) = match uncompress(unsafe { slice::from_raw_parts(file, len) }) {
         Ok(content) => { let n = content.len() as i64; (content, n) }
-        Err(why) => ([why.as_bytes(), &[0]].concat(), -1),
+        Err(why) => ([said(why).as_bytes(), &[0]].concat(), -1),
     };
     unsafe { std::ptr::copy_nonoverlapping(content.as_ptr(), out, content.len().min(room)) };
     status

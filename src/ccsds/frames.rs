@@ -110,7 +110,7 @@ impl<'a> Names<'a> {
             "GRC" => EarthFrame::ItrfEquinox,
             "ITRF" | "FIXED_EARTH" | "WGS84" => EarthFrame::Realization(ItrfVersion::I2020),
             name => {
-                let version = name.strip_prefix("ITRF").and_then(|year| ItrfVersion::from_year(year.parse().ok()?));
+                let version = name.strip_prefix("ITRF").and_then(|year| ItrfVersion::from_year(year.parse().ok()?).ok());
                 EarthFrame::Realization(version.ok_or_else(|| invalid(name))?)
             }
         };

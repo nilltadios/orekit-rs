@@ -1,6 +1,6 @@
 //! Gravity field files in the SHM format of GFZ, the GRGS format, and those of the EGM and SHA models.
 use super::{blank, complete, first_missing, has_room, incomplete, index, no_term, number, other_date, put, wanted, word, words, GravityFile, Part, Spans, TideSystem, Varying};
-use crate::errors::{Error, Orekit};
+use crate::errors::Error;
 use crate::gnss::Lines;
 use crate::reading::Reading;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_YEAR};

@@ -37,3 +37,9 @@ pub mod vector;
 
 pub use rotation::{Convention, Rotation};
 pub use vector::Vector3;
+
+/// Refuses values that do not grow from each to the next, as Hipparchus does.
+pub(crate) fn rising(all: &[f64]) -> Result<(), crate::errors::Error> {
+    let Some(i) = (1..all.len()).find(|&i| all[i] <= all[i - 1]) else { return Ok(()) };
+    Err(crate::errors::Error::new(crate::errors::Hipparchus::NotStrictlyIncreasingSequence, [all[i].into(), all[i - 1].into(), i.into(), (i - 1).into()]))
+}

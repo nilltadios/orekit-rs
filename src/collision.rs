@@ -215,7 +215,7 @@ fn state<'a>(object: &'a Object, date: Epoch, earth: &Earth) -> Result<(&'a str,
         "GRC" => ("GCRF", Some(EarthFrame::ItrfEquinox)),
         "ITRF" | "FIXED_EARTH" | "WGS84" => ("GCRF", Some(EarthFrame::Realization(ItrfVersion::I2020))),
         _ => {
-            let version = name.strip_prefix("ITRF").and_then(|year| ItrfVersion::from_year(year.parse().ok()?));
+            let version = name.strip_prefix("ITRF").and_then(|year| ItrfVersion::from_year(year.parse().ok()?).ok());
             ("GCRF", Some(EarthFrame::Realization(version.ok_or("unknown reference frame")?)))
         }
     };

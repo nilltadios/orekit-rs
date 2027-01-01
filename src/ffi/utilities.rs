@@ -109,7 +109,7 @@ pub unsafe extern "C" fn orekit_rs_trend_polynomial(trend: &TrendIn, combined: u
 /// `cs` must point to that many pairs.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_normalization(degree: usize, order: usize, normalize: i32, cs: *mut [f64; 2]) -> i32 {
-    let Some(factors) = normalization::factors(degree, order) else { return 1 };
+    let Ok(factors) = normalization::factors(degree, order) else { return 1 };
     let factors = factors.concat();
     for (cs, f) in unsafe { slice::from_raw_parts_mut(cs, factors.len()) }.iter_mut().zip(factors) { *cs = cs.map(|c| if normalize != 0 { c / f } else { c * f }); }
     0

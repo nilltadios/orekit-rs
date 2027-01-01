@@ -33,14 +33,15 @@ fn answer(ctx: &Context, name: &str, q: &[&str], out: &mut Lines) -> Option<()> 
     let offset = |i: usize| Some(TimeOffset { seconds: long(i)?, attos: long(i + 1)? });
     let reading = |i: usize| Some(DateTime { date: Date::from_j2000_day(whole(i)?), hour: whole(i + 1)?, minute: whole(i + 2)?, second: offset(i + 3)? });
     let clock = |i: usize| scale(ctx, whole(i)?, &|_| 0.0);
+    let refused = |out: &mut Lines, e| { out.text(errors::line(e, None)); };
     match name {
         "day" => { let d = Date::from_j2000_day(whole(0)?); out.whole(&[d.year, d.month, d.day, d.j2000_day(), d.mjd(), d.day_of_year(), d.week(), d.day_of_week()]).text(d); }
         "calendar" | "week" | "day of year" => {
             let (year, a) = (whole(0)?, whole(1)?);
             let date = match name { "calendar" => Date::new(year, a, whole(2)?), "week" => Date::from_week(year, a, whole(2)?), _ => Date::from_day_of_year(year, a) };
-            match date { Ok(d) => { out.text(d.j2000_day()); } Err(e) => errors::keep(e) }
+            match date { Ok(d) => { out.text(d.j2000_day()); } Err(e) => refused(out, e) }
         }
-        "month" => if let Some(m) = parse_month(q.first()?) { out.text(m).text(month_name(m)?); },
+        "month" => match parse_month(q.first()?) { Ok(m) => { out.text(m).text(month_name(m)?); } Err(e) => refused(out, e) },
         "date" => {
             let (clock, date, zone, decimals) = (clock(0)?, Epoch(offset(1)?), whole(3)?, whole(4)? as u32);
             let (t, minute) = (date.reading(clock), clock.minute_duration(date));
@@ -48,26 +49,28 @@ fn answer(ctx: &Context, name: &str, q: &[&str], out: &mut Lines) -> Option<()> 
             if date.is_finite() {
                 let ahead = date.reading_ahead(clock, zone);
                 out.text(ahead.text() + &zone_text(zone)).text(ahead.rounded_text(minute, 3) + &zone_text(zone)).text(ahead.rfc3339(zone));
-                if let Some((s, n)) = date.unix_nanoseconds(clock) { out.text(s).text(n); }
+                if let Ok((s, n)) = date.unix_nanoseconds(clock) { out.text(s).text(n); }
             }
         }
-        "unix" => if let Some(date) = Epoch::from_unix(offset(1)?, clock(0)?) { out.date(date); },
+        "unix" => match Epoch::from_unix(offset(1)?, clock(0)?) { Ok(date) => { out.date(date); } Err(e) => refused(out, e) },
         "julian date" => { out.date(Epoch::from_julian_date_by(whole(2)?, real(3)?, clock(0)?, clock(1)?)); }
         "year" => { let year = real(0)?; out.date(FieldEpoch::<f64>::from_julian_epoch(year).date).date(Epoch::from_besselian_epoch(year)); }
         "gnss date" => {
             let system = *[Calendar::Gps, Calendar::Galileo, Calendar::Beidou, Calendar::Navic].get(whole(0)? as usize)?;
-            if let Ok(d) = GnssDate::new(whole(1)?, real(2)?, system, Some(whole(3)?)) { out.text(d.week).number(&[d.seconds]).date(d.date); }
+            match GnssDate::new(whole(1)?, real(2)?, system, Some(whole(3)?)) { Ok(d) => { out.text(d.week).number(&[d.seconds]).date(d.date); } Err(e) => refused(out, e) }
         }
-        "decimal" => if let Some(t) = TimeOffset::parse_any(q.first()?) { out.date(Epoch(t)); },
-        "apparent" => if let Some(d) = FieldEpoch::<f64>::from_apparent(&Epoch(offset(1)?).into(), real(3)?, clock(0)?) { out.date(d.date); },
+        "decimal" => match TimeOffset::parse_any(q.first()?) { Ok(t) => { out.date(Epoch(t)); } Err(e) => refused(out, e) },
+        "apparent" => match FieldEpoch::<f64>::from_apparent(&Epoch(offset(1)?).into(), real(3)?, clock(0)?) { Ok(d) => { out.date(d.date); } Err(e) => refused(out, e) },
         "clocks" => { let date = Epoch(offset(2)?); out.number(&[(clock(0)?.offset_from_tai(date) - clock(1)?.offset_from_tai(date)).to_f64()]); }
-        "later" => { let t = reading(0)?.later_by(long(5)?, *UNITS.get(whole(6)? as usize)?); out.whole(&[t.date.j2000_day(), t.hour, t.minute]).date(Epoch(t.second)); }
-        "shifted" => if let Some(t) = reading(0)?.later(TimeOffset::from_f64(real(5)?)) { out.whole(&[t.date.j2000_day(), t.hour, t.minute]).date(Epoch(t.second)); },
+        "later" | "shifted" => {
+            let later = if name == "later" { reading(0)?.later_by(long(5)?, *UNITS.get(whole(6)? as usize)?) } else { reading(0)?.later(TimeOffset::from_f64(real(5)?)) };
+            match later { Ok(t) => { out.whole(&[t.date.j2000_day(), t.hour, t.minute]).date(Epoch(t.second)); } Err(e) => refused(out, e) }
+        }
         "since" => {
             let (a, from, b, other, unit) = (reading(0)?, whole(5)?, reading(6)?, whole(11)?, *UNITS.get(whole(12)? as usize)?);
             out.number(&[a.since(from, &b, other)]).text(a.since_in(from, &b, other, unit));
         }
-        "duration" => if let Some(t) = duration_text(real(0)?) { out.text(t); },
+        "duration" => match duration_text(real(0)?) { Ok(t) => { out.text(t); } Err(e) => refused(out, e) },
         "interval" => {
             let [a, b, c, d] = [0, 2, 4, 6].map(|i| offset(i).map(Epoch));
             let (one, other) = (Interval::new(a?, b?), Interval::new(c?, d?));
@@ -77,7 +80,7 @@ fn answer(ctx: &Context, name: &str, q: &[&str], out: &mut Lines) -> Option<()> 
         "moving" => {
             let samples: Vec<_> = (4..q.len()).step_by(4).map(|i| Some(Moving { at: Epoch(offset(i)?).into(), value: real(i + 2)?, rate: real(i + 3)? })).collect::<Option<_>>()?;
             let rules = Interpolation { points: whole(0)? as usize, threshold: real(1)? };
-            if let Some(m) = Moving::<f64>::interpolate(&samples, &Epoch(offset(2)?).into(), &rules) { out.number(&[m.value, m.rate]); }
+            match Moving::<f64>::interpolate(&samples, &Epoch(offset(2)?).into(), &rules) { Ok(m) => { out.number(&[m.value, m.rate]); } Err(e) => refused(out, e) }
         }
         _ => return None,
     }

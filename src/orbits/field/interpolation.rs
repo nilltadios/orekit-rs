@@ -16,11 +16,11 @@ impl<T: Scalar> FieldOrbit<T> {
     /// if two of them have the same date, or if any two samples in a row have different central bodies.
     pub fn interpolate(samples: &[Self], at: &FieldEpoch<T>, rules: &Interpolation, derivatives: usize) -> Result<Self, Error> {
         if let Some([a, b]) = samples.array_windows().find(|[a, b]| a.mu.value() != b.mu.value()) { return Err(Error::new(Orekit::OrbitsMusMismatch, [a.mu.value().into(), b.mu.value().into()])); }
-        let near = rules.neighbors(samples, at.date, |s| s.at.date).ok_or_else(|| Error::told("no samples near this date"))?;
+        let near = rules.neighbors(samples, at.date, |s| s.at.date)?;
         let &Self { variables, mu, .. } = near.first().ok_or_else(|| Error::told("no samples near this date"))?;
         if variables == Variables::Cartesian {
             let places = near.iter().map(Self::stamped).collect::<Result<Vec<_>, _>>()?;
-            let found = StampedPlace::interpolate(&places, at, &Interpolation { points: near.len(), ..*rules }, derivatives).ok_or_else(|| Error::told("no samples near this date"))?;
+            let found = StampedPlace::interpolate(&places, at, &Interpolation { points: near.len(), ..*rules }, derivatives)?;
             return Self::from_place(variables, found.place, *at, mu);
         }
         let with_rates = near.iter().all(|orbit| orbit.forced);

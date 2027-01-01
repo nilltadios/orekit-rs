@@ -1,5 +1,6 @@
 //! Clock models whose terms are parameters with names, as Orekit has all of them.
 use super::{Clock, Offset, Samples, When};
+use crate::errors::{Error, Orekit};
 use crate::math::gradient::Gradient;
 use crate::parameters::{Driver, Drivers};
 use crate::time::Epoch;
@@ -11,15 +12,6 @@ pub fn term_suffix(term: usize) -> String {
 
 /// Size of a small change of a term.
 const SCALE: f64 = 1.0 / 1024.0;
-
-/// Why a model cannot be made.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Unusable {
-    /// A polynomial without a reference date, which has the parameter with this name, needs exactly one term.
-    NoReference(String),
-    /// A term has the first name but should have the second one.
-    Name(String, String),
-}
 
 /// A clock model by the numbers that its parameters have among some [`Drivers`]. Models may have parameters in common.
 #[derive(Clone, Debug)]
@@ -77,10 +69,12 @@ impl Clock<Term> {
         }
     }
 
-    /// The offset with derivatives, for which `variable` tells what a term is now. None where the model has no offset or Orekit has no derivatives of it: if a polynomial has no terms or no reference date, which one with a single
+    /// The offset with derivatives, for which `variable` tells what a term is now. An error where the model has no offset or Orekit has no derivatives of it: if a polynomial has no terms or no reference date, which one with a single
     /// term does not need otherwise (F407 in `docs/UPSTREAM-FINDINGS.md`), or if any with more terms has none, also where another model counts.
-    pub fn offset_with_derivatives<const N: usize>(&self, at: &When<Gradient<N>>, variable: &impl Fn(&Term) -> Gradient<N>) -> Option<Offset<Gradient<N>>> {
-        if self.has_dates() && self.is_complete(at.date) { self.offset_by(at, variable) } else { None }
+    pub fn offset_with_derivatives<const N: usize>(&self, at: &When<Gradient<N>>, variable: &impl Fn(&Term) -> Gradient<N>) -> Result<Offset<Gradient<N>>, Error> {
+        if !self.has_dates() { return Err(super::undated()); }
+        if !self.is_complete(at.date) { return Err(Error::unchecked("derivatives of a polynomial without terms or without a reference date")); }
+        self.offset_by(at, variable)
     }
 
     /// Whether all polynomials that count at this date have a reference date, which is that of the first term.
@@ -101,9 +95,9 @@ impl Model {
     /// The name of its parameter is always `a0`, so that all models of this kind in an orbit determination have the same offset.
     pub fn constant(all: &mut Drivers, offset: f64) -> Self { Self::Constant(all.insert(Driver::of("a0", 0.0, SCALE, Driver::FREE).with(offset))) }
 
-    /// A polynomial of the time since a date, which a single term does not need. The names of the parameters begin with that of the clock.
-    pub fn polynomial(all: &mut Drivers, reference: Option<Epoch>, name: &str, terms: &[f64]) -> Result<Self, Unusable> {
-        if reference.is_none() && terms.len() != 1 { return Err(Unusable::NoReference(name.to_owned() + &term_suffix(0))); }
+    /// A polynomial of the time since a date, which only a single term does not need. The names of the parameters begin with that of the clock.
+    pub fn polynomial(all: &mut Drivers, reference: Option<Epoch>, name: &str, terms: &[f64]) -> Result<Self, Error> {
+        if reference.is_none() && terms.len() != 1 { return Err(Error::new(Orekit::NoReferenceDateForParameter, [(name.to_owned() + &term_suffix(0)).into()])); }
         let reference_date = Some(reference.unwrap_or(Epoch::J2000_TAI));
         let mut insert = |(i, &value): (usize, &f64)| {
             let mut term = driver(name, i).with(value);
@@ -117,12 +111,12 @@ impl Model {
     pub fn of_participant(all: &mut Drivers, name: &str) -> Self { Self::Polynomial((0..3).map(|i| all.insert(driver(name, i))).collect()) }
 
     /// A polynomial whose parameters are there already, with the names that they have in Orekit.
-    pub fn from_parameters(all: &Drivers, terms: Vec<usize>) -> Result<Self, Unusable> {
+    pub fn from_parameters(all: &Drivers, terms: Vec<usize>) -> Result<Self, Error> {
         let first = terms.first().map_or("", |&id| &all[id].name);
         let name = first.strip_suffix(&term_suffix(0)).unwrap_or(first);
         for (i, &id) in terms.iter().enumerate() {
             let wanted = name.to_owned() + &term_suffix(i);
-            if all[id].name != wanted { return Err(Unusable::Name(all[id].name.clone(), wanted)); }
+            if all[id].name != wanted { return Err(Error::new(Orekit::UnsupportedParameterName, [all[id].name.as_str().into(), wanted.into()])); }
         }
         Ok(Self::Polynomial(terms))
     }
@@ -169,16 +163,16 @@ impl Model {
     }
 
     /// First and last date, see [`Clock::validity`]. That of a constant or a polynomial is the one of its first parameter.
-    pub fn validity(&self, all: &Drivers) -> Option<[Epoch; 2]> {
+    pub fn validity(&self, all: &Drivers) -> Result<[Epoch; 2], Error> {
         match self {
-            Self::Constant(id) => Some(all[*id].validity),
-            Self::Polynomial(terms) => terms.first().map(|&id| all[id].validity),
-            Self::Sampled(samples) => samples.validity(),
+            Self::Constant(id) => Ok(all[*id].validity),
+            Self::Polynomial(terms) => terms.first().map(|&id| all[id].validity).ok_or_else(|| Error::unchecked("the validity of a polynomial without terms")),
+            Self::Sampled(samples) => Ok(samples.validity()),
             // only the spans count here
             Self::Aggregated(_) => self.clock(all, &|_| None).validity(),
             Self::Sum(pair) | Self::Difference(pair) => {
                 let ([a, b], [c, d]) = (pair[0].validity(all)?, pair[1].validity(all)?);
-                Some([a.max(c), b.min(d)])
+                Ok([a.max(c), b.min(d)])
             }
         }
     }
@@ -194,8 +188,8 @@ mod tests {
         let Ok(Model::Polynomial(terms)) = Model::polynomial(&mut all, Some(Epoch::J2000), "GRSM", &[1.0, 2.0, 3.0, 4.0]) else { panic!() };
         assert_eq!(terms.iter().map(|&id| all[id].name.as_str()).collect::<Vec<_>>(), ["GRSM-clock-bias", "GRSM-clock-drift", "GRSM-clock-acceleration", "GRSM-clock-term-3"]);
         assert!(Model::from_parameters(&all, terms.clone()).is_ok());
-        assert_eq!(Model::from_parameters(&all, vec![terms[0], terms[2]]).unwrap_err(), Unusable::Name("GRSM-clock-acceleration".into(), "GRSM-clock-drift".into()));
-        assert_eq!(Model::polynomial(&mut all, None, "x", &[1.0, 2.0]).unwrap_err(), Unusable::NoReference("x-clock-bias".into()));
+        assert_eq!(Model::from_parameters(&all, vec![terms[0], terms[2]]).unwrap_err().to_string(), "unsupported parameter name GRSM-clock-acceleration, supported names: GRSM-clock-drift");
+        assert_eq!(Model::polynomial(&mut all, None, "x", &[1.0, 2.0]).unwrap_err(), Error::new(Orekit::NoReferenceDateForParameter, ["x-clock-bias".into()]));
         let model = Model::Polynomial(terms.clone());
         assert_eq!((model.term(&all, 1), model.term(&all, 3)), (Some(terms[1]), None));
     }
@@ -217,12 +211,12 @@ mod tests {
         assert_eq!(clock.offset_by::<f64>(&Epoch::J2000.shifted(2.0).into(), &|t| t.now(&[5.0])).unwrap().bias, 23.0);
         // a single term without a date
         let one = { let id = Model::of_participant(&mut all, "one").parameters()[0]; Model::from_parameters(&all, vec![id]) }.unwrap().read(&all, &|_| None).clock;
-        assert_eq!((one.offset_by::<f64>(&Epoch::J2000.into(), &|t| t.value).unwrap().bias, one.offset_with_derivatives(&Epoch::J2000.into(), &gradient)), (0.0, None));
+        assert_eq!((one.offset_by::<f64>(&Epoch::J2000.into(), &|t| t.value).unwrap().bias, one.offset_with_derivatives(&Epoch::J2000.into(), &gradient).is_err()), (0.0, true));
         // no derivatives as long as any reference date is missing
         let mut spans = vec![(Epoch::PAST_INFINITY, Some(model.clone()))];
         spans.push((Epoch::J2000.shifted(9.0), Some(Model::of_participant(&mut all, "station"))));
         let clock = Model::Aggregated(spans).read(&all, &|_| None).clock;
-        assert!(clock.offset_by::<f64>(&Epoch::J2000.into(), &|t| t.value).is_some());
-        assert!(clock.offset_with_derivatives(&Epoch::J2000.into(), &gradient).is_none());
+        assert!(clock.offset_by::<f64>(&Epoch::J2000.into(), &|t| t.value).is_ok());
+        assert!(clock.offset_with_derivatives(&Epoch::J2000.into(), &gradient).unwrap_err().is(Orekit::NoReferenceDateForParameter));
     }
 }

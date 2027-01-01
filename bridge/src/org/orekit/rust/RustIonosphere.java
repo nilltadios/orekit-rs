@@ -16,7 +16,7 @@ public final class RustIonosphere {
     public enum Interpolation { NEAREST_MAP, SIMPLE_LINEAR, ROTATED_LINEAR }
     public enum Version { GALILEO, ITU }
 
-    private static final MethodHandle KLOBUCHAR_PARSE = Native.bind("orekit_rs_klobuchar_parse", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle KLOBUCHAR_PARSE = Native.bind("orekit_rs_klobuchar_parse", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle KLOBUCHAR = Native.bind("orekit_rs_klobuchar", FunctionDescriptor.ofVoid(ADDRESS, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle KLOBUCHAR_PATH = Native.bind("orekit_rs_klobuchar_path", FunctionDescriptor.ofVoid(ADDRESS, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle IONEX_NEW = Native.bind("orekit_rs_ionex_new", FunctionDescriptor.of(ADDRESS));
@@ -42,7 +42,7 @@ public final class RustIonosphere {
     public static double[] klobuchar(byte[] text, String file, RustReading how) throws IOException {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(JAVA_DOUBLE, 8);
-            line((long) KLOBUCHAR_PARSE.invokeExact(arena.allocateFrom(JAVA_BYTE, text), (long) text.length, out, RustReading.handle(how)), file);
+            if ((int) KLOBUCHAR_PARSE.invokeExact(arena.allocateFrom(JAVA_BYTE, text), (long) text.length, out, RustReading.handle(how)) != 0) throw RustErrors.refusal(null, file);
             return out.toArray(JAVA_DOUBLE);
         } catch (IOException e) { throw e; } catch (Throwable t) { throw wrap(t); }
     }

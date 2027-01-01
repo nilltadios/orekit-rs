@@ -1,4 +1,5 @@
 //! Polynomials as they are printed in the IERS conventions.
+use crate::errors::Error;
 use crate::math::fast;
 
 /// Largest power that is accepted; Orekit makes room for any that a file names, until its memory ends.
@@ -28,24 +29,24 @@ pub struct Polynomial { pub variable: char, pub unit: PolynomialUnit }
 impl Polynomial {
     /// The coefficients by increasing power, up to the first text that is no term; `None` if there is not a single one. The last of several terms with the same power counts.
     /// An error for numbers that cannot be read, such as a lone point.
-    pub fn read(&self, text: &str) -> Result<Option<Vec<f64>>, String> {
+    pub fn read(&self, text: &str) -> Result<Option<Vec<f64>>, Error> {
         let mut rest = text;
         let mut terms = Vec::new();
         while let Some((coefficient, power, after)) = self.term(rest)? { terms.push((coefficient, power)); rest = after; }
         let Some(degree) = terms.iter().map(|t| t.1).max().filter(|&d| d >= 0) else { return Ok(None) };
-        if degree > LARGEST || terms.iter().any(|t| t.1 < 0) { return Err(format!("cannot read the powers of {text}")); }
+        if degree > LARGEST || terms.iter().any(|t| t.1 < 0) { return Err(Error::unchecked(format!("cannot read the powers of {text}"))); }
         let mut all = vec![0.0; degree as usize + 1];
         for (coefficient, power) in terms { all[power as usize] = coefficient; }
         Ok(Some(all))
     }
 
     /// The first term with its power, and what comes after it.
-    fn term<'t>(&self, text: &'t str) -> Result<Option<(f64, i32, &'t str)>, String> {
+    fn term<'t>(&self, text: &'t str) -> Result<Option<(f64, i32, &'t str)>, Error> {
         let text = blanks(text);
         let (sign, text) = match (one_of(text, &["-", "\u{2212}"]), text.strip_prefix('+')) { (Some(after), _) => (-1.0, after), (_, Some(after)) => (1.0, after), _ => (1.0, text) };
         let text = blanks(text);
         let Some((number, unit, after)) = coefficient(text) else { return Ok(None) };
-        let value: f64 = number.parse().map_err(|_| format!("cannot read the number {number}"))?;
+        let value: f64 = number.parse().map_err(|_| Error::unchecked(format!("cannot read the number {number}")))?;
         let (power, after) = self.power(blanks(after));
         Ok(Some((sign * (value * unit.unwrap_or(self.unit).factor()), power, after)))
     }

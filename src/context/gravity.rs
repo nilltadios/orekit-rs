@@ -1,9 +1,10 @@
 //! Gravity fields and ocean tides.
 use super::{locked, names, Named, Outcome, Source};
 use crate::data::{Data, Stop};
+use crate::errors::{Error, Orekit, Part};
 use crate::propagation::{GravityFile, GravityFormat, TideSystem};
 use crate::reading::Reading;
-use crate::tides::{read_amplitudes, Load, NoWaves, Waves};
+use crate::tides::{read_amplitudes, Load, Waves};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -53,7 +54,7 @@ impl GravityFields {
                         **kept.borrow_mut() = None;
                         let read = GravityFile::read_raw(reader.format, &file.content, most, orders, reader.missing, how);
                         // for a line of such a file Orekit has an exception of the kind that keeps it from reading the other files of a folder
-                        let breaks = reader.format == GravityFormat::Grgs && read.as_ref().is_err_and(|why| why.starts_with("cannot read line"));
+                        let breaks = reader.format == GravityFormat::Grgs && read.as_ref().is_err_and(|e| e.is(Orekit::UnableToParseLineInFile));
                         let mut field = file.closed(read, how).map_err(|e| match e { Stop::File(why) if breaks => Stop::Place(why), e => e })?;
                         if matches!(reader.format, GravityFormat::Egm | GravityFormat::EgmWgs84) { field.tides = TideSystem::of_egm(&file.path); }
                         **kept.borrow_mut() = Some(field);
@@ -62,7 +63,7 @@ impl GravityFields {
                 }
                 if let Some(file) = kept && file.degree >= degree && file.order >= order { return file.limited(degree, order, normalized); }
             }
-            Err(format!("there is no gravity field up to degree {degree} and order {order}"))
+            Err(Orekit::NoGravityFieldDataLoaded.into())
         })
     }
 
@@ -79,8 +80,9 @@ impl GravityFields {
                     Err(why) => { if how.is_strict() { readers.clear(); } return Err(why); }
                 }
             }
-            for reader in readers.iter_mut() { if let Some(waves) = reader.read(data, degree, order, how)? { return Ok(waves); } }
-            Err(format!("there are no ocean tides up to degree {degree} and order {order}"))
+            let mut short = None;
+            for reader in readers.iter_mut() { if let Some(waves) = reader.read(data, degree, order, how, &mut short)? { return Ok(waves); } }
+            Err(short.unwrap_or_else(|| Orekit::NoOceanTideDataLoaded.into()))
         })
     }
 }
@@ -89,17 +91,22 @@ impl GravityFields {
 struct TideReader { heights: Option<(Load, HashMap<i32, f64>)>, kept: Option<Arc<Waves>> }
 
 impl TideReader {
-    fn read(&mut self, data: &Data, degree: usize, order: usize, how: &mut Reading) -> Outcome<Option<Arc<Waves>>> {
+    /// The first file that is only too small is left in `short`.
+    fn read(&mut self, data: &Data, degree: usize, order: usize, how: &mut Reading, short: &mut Option<Error>) -> Outcome<Option<Arc<Waves>>> {
         let Self { heights, kept } = self;
         let fits = |kept: &Option<Arc<Waves>>| kept.as_ref().is_some_and(|w| w.ends_at(degree, order));
         if fits(kept) { data.nothing(how).map_err(Stop::why)?; } else {
             let kept = std::cell::RefCell::new(&mut *kept);
             data.each(if heights.is_some() { names::tide_heights } else { names::tide_coefficients }, how, |file, how| {
                 **kept.borrow_mut() = None;
-                let read = match &heights { None => Waves::read_coefficients(&file.text(), degree, order), Some((load, amplitudes)) => Waves::read_heights(&file.text(), degree, order, *load, amplitudes) };
+                let read = match &heights { None => Waves::read_coefficients(&file.text(), degree, order, how), Some((load, amplitudes)) => Waves::read_heights(&file.text(), degree, order, *load, amplitudes, how) };
                 // nothing is wrong with a file that is only too small
-                if how.is_strict() && file.damage.is_none() && matches!(read, Err(NoWaves::Short(_))) { return Err(Stop::Unfit); }
-                **kept.borrow_mut() = Some(Arc::new(file.closed(read.map_err(String::from), how)?));
+                let is_short = |e: &Error| e.is(Orekit::OceanTideDataDegreeOrderLimits) || e.is(Orekit::OceanTideLoadDeformationLimits);
+                if how.is_strict() && file.damage.is_none() && let Err(e) = &read && is_short(e) {
+                    short.get_or_insert_with(|| e.clone().in_file(&file.path));
+                    return Err(Stop::Unfit);
+                }
+                **kept.borrow_mut() = Some(Arc::new(file.closed(read, how)?));
                 Ok(())
             }, |_, ()| !fits(*kept.borrow())).map_err(Stop::why)?;
         }
@@ -111,7 +118,7 @@ impl TideReader {
 fn amplitudes(data: &Data, how: &mut Reading) -> Outcome<HashMap<i32, f64>> {
     let mut all = HashMap::new();
     data.each(names::tide_amplitudes, how, |file, how| {
-        let read = Some(read_amplitudes(&file.text())).filter(|a| !a.is_empty()).ok_or_else(|| "there are no amplitudes of ocean tides".into());
+        let read = Some(read_amplitudes(&file.text())).filter(|a| !a.is_empty()).ok_or_else(|| Error::new(Orekit::NotASupportedIersDataFile, [Part::File]));
         file.closed(read, how)
     }, |_, found| { all = found; false }).map_err(Stop::why)?;
     Ok(all)

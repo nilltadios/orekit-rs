@@ -1,6 +1,7 @@
 //! Sums of periodic terms (Poisson series) from tables of the user.
 use super::arguments::lines;
 use super::polynomial::{blanks, is_blank, Polynomial};
+use crate::errors::{Error, Orekit, Part};
 use crate::frames::poisson::{polynomial, polynomial_rate, Arguments};
 use crate::math::fast;
 use crate::tessellation::java_map;
@@ -57,15 +58,15 @@ impl Kind {
 }
 
 impl Columns {
-    fn kinds(&self) -> Result<Vec<Kind>, String> {
-        if self.gamma.is_some() && self.doodson.is_some() { return Err("a table cannot have both the sidereal time and Doodson multipliers".into()); }
+    fn kinds(&self) -> Result<Vec<Kind>, Error> {
+        if self.gamma.is_some() && self.doodson.is_some() { return Err(Orekit::CannotParseBothTauAndGamma.into()); }
         let mut kinds = vec![Kind::Any; self.total];
         let blocks = [(self.optional, 1, Kind::Optional), (self.gamma, 1, Kind::Integer), (self.doodson.map(|d| d.0), 6, Kind::Integer), (self.doodson.map(|d| d.1), 1, Kind::Doodson),
             (self.delaunay, 5, Kind::Integer), (self.planetary, 9, Kind::Integer)];
         let amplitudes = self.sin_cos.iter().flatten().flatten().map(|a| (Some(a.0), 1, Kind::Real));
         for (first, count, kind) in blocks.into_iter().chain(amplitudes) {
             let Some(first) = first else { continue };
-            let columns = first.checked_sub(1).and_then(|k| kinds.get_mut(k..k + count)).ok_or_else(|| format!("there is no column {first} for so many values"))?;
+            let columns = first.checked_sub(1).and_then(|k| kinds.get_mut(k..k + count)).ok_or_else(|| Error::unchecked(format!("there is no column {first} for so many values")))?;
             columns.fill(kind);
         }
         Ok(kinds)
@@ -73,27 +74,29 @@ impl Columns {
 
     /// Reads a table. Lines that have not the right columns are skipped, as are titles; the title of a part (`j = 1 Number of terms = 253`) says how many amplitudes it must have,
     /// and after one with `j = 0` the lines must be numbered in their first column.
-    pub fn read(&self, text: &str) -> Result<PoissonSeries, String> {
+    pub fn read(&self, text: &str) -> Result<PoissonSeries, Error> {
         let kinds = self.kinds()?;
+        let unsupported = || Error::new(Orekit::NotASupportedIersDataFile, [Part::File]);
         let mut polynomial = self.polynomial.is_none().then(Vec::new);
         let (mut number, mut announced, mut count, mut degree) = (None::<i32>, -1, 0, 0);
         let (mut keys, mut terms, mut known) = (Vec::new(), Vec::new(), HashMap::new());
         for (i, line) in lines(text).enumerate() {
             let line = line.replace('\u{2212}', "-");
-            let wrong = |what: &str| format!("line {}: {what}: {line}", i + 1);
+            let wrong = || Error::new(Orekit::UnableToParseLineInFile, [(i + 1).into(), Part::File, line.as_str().into()]);
+            let unchecked = |what: &str| Error::unchecked(format!("line {}: {what}: {line}", i + 1));
             if let Some(fields) = fields(&line, &kinds) {
                 if let Some(n) = number.as_mut() {
-                    if fields[0].parse() != Ok(*n) { return Err(wrong(&format!("this should be number {n}"))); }
+                    if fields[0].parse::<i32>().map_err(|_| unchecked("cannot read its number"))? != *n { return Err(wrong()); }
                     *n += 1;
                 }
-                let multipliers = self.multipliers(&fields).map_err(wrong)?;
-                let key = key(&multipliers).ok_or_else(|| wrong("the multipliers are too large or too many"))?;
-                if multipliers[0] != 0 && multipliers[6..] != [0; 9] { return Err(wrong("the sidereal time and planets cannot be in one term")); }
+                let multipliers = self.multipliers(&fields).map_err(|e| e.map_or_else(wrong, unchecked))?;
+                let key = key(&multipliers).ok_or_else(|| unchecked("the multipliers are too large or too many"))?;
+                if multipliers[0] != 0 && multipliers[6..] != [0; 9] { return Err(unchecked("the sidereal time and planets cannot be in one term")); }
                 let mut amplitudes = Vec::new();
                 for (d, columns) in self.sin_cos.iter().enumerate() {
                     let mut pair = [0.0; 2];
                     for (value, column) in pair.iter_mut().zip(columns) {
-                        if let &Some((k, factor)) = column { *value = factor * fields[k - 1].parse::<f64>().map_err(|_| wrong("cannot read an amplitude"))?; }
+                        if let &Some((k, factor)) = column { *value = factor * fields[k - 1].parse::<f64>().map_err(|_| unchecked("cannot read an amplitude"))?; }
                     }
                     if pair != [0.0; 2] { amplitudes.push((degree as usize + d, pair)); }
                 }
@@ -102,29 +105,30 @@ impl Columns {
                 let k = *known.entry(key).or_insert_with(|| { keys.push(key); terms.push(Term { multipliers, amplitudes: vec![Vec::new()] }); terms.len() - 1 });
                 for (d, pair) in amplitudes { terms[k].add(0, d, pair); }
             } else if let Some((next, terms)) = title(&line) {
-                let (next, terms) = next.parse::<i32>().ok().zip(terms.parse().ok()).ok_or_else(|| wrong("cannot read a number"))?;
-                if next != degree + 1 && (degree, next) != (0, 0) { return Err(wrong(&format!("the part j = {} is missing", degree + 1))); }
-                if next == 0 { number = Some(1); } else if count != announced { return Err(wrong(&format!("there are {count} amplitudes before this line and not {announced}"))); }
+                let whole = |n: &str| n.parse::<i32>().map_err(|_| unchecked("cannot read a number"));
+                let next = whole(next)?;
+                if next != degree + 1 && (degree, next) != (0, 0) { return Err(Error::new(Orekit::MissingSerieJInFile, [(degree + 1).into(), Part::File, (i + 1).into()])); }
+                if next == 0 { number = Some(1); } else if count != announced { return Err(unsupported()); }
+                let terms = whole(terms)?;
                 (announced, count, degree) = (terms, 0, next);
-            } else if let (None, Some(form)) = (&polynomial, &self.polynomial) { polynomial = form.read(&line).map_err(|e| wrong(&e))?; }
+            } else if let (None, Some(form)) = (&polynomial, &self.polynomial) { polynomial = form.read(&line)?; }
         }
-        let Some(polynomial) = polynomial else { return Err("there is no polynomial".into()) };
-        if terms.is_empty() { return Err("there are no terms".into()); }
-        if announced > 0 && count != announced { return Err(format!("there are {count} amplitudes at the end and not {announced}")); }
+        let polynomial = polynomial.filter(|_| !terms.is_empty() && (announced <= 0 || count == announced)).ok_or_else(unsupported)?;
         Ok(PoissonSeries { polynomial, terms: in_java_order(&keys, terms) })
     }
 
-    fn multipliers(&self, fields: &[&str]) -> Result<[i32; 15], &'static str> {
-        const LARGE: &str = "cannot read an integer";
-        fn block<const N: usize>(fields: &[&str], first: usize) -> Result<[i32; N], &'static str> {
+    /// The error says what Java does not read, or nothing if the numbers do not fit together.
+    fn multipliers(&self, fields: &[&str]) -> Result<[i32; 15], Option<&'static str>> {
+        const LARGE: Option<&str> = Some("cannot read an integer");
+        fn block<const N: usize>(fields: &[&str], first: usize) -> Result<[i32; N], Option<&'static str>> {
             let mut all = [0; N];
             for (m, field) in all.iter_mut().zip(&fields[first - 1..]) { *m = field.parse().map_err(|_| LARGE)?; }
             Ok(all)
         }
-        let doodson = self.doodson.map(|(first, number)| Ok((block::<6>(fields, first)?, fields[number - 1].replace(['.', ','], "").parse::<i32>().map_err(|_| LARGE)?))).transpose()?;
+        let doodson = self.doodson.map(|(first, number)| Ok::<_, Option<&str>>((block::<6>(fields, first)?, fields[number - 1].replace(['.', ','], "").parse::<i32>().map_err(|_| LARGE)?))).transpose()?;
         let mut all = [0; 15];
         if let Some(k) = self.gamma { [all[0]] = block(fields, k)?; }
-        let delaunay: [i32; 5] = block(fields, self.delaunay.ok_or("the columns of the Delaunay arguments are not known")?)?;
+        let delaunay: [i32; 5] = block(fields, self.delaunay.ok_or(Some("the columns of the Delaunay arguments are not known"))?)?;
         all[1..6].copy_from_slice(&delaunay);
         if let Some(k) = self.planetary { all[6..].copy_from_slice(&block::<9>(fields, k)?); }
         if let Some((multipliers, number)) = doodson && number > 0 {
@@ -133,7 +137,7 @@ impl Columns {
             let [tau, l, l_prime, f, d, omega] = [all[0], all[1], all[2], all[3], all[4], all[5]];
             let sum = |a: i32, b: i32| a.wrapping_add(b);
             let other = [tau, sum(tau, sum(sum(l, f), d)), l_prime.wrapping_sub(d), l.wrapping_neg(), f.wrapping_sub(omega), l_prime.wrapping_neg()];
-            if number != doodson_number(multipliers) || number != doodson_number(other) { return Err("the Doodson number does not fit the multipliers"); }
+            if number != doodson_number(multipliers) || number != doodson_number(other) { return Err(None); }
         }
         Ok(all)
     }

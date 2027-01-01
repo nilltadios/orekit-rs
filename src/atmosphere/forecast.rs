@@ -1,9 +1,11 @@
 //! Solar and geomagnetic activity of the coming years, as NASA's Marshall Space Flight Center predicts it month by month.
-use super::dtm2000;
+use super::{dtm2000, outside};
 use super::weather::Activity;
+use crate::errors::{Error, Orekit, Part};
 use crate::gnss::Lines;
 use crate::math::fast::asinh;
-use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
+use crate::reading::Reading;
+use crate::time::{beyond, too_few, Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
 
 const MONTHS: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
@@ -46,24 +48,24 @@ fn read(line: &str) -> Option<(i32, i32, [f64; 6])> {
 impl Forecast {
     pub fn new(strength: Strength) -> Self { Self { strength, months: Vec::new(), span: None, means: Vec::new(), first_day: 0 } }
 
-    /// Adds a file. Where files overlap, the later one counts. The error is the number of a line that does not belong among the
-    /// others, or 0 if there are no predictions at all.
+    /// Adds a file. Where files overlap, the later one counts. An error if a line does not belong among the others, or if there are no predictions at all.
     ///
     /// As in Orekit, the lines before the wrong one are kept: they fill gaps between the months of the good files.
-    pub fn add(&mut self, text: &str, utc: &Utc) -> Result<(), usize> {
-        let read = self.collect(text, true, utc);
+    pub fn add(&mut self, text: &str, utc: &Utc) -> Result<(), Error> {
+        let read = self.collect(text, true, utc, &mut Reading::strict());
         self.finish(utc);
         read
     }
 
     /// The same without the averages, which [`Self::finish`] then makes once for many files. The dates of a file that is not `whole` do not count, although its months do.
-    pub(crate) fn collect(&mut self, text: &str, whole: bool, utc: &Utc) -> Result<(), usize> {
-        let read = self.read(text, utc);
+    pub(crate) fn collect(&mut self, text: &str, whole: bool, utc: &Utc, how: &mut Reading) -> Result<(), Error> {
+        let read = self.read(text, utc, how);
         if read.is_ok() && whole { self.span = self.all(); }
         read
     }
 
-    pub(crate) fn has_one_month(&self) -> bool { self.months.len() == 1 }
+    /// Orekit does not take less than two months.
+    pub(crate) fn check(&self) -> Result<(), Error> { if self.span.is_some() && self.months.len() > 1 { Ok(()) } else { Err(too_few(self.months.len(), 2)) } }
 
     pub(crate) fn finish(&mut self, utc: &Utc) {
         let Some([first, last]) = self.all().map(|d| d.map(|d| Scale::Utc(utc).to_date_time(d).date.j2000_day())) else { return };
@@ -71,14 +73,15 @@ impl Forecast {
         self.means = (first..=last).map(|day| self.centred(midnight(utc, Date::from_j2000_day(day)))).collect();
     }
 
-    fn read(&mut self, text: &str, utc: &Utc) -> Result<(), usize> {
+    fn read(&mut self, text: &str, utc: &Utc, how: &mut Reading) -> Result<(), Error> {
+        let other = || Error::new(Orekit::NotAMarshallSolarActivityFutureEstimationFile, [Part::File]);
         let k = self.strength as usize;
         let mut file = None;
-        for (i, line) in Lines(text).enumerate() {
+        for line in Lines(text) {
             let line = line.trim_matches(|c| c <= ' ');
             if line.is_empty() { continue; }
             let Some((year, month, values)) = read(line) else {
-                if file.is_some() { return Err(i + 1); }
+                if file.is_some() { return Err(how.wrong(other())); }
                 continue;
             };
             // files start half a year before they are made
@@ -89,7 +92,7 @@ impl Forecast {
                 Err(i) => self.months.insert(i, new),
             }
         }
-        if self.months.is_empty() { Err(0) } else { Ok(()) }
+        if self.months.is_empty() { Err(other()) } else { Ok(()) }
     }
 
     /// First and last month, also those before the error of a bad file, from which Orekit takes averages.
@@ -98,37 +101,46 @@ impl Forecast {
     /// First and last month.
     pub fn dates(&self) -> Option<[Epoch; 2]> { self.span }
 
-    /// The months around a date; none outside those of the files.
-    fn around(&self, date: Epoch) -> Option<[&Month; 2]> {
-        let [first, last] = self.dates()?;
-        if first == last || date < first || date > last { return None; }
+    /// The months around a date; an error outside those of the files.
+    fn around(&self, date: Epoch) -> Result<[&Month; 2], Error> {
+        let [first, last] = self.dates().ok_or_else(|| too_few(0, 2))?;
+        if self.months.len() < 2 { return Err(too_few(self.months.len(), 2)); }
+        if date < first || date > last { return Err(outside(date, [first, last])); }
         let i = (self.months.partition_point(|m| m.start <= date) - 1).min(self.months.len() - 2);
-        Some([&self.months[i], &self.months[i + 1]])
+        Ok([&self.months[i], &self.months[i + 1]])
     }
 
-    fn interpolated(&self, date: Epoch, pick: impl Fn(&Month) -> f64) -> Option<f64> {
+    fn interpolated(&self, date: Epoch, pick: impl Fn(&Month) -> f64) -> Result<f64, Error> {
         let [a, b] = self.around(date)?;
         let dt = b.start.since(a.start);
-        Some(pick(a) * (b.start.since(date) / dt) + pick(b) * (date.since(a.start) / dt))
+        Ok(pick(a) * (b.start.since(date) / dt) + pick(b) * (date.since(a.start) / dt))
     }
 
     /// F10.7 (solar flux units).
-    pub fn flux(&self, date: Epoch) -> Option<f64> { self.interpolated(date, |m| m.flux) }
-    pub fn ap(&self, date: Epoch) -> Option<f64> { self.interpolated(date, |m| m.ap) }
+    pub fn flux(&self, date: Epoch) -> Result<f64, Error> { self.interpolated(date, |m| m.flux) }
+    pub fn ap(&self, date: Epoch) -> Result<f64, Error> { self.interpolated(date, |m| m.ap) }
 
     /// When the prediction for the closest month was made.
-    pub fn file_date(&self, date: Epoch) -> Option<Date> {
+    pub fn file_date(&self, date: Epoch) -> Result<Date, Error> {
         let [a, b] = self.around(date)?;
-        Some(if date.since(a.start) < b.start.since(date) { a.file } else { b.file })
+        Ok(if date.since(a.start) < b.start.since(date) { a.file } else { b.file })
     }
 
     /// F10.7 averaged over the 81 days around a date, interpolated between the midnights next to it.
-    pub fn mean_flux(&self, utc: &Utc, date: Epoch) -> Option<f64> {
+    pub fn mean_flux(&self, utc: &Utc, date: Epoch) -> Result<f64, Error> {
         let today = Scale::Utc(utc).to_date_time(date).date;
         let [start, end] = [today, Date::from_j2000_day(today.j2000_day() + 1)].map(|d| midnight(utc, d));
-        let i = usize::try_from(today.j2000_day() - self.first_day).ok()?;
-        let [Some(a), Some(b)] = *self.means.get(i..i + 2)? else { return None };
-        Some((date.since(start) / end.since(start)) * (b - a) + a)
+        let known = |day: Epoch, i: i32| usize::try_from(today.j2000_day() - self.first_day + i).ok().and_then(|i| *self.means.get(i)?).ok_or_else(|| self.not_centred(day));
+        let (a, b) = (known(start, 0)?, known(end, 1)?);
+        Ok((date.since(start) / end.since(start)) * (b - a) + a)
+    }
+
+    /// Why there is no average around a midnight: Orekit looks for the months a second after the first of its days, and then after each month until the last day.
+    #[cold]
+    fn not_centred(&self, midnight: Epoch) -> Error {
+        let Some([first, last]) = self.all().filter(|d| d[0] != d[1]) else { return too_few(self.months.len(), 2) };
+        let start = midnight.shifted(-40.0 * JULIAN_DAY).shifted(1.0);
+        beyond(if start < first || start > last { start } else { last.shifted(1.0) }, first, last)
     }
 
     fn centred(&self, midnight: Epoch) -> Option<f64> {
@@ -150,13 +162,13 @@ impl Forecast {
     }
 
     /// Activity as NRLMSISE-00 needs it.
-    pub fn at(&self, utc: &Utc, date: Epoch) -> Option<Activity> {
-        Some(Activity { flux: self.flux(date.shifted(-JULIAN_DAY))?, mean_flux: self.mean_flux(utc, date)?, ap: self.ap(date)? })
+    pub fn at(&self, utc: &Utc, date: Epoch) -> Result<Activity, Error> {
+        Ok(Activity { flux: self.flux(date.shifted(-JULIAN_DAY))?, mean_flux: self.mean_flux(utc, date)?, ap: self.ap(date)? })
     }
 
     /// Activity as DTM2000 needs it: Orekit takes the interpolated flux also for its mean.
-    pub fn for_dtm2000(&self, date: Epoch) -> Option<dtm2000::Indices> {
+    pub fn for_dtm2000(&self, date: Epoch) -> Result<dtm2000::Indices, Error> {
         let (flux, kp) = (self.flux(date)?, 1.89 * asinh(0.154 * self.ap(date)?));
-        Some(dtm2000::Indices { flux, mean_flux: flux, kp3: kp, kp24: kp })
+        Ok(dtm2000::Indices { flux, mean_flux: flux, kp3: kp, kp24: kp })
     }
 }

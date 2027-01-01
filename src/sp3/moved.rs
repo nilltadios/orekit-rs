@@ -33,7 +33,7 @@ impl Sp3 {
             let samples = &satellite.samples[range.clone()];
             let known = samples.iter().filter(|s| !s.value[3].is_nan());
             let offsets = known.map(|s| Offset { at: s.date.into(), bias: s.value[3], rate: if self.has_velocity { s.rate[3] } else { f64::NAN }, acceleration: f64::NAN }).collect();
-            spans.between(samples[0].date, samples[samples.len() - 1].date, Some(Model::Sampled(Samples::new(offsets, points)?)));
+            spans.between(samples[0].date, samples[samples.len() - 1].date, Some(Model::Sampled(Samples::new(offsets, points).ok()?)));
         }
         Some(Model::Aggregated(spans.into_spans()))
     }

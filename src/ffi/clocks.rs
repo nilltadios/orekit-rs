@@ -2,7 +2,8 @@
 use super::environment::fill;
 use super::events::Reader;
 use super::parameters::Out;
-use crate::clocks::{interpolate, Clock, Model, Offset, Samples, Term, Unusable, When};
+use crate::clocks::{interpolate, Clock, Model, Offset, Samples, Term, When};
+use crate::errors::{Error, Orekit, Part};
 use crate::ellipsoid::Ellipsoid;
 use crate::math::gradient::Gradient;
 use crate::parameters::{Driver, Drivers, List};
@@ -63,7 +64,7 @@ pub unsafe extern "C" fn orekit_rs_clock_polynomial(reference: Option<&Epoch>, s
 /// The arrays must have `n` items. Free it with `orekit_rs_clock_free`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_clock_sampled(n: usize, epochs: *const Epoch, slopes: *const [f64; 4], values: *const [Row; 3], points: usize) -> *mut Clocks {
-    Samples::new(unsafe { offsets(n, epochs, slopes, values) }, points).map_or(std::ptr::null_mut(), |s| new(Clock::Sampled(s)))
+    match Samples::new(unsafe { offsets(n, epochs, slopes, values) }, points) { Ok(s) => new(Clock::Sampled(s)), Err(e) => { super::errors::keep(e); std::ptr::null_mut() } }
 }
 
 /// The sum (0) or difference (1) of two clocks, or (2) `n` clocks one after the other, each from its start on, where a null one is a gap.
@@ -88,14 +89,14 @@ pub unsafe extern "C" fn orekit_rs_clock_free(clock: *mut Clocks) { if !clock.is
 
 /// First and last date of a clock, 1 if there is none.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_clock_validity(clock: &Clocks, out: &mut [Epoch; 2]) -> i32 { clock.plain.validity().map(|v| *out = v).is_none().into() }
+pub extern "C" fn orekit_rs_clock_validity(clock: &Clocks, out: &mut [Epoch; 2]) -> i32 { clock.plain.validity().map(|v| *out = v).is_err().into() }
 
 /// Offset, rate and acceleration of a clock at `n` dates, with derivatives if `slopes` is not null.
 /// # Safety
 /// The arrays must have `n` items, and `out` 3 or 15 doubles for each.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_clock_model_offsets(clock: &Clocks, n: usize, epochs: *const Epoch, slopes: *const [f64; 4], out: *mut f64, threads: i32) {
-    unsafe { write(n, epochs, slopes, out, threads, |at| clock.plain.offset(at), |at| clock.moving.offset(at)); }
+    unsafe { write(n, epochs, slopes, out, threads, |at| clock.plain.offset(at).ok(), |at| clock.moving.offset(at).ok()); }
 }
 
 /// Interpolates `points` of `samples` sorted samples at `n` dates, which may be up to `threshold` seconds outside of them.
@@ -106,7 +107,7 @@ pub unsafe extern "C" fn orekit_rs_clock_interpolate(samples: usize, sample_epoc
         threshold: f64, n: usize, epochs: *const Epoch, slopes: *const [f64; 4], out: *mut f64, threads: i32) {
     let moving = unsafe { offsets(samples, sample_epochs, sample_slopes, values) };
     let numbers: Vec<_> = moving.iter().map(plain).collect();
-    unsafe { write(n, epochs, slopes, out, threads, |at| interpolate(&numbers, points, threshold, at), |at| interpolate(&moving, points, threshold, at)); }
+    unsafe { write(n, epochs, slopes, out, threads, |at| interpolate(&numbers, points, threshold, at).ok(), |at| interpolate(&moving, points, threshold, at).ok()); }
 }
 
 /// The value of each of `n` offsets at another date, continued with its rate and acceleration: without derivatives, then with them.
@@ -130,7 +131,7 @@ pub(super) struct Made(Vec<Model>);
 impl Made {
     /// A model: 0 a constant offset; 1 a polynomial by its reference date, if it has one, the name of the clock and the terms; 2 that of a station or satellite with a name; 3 a polynomial of parameters by their numbers;
     /// 4 samples, by how many of them are used and what they are; 5 others one after the other, each by its start and whether there is one; 6 the sum and 7 the difference of two; 8 one of those that were read before; 9 a constant offset that is a parameter by its number.
-    pub fn read(&mut self, c: &mut Reader, all: &mut Drivers) -> Option<Result<Model, Unusable>> {
+    pub fn read(&mut self, c: &mut Reader, all: &mut Drivers) -> Option<Result<Model, Error>> {
         let made = match c.int()? {
             0 => Ok(Model::constant(all, c.double()?)),
             1 => { let reference = if c.flag()? { Some(c.date()?) } else { None }; Model::polynomial(all, reference, &c.text()?, &c.list(Reader::double)?) }
@@ -139,7 +140,7 @@ impl Made {
             4 => {
                 let points = usize::try_from(c.int()?).ok()?;
                 let samples = c.list(|c| Some(Offset { at: c.date()?.into(), bias: c.double()?, rate: c.double()?, acceleration: c.double()? }))?;
-                Ok(Model::Sampled(Samples::new(samples, points)?))
+                Ok(Model::Sampled(Samples::new(samples, points).ok()?))
             }
             5 => Ok(Model::Aggregated(c.list(|c| Some((c.date()?, if c.flag()? { Some(self.read(c, all)?.ok()?) } else { None })))?)),
             kind @ 6..8 => {
@@ -177,8 +178,11 @@ fn with_parameters(mut c: Reader) -> Option<Out> {
     }
     let model = match Made::default().read(&mut c, &mut all)? {
         Ok(model) => { out.int(0); model }
-        Err(Unusable::NoReference(name)) => { out.int(1); out.name(&name); return Some(out) }
-        Err(Unusable::Name(name, wanted)) => { out.int(2); out.name(&name); out.name(&wanted); return Some(out) }
+        Err(e) => {
+            out.int(if e.is(Orekit::NoReferenceDateForParameter) { 1 } else { 2 });
+            for part in e.parts() { if let Part::Text(name) = part { out.name(name); } }
+            return Some(out);
+        }
     };
     let ids = model.parameters();
     let mut list = List::default();
@@ -191,7 +195,7 @@ fn with_parameters(mut c: Reader) -> Option<Out> {
         out.int(ids.len() as i64);
         for &id in &ids { out.driver(&all[id]); }
         let validity = model.validity(&all);
-        out.int(validity.is_some().into());
+        out.int(validity.is_ok().into());
         for date in validity.into_iter().flatten() { out.date(date); }
         let mut names: Vec<&str> = Vec::new();
         for &id in &ids { if all[id].selected && !names.contains(&all[id].name.as_str()) { names.push(&all[id].name); } }
@@ -201,11 +205,11 @@ fn with_parameters(mut c: Reader) -> Option<Out> {
         for _ in 0..c.int()? {
             let date = c.date()?;
             let plain = clock.offset_by(&date.into(), &|t| t.value);
-            out.int(plain.is_some().into());
-            if let Some(o) = plain { for x in [o.bias, o.rate, o.acceleration] { out.double(x); } }
+            out.int(plain.is_ok().into());
+            if let Ok(o) = plain { for x in [o.bias, o.rate, o.acceleration] { out.double(x); } }
             let changing = clock.offset_with_derivatives(&date.into(), &variable);
-            out.int(changing.is_some().into());
-            if let Some(o) = changing { for x in [o.bias, o.rate, o.acceleration] { out.double(x.v); for d in &x.d[..names.len()] { out.double(*d); } } }
+            out.int(changing.is_ok().into());
+            if let Ok(o) = changing { for x in [o.bias, o.rate, o.acceleration] { out.double(x.v); for d in &x.d[..names.len()] { out.double(*d); } } }
         }
         if c.at_end() { return Some(out); }
         let what = c.int()?;

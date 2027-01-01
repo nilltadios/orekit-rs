@@ -69,7 +69,7 @@ impl<'a> Clock<'a> {
         match self { Self::Terms(c) => Some(faster(c.terms, date.since(c.reference))), Self::Model(..) => self.modelled(date).map(|o| o.rate) }
     }
 
-    fn modelled(&self, date: Epoch) -> Option<Offset<f64>> { if let Self::Model(model, others) = self { model.clock.offset_by(&date.into(), &|t| t.now(others)) } else { None } }
+    fn modelled(&self, date: Epoch) -> Option<Offset<f64>> { if let Self::Model(model, others) = self { model.clock.offset_by(&date.into(), &|t| t.now(others)).ok() } else { None } }
 
     /// The same with the current terms, of which the first is that number of the [`PARAMETERS`].
     pub(crate) fn changed(self, first: usize, now: &Current<'a>) -> Self {

@@ -49,7 +49,7 @@ impl Interpolator {
         if let Some(part) = &self.orbit && !tree.plain().is_inertial(part.frame) { return Err(tree.plain().turning(part.frame).into()); }
         self.check(tree, samples)?;
         // each part then chooses among these
-        let near = Interpolation { points: self.points(), ..self.rules }.neighbors(samples, at.date, |s| s.at().date).ok_or_else(samples_miss)?;
+        let near = Interpolation { points: self.points(), ..self.rules }.neighbors(samples, at.date, |s| s.at().date)?;
         let first = near.first().ok_or_else(samples_miss)?;
         let mass = match &self.mass { Some(rules) => number(near, at, rules, |s| s.mass)?, None => T::from(DEFAULT_MASS) };
         let (mut extra, mut rates) = (Named::default(), Named::default());
@@ -77,7 +77,7 @@ impl Interpolator {
             }
             (FieldPath::Free(_), _, Some(part)) => {
                 let places: Vec<_> = near.iter().filter_map(|s| match &s.path { FieldPath::Free(place) => Some(place.clone()), FieldPath::Orbit(..) => None }).collect();
-                let place = FieldAbsolute::interpolate(&places, at, &part.rules, part.derivatives).ok_or_else(samples_miss)?;
+                let place = FieldAbsolute::interpolate(&places, at, &part.rules, part.derivatives)?;
                 FieldPath::Free(FieldAbsolute { frame: part.frame, stamped: tree.place(&place, part.frame)? })
             }
             _ => return Err(Orekit::WrongInterpolatorDefinedForStateInterpolation.into()),
@@ -105,12 +105,12 @@ impl Interpolator {
 
 fn number<T: Scalar>(near: &[FieldState<T>], at: &FieldEpoch<T>, rules: &Interpolation, value: impl Fn(&FieldState<T>) -> T) -> Result<T, Error> {
     let samples: Vec<_> = near.iter().map(|s| Stamped { value: value(s), at: s.at() }).collect();
-    Ok(Stamped::interpolate(&samples, at, rules).ok_or_else(samples_miss)?.value)
+    Ok(Stamped::interpolate(&samples, at, rules)?.value)
 }
 
 fn attitude<T: Scalar>(tree: &FieldTree<'_, T>, near: &[FieldState<T>], at: &FieldEpoch<T>, part: &Part) -> Result<FieldAttitude<T>, Error> {
-    let near = part.rules.neighbors(near, at.date, |s| s.attitude.stamped.at.date).ok_or_else(samples_miss)?;
+    let near = part.rules.neighbors(near, at.date, |s| s.attitude.stamped.at.date)?;
     let turns = near.iter().map(|s| Ok(s.attitude.in_frame(tree, part.frame)?.stamped)).collect::<Result<Vec<_>, Error>>()?;
-    let stamped = StampedTurn::interpolate(&turns, at, &Interpolation { points: near.len(), ..part.rules }, part.derivatives).ok_or_else(samples_miss)?;
+    let stamped = StampedTurn::interpolate(&turns, at, &Interpolation { points: near.len(), ..part.rules }, part.derivatives)?;
     Ok(FieldAttitude { frame: part.frame, stamped })
 }

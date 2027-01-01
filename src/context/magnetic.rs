@@ -1,6 +1,7 @@
 //! The magnetic field of the Earth.
 use super::{names, Kept, Named, Outcome, Source};
 use crate::data::Stop;
+use crate::errors::{Error, Orekit};
 use crate::magnetic::{Field, MagneticModels};
 use std::sync::Arc;
 
@@ -21,20 +22,19 @@ impl MagneticFields {
     pub fn wmm_models(&self) -> Outcome<&MagneticModels> { self.wmm.get(|| self.read(1)) }
 
     /// The international reference field in some year (with decimals).
-    pub fn igrf(&self, year: f64) -> Outcome<Field> { field(self.igrf_models()?, year) }
+    pub fn igrf(&self, year: f64) -> Outcome<Field> { self.igrf_models()?.at(year) }
 
     /// The world magnetic model in some year (with decimals).
-    pub fn wmm(&self, year: f64) -> Outcome<Field> { field(self.wmm_models()?, year) }
+    pub fn wmm(&self, year: f64) -> Outcome<Field> { self.wmm_models()?.at(year) }
 
     fn read(&self, which: usize) -> Outcome<MagneticModels> {
-        let (source, named) = self.from.as_ref().ok_or("no files")?;
+        let (source, named) = self.from.as_ref().ok_or_else(|| super::not_given("models of the magnetic field"))?;
+        let (kind, names) = [("IGRF", "^IGRF\\.COF$"), ("WMM", "^WMM\\.COF$")][which];
         let mut found = None;
         source.read(|data, how| data.each(|name| named[which](name), how, |file, how| {
-            let read = MagneticModels::read(&file.text(), how).ok_or_else(|| "not a file with models of the magnetic field".into());
-            Stop::of(read, how, file.damage.as_deref())
+            let read = MagneticModels::read_any(&file.text(), how);
+            Stop::of(read, how, file.damage.as_ref())?.ok_or(Stop::Unfit)
         }, |_, models| { found = Some(models); false }).map_err(Stop::why))?;
-        found.ok_or_else(|| "there is no file with models of the magnetic field".into())
+        found.map(|mut models| { models.kind = kind; models }).ok_or_else(|| Error::new(Orekit::UnableToFindResource, [names.into()]))
     }
 }
-
-fn field(models: &MagneticModels, year: f64) -> Outcome<Field> { models.at(year).ok_or_else(|| format!("there is no model of the magnetic field for {year}")) }

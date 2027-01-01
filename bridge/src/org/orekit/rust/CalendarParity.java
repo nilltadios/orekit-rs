@@ -31,11 +31,11 @@ public final class CalendarParity {
     }
     static String line(String name, Object... values) { return Stream.concat(Stream.of(name), Arrays.stream(values).map(CalendarParity::show)).collect(Collectors.joining("|")); }
 
-    /** A question with Orekit's answer, which is empty where it refuses. */
+    /** A question with Orekit's answer, which is the error where it refuses. */
     static void ask(String name, Supplier<Object[]> orekit, Object... question) {
         questions.add(line(name, question));
         String answer;
-        try { answer = line(name, orekit.get()); } catch (RuntimeException e) { answer = name; }
+        try { answer = line(name, orekit.get()); } catch (RuntimeException e) { answer = name + "|" + RustErrors.line(e); }
         answers.add(answer);
     }
     static Object[] all(Object... values) { return values; }
@@ -130,7 +130,7 @@ public final class CalendarParity {
             double seconds = below(4) == 0 ? 86400 * below(8) : r.nextDouble(0, 700_000), later = below(4) == 0 ? 86400 * (below(9) - 4) : r.nextDouble(-1e6, 1e6);
             ask("gnss date", () -> { GNSSDate d = new GNSSDate(week, seconds, SYSTEMS.get(system), new DateComponents(reference), SCALES); return all(d.getWeekNumber(), d.getSecondsInWeek(), d.getDate()); }, system, week, seconds, reference);
             AbsoluteDate date = date();
-            if (date.isFinite()) ask("apparent", () -> all(new AbsoluteDate(date, later, CLOCKS[clock])), clock, date, later);
+            if (date.isFinite() || i % 50 == 0) ask("apparent", () -> all(new AbsoluteDate(date, later, CLOCKS[clock])), clock, date, later);
             String text = new String[] {"", "", "-", "+"}[below(4)] + digits(below(8) == 0 ? 20 : 6) + (below(3) == 0 ? "" : "." + digits(20)) + (below(2) == 0 ? "" : "eE".charAt(below(2)) + new String[] {"", "-", "+"}[below(3)] + below(below(4) == 0 ? 60 : 20));
             String odd = below(20) == 0 ? new StringBuilder(text + "0").insert(below(text.length() + 1), "+-.e5 x".charAt(below(7))).toString() : text;
             ask("decimal", () -> all(TimeOffset.parse(odd)), odd);
@@ -148,7 +148,7 @@ public final class CalendarParity {
             DateTimeComponents pb = new DateTimeComponents(b.getDate(), new TimeComponents(b.getTime().getHour(), b.getTime().getMinute(), b.getTime().getSplitSecond(), zb));
             TimeUnit u = TimeUnit.values()[unit];
             long count = below(3) == 0 ? u.convert(r.nextInt(-3, 4), TimeUnit.DAYS) : u.convert(r.nextLong(-100_000_000L, 100_000_000L), TimeUnit.SECONDS) + below(3) - 1;
-            double seconds = below(3) == 0 ? 86400.0 * r.nextInt(-3, 4) : r.nextDouble(-1e6, 1e6);
+            double seconds = below(3) == 0 ? 86400.0 * r.nextInt(-3, 4) : below(40) == 0 ? new double[] {Double.NaN, 1e300, -1e300}[below(3)] : r.nextDouble(-1e6, 1e6);
             ask("later", () -> all(new DateTimeComponents(a, count, u)), a, count, unit);
             ask("shifted", () -> all(new DateTimeComponents(a, seconds)), a, seconds);
             ask("since", () -> all(pa.offsetFrom(pb), pa.offsetFrom(pb, u)), a, za, b, zb, unit);
@@ -204,11 +204,11 @@ public final class CalendarParity {
                 questions.clear();
                 answers.clear();
                 part.getValue().accept(n);
-                List<String> got = RustDates.calendar(context, questions);
+                List<String> got = new ArrayList<>(RustDates.calendar(context, questions));
                 // the text begins with the end of a line
                 long differ = got.size() - 1 != answers.size() ? 1 : 0, refused = 0;
                 for (int i = 0, shown = 0; i < Math.min(answers.size(), got.size() - 1); i++) {
-                    if (!answers.get(i).contains("|")) refused++;
+                    if (answers.get(i).contains("|!")) { refused++; got.set(i + 1, RustErrors.matched(answers.get(i), got.get(i + 1))); }
                     if (answers.get(i).equals(got.get(i + 1))) continue;
                     differ++;
                     if (shown++ < 8) System.out.printf("  %s%n    Orekit %s%n    Rust   %s%n", questions.get(i), answers.get(i), got.get(i + 1));

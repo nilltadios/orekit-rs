@@ -17,6 +17,7 @@ pub(crate) use {solar::Indexed, weather::Days};
 
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
+use crate::errors::{Error, Orekit};
 use crate::frames::{Chain, Earth, Spin, StaticTransform, Transform};
 use crate::math::{fast, Vector3};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
@@ -44,11 +45,18 @@ pub enum Known<Table, Indices> { Table(Table), Always(Indices) }
 #[derive(Clone, Copy)]
 pub enum Activities<'a> { Measured(&'a SpaceWeather), Predicted(&'a Forecast) }
 
+/// The error for a date that is not between the first and the last one of a file.
+#[cold]
+fn outside(date: Epoch, [first, last]: [Epoch; 2]) -> Error {
+    let (message, by) = if date < first { (Orekit::OutOfRangeEphemeridesDateBefore, first.since(date)) } else { (Orekit::OutOfRangeEphemeridesDateAfter, date.since(last)) };
+    Error::new(message, [date.into(), first.into(), last.into(), by.into()])
+}
+
 impl Activities<'_> {
-    fn at(self, utc: &Utc, date: Epoch) -> Option<Activity> { match self { Self::Measured(w) => w.at(date), Self::Predicted(f) => f.at(utc, date) } }
+    fn at(self, utc: &Utc, date: Epoch) -> Result<Activity, Error> { match self { Self::Measured(w) => w.at(date), Self::Predicted(f) => f.at(utc, date) } }
     /// The magnetic indices of the last days. Predictions have only that of the day.
-    fn history(self, utc: &Utc, date: Epoch) -> Option<[f64; 7]> { match self { Self::Measured(w) => w.history(date, utc), Self::Predicted(f) => f.at(utc, date).map(|a| [a.ap; 7]) } }
-    fn for_dtm2000(self, utc: &Utc, date: Epoch) -> Option<dtm2000::Indices> { match self { Self::Measured(w) => w.for_dtm2000(date, utc), Self::Predicted(f) => f.for_dtm2000(date) } }
+    fn history(self, utc: &Utc, date: Epoch) -> Result<[f64; 7], Error> { match self { Self::Measured(w) => w.history(date, utc), Self::Predicted(f) => f.at(utc, date).map(|a| [a.ap; 7]) } }
+    fn for_dtm2000(self, utc: &Utc, date: Epoch) -> Result<dtm2000::Indices, Error> { match self { Self::Measured(w) => w.for_dtm2000(date, utc), Self::Predicted(f) => f.for_dtm2000(date) } }
 }
 
 /// Drag on a sphere, or any satellite described by one coefficient.
@@ -81,16 +89,16 @@ impl Atmosphere<'_> {
             Self::HarrisPriester { ephemeris, exponent } =>
                 harris_priester::density(ellipsoid, *exponent, sun(ephemeris), p),
             Self::JacchiaBowman { version, ephemeris, activity } => {
-                let Some(indices) = (match activity { Known::Table(t) => t.at(date), Known::Always(i) => Some(*i) }) else { return f64::NAN };
+                let Some(indices) = (match activity { Known::Table(t) => t.at(date).ok(), Known::Always(i) => Some(*i) }) else { return f64::NAN };
                 jacchia_bowman(*version, &earth.utc, ellipsoid, date, p, sun(ephemeris), &indices)
             }
             Self::Dtm2000 { ephemeris, activity } => {
-                let Some(indices) = (match activity { Known::Table(t) => t.for_dtm2000(&earth.utc, date), Known::Always(i) => Some(*i) }) else { return f64::NAN };
+                let Some(indices) = (match activity { Known::Table(t) => t.for_dtm2000(&earth.utc, date).ok(), Known::Always(i) => Some(*i) }) else { return f64::NAN };
                 dtm2000(&earth.utc, ellipsoid, date, p, sun(ephemeris), &indices, &mut seasons.dtm2000)
             }
             Self::Exponential { density, altitude, scale } => exponential(ellipsoid, *density, *altitude, *scale, p),
             Self::Nrlmsise00(activities) | Self::Nrlmsise00By(activities, _) => {
-                let Some(activity) = activities.at(&earth.utc, date) else { return f64::NAN };
+                let Ok(activity) = activities.at(&earth.utc, date) else { return f64::NAN };
                 let day = seasons.day_of(earth, date);
                 let g = ellipsoid.geodetic(p);
                 let longitude = fast::to_degrees(g.longitude);
@@ -105,7 +113,7 @@ impl Atmosphere<'_> {
                     let sun = sun(ephemeris);
                     place.solar_time = (PI + fast::atan2(sun.x * p.y - sun.y * p.x, sun.x * p.x + sun.y * p.y)) * 12.0 / PI;
                 }
-                let Some(history) = (if settings.by_history() { activities.history(&earth.utc, date) } else { Some([0.0; 7]) }) else { return f64::NAN };
+                let Ok(history) = (if settings.by_history() { activities.history(&earth.utc, date) } else { Ok([0.0; 7]) }) else { return f64::NAN };
                 msis::density_by(&place, &activity, settings, &history, seasons)
             }
         }

@@ -1,5 +1,6 @@
 //! Earth orientation beyond the end of the data, by polynomials and oscillations fitted to its last part, as Orekit's `EOPFitter`, `EOPFittedModel` and `PredictedEOPHistory`.
 use super::eop::{Eop, EopEntry, EopKind};
+use crate::errors::Error;
 use crate::math::fast::{exp, rint, TWO_PI};
 use crate::math::levenberg_marquardt::Stopped;
 use crate::time::{Epoch, JULIAN_DAY, JULIAN_YEAR};
@@ -61,8 +62,8 @@ impl Eop {
     }
 
     /// The same data, and after them so many seconds, rounded to whole days, of a prediction. Leap seconds that are not known yet are not in it.
-    pub fn extended(&self, seconds: f64, by: &Prediction) -> Result<Self, String> {
-        let last = *self.entries().last().ok_or("no Earth orientation to go on from")?;
+    pub fn extended(&self, seconds: f64, by: &Prediction) -> Result<Self, Error> {
+        let last = *self.entries().last().ok_or_else(|| Error::unchecked("no Earth orientation to go on from"))?;
         let mut entries = self.entries().to_vec();
         let all = |t: &Trend, date: Epoch| { let [value, rate, _] = t.at(date, t.degree, t.rates.len()); [value, rate] };
         for i in 0..rint(seconds / JULIAN_DAY) as i32 {

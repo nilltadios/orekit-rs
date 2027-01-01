@@ -225,12 +225,13 @@ public final class DataParity {
                 return Arrays.equals(orekit(places, c), rust(places, c)) ? new TimeFilesParity.Outcome("refused by Rust only (Orekit leaves out a file and those after it)", 0, null) : new TimeFilesParity.Outcome("different", 0, name + " " + c + ": without " + left + "\n  Orekit " + TimeFilesParity.excerpt(want, rust(places, c)) + "\n  Rust " + TimeFilesParity.excerpt(rust(places, c), want));
             } catch (IOException e) {
                 // Orekit gives a history without any days then
-                if (want.length == 0 && e.getMessage().equals("there is no file with Earth orientation")) return new TimeFilesParity.Outcome("refused by Rust only (no days in Orekit)", 0, null);
-                Path file = Path.of(e.getMessage().replaceFirst("(?s): .*", ""));
+                if (want.length == 0 && e.getMessage().endsWith(": there is no file with Earth orientation")) return new TimeFilesParity.Outcome("refused by Rust only (no days in Orekit)", 0, null);
+                String why = TimeFilesParity.damage(e.getMessage());
+                Path file = Pattern.compile(Pattern.quote(TREES.toString()) + "/[^\\s:]*").matcher(why).results().map(m -> Path.of(m.group())).findFirst().orElse(Path.of(""));
                 if (!file.startsWith(TREES) || !Files.isRegularFile(file)) return new TimeFilesParity.Outcome("different", 0, name + " " + c + ": only Orekit reads it (" + want.length + " bytes), Rust: " + e.getMessage() + ", without " + left);
-                left.add(e.getMessage());
+                left.add(why);
                 // Orekit skips lines with leap seconds that it cannot read, but not the file, unless the two dates of a line differ
-                java.util.regex.Matcher line = Pattern.compile(" line (\\d+): cannot read (?! \\d{4} [A-Z]{3} +\\d+ =JD [ \\d.]{9} )").matcher(e.getMessage());
+                java.util.regex.Matcher line = Pattern.compile(" line (\\d+): cannot read (?! \\d{4} [A-Z]{3} +\\d+ =JD [ \\d.]{9} )").matcher(why);
                 if (LEAPS.matcher(file.getFileName().toString()).matches() && line.find()) {
                     int layers = file.getFileName().toString().split("\\.gz", -1).length - 1;
                     byte[] content = Files.readAllBytes(file);

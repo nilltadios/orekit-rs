@@ -37,14 +37,14 @@ public final class RustMagneticField implements AutoCloseable {
             try (Arena arena = Arena.ofConfined()) {
                 handle = (MemorySegment) NEW.invokeExact(arena.allocateFrom(JAVA_BYTE, text), (long) text.length, RustReading.handle(how));
             } catch (Throwable t) { throw RustTroposphere.wrap(t); }
-            if (handle.address() == 0) throw new IOException("cannot read magnetic field models from " + file);
+            if (handle.address() == 0) throw RustErrors.refusal(null, file);
         }
 
         /** The field in a year with decimals (see GeoMagneticField.getDecimalYear). */
         public RustMagneticField in(double year) {
             MemorySegment field;
             try { field = (MemorySegment) FIELD.invokeExact(handle, year); } catch (Throwable t) { throw RustTroposphere.wrap(t); }
-            if (field.address() == 0) throw new IllegalArgumentException("no magnetic field model for " + year);
+            if (field.address() == 0) throw new IllegalArgumentException(RustErrors.refusal(null, "").getMessage());
             return new RustMagneticField(field);
         }
 

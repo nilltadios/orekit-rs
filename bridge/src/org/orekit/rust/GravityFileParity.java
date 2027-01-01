@@ -53,6 +53,7 @@ public final class GravityFileParity {
 
     /** Why Orekit refused the last file. */
     static String refusal;
+    static RuntimeException thrown;
 
     /** The coefficients read by Orekit, or null if it refuses the file. */
     static RustGravity.Coefficients orekit(RustGravity.Format format, byte[] file, int degree, int order, AbsoluteDate date) { return orekit(format, file, degree, order, date, true, false); }
@@ -63,12 +64,12 @@ public final class GravityFileParity {
             PotentialCoefficientsReader reader = reader(format, missing);
             reader.setMaxParseDegree(degree);
             reader.setMaxParseOrder(order);
-            reader.loadData(new ByteArrayInputStream(file), "file");
+            reader.loadData(new ByteArrayInputStream(file), "x");
             var field = (NormalizedSphericalHarmonicsProvider) wrap(reader.getProvider(normalized, Math.min(degree, reader.getMaxAvailableDegree()), Math.min(order, reader.getMaxAvailableOrder())));
             // ends in an exception at a date without any values, also for a file of degree 1, of which nothing is compared (F10)
             field.onDate(date).getNormalizedCnm(0, 0);
             return RustGravity.copy(field, date);
-        } catch (Exception e) { refusal = String.valueOf(e); return null; }
+        } catch (Exception e) { refusal = String.valueOf(e); thrown = e instanceof RuntimeException r ? r : new IllegalStateException(e); return null; }
     }
 
     /** The other formats: the files of Orekit's tests, copies with other digits, and damaged ones. */
@@ -98,6 +99,8 @@ public final class GravityFileParity {
                     String why = "";
                     try { got = RustGravity.read(format, file, degree, order, date); } catch (IllegalArgumentException e) { why = e.getMessage(); }
                     outcomes.merge(want == null ? got == null ? "refused by both" : "refused by Orekit only" : got == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
+                    String error = want == null && got == null ? RustErrors.difference(thrown, null, true) : null;
+                    if (error != null && bad++ < 3) System.out.printf("  %s %d: %s%n", path.getFileName(), i, error);
                     if (want == null && got == null || got == null && stricter(why, new String(file, StandardCharsets.UTF_8))) continue;
                     // an order above the degree means nothing
                     boolean same = want != null && got != null && want.ae() == got.ae() && want.mu() == got.mu() && want.degree() == got.degree() && Math.min(want.order(), want.degree()) == got.order();
@@ -209,6 +212,8 @@ public final class GravityFileParity {
                 String why = "";
                 try { got = RustGravity.read(RustGravity.Format.ICGEM, file, most, order, date); } catch (IllegalArgumentException e) { why = e.getMessage(); }
                 outcomes.merge(want == null ? got == null ? "refused by both" : "refused by Orekit only" : got == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
+                String error = want == null && got == null ? RustErrors.difference(thrown, null, true) : null;
+                if (error != null && bad++ < 3) System.out.printf("  made up %d at %s: %s%n%s", i, date, error, s);
                 if (want == null && got == null || got == null && stricter(why, s.toString())) continue;
                 if (want != null) values += want.cs().length;
                 if (want == null || got == null || want.degree() != got.degree() || want.order() != got.order() || !Arrays.equals(want.cs(), Arrays.copyOf(got.cs(), want.cs().length))) if (bad++ < 3) System.out.printf("  made up %d at %s: Orekit %s, Rust %s %s%n%s", i, date, want == null ? refusal : describe(want), describe(got), why, s);

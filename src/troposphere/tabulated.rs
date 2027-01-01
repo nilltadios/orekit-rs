@@ -1,25 +1,41 @@
 //! Delay from a table by altitude and elevation.
 use super::{at_most, Delay};
 use crate::ellipsoid::Geodetic;
+use crate::errors::{Error, Hipparchus};
 use crate::math::fast::to_radians;
 use crate::math::gradient::Real;
+use crate::math::rising;
 use crate::math::scalar::Scalar;
 use std::array::from_fn;
 use std::f64::consts::{FRAC_PI_2, PI};
+
+/// What Hipparchus wants of a table, whose first row has so many values.
+fn check(altitudes: &[f64], elevations: &[f64], row: usize) -> Result<(), Error> {
+    if altitudes.is_empty() { return Err(Error::unchecked("a table without altitudes")); }
+    if elevations.is_empty() { return Err(Hipparchus::NoData.into()); }
+    rising(altitudes)?;
+    rising(elevations)?;
+    if row == 0 { return Err(Hipparchus::NoData.into()); }
+    if altitudes.len() < 5 || elevations.len() < 5 || row < 5 { return Err(Hipparchus::InsufficientData.into()); }
+    if elevations.len() != row { return Err(Error::new(Hipparchus::DimensionsMismatch, [elevations.len().into(), row.into()])); }
+    Ok(())
+}
 
 /// Altitudes (m), elevations (rad), and delays by altitude, then elevation. At least 5 of each.
 #[derive(Clone, Debug)]
 pub struct Table { altitudes: Vec<f64>, elevations: Vec<f64>, delays: Vec<f64> }
 
 impl Table {
-    /// `None` unless there are at least 5 altitudes and 5 elevations, both rising.
-    pub fn new(altitudes: Vec<f64>, elevations: Vec<f64>, delays: Vec<f64>) -> Option<Self> {
-        let rising = |x: &[f64]| x.len() >= 5 && x.windows(2).all(|w| w[0] < w[1]);
-        (rising(&altitudes) && rising(&elevations) && delays.len() == altitudes.len() * elevations.len()).then_some(Self { altitudes, elevations, delays })
+    /// Of at least 5 altitudes and 5 elevations, both rising.
+    pub fn new(altitudes: Vec<f64>, elevations: Vec<f64>, delays: Vec<f64>) -> Result<Self, Error> {
+        let row = delays.len() / altitudes.len().max(1);
+        check(&altitudes, &elevations, row)?;
+        if delays.len() != altitudes.len() * row { return Err(Error::refused("rows of delays that are not of one length")); }
+        Ok(Self { altitudes, elevations, delays })
     }
 
     /// Reads a table: after a line with the word `Table`, a line of elevations in degrees; then lines with an altitude and the delays.
-    pub fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Result<Self, Error> {
         let (mut altitudes, mut elevations, mut rows) = (Vec::new(), Vec::new(), Vec::<Vec<f64>>::new());
         let mut header = false;
         // a line ends with its break; the reference also counts a lone carriage return
@@ -28,7 +44,7 @@ impl Table {
             for token in tokens(line) {
                 match token {
                     Token::Number(x) => {
-                        if header { elevations.push(x); } else if first { altitudes.push(x); rows.push(Vec::new()); } else { rows.last_mut()?.push(x); }
+                        if header { elevations.push(x); } else if first { altitudes.push(x); rows.push(Vec::new()); } else if let Some(row) = rows.last_mut() { row.push(x); }
                         first = false;
                     }
                     Token::Word(w) => header |= w.starts_with("Table"),
@@ -36,14 +52,14 @@ impl Table {
             }
             if !elevations.is_empty() { header = false; }
         }
+        elevations.iter_mut().for_each(|e| *e = to_radians(*e));
+        check(&altitudes, &elevations, rows.first().map_or(0, Vec::len))?;
         // in all rows but the first, values beyond the last elevation mean nothing
-        if rows.first()?.len() != elevations.len() { return None; }
         for r in &mut rows {
-            if r.len() < elevations.len() { return None; }
+            if r.len() < elevations.len() { return Err(Error::refused("a row with fewer delays than there are elevations")); }
             r.truncate(elevations.len());
         }
-        elevations.iter_mut().for_each(|e| *e = to_radians(*e));
-        Self::new(altitudes, elevations, rows.concat())
+        Ok(Self { altitudes, elevations, delays: rows.concat() })
     }
 
     /// All of the delay is given as hydrostatic. Altitudes are held between 0 and 5000 m; NaN outside the table.

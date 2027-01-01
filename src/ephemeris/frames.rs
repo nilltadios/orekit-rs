@@ -86,7 +86,7 @@ impl Sp3 {
         let year = ["IER", "ITR", "ITRF", "IGS", "IGB", "IGC", "SLR"].iter().find_map(|p| upper.strip_prefix(p).filter(|y| y.len() == 2 && y.bytes().all(|c| c.is_ascii_digit())));
         if let Some(year) = year {
             let year = year.parse().unwrap_or(0);
-            let version = ItrfVersion::from_year(year).ok_or_else(|| Error::new(Orekit::NoSuchItrfFrame, [year.into()]))?;
+            let version = ItrfVersion::from_year(year)?;
             let conventions = match version.year() { ..2003 => Conventions::Iers1996, ..2010 => Conventions::Iers2003, _ => Conventions::Iers2010 };
             return from.earth(tree, EarthFrame::Realization(version), conventions);
         }

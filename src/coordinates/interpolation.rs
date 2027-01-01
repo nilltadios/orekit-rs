@@ -1,6 +1,7 @@
 //! Hermite interpolation of places and turns with derivatives, as Orekit's `TimeStampedFieldPVCoordinatesHermiteInterpolator` and
 //! `TimeStampedFieldAngularCoordinatesHermiteInterpolator`.
 use super::{FieldRotation, FieldTurn, StampedPlace, StampedTurn, Triple};
+use crate::errors::Error;
 use crate::math::fast;
 use crate::math::hermite::FieldHermite;
 use crate::math::scalar::Scalar;
@@ -13,19 +14,19 @@ const NEARLY_OPPOSITE: f64 = -(1.0 - 1.0e-4);
 
 impl<T: Scalar> StampedPlace<T> {
     /// The place on the curve through the samples around a date. Up to so many `derivatives` of the positions are used: 0, 1 for the velocities, 2 for the
-    /// accelerations as well. None also if two samples have the same date.
-    pub fn interpolate(samples: &[Self], at: &FieldEpoch<T>, rules: &Interpolation, derivatives: usize) -> Option<Self> {
+    /// accelerations as well. An error also if two samples have the same date.
+    pub fn interpolate(samples: &[Self], at: &FieldEpoch<T>, rules: &Interpolation, derivatives: usize) -> Result<Self, Error> {
         let near = rules.neighbors(samples, at.date, |s| s.at.date)?;
         let mut h = FieldHermite::<T, 3>::with_capacity(near.len() * (derivatives + 1));
-        if !near.iter().all(|s| h.add(s.at.since(at), &s.place.parts().map(|v| v.0)[..=derivatives])) { return None; }
+        for s in near { h.sample(s.at.since(at), &s.place.parts().map(|v| v.0)[..=derivatives])?; }
         let [position, velocity, acceleration] = h.derivatives(T::ZERO).map(Triple);
-        Some(super::FieldPlace { position, velocity, acceleration }.at(*at))
+        Ok(super::FieldPlace { position, velocity, acceleration }.at(*at))
     }
 }
 
 impl<T: Scalar> StampedTurn<T> {
-    /// The turn at a date from the samples around it, of which the rates (1) and also the accelerations (2) are used. None also if two samples have the same date.
-    pub fn interpolate(samples: &[Self], at: &FieldEpoch<T>, rules: &Interpolation, derivatives: usize) -> Option<Self> {
+    /// The turn at a date from the samples around it, of which the rates (1) and also the accelerations (2) are used. An error also if two samples have the same date.
+    pub fn interpolate(samples: &[Self], at: &FieldEpoch<T>, rules: &Interpolation, derivatives: usize) -> Result<Self, Error> {
         let near = rules.neighbors(samples, at.date, |s| s.at.date)?;
         let n = near.len();
         // what is interpolated is the difference from a uniform turn; where that comes near the opposite of no turn, another start is tried
@@ -48,14 +49,14 @@ impl<T: Scalar> StampedTurn<T> {
                 sign = 1f64.copysign(T::sum::<false>(&[(q[0], previous[0]), (q[1], previous[1]), (q[2], previous[2]), (q[3], previous[3])]).value() * sign);
                 previous = q;
                 if q[0].value() * sign < limit {
-                    let aside = FieldRotation::from_axis_angle(Triple([T::ONE, T::ZERO, T::ZERO]), T::from(step), VectorOperator).ok()?;
+                    let aside = FieldRotation::from_axis_angle(Triple([T::ONE, T::ZERO, T::ZERO]), T::from(step), VectorOperator)?;
                     uniform = uniform.after(FieldTurn::uniform(aside, Triple::ZERO));
                     continue 'start;
                 }
-                if !h.add(dt, &rest.modified_rodrigues(sign)[..=derivatives]) { return None; }
+                h.sample(dt, &rest.modified_rodrigues(sign)[..=derivatives])?;
             }
-            return Some(FieldTurn::from_modified_rodrigues(h.derivatives(T::ZERO)).after(uniform).at(*at));
+            return Ok(FieldTurn::from_modified_rodrigues(h.derivatives(T::ZERO)).after(uniform).at(*at));
         }
-        None
+        Err(Error::unchecked("attitudes between which every start comes near the opposite of no turn"))
     }
 }

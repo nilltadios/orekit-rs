@@ -1,7 +1,8 @@
 //! Troposphere, ionosphere, refraction, magnetic field, geoid, air density and station displacement for the C interface. Angles are in rad;
 //! a point is latitude (from -pi/2 to pi/2), longitude (from -pi to pi) and altitude (m); a weather is altitude, pressure, temperature, water vapour pressure, mean temperature and
 //! decrease factor.
-use super::{errors, Context};
+use super::errors::{keep, made};
+use super::Context;
 use crate::reading::Reading;
 use crate::atmosphere::gradient::Instant;
 use crate::atmosphere::msis::{Seasons, Settings};
@@ -143,18 +144,13 @@ pub unsafe extern "C" fn orekit_rs_pressure_temperature(ctx: &Context, n: usize,
     fill(unsafe { slice::from_raw_parts_mut(out, n) }, threads, |i| pressure_temperature(&ctx.earth.utc, d[i], &p[i], u[i]));
 }
 
-/// Boxes a parsed file, or gives null and the number of the bad line, 0 for the file as a whole.
-pub(super) fn boxed<T>(parsed: Result<T, usize>, bad: &mut i64) -> *mut T {
-    match parsed { Ok(v) => Box::into_raw(Box::new(v)), Err(line) => { *bad = line as i64; std::ptr::null_mut() } }
-}
-
 /// Reads a grid of GPT2 (0), GPT2w (1) or GPT3 (2).
 /// # Safety
 /// `text` must point to `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_gpt_new(version: i32, text: *const u8, len: usize, bad: &mut i64, how: Option<&mut Reading>) -> *mut Gpt {
+pub unsafe extern "C" fn orekit_rs_gpt_new(version: i32, text: *const u8, len: usize, how: Option<&mut Reading>) -> *mut Gpt {
     let version = match version { 0 => Seasonal::Gpt2, 1 => Seasonal::Gpt2w, _ => Seasonal::Gpt3 };
-    boxed(Gpt::read(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), version, how.unwrap_or(&mut Reading::strict())), bad)
+    made(Gpt::read(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), version, how.unwrap_or(&mut Reading::strict())))
 }
 
 /// # Safety
@@ -176,9 +172,9 @@ pub unsafe extern "C" fn orekit_rs_gpt(ctx: &Context, gpt: &Gpt, n: usize, epoch
 /// # Safety
 /// `text` must point to `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_vienna_new(kind: i32, text: *const u8, len: usize, bad: &mut i64, how: Option<&mut Reading>) -> *mut ViennaGrid {
+pub unsafe extern "C" fn orekit_rs_vienna_new(kind: i32, text: *const u8, len: usize, how: Option<&mut Reading>) -> *mut ViennaGrid {
     let kind = if kind == 4 { Mapping::ViennaOne } else { Mapping::ViennaThree };
-    boxed(ViennaGrid::read(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), kind, how.unwrap_or(&mut Reading::strict())), bad)
+    made(ViennaGrid::read(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), kind, how.unwrap_or(&mut Reading::strict())))
 }
 
 /// # Safety
@@ -195,15 +191,14 @@ pub unsafe extern "C" fn orekit_rs_vienna(grid: &ViennaGrid, n: usize, points: *
     fill(unsafe { slice::from_raw_parts_mut(out, n) }, 1, |i| grid.at(p[i].latitude, p[i].longitude));
 }
 
-/// Reads the eight coefficients of Klobuchar's model from a navigation file. Returns 0, else the number of the bad
-/// line, or -1 if coefficients are missing.
+/// Reads the eight coefficients of Klobuchar's model from a navigation file. Returns 0, or 1 after an error, which is kept.
 /// # Safety
 /// `text` must point to `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_klobuchar_parse(text: *const u8, len: usize, out: &mut Klobuchar, how: Option<&mut Reading>) -> i64 {
+pub unsafe extern "C" fn orekit_rs_klobuchar_parse(text: *const u8, len: usize, out: &mut Klobuchar, how: Option<&mut Reading>) -> i32 {
     match Klobuchar::read(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), how.unwrap_or(&mut Reading::strict())) {
         Ok(k) => { *out = k; 0 }
-        Err(line) => if line == 0 { -1 } else { line as i64 },
+        Err(e) => { keep(e); 1 }
     }
 }
 
@@ -239,7 +234,7 @@ pub unsafe extern "C" fn orekit_rs_ionex_free(maps: *mut Ionex) { if !maps.is_nu
 /// `text` must point to `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ionex_add(ctx: &Context, maps: &mut Ionex, text: *const u8, len: usize, how: Option<&mut Reading>) -> i64 {
-    match maps.read(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), &ctx.earth.utc, how.unwrap_or(&mut Reading::strict())) { Ok(()) => 0, Err(why) => { errors::keep(why); 1 } }
+    match maps.read(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), &ctx.earth.utc, how.unwrap_or(&mut Reading::strict())) { Ok(()) => 0, Err(why) => { keep(why); 1 } }
 }
 
 /// The frame at the base of a path; paths with the same base in a row share it.
@@ -332,7 +327,7 @@ pub unsafe extern "C" fn orekit_rs_refraction(model: i32, a: f64, b: f64, n: usi
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_magnetic_new(text: *const u8, len: usize, how: Option<&mut Reading>) -> *mut MagneticModels {
     let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
-    MagneticModels::read(&text, how.unwrap_or(&mut Reading::strict())).map_or(std::ptr::null_mut(), |m| Box::into_raw(Box::new(m)))
+    made(MagneticModels::read(&text, how.unwrap_or(&mut Reading::strict())))
 }
 
 /// # Safety
@@ -342,7 +337,7 @@ pub unsafe extern "C" fn orekit_rs_magnetic_free(models: *mut MagneticModels) { 
 
 /// The field in one year (with decimals); null if the models do not cover it.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_magnetic_field(models: &MagneticModels, year: f64) -> *mut Field { models.at(year).map_or(std::ptr::null_mut(), |f| Box::into_raw(Box::new(f))) }
+pub extern "C" fn orekit_rs_magnetic_field(models: &MagneticModels, year: f64) -> *mut Field { made(models.at(year)) }
 
 /// # Safety
 /// `field` must come from `orekit_rs_magnetic_field` and not be used afterwards.
@@ -426,7 +421,7 @@ pub unsafe extern "C" fn orekit_rs_geoid_points(geoid: &Geoid, n: usize, items: 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_solar_indices_new(ctx: &Context, fluxes: *const u8, fluxes_len: usize, storms: *const u8, storms_len: usize, how: Option<&mut Reading>) -> *mut SolarIndices {
     let text = |p, len| String::from_utf8_lossy(unsafe { slice::from_raw_parts(p, len) });
-    SolarIndices::read(&text(fluxes, fluxes_len), &text(storms, storms_len), &ctx.earth.utc, how.unwrap_or(&mut Reading::strict())).map_or(std::ptr::null_mut(), |s| Box::into_raw(Box::new(s)))
+    made(SolarIndices::read(&text(fluxes, fluxes_len), &text(storms, storms_len), &ctx.earth.utc, how.unwrap_or(&mut Reading::strict())))
 }
 
 /// # Safety
@@ -630,10 +625,10 @@ fn at_date<T>(last: &mut Option<(usize, T)>, k: usize, new: impl FnOnce(usize) -
 /// # Safety
 /// `text` must point to `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_ocean_loading_new(text: *const u8, len: usize, count: &mut usize, bad: &mut i64, how: Option<&mut Reading>) -> *mut Vec<Loading> {
+pub unsafe extern "C" fn orekit_rs_ocean_loading_new(text: *const u8, len: usize, count: &mut usize, how: Option<&mut Reading>) -> *mut Vec<Loading> {
     let sites = Loading::read(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), how.unwrap_or(&mut Reading::strict()));
     *count = sites.as_ref().map_or(0, Vec::len);
-    boxed(sites, bad)
+    made(sites)
 }
 
 /// # Safety

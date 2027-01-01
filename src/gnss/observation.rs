@@ -213,7 +213,7 @@ impl Observations {
             previous = Some(e.date);
         }
         if offsets.iter().all(|o| o.bias == 0.0) { return None; }
-        Some(Clock::Sampled(Samples::new(offsets, points)?))
+        Some(Clock::Sampled(Samples::new(offsets, points).ok()?))
     }
 
     /// The rows of satellites that were observed together: at dates that are no more than a hundredth of the interval after the first of them, or at the same date if the header has no interval.
