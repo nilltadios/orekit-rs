@@ -50,3 +50,17 @@ pub(super) fn between(rows: &[(Epoch, Motion)], conditions: usize, date: Epoch) 
     }).collect();
     Motion::interpolate(&samples, conditions)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_size_of_a_table() {
+        let motion = |x: f64| Motion { rotation: crate::math::Rotation::IDENTITY, rate: crate::math::Vector3::new(x, 0.0, 0.0), acceleration: crate::math::Vector3::ZERO };
+        let rows: Vec<_> = (0..200).rev().map(|i| (Epoch::J2000.shifted(f64::from(i)), motion(f64::from(i)))).collect();
+        assert_eq!(Table::new(rows.clone(), 2, 1).unwrap().start(), Epoch::J2000);
+        assert_eq!([(128, 2), (129, 2), (200, 1), (201, 1), (85, 3), (86, 3), (0, 1), (2, 0), (2, 4)].map(|(samples, conditions)| Table::new(rows.clone(), samples, conditions).is_some()),
+            [true, false, true, false, true, false, false, false, false]);
+    }
+}

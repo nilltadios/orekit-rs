@@ -63,3 +63,14 @@ macro_rules! as_scalar { ($of:ty, [$($p:tt)*], $moved:expr) => {
 as_scalar!(Plain, [], |_, v| Plain(v));
 as_scalar!(Derivative1<P>, [P: Term + Scalar], |x: Self, v| Self { v: x.v.moved_to(v), ..x });
 as_scalar!(Derivative2<P>, [P: Term + Scalar], |x: Self, v| Self { v: x.v.moved_to(v), ..x });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_zero() {
+        assert_eq!([0.0, -0.0, 1.0].map(Term::is_zero), [true, true, false]);
+        assert_eq!([Gradient::<1>::from(0.0), Gradient::variable(0, 0.0)].map(Term::is_zero), [true, false]);
+    }
+}

@@ -288,3 +288,13 @@ fn is_real(field: &str) -> bool {
     let (whole, part) = number.split_once('.').unwrap_or((number, "0"));
     digits(whole) && digits(part) && !(whole.is_empty() && part.is_empty()) && !number.is_empty() && exponent.is_none_or(|e| all_digits(unsigned(e)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_a_number() {
+        for (text, real) in [("1.5", true), ("1", true), (".5", true), ("5.", true), ("1e-3", true), ("", false), (".", false), ("e5", false), ("1e", false), ("1a.5", false), ("1.5a", false), ("a", false)] { assert_eq!(is_real(text), real, "{text}"); }
+    }
+}

@@ -68,4 +68,10 @@ mod tests {
         // as is one that rounding brings below 0, also if the set ends there
         assert!(holds(&set(&[[5.0, TWO_PI.next_down()]]), on_circle(TWO_PI.next_down()), 1e-12));
     }
+
+    #[test]
+    fn a_whole_turn_is_no_arc_and_the_end_next_to_a_phase_is_found() {
+        assert!(whole(&[[0.5, 0.5 + TWO_PI]]) && !whole(&[[0.5, 6.0]]));
+        assert_eq!([2.1, 3.9].map(|phase| closest_end(&[[1.0, 2.0], [4.0, 5.0]], phase)), [Some(2.0), Some(4.0)]);
+    }
 }

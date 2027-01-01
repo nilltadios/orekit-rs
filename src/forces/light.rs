@@ -342,3 +342,14 @@ impl<'a> Solar<'a> {
         Sunlight::switch(k, &Sunlight::hidden(&Ellipsoid { radius: self.radius, flattening: 0.0 }, SUN_RADIUS, p.into(), sun.into()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_borders_are_looked_for() {
+        let border = border(60.0, 1e-3);
+        assert_eq!((border.max_check, border.threshold, border.max_calls), (60.0, 1e-3, 100));
+    }
+}

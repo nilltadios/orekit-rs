@@ -112,3 +112,15 @@ fn attitude<T: Scalar>(tree: &FieldTree<'_, T>, near: &[FieldState<T>], at: &Fie
     let stamped = StampedTurn::interpolate(&turns, at, &Interpolation { points: near.len(), ..part.rules }, part.derivatives).ok_or(Error::Samples)?;
     Ok(FieldAttitude { frame: part.frame, stamped })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_used_if_nothing_is_said() {
+        let rules = Interpolation::default();
+        let all = Interpolator::new(rules, crate::frames::Tree::GCRF);
+        assert_eq!((all.orbit.map(|p| p.derivatives), all.free.map(|p| p.derivatives), all.attitude.map(|p| p.derivatives)), (Some(2), Some(2), Some(1)));
+    }
+}

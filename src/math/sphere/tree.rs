@@ -423,3 +423,29 @@ impl Region {
         self.tree.meets(self.root, &Cut { circle, arcs })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn points_between_and_the_smallest_tolerance() {
+        let (a, b) = (Point::along(Vector3::PLUS_I), Point::along(Vector3::PLUS_J));
+        let c = between(a, b, 0.25).vector;
+        assert!((c.angle(a.vector) - std::f64::consts::FRAC_PI_8).abs() < 1e-15 && (c.angle(b.vector) - 3.0 * std::f64::consts::FRAC_PI_8).abs() < 1e-15);
+        assert!(Region::everything(true, SMALLEST_TOLERANCE).is_ok() && Region::everything(true, SMALLEST_TOLERANCE.next_down()).is_err());
+    }
+
+    /// An arc goes from its first point to its second one, never the other way round.
+    #[test]
+    fn an_arc_meets_only_what_it_passes() {
+        let at = |angle: f64| Point::along(Vector3::new(angle.cos(), angle.sin(), 0.0));
+        let half = Region::hemisphere(Vector3::PLUS_I, 1e-10).unwrap();
+        let met = |from: f64, to: f64| half.meets_arc(&at(from), &at(to)).unwrap();
+        for turn in 0..8 {
+            let t = f64::from(turn) * 0.7;
+            assert_eq!(met(t, t + 0.3), (0..=100).any(|i| (t + 0.003 * f64::from(i)).cos() > 0.0), "{t}");
+            assert_eq!(met(t + 0.3, t), (0..=100).any(|i| (t + 0.003 * f64::from(i)).cos() > 0.0), "{t} back");
+        }
+    }
+}

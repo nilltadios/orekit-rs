@@ -437,4 +437,22 @@ mod tests {
         assert_eq!(Block::from_name("BLOCK IIA", 33), None);
         assert_eq!(Block::from_name("SPUTNIK", 1), None);
     }
+
+    /// Without a margin a turn ends at its last moment, not a second later.
+    #[test]
+    fn the_ends_of_a_turn_belong_to_it() {
+        let at = |t: f64| Epoch::J2000.shifted(t);
+        let turn = Turn { start: at(0.0), end: at(100.0), margin: 50.0, duration: 100.0, trust: [0.0; 2] };
+        assert_eq!([-0.5, 0.0, 150.0, 150.5].map(|t| turn.holds(at(t))), [false, true, true, false]);
+    }
+
+    /// Neither a satellite that falls straight down nor a light at the centre gives a plane to turn in.
+    #[test]
+    fn a_plane_needs_a_motion_and_a_light() {
+        let state = |p: Vector3, v: Vector3| State { position: p, velocity: v, acceleration: p.scale(-1e-8) };
+        let (round, down) = (state(Vector3::new(2.6e7, 0.0, 0.0), Vector3::new(0.0, 3.9e3, 1.0)), state(Vector3::new(2.6e7, 0.0, 0.0), Vector3::new(3.9e3, 0.0, 0.0)));
+        let (far, here) = (state(Vector3::new(1e10, 1.5e11, 0.0), Vector3::ZERO), state(Vector3::ZERO, Vector3::ZERO));
+        let scene = |satellite: State, light: State| { let of = |_| Some(satellite); Scene::new(Epoch::J2000, &of, light, &|_| None, None).is_some() };
+        assert_eq!([scene(round, far), scene(down, far), scene(round, here)], [true, false, false]);
+    }
 }

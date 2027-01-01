@@ -677,4 +677,47 @@ mod tests {
         assert!(Gradient { v: 0.0, d: [f64::from_bits(1)] }.is_zero() && !Derivative1 { v: 0.0, d: f64::from_bits(1) }.is_zero());
         assert!(Derivative1::<Gradient<1>>::variable(g).addendum() == Derivative1 { v: Gradient::ZERO, d: Gradient::ONE });
     }
+
+    /// Partial derivatives of plain numbers and of numbers with a derivative.
+    #[test]
+    fn nested_partial_derivatives_agree_with_the_others() {
+        use crate::math::field_gradient::FieldGradient;
+        let (x, y) = (0.7, 1.9);
+        let near = |a: f64, b: f64, tolerance: f64| assert!((a - b).abs() < tolerance, "{a} {b}");
+        let g = f(Gradient::<2>::variable(0, x), Gradient::variable(1, y));
+        let plain = f(FieldGradient::<f64, 2>::variable(0, x), FieldGradient::variable(1, y));
+        near(plain.v, g.v, 1e-13);
+        for i in 0..2 { near(plain.d[i], g.d[i], 1e-12); }
+        let nested = f(FieldGradient::<Derivative1<f64>, 2>::variable(0, Derivative1 { v: x, d: 1.0 }), FieldGradient::variable(1, Derivative1 { v: y, d: 0.0 }));
+        let twice = f(Derivative2 { v: x, d: 1.0, dd: 0.0 }, Derivative2 { v: y, d: 0.0, dd: 0.0 });
+        near(nested.v.d, g.d[0], 1e-12);
+        near(nested.d[0].v, g.d[0], 1e-12);
+        near(nested.d[1].v, g.d[1], 1e-12);
+        near(nested.d[0].d, twice.dd, 1e-10);
+    }
+
+    /// All numbers in one, in their order.
+    #[test]
+    fn numbers_by_their_place() {
+        use crate::math::field_gradient::FieldGradient;
+        fn check<T: Scalar>(mut x: T) {
+            for i in 0..T::COUNT { x.set_nth(i, i as f64 + 1.0); }
+            assert_eq!((0..T::COUNT).map(|i| x.nth(i)).collect::<Vec<_>>(), (1..=T::COUNT).map(|i| i as f64).collect::<Vec<_>>());
+            assert_eq!(x.size(), (T::COUNT * (T::COUNT + 1)) as f64 / 2.0);
+            assert!(x.is_small(x, 1.0) && !x.is_small(x, 0.5));
+            for i in 0..T::COUNT { let mut large = x; large.set_nth(i, 1e3); assert!(!large.is_small(x, 1.0) && !large.same(x), "{i}"); }
+            for sign in [1.0, -1.0] { assert_eq!((Timed::copysign(x, sign).value(), Timed::copysign(-x, sign).value()), (sign, sign)); }
+            // one and two terms have their own way, and many too
+            for n in [1, 2, 3, 13] {
+                let pairs = vec![(x, T::from(1.0)); n];
+                assert_eq!((T::sum::<false>(&pairs), T::weighted::<false>(&vec![(1.0, x); n])), (x * n as f64, x * n as f64), "{n}");
+            }
+        }
+        check(0.0);
+        check(Derivative1 { v: 0.0, d: 0.0 });
+        check(Derivative2 { v: 0.0, d: 0.0, dd: 0.0 });
+        check(Derivative2 { v: Gradient::<2>::ZERO, d: Gradient::ZERO, dd: Gradient::ZERO });
+        check(FieldGradient::<f64, 3>::ZERO);
+        check(FieldGradient::<Derivative1<f64>, 2>::ZERO);
+    }
 }

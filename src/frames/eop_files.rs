@@ -570,3 +570,15 @@ impl File<'_, '_> {
         if self.all.days.len() == start { Err("there are no days".into()) } else { Ok(()) }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_and_numbers_of_volumes() {
+        assert_eq!([4, 9, 40, 399, 999, 1000, 1001].map(roman), ["IV", "IX", "XL", "CCCXCIX", "CMXCIX", "M", ""]);
+        assert!(!is_bulletin_a("   **  ") && is_bulletin_a("  * I E R S   B U L L E T I N - A * ") && !is_bulletin_a("* I E R S   B U L L E T I N - A *"));
+        assert_eq!([" 1 - DAILY FINAL Values", " 1 -  FINAL Values", " 1 - DAILY  Values", " 1 - DAILY Final Values"].map(|line| section(line, '1').is_some()), [true, false, false, false]);
+    }
+}

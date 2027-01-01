@@ -436,4 +436,9 @@ mod tests {
         let (first, second, other) = ("gfct 2 0 1 0 19810101.0000 20030101.0000\n", "gfct 2 0 2 0 20030101.0000 20130101.0000\n", "gfct 1 0 3 0 19900101.0000 20030101.0000\n");
         assert_eq!([c20(&format!("{first}{second}{other}")), c20(&format!("{other}{first}{second}")), c20(&format!("{first}{other}"))], [Ok(1.0), Ok(2.0), Ok(1.0)]);
     }
+
+    #[test]
+    fn dates_that_cannot_be() {
+        for (text, impossible) in [("20000101.0000", false), ("20000101", false), ("20001301", true), ("20000230.0000", true), ("20000101.2401", true), ("20000101.xx00", false), ("x", false)] { assert_eq!(is_impossible(text), impossible, "{text}"); }
+    }
 }

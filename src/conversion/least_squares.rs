@@ -149,4 +149,11 @@ mod tests {
         let low = Place { position: o.position.scale(0.1), ..place };
         assert!(mean_elements(&Theory::EcksteinHechler(field), &low, 1e-6, 100).is_err());
     }
+
+    /// Right behind the equator the other way round there is no such vector, but right at the equator.
+    #[test]
+    fn inclinations_near_half_a_turn() {
+        let number = |v: f64| number::<6>(v);
+        assert_eq!([0.0, 1.0, PI - 1e-9, PI, PI + 1e-11].map(|i| inclination(number(i), number(0.0)).is_some()), [true, true, true, false, false]);
+    }
 }

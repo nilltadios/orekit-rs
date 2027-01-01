@@ -655,3 +655,22 @@ impl Precession {
         Ok(Self { axis: Vector3::combine([c, s], [axis, across]), angle, velocity: speed / s })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_of_axes() { assert_eq!((Order::new("[X~Y-WZ"), Order::new("XY")), (Some(Order([0, 1, 2])), None)); }
+
+    /// With rates, many samples take the same way as few of them.
+    #[test]
+    fn many_samples_keep_their_rates() {
+        let turning = |t: f64| Motion { rotation: Rotation::new((0.05 * t).cos(), 0.0, 0.0, (0.05 * t).sin()), rate: Vector3::new(0.0, 0.0, 0.1), acceleration: Vector3::ZERO };
+        let samples: Vec<_> = (0..20).map(|i| Sample { dt: 0.1 * f64::from(i) - 0.95, gap: 0.1, motion: turning(0.1 * f64::from(i) - 0.95) }).collect();
+        // rates that do not fit their rotations show whether they count
+        let wrong: Vec<_> = samples.iter().map(|s| Sample { motion: Motion { rate: Vector3::new(0.0, 0.0, 0.3), ..s.motion }, ..*s }).collect();
+        let found = [&samples, &wrong].map(|s| Motion::interpolate(s, 2).unwrap().rate.z);
+        assert!((found[0] - 0.1).abs() < 1e-6 && (found[0] - found[1]).abs() > 1e-3, "{found:?}");
+    }
+}

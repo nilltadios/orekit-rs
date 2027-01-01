@@ -381,3 +381,12 @@ fn warming(f10: f64, solar_time: f64, lat: f64, km: f64) -> f64 {
         cubic(a, b, -(3.0 * a + 4.0 * b) / 4.0, (a + b) / 4.0, (km - 600.0) / 100.0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The air above 125 km follows another formula, from the first bit on.
+    #[test]
+    fn heights_just_above_the_border() { assert_eq!(Nodes::new([125.0_f64.next_down(), 125.0, 125.0_f64.next_up(), 125.0005], false).above, [false, false, true, true]); }
+}

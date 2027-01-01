@@ -481,4 +481,17 @@ mod tests {
             assert_eq!((found.as_str(), filters.len()), (plain, n), "{name}");
         }
     }
+
+    #[test]
+    fn what_is_left_of_a_damaged_file() {
+        let left = |text: &str, parts| { let mut all = text.as_bytes().to_vec(); cut(&mut all, parts); all.len() };
+        assert_eq!([left("ab\ncd\nef", false), left("ab", false), left(&"1234567\n".repeat(1500), true), left(&"1234567\n".repeat(1500), false)], [6, 0, 8192, 12000]);
+    }
+
+    /// Where a file compressed by `compress` ends within its first three bytes, it counts as damaged, not as another file.
+    #[test]
+    fn three_bytes_say_what_a_file_is() {
+        let stop = |file: &[u8]| Filter::Unix.apply(file, &mut Vec::new(), true, &mut Reading::like_orekit(), &mut false).unwrap_err();
+        assert!(matches!(stop(&[1, 2]), Stop::Place(_)) && matches!(stop(&[1, 2, 3]), Stop::File(_)) && matches!(stop(&[0x1F, 0x9D, 0x9F]), Stop::All(_)));
+    }
 }

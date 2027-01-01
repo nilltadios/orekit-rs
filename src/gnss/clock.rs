@@ -535,3 +535,20 @@ fn known_frame(name: &str) -> bool {
     let Ok(year) = year.parse::<u8>() else { return true };
     ITRF.contains(&(year as i32 + if year > 87 { 1900 } else { 2000 }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A clock goes with its only line.
+    #[test]
+    fn a_line_that_is_taken_back() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let mut reader = Reader::new(&utc);
+        reader.file.clocks = ["A", "B"].map(|name| Clock { name: name.into(), lines: 0..0 }).into();
+        reader.file.lines = [0, 1, 1].into_iter().zip(0..).map(|(clock, start)| ClockLine { date: Epoch::J2000, start, clock, kind: ClockKind::As, values: 1 }).collect();
+        reader.file.values = vec![1.0, 2.0, 3.0];
+        let left = [0; 3].map(|_| { reader.drop_line(); (reader.file.clocks.len(), reader.file.lines.len(), reader.file.values.len()) });
+        assert_eq!(left, [(2, 2, 2), (1, 1, 1), (0, 0, 0)]);
+    }
+}

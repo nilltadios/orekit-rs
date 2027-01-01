@@ -222,4 +222,7 @@ mod tests {
             assert!((g.d[0] - slope).abs() < 1e-14, "{x}: {} vs {slope}", g.d[0]);
         }
     }
+
+    #[test]
+    fn a_half_has_the_usual_gamma() { assert!((field_log_gamma_half(0.5) - 0.5 * std::f64::consts::PI.ln()).abs() < 1e-16); }
 }

@@ -276,3 +276,23 @@ pub(crate) fn kepler_ahead_by<T: Real + Smooth>(p: Triple<T>, v: Triple<T>, mu: 
     let (df, dg) = (-((mu * size).sqrt() / (r1 * r) * s), (-(a / r1 * rest)).plus(1.0));
     Some((q, Triple::combine([df, dg], [p, v])))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rates_match_differences() {
+        let of = |f: fn(Dual) -> Dual, x: f64| {
+            let at = |x: f64| f(Dual { v: x, d: 1.0 });
+            (at(x).d - (at(x + 1e-5).v - at(x - 1e-5).v) / 2e-5).abs()
+        };
+        for f in [|x: Dual| x.tanh(), |x: Dual| x.cbrt(), |x: Dual| x.sinh(), |x: Dual| x.asinh(), |x: Dual| x.sinh_cosh().1] { assert!(of(f, 0.7) < 1e-9); }
+    }
+
+    #[test]
+    fn what_is_left_of_an_eccentricity() {
+        let number = |v: f64| Dual { v, d: 0.0 };
+        assert!((root(number(0.36), number(0.48)).v - 0.8).abs() < 1e-15);
+    }
+}

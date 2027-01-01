@@ -160,3 +160,24 @@ impl Forecast {
         Some(dtm2000::Indices { flux, mean_flux: flux, kp3: kp, kp24: kp })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn months_around_a_date() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let day = |month| midnight(&utc, Date { year: 2020, month, day: 1 });
+        let month = |month| Month { start: day(month), file: Date { year: 2020, month, day: 1 }, flux: 0.0, ap: 0.0 };
+        let mut all = Forecast::new(Strength::Average);
+        all.months.push(month(1));
+        assert!(all.has_one_month());
+        all.months.push(month(2));
+        assert!(!all.has_one_month());
+        all.months.push(month(3));
+        all.span = all.all();
+        // from its first moment on a month is the first of the two, except for the last one
+        assert_eq!([day(1), day(2).shifted(-1.0), day(2), day(3)].map(|d| all.around(d).unwrap().map(|m| m.file.month)), [[1, 2], [1, 2], [2, 3], [2, 3]]);
+    }
+}

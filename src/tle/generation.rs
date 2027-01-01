@@ -107,4 +107,17 @@ mod tests {
         assert!((again.mean_motion / tle.mean_motion - 1.0).abs() < 1e-9 && (again.e - tle.e).abs() < 1e-9);
         assert!(Tle::from_state(&tle, tle.epoch, p.scale(0.5), v, &utc, Tle::SEARCH).is_err());
     }
+
+    /// A day that is almost over is rounded to the next one, and angles are rounded as in Orekit before they are written.
+    #[test]
+    fn the_last_digits_of_lines() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let first = "1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927";
+        let tle = Tle::parse(first, "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537", &utc).unwrap();
+        let mut late = Tle { mean_motion: 0.001127191809670502, ..tle };
+        late.epoch_utc.date = Date { year: 2007, month: 12, day: 31 };
+        (late.epoch_utc.hour, late.epoch_utc.minute, late.epoch_utc.second) = (23, 59, TimeOffset { seconds: 59, attos: 999_999_000_000_000_000 });
+        let [one, two] = late.lines(first).unwrap();
+        assert_eq!((&one[18..32], &two[52..63]), ("08001.00000000", "15.50000001"));
+    }
 }

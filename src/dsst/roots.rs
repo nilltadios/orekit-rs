@@ -65,4 +65,7 @@ mod tests {
         assert_eq!(found.len(), 4);
         for (root, change) in [(3.0, 1.0), (1.0, 0.0), (-2.0, 0.0), (-5.0, 0.0)] { assert!(found.iter().any(|x| (x.v - root).abs() < 1e-12 && (x.d[0] - change).abs() < 1e-12), "{found:?}"); }
     }
+
+    #[test]
+    fn the_smallest_number_counts_as_zero() { assert_eq!([0.0, f64::from_bits(1), f64::from_bits(2), -f64::from_bits(1)].map(is_zero::<f64>), [true, true, false, true]); }
 }

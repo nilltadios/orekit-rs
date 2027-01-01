@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn refuses_others() {
-        for text in ["", "<a>", "<a></b>", "<a/><b/>", "x<a/>", "<a>&x;</a>", "<a>&#0;</a>", "<a x='1' x='2'/>", "<a x=1/>", "<a x/>", "<1/>",
+        for text in ["", "<a>", "<a></b>", "<a/><b/>", "x<a/>", "<a>&x;</a>", "<a>&#0;</a>", "<a x='1' x='2'/>", "<a x='1'y='2'/>", "<a x=1/>", "<a x/>", "<1/>",
             "<!DOCTYPE a SYSTEM 'b'><a/>", "<!DOCTYPE a><!DOCTYPE a><a/>", "<!DOCTYPE><a/>", "<a/><!DOCTYPE a>", "<!doctype a><a/>", "<a", "<a x='", "<a>&amp</a>", "<a><!-- -- --></a>", "<a><!-- ---></a>", "<a>]]></a>", "<a><?xml?></a>", "<é", "</a>", "<"] {
             assert!(events(text).is_err(), "{text}");
         }

@@ -164,4 +164,12 @@ mod tests {
         for p in corners { assert!(p.angle(cap.center.vector) < cap.radius + 1e-9); }
         assert!((cap.radius - 0.27).abs() < 0.02);
     }
+
+    #[test]
+    fn the_sign_of_three_rows() {
+        let row = |v: [f64; 3]| v.map(|x| Exact::new(x).unwrap());
+        let det = |rows: [[f64; 3]; 3]| det3(&rows.map(row)).over(&Exact::new(1.0).unwrap()).unwrap();
+        assert_eq!(det([[0.0, 0.0, 2.0], [0.0, 3.0, 1.0], [5.0, 1.0, 1.0]]), -30.0);
+        assert_eq!(det([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 10.0]]), -3.0);
+    }
 }

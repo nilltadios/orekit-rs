@@ -460,4 +460,10 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn how_much_steps_may_grow() {
+        for (error, factor) in [(1.0, 0.9), (32.0, 0.45), (1e9, 0.2), (1e-9, 10.0)] { assert!((growth(error, 5.0) - factor).abs() < 1e-12, "{error}"); }
+        assert!(far_enough(1e6, 1e6 + 1e-6).is_ok() && far_enough(1e6, 1e6 + 1e-8).is_err() && far_enough(0.0, 1e-3).is_ok());
+    }
 }

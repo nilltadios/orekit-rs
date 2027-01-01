@@ -124,4 +124,12 @@ mod tests {
         let pattern: Vec<Part> = (0..12).flat_map(|_| [Blanks(0), Real]).collect();
         for c in ["1", " ", "1 ", "1.", "+1", "e", "1e"] { assert_eq!(matched(&pattern, &(c.repeat(500_000) + "x")), None); }
     }
+
+    #[test]
+    fn numbers_without_a_blank_between_them() {
+        let line = "1.2.3 4x5 6.7";
+        assert_eq!([(0, 3, 5), (0, 2, 3), (6, 7, 9), (6, 8, 9)].map(|(a, b, c)| glued(&[&line[a..b], &line[b..c]])), [true, true, true, false]);
+        assert!(!glued(&[&line[0..5], &line[6..7]]));
+        assert_eq!([&b"1e5"[..], b"1e", b"1e+", b"1", b".", b"-.5E-2x"].map(real), [3, 1, 1, 1, 0, 6]);
+    }
 }

@@ -9,6 +9,7 @@ comparison first, until one differs. Errors that have a result for these sources
   tools/small-errors.py try             tries what has no result yet; with --again crash, for example, those with that result too
   tools/small-errors.py count [files]   the results for each comparison, or for each file of the library
   tools/small-errors.py list RESULT     the errors with that result, with their numbers
+  tools/small-errors.py alone           tries those with the result "single" in programs of their own, several in one where no tape that is played for one reaches the file of another
   tools/small-errors.py table           the results for each part of the library, for docs/PURE-RUST.md
   tools/small-errors.py units RESULT .. tries those with one of these results with the tests inside of the library (cargo test --lib)
   tools/small-errors.py build RESULT .. builds the tests and the library for Java with all errors that have one of these results in them, for tools/small-errors-java.py
@@ -378,6 +379,57 @@ def attempt(wanted, ready=()):
             builder.shutdown(wait=False, cancel_futures=True)   # not after all the builds that are still to come
             raise
 
+def alone(wanted):
+    """Tries errors that cannot be switched on. Each is built in, together with others that the tapes played for it do not reach, so that a difference can only come from it."""
+    commit = subprocess.run(["git", "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True).stdout.strip()
+    all_, found, tapes = errors(), results(), sorted(f[:-8] for f in os.listdir("tests/tapes") if f.endswith(".tape.gz"))
+    # other errors show which tapes reach a file; where it has none, as some files with tables only, each tape may reach it
+    others = collections.defaultdict(list)
+    for n, e in enumerate(all_):
+        if found.get(sign(e), ("none",))[0] in ("tape", "unit", "missed"): others[e[1]].append(n)
+    files = {all_[n][1] for n in wanted}
+    scouts = [n for f in sorted(files) for n in others[f][::max(1, len(others[f]) // 12)]]
+    file, scouts, _ = build(f"{FOLDER}/library", scouts, "--test", "replay")
+    binary = os.path.abspath(f"{FOLDER}/alone"); shutil.copy(file, binary)
+    with ThreadPoolExecutor(int(os.environ.get("WORKERS", os.cpu_count()))) as pool:
+        reach, usual = collections.defaultdict(set), {}
+        for tape, (status, seconds, out) in zip(tapes, pool.map(lambda t: play(binary, t, "reach", 900), tapes)):
+            if status != "missed": sys.exit(f"{tape} fails without an error: {status} {out[-2000:].decode(errors='replace')}")
+            usual[tape] = seconds
+            for n in re.search(rb"REACHED ?(.*)", out)[1].split(): reach[all_[int(n)][1]].add(tape)
+        known = {all_[n][1] for n in scouts}
+        for f in files - known: reach[f] = set(tapes)
+        mine = {n: sorted(reach[all_[n][1]], key=lambda t: (t.split("-")[0] != all_[n][0] + "Parity", usual[t]))[:3] for n in wanted}
+        groups = []
+        for n in sorted(wanted, key=lambda n: -len(reach[all_[n][1]])):
+            apart = lambda m: not reach[all_[m][1]] & set(mine[n]) and not reach[all_[n][1]] & set(mine[m])
+            group = next((g for g in groups if all(map(apart, g))), None)
+            if group is None: groups.append([n])
+            else: group.append(n)
+        print(f"{len(wanted)} errors in {len(groups)} programs", flush=True)
+        while groups:
+            group = groups.pop(0)
+            make(f"{FOLDER}/library", [])
+            for n in group: put(f"{FOLDER}/library/{all_[n][1]}", tuple(all_[n][2:4]))
+            lines = cargo(f"{FOLDER}/library", "test", "--test", "replay", "--profile", "quick", "--no-run")
+            file = next((m["executable"] for m in (json.loads(l) for l in lines if '"replay"' in l) if m.get("executable")), None)
+            if not file:
+                if len(group) > 1: groups[:0] = [group[::2], group[1::2]]
+                else: print(group[0], "does not compile:", "".join(json.loads(l)["message"]["rendered"] for l in lines if '"level":"error"' in l)[:600], flush=True)
+                continue
+            shutil.copy(file, binary)
+            for n in group:
+                result, tape, text = "missed" if mine[n] else "reach", "", b""
+                for t, (status, _, out) in zip(mine[n], pool.map(lambda t: play(binary, t, "alone", max(20, 10 * usual[t])), mine[n])):
+                    if status == "tape": result, tape, text = status, t, out; break
+                    if status != "missed": result = status
+                found[sign(all_[n])] = (result, commit)
+                line = f"{n} {sign(all_[n])} {all_[n][0]} {result} alone {tape} {text[:200].decode(errors='replace').splitlines()[:1]}"
+                print(line, flush=True)
+                with open(f"{FOLDER}/log.txt", "a") as log: print(line, file=log)
+            keep(found)
+        os.remove(binary)
+
 def units(wanted):
     """Tries these errors with the tests inside of the library: an assertion must fail; a panic of the library does not count."""
     commit = subprocess.run(["git", "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True).stdout.strip()
@@ -423,6 +475,7 @@ def main():
         if wanted: attempt(wanted)
         what = "count"
     if what == "units": units([n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] in args]); what, args, found = "count", [], results()
+    if what == "alone": alone([n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] == "single"]); what, args, found = "count", [], results()
     if what == "build":
         some, parts = [n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] in args], []
         count = -(-len(some) // 800)

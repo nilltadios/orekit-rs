@@ -438,3 +438,15 @@ pub(super) fn density_by<T: Scalar>(at: &Place<T>, activity: &Activity, settings
     seasons.update(at.day_of_year);
     Some(Model::<T, false>::new(at, activity, settings, history, seasons).total()).filter(|d| !d.value().is_nan())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// At the limit itself the temperature still changes.
+    #[test]
+    fn the_coldest_air_has_derivatives() {
+        let d = |t: f64| limited(crate::math::gradient::Gradient::<1>::variable(0, t)).d[0];
+        assert_eq!([MIN_TEMP.next_down(), MIN_TEMP, MIN_TEMP.next_up()].map(d), [1.0, 1.0, 0.0]);
+    }
+}

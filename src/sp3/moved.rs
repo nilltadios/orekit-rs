@@ -54,3 +54,11 @@ pub fn nsgf_v00(name: &str, text: &str) -> Option<(String, String)> {
     }
     Some((name.replace("v00", "v70"), out))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_of_frames() { assert_eq!([ItrfVersion::I1989, ItrfVersion::I2000, ItrfVersion::I2014].map(frame_name), ["IGS89", "IGS00", "IGS14"]); }
+}

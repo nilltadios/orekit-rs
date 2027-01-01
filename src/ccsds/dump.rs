@@ -96,3 +96,11 @@ impl Dump {
 fn bits(v: f64) -> String { format!("{:x}", if v.is_nan() { 0x7ff8 << 48 } else { v.to_bits() }) }
 
 fn escape(text: &str) -> String { text.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "\\r") }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bits_of_numbers() { assert_eq!([f64::NAN, -f64::NAN, -1.5].map(bits), ["7ff8000000000000", "7ff8000000000000", "bff8000000000000"]); }
+}

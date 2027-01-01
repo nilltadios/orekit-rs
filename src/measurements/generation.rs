@@ -370,4 +370,11 @@ mod tests {
         assert_eq!(dates(Rhythm::Bursts { size: 5, step: 10.0, period: 40.0 }, None, -600.0), Err(Endless));
         for step in [0.0, -1.0, f64::NAN, f64::INFINITY] { assert_eq!(dates(Rhythm::Steady(step), None, 100.0), Err(Endless)); }
     }
+
+    #[test]
+    fn rhythms_that_never_end() {
+        let bursts = |size, step, period| Rhythm::Bursts { size, step, period }.possible();
+        assert_eq!([60.0, 0.0, -1.0, f64::INFINITY].map(|step| Rhythm::Steady(step).possible()), [true, false, false, false]);
+        assert_eq!([bursts(1, 1.0, 9.0), bursts(0, 1.0, 9.0), bursts(1, 0.0, 9.0), bursts(1, 1.0, 0.0)], [true, false, false, false]);
+    }
 }

@@ -277,4 +277,10 @@ mod tests {
         assert!(interpolate(&offsets, 2, 1.0, &reference.shifted(4.5).into()).is_some());
         assert!(Samples::new(offsets, 6).is_none());
     }
+
+    #[test]
+    fn two_terms_need_a_date() {
+        let line = |reference, n| Clock::Polynomial { reference, terms: vec![1.0; n] }.has_dates();
+        assert_eq!([line(None, 1), line(None, 2), line(Some(at(0.0)), 2)], [true, false, true]);
+    }
 }

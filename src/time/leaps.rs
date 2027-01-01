@@ -208,4 +208,19 @@ mod tests {
         for (old, new) in [("= 37", "= 38.5"), ("57753 ", "57752 "), (" PREDICTIONS:", ""), ("0.6 0\n\n", "0.6 0\n")] { assert!(Utc::parse_bulletins_a([BULLETIN.replace(old, new).as_str()]).is_err(), "{new}"); }
         for n in 0..BULLETIN.len() { let _ = Utc::parse_bulletins_a([&BULLETIN[..n]]); }
     }
+
+    #[test]
+    fn lines_of_bulletins_need_their_blanks() {
+        assert!(digits("09") && !digits("") && !digits("9a"));
+        assert_eq!([" TAI-UTC(MJD 58849) = 37.0", " TAI-UTC(MJD58849) = 37.0", " TAI-UTC(MJD 58849) = ", "TAI-UTC(MJD 58849) = 37.0"].map(|line| tai_minus_utc(line).map(Result::unwrap)), [Some((58849, 37)), None, None, None]);
+    }
+
+    /// There may be no blank before the name of a month, nor before a number with a sign.
+    #[test]
+    fn blanks_that_may_be_missing() {
+        let agi = |text: &str| Utc::read_agi(text, &mut Reading::like_orekit()).unwrap();
+        for (old, new) in [(" JUL ", "JUL "), ("1   2441499.5", "1+2441499.5")] { assert_eq!(days(&agi(&AGI.replace(old, new))), days(&agi(AGI)), "{new}"); }
+        let line = " 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S";
+        assert!(Utc::read_tai_utc_dat(&line.replace(" JAN", "JAN"), &mut Reading::like_orekit()).is_ok());
+    }
 }

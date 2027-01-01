@@ -374,3 +374,21 @@ impl Field for Program {
         if let (Some(calendar), Some(date)) = (self.calendar, self.date) { out.push('\t'); calendar.write(out); out.push('\t'); date.write(out); }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_of_a_vector() {
+        let row = |line| Row::new(line).vector();
+        assert_eq!(row("       1.00000       2.00000       3.00000"), Some([1.0, 2.0, 3.0]));
+        assert_eq!(row("12345678.0000012345678.1000012345678.20000"), Some([12345678.0, 12345678.1, 12345678.2]));
+    }
+
+    #[test]
+    fn what_looks_like_a_day() {
+        assert!(!digits("") && digits("09") && !digits("9a") && !alphanumeric("") && alphanumeric("9aZ") && !alphanumeric("9-"));
+        for (text, day) in [("191130", true), ("19", false), ("1-3", false), ("1-30", true), ("19-3", true), ("1-Nov", false), ("3-Nov-19", true), ("3--19", false), ("a-Nov-19", false)] { assert_eq!(like_a_day(text), day, "{text}"); }
+    }
+}

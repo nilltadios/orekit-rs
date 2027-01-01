@@ -194,3 +194,15 @@ impl Elements for Circular {
         Response { position, velocity, partials, rate }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An eccentricity of exactly one is no circle any more.
+    #[test]
+    fn a_parabola_is_refused() {
+        let of = |ex: f64, ey: f64| Circular::new([7e6, ex, ey, 1.0, 0.0, 0.0], Anomaly::True).refused();
+        assert_eq!([of(0.0, 0.5), of(0.0, 1.0), of(-1.0, 0.0), of(1.0, 1.0)], [false, true, true, true]);
+    }
+}

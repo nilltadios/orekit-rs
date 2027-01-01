@@ -234,3 +234,11 @@ impl Measure {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zero_keeps_its_sign() { assert_eq!([-0.5, -0.0, 0.0, 0.5].map(|x| sign(x).to_bits()), [-1.0_f64, -0.0, 0.0, 1.0].map(f64::to_bits)); }
+}

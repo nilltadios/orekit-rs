@@ -59,3 +59,14 @@ impl GnssDate {
         Self { week: week as i64, seconds: date.since(start.shifted(604800.0 * week)), date }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absurd_weeks_and_seconds() {
+        let date = |week, seconds| GnssDate::new(week, seconds, Calendar::Gps, Some(0)).is_some();
+        assert_eq!([date(2000, 5.0), date(1_000_001, 5.0), date(-1_000_001, 5.0), date(2000, 2e12), date(2000, -2e12)], [true, false, false, false, false]);
+    }
+}

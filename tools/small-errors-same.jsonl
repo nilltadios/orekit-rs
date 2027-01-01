@@ -83,3 +83,7 @@
 ["src/frames/earth.rs", "id > 1900 { ItrfVersion::from_year(id).map(Realization)", "id > 1901 { ItrfVersion::from_year(id).map(Realization)", "There is no realization for the year 1901, so that its number gives nothing either way."]
 ["src/gnss/header.rs", "second.is_nan() { 0.0 } else", "second.is_nan() { 1.0 } else", "The second is only used if it is a number; here it only takes part in the check of the date, which 0 and 1 pass."]
 ["src/gnss/rtcm.rs", "1077..=1127 =>", "1077..=1128 =>", "The numbers that are read at all end with 1127."]
+["src/collision.rs", "= outer * t -", "= outer / t -", "The factor is exactly one here, so that it does not matter whether it multiplies or divides."]
+["src/gnss/clock.rs", "as usize + 1);", "as usize - 1);", "Names are kept once only, so that this only says where the search begins; if it finds nothing there, the table of names has the answer."]
+["src/frames/tree.rs", "&self.bare[0].utc", "&self.bare[1].utc", "All three have the same leap seconds: they are made from one table and never changed."]
+["src/attitude/framed/switching.rs", "date).unwrap_or(0)].1", "date).unwrap_or(1)].1", "The first value holds from the infinite past, before which there is no date, so that there is always one to be found."]

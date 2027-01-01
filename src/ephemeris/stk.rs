@@ -167,3 +167,11 @@ fn scenario_epoch(text: &str, utc: &Utc) -> Option<Epoch> {
     let month = MONTHS.iter().position(|m| *m == month)? as i32 + 1;
     Some(Scale::Utc(utc).to_epoch(&DateTime::new(digits(year, 4)?, month, digits(day, 2)?, digits(hour, 2)?, digits(minute, 2)?, number(second)?)?))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_of_versions() { assert_eq!(["stk.v.12.0", "STK.V.4.3", "stk.v.12", "stk.v.a.0", "abc.v.12.0", "stk"].map(is_version), [true, true, false, false, false, false]); }
+}

@@ -99,4 +99,9 @@ mod tests {
             assert!((slope - at(0.0)[i + 1]).abs() < 1e-8 * (1.0 + slope.abs()), "derivative {}", i + 1);
         }
     }
+
+    #[test]
+    fn the_angle_of_a_cosine_is_the_angle() {
+        for (i, x) in Third::variable(0.7).cos().acos().0.into_iter().enumerate() { assert!((x - [0.7, 1.0, 0.0, 0.0][i]).abs() < 1e-14, "{i}: {x}"); }
+    }
 }

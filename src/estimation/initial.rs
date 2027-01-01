@@ -304,4 +304,10 @@ mod tests {
         let positions = [Vector3::PLUS_I.scale(7e6), Vector3::PLUS_J.scale(7e6), Vector3::MINUS_I.scale(7e6)];
         assert!(gibbs(MU, [Epoch::J2000; 3], positions).is_none() && herrick_gibbs(MU, [Epoch::J2000; 3], positions).is_none());
     }
+
+    #[test]
+    fn a_plane_is_as_thick_as_it_may_be() {
+        let out = |degrees: f64| coplanar([Vector3::new(degrees.to_radians().cos(), 0.0, degrees.to_radians().sin()), Vector3::PLUS_I, Vector3::PLUS_J], 1.0);
+        assert_eq!([0.9999999, 1.0000001, -0.9999999, -1.0000001].map(out), [true, false, true, false]);
+    }
 }

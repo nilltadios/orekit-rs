@@ -140,3 +140,20 @@ impl Switching {
         match self.phase(date) { Phase::Law(k) => self.laws[*k].rotation(sky, satellite, date, to), Phase::Slew(_) => Some(self.motion(sky, satellite, date, to)?.rotation) }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn laws_that_do_not_exist_and_when_others_hold() {
+        let law = || Framed::Along(crate::frames::Tree::GCRF);
+        assert!(Switching::new(vec![law()], 0, true).is_some() && Switching::new(vec![law()], 1, true).is_none());
+        let mut one = Switching::new(vec![law()], 0, true).unwrap();
+        assert!(!one.change(Epoch::J2000, 0, 1));
+        let mut two = Switching::new(vec![law(), law()], 0, true).unwrap();
+        assert!(two.change(Epoch::J2000, 0, 1));
+        let holds = |date: Epoch| matches!(two.phase(date), Phase::Law(0));
+        assert_eq!([Epoch::J2000.shifted(-1.0), Epoch::J2000, Epoch::J2000.shifted(1.0)].map(holds), [true, false, false]);
+    }
+}

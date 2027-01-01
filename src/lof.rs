@@ -292,4 +292,19 @@ mod tests {
             for (from, to) in [first, second] { assert!((q.apply(from) - to).norm() < 1e-14, "{axes:?}"); }
         }
     }
+
+    /// Only right above a pole there is no East.
+    #[test]
+    fn east_is_known_next_to_the_pole() {
+        for name in ["ENU", "NED"] {
+            let axes = Lof::from_name(name).unwrap();
+            let v = Vector3::new(1.0, 7e3, 3.0);
+            assert_eq!([Vector3::new(7e6, 0.0, 1e6), Vector3::new(0.0, 7e6, 1e6), Vector3::new(0.0, 0.0, 7e6)].map(|p| axes.is_defined_with_rate(p, v)), [true, true, false]);
+            // the axes do not jump where one coordinate is zero
+            for p in [Vector3::new(7e6, 0.0, 1e6), Vector3::new(0.0, 7e6, 1e6)] {
+                let turn = |p: Vector3| axes.rotation(p, v);
+                assert!(turn(p).compose_inverse(turn(p + Vector3::new(1e-3, 1e-3, 0.0)), crate::math::rotation::Convention::VectorOperator).angle() < 1e-9, "{name}");
+            }
+        }
+    }
 }

@@ -170,3 +170,16 @@ impl Days {
 
 /// Digits after blanks, which are a number without a doubt.
 fn whole(text: &[u8]) -> bool { text.last().is_some_and(u8::is_ascii_digit) && text.iter().skip_while(|&&b| b == b' ').all(u8::is_ascii_digit) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_predictions_all_is_observed() {
+        let span = [0.0, 1.0].map(|t| Epoch::J2000.shifted(t * DAY));
+        let days = span.map(|date| Day { date, kp: [0.0; 8], ap3: [0.0; 8], mean_kp: 0.0, ap: 0.0, flux: 0.0, mean_flux: 0.0 }).into();
+        let all = Days { days, span: Some(span), last_observed: None, last_predicted: None }.finish(&Reading::strict()).unwrap();
+        assert!(all.last_observed == span[1] && all.last_predicted == span[1]);
+    }
+}

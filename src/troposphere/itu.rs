@@ -286,3 +286,12 @@ fn maps(text: &str) -> Result<Vec<[f64; 10]>, usize> {
     maps.copy_within(MAP_ROWS..2 * MAP_ROWS, (MAP_COLUMNS - 1) * MAP_ROWS);
     Ok(maps)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The equator belongs to the north.
+    #[test]
+    fn the_third_harmonic_on_both_sides_of_the_equator() { assert_eq!([0.1, 0.0, -0.1].map(|latitude| third(latitude)[2]), [0.0, 0.0, PI]); }
+}

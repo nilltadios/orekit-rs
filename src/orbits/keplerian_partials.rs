@@ -119,3 +119,22 @@ pub fn hyperbola_anomalies(e: f64, eccentric: f64, mean: Vector3, de: Vector3) -
     let epsilon = (e * e - 1.0).sqrt();
     [row, row.scale(epsilon * k) - de.scale(s * k / epsilon)]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How the other anomalies change with the mean anomaly and the eccentricity.
+    #[test]
+    fn changes_of_anomalies_match_differences() {
+        let (e, eccentric) = (0.3, 1.1f64);
+        let mean = eccentric - e * eccentric.sin();
+        let of = |mean: f64, e: f64| {
+            let x = (0..50).fold(mean, |x, _| x - (x - e * x.sin() - mean) / (1.0 - e * x.cos()));
+            [x, 2.0 * (((1.0 + e) / (1.0 - e)).sqrt() * (x / 2.0).tan()).atan()]
+        };
+        let [by_mean, by_e] = [[1e-5, 0.0], [0.0, 1e-5]].map(|[m, d]| { let (more, less) = (of(mean + m, e + d), of(mean - m, e - d)); [0, 1].map(|i| (more[i] - less[i]) / 2e-5) });
+        let found = ellipse_anomalies(e, eccentric.sin_cos(), Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0));
+        for i in 0..2 { assert!((found[i].x - by_mean[i]).abs() < 1e-8 && (found[i].y - by_e[i]).abs() < 1e-8, "{i}"); }
+    }
+}

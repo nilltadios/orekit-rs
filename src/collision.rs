@@ -524,4 +524,20 @@ mod tests {
         assert!((a - 1.0).abs() < 1e-14 && (b - 3.0).abs() < 1e-14);
         assert!(eigenvalues([[1.0, 2.0], [3.0, 1.0]]).is_none());
     }
+
+    #[test]
+    fn each_of_three_numbers_is_a_probability() {
+        for (value, lower, upper, good) in [(0.5, 0.0, 1.0, true), (1.5, 0.0, 1.0, false), (0.5, -0.1, 1.0, false), (0.5, 0.0, 1.1, false), (0.5, f64::NAN, 1.0, true)] {
+            assert_eq!(Probability { value, lower, upper }.checked().is_some(), good, "{value} {lower} {upper}");
+        }
+    }
+
+    /// Variances count from the limit on.
+    #[test]
+    fn the_smallest_variance() {
+        let of = |sigma_x, sigma_y| Encounter { x: 0.0, y: 0.0, sigma_x, sigma_y, radius: 1.0 }.determinant();
+        let least = (1..100).map(|i| f64::from_bits(SINGULAR.sqrt().to_bits() - 50 + i)).find(|s| s * s >= SINGULAR).unwrap();
+        assert_eq!((of(2.0, 3.0), of(least, 1.0), of(1.0, least)), (36.0, least * least, least * least));
+        assert_eq!((of(least * 0.999, 1.0), of(1.0, least * 0.999)), (0.0, 0.0));
+    }
 }

@@ -164,4 +164,11 @@ mod tests {
         let offset = TimeOffset::new(i64::MAX, ATTOS / 2 + 1);
         assert_eq!(offset.to_f64().to_bits(), (i64::MIN as f64).to_bits());
     }
+
+    #[test]
+    fn multiples_of_what_is_not_finite() {
+        let infinite = TimeOffset::POS_INFINITY;
+        assert_eq!((infinite.mul(2), infinite.mul(0).is_nan(), TimeOffset::NAN.mul(3).is_nan()), (infinite, true, true));
+        assert!(TimeOffset::parse("1.5").is_some() && TimeOffset::parse("x").is_none() && TimeOffset::parse("").is_none());
+    }
 }

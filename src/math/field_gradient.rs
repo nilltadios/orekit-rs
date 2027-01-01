@@ -178,3 +178,16 @@ pub(crate) fn solve<T: Scalar, const N: usize>(mut columns: [[T; N]; N], mut y: 
     }
     Some(y)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Columns whose reflections are exactly as large as the limit do not count as independent.
+    #[test]
+    fn systems_of_equations() {
+        let x = solve([[2.0, 1.0], [-1.0, 3.0]], [0.0, 7.0], 1e-10).unwrap();
+        assert!((x[0] - 1.0).abs() < 1e-15 && (x[1] - 2.0).abs() < 1e-15);
+        assert!(solve([[2.0, 0.0], [0.0, 3.0]], [1.0, 1.0], 2.0).is_none() && solve([[2.0, 0.0], [0.0, 3.0]], [1.0, 1.0], 1.9).is_some());
+    }
+}

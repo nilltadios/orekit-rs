@@ -343,3 +343,15 @@ fn without_end(mut parts: Vec<&str>) -> impl Iterator<Item = &str> {
     if parts.len() > 1 { while parts.last() == Some(&"") { parts.pop(); } }
     parts.into_iter()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Java's `split` takes the blanks next to what parts a text, not those at its ends.
+    #[test]
+    fn blanks_at_the_end_of_a_list_stay() {
+        assert_eq!(list(" a , b ").collect::<Vec<_>>(), [" a", "b "]);
+        assert_eq!(orbit_method("LS \t:  tool "), "LS: tool ");
+    }
+}

@@ -473,3 +473,14 @@ fn ionosphere(b: &mut Bits) -> Result<Ionosphere, Failure> {
     }).collect::<Result<_, _>>()?;
     Ok(Ionosphere { header, quality, layers })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_of_igs_messages() {
+        let number = |n: u16| igs_number(&(u32::from(n) << 9 | 0xFFFE_0000).to_be_bytes()).is_ok();
+        assert_eq!([20, 21, 27, 28, 40, 41, 127, 128, 201, 202].map(number), [false, true, true, false, false, true, true, false, true, false]);
+    }
+}

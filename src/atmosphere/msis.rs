@@ -524,3 +524,13 @@ pub fn density_by(at: &Place, activity: &Activity, settings: &Settings, history:
     seasons.update(at.day_of_year);
     Model::<false>::new(at, activity, settings, history, seasons).total()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_negative_switch_takes_the_last_days() {
+        assert_eq!([-2, -1, 0, 1, 2].map(|value| Settings::USUAL.with_switch(9, value).unwrap().by_history()), [false, true, false, false, false]);
+    }
+}

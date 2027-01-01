@@ -174,3 +174,16 @@ pub fn read_amplitudes(text: &str) -> HashMap<i32, f64> {
     }
     all
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn where_waves_end() {
+        let wave = |degree, order| Wave { doodson: 0, degree, order, terms: Vec::new() };
+        let waves = Waves { degree: 4, order: 3, waves: vec![wave(4, 1), wave(2, 2)] };
+        assert_eq!([(4, 2), (4, 1), (2, 2), (4, 3)].map(|(n, m)| waves.ends_at(n, m)), [true, false, false, false]);
+        assert_eq!(Reader::new(4, 3).found, (0, 0));
+    }
+}

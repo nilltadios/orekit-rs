@@ -129,3 +129,15 @@ impl Tle {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_fields_and_lines_of_another_number() {
+        let line = "1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927";
+        assert_eq!((Line(line, 1).check(), Line(line, 2).check().is_err(), Line(&line[1..], 1).check().is_err()), (Ok(()), true, true));
+        assert_eq!((Line("     ", 1).float(0, 5), Line("  1 5", 1).float(0, 5), Line("  x", 1).float(0, 3).unwrap_err()), (Ok(0.0), Ok(105.0), "TLE line 1: bad field at column 1".into()));
+    }
+}

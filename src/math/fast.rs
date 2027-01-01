@@ -943,3 +943,18 @@ pub fn asinh(x: f64) -> f64 {
     };
     if x < 0.0 { -r } else { r }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The last number that is reduced in the short way.
+    #[test]
+    fn where_reductions_change() {
+        let limit = 3294198.0;
+        let parts = |(q, a, b): (i32, f64, f64)| (q & 3, a, b);
+        assert_eq!(reduce(limit), parts(cody_waite(limit)));
+        assert_eq!(reduce(limit + 1.0), parts(reduce_payne_hanek(limit + 1.0)));
+        assert_ne!(parts(cody_waite(limit)), parts(reduce_payne_hanek(limit)));
+    }
+}

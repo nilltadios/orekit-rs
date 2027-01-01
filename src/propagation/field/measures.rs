@@ -558,3 +558,17 @@ fn shaped<T: Scalar>(shape: Shape, g: T) -> T {
         Shape::Positive => greater(T::from(f64::MIN_POSITIVE), greater(-g, g)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Of two equal numbers the second counts, with its derivatives.
+    #[test]
+    fn the_greater_of_two() {
+        use crate::math::scalar::Derivative1;
+        let [a, b, c] = [(1.0, 2.0), (1.0, 3.0), (0.5, 4.0)].map(|(v, d)| Derivative1 { v, d });
+        assert_eq!([greater(a, b), greater(b, a), greater(a, c), greater(c, a)].map(|x| x.d), [3.0, 2.0, 2.0, 2.0]);
+        assert!(greater(f64::NAN, 1.0).is_nan());
+    }
+}

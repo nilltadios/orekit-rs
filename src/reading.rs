@@ -129,3 +129,18 @@ impl Reading {
 /// The reading ends: at the last problem of the [`Reading`], or because Orekit refuses the file too.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Noted;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn where_a_problem_is() {
+        let mut all = Reading::like_orekit();
+        let mut part = all.another();
+        part.note(3, "a").unwrap();
+        all.within(part, 10);
+        all.note(0, "b").unwrap();
+        assert_eq!(all.problems.iter().map(|p| p.to_string()).collect::<Vec<_>>(), ["line 12: a", "b"]);
+    }
+}

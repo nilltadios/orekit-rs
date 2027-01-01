@@ -318,4 +318,14 @@ mod tests {
     fn codes_must_fit() {
         for (lengths, fits) in [(&[1, 1][..], true), (&[1, 0], true), (&[2, 2, 2], false), (&[1, 1, 1], false), (&[0, 0], true)] { assert_eq!(Codes::new(lengths).is_ok(), fits, "{lengths:?}"); }
     }
+
+    /// The header may have a checksum of its own.
+    #[test]
+    fn a_header_with_a_checksum() {
+        let mut header = SMALL[..10].to_vec();
+        header[3] = 2;
+        let sum = (checksum(&header) as u16).to_le_bytes();
+        assert_eq!(gunzip(&[&header[..], &sum, &SMALL[10..]].concat()).unwrap(), b"abcabcabcabc\n");
+        assert!(gunzip(&[&header[..], &[sum[0] ^ 1, sum[1]], &SMALL[10..]].concat()).is_err());
+    }
 }

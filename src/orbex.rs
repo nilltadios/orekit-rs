@@ -330,4 +330,12 @@ mod tests {
         }
         for n in 0..FILE.len() { let _ = read(&FILE[..n]); }
     }
+
+    #[test]
+    fn months_have_no_day_zero() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S\n").unwrap();
+        let clock = Clock { utc: &utc, name: Some("GPS".into()), first: None };
+        let of = |day, second| date(&clock, &["2019", "12", day, "0", "0", second]).is_some();
+        assert!(of("1", "0.0") && !of("0", "0.0") && !of("-1", "0.0"));
+    }
 }

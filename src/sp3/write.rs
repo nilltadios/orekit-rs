@@ -182,4 +182,11 @@ mod tests {
         assert!(written.contains("0.000001           NaN\nEOF\n"), "{written}");
         assert_eq!(Sp3::parse(&written, &utc).unwrap().satellites[0].samples[1].value[..3], file.satellites[0].samples[1].value[..3]);
     }
+
+    #[test]
+    fn bases_by_their_number() {
+        let header = Header { bases: [1.25, 1.025], more_bases: vec![[2.0, 3.0], [4.0, 5.0]], ..Header::new() };
+        assert_eq!([0, 1, 2].map(|bases| header.bases_of(Quality { bases, ..Quality::default() })), [[1.25, 1.025], [2.0, 3.0], [4.0, 5.0]]);
+        assert_eq!(header.day_fraction, 0.0);
+    }
 }

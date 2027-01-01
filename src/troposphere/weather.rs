@@ -162,3 +162,14 @@ fn spline<const N: usize, const M: usize>(x: &[f64; N], y: &[f64; N]) -> [[f64; 
     }
     pieces
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_standard_weather() {
+        let usual = Weather::standard();
+        assert_eq!((usual.altitude, usual.pressure, usual.temperature), (0.0, 101325.0, 293.15));
+    }
+}

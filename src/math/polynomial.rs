@@ -161,4 +161,11 @@ mod tests {
         assert_eq!(p.plus(&q), q);
         assert_eq!(p.times(&q), Polynomial::constant(0.0));
     }
+
+    #[test]
+    fn one_part_makes_a_number_infinite_or_none() {
+        let z = Complex { re: 1.0, im: f64::NAN }.sqrt();
+        assert!(z.re.is_nan() && z.im == 0.0);
+        assert_eq!(Complex { re: f64::INFINITY, im: 1.0 } * Complex::real(2.0), Complex { re: f64::INFINITY, im: f64::INFINITY });
+    }
 }

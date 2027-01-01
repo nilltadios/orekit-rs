@@ -145,4 +145,7 @@ mod tests {
         assert_eq!(duration_text(-90061.0).unwrap(), "-1 d 1 h 1 min 1.0 s");
         assert_eq!([" aug ", "September", "11", "0", "x"].map(parse_month), [Some(8), Some(9), Some(11), None, None]);
     }
+
+    #[test]
+    fn short_times_as_text() { assert_eq!([1e-3, 9e-4, 0.0, -90061.5].map(|t| duration_text(t).unwrap()), ["0.001 s", "9.0E-4 s", "0.0 s", "-1 d 1 h 1 min 1.5 s"]); }
 }

@@ -457,3 +457,54 @@ fn without_lonely(all: &mut Vec<Track>) {
     }
     all.retain(|t| !t.starts.is_empty());
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(t: f64) -> Epoch { Epoch::J2000.shifted(t * JULIAN_DAY) }
+
+    fn track(starts: &[f64]) -> Track {
+        Track { duration: JULIAN_DAY, terms: 1, starts: starts.iter().map(|&t| (day(t), day(t).0)).collect(), coefficients: starts.iter().flat_map(|&t| [t; 3]).collect(), tcb: false }
+    }
+
+    fn one(archive: Option<&str>) -> OneFile {
+        let at = At { archive: archive.map(Into::into), ..At::default() };
+        OneFile { tracks: Default::default(), records: vec![[day(5.0), day(6.0)]], days: 1.0, dates: [day(5.0), day(10.0)], fault: None, at, outside: [false; 11] }
+    }
+
+    #[test]
+    fn the_shortest_header() {
+        let why = |n| Header::new(&vec![0; n]).err().unwrap();
+        assert!(why(2859).contains("too short") && why(2860).contains("size of its records"));
+        assert!(is_day(-1.9e9) && !is_day(2.0e9));
+    }
+
+    #[test]
+    fn which_dates_a_file_has() {
+        let file = one(None);
+        assert_eq!([-1.5, -1.0, 0.0, 86398.5, 86399.0].map(|t| file.holds(&file.records[0], day(5.0).shifted(t))), [false, true, true, true, false]);
+        assert_eq!([[1.0, 4.0], [1.0, 7.0], [6.0, 7.0], [9.0, 12.0], [11.0, 12.0]].map(|s| file.is_needed(s.map(day))), [false, true, true, true, false]);
+        assert!(track(&[0.0]).is_free(day(1.0)) && !track(&[0.0]).is_free(day(0.999)) && track(&[0.0]).is_free(day(-0.5)));
+    }
+
+    #[test]
+    fn only_the_last_file_of_an_archive_is_cut() {
+        let mut files = Files { constants: None, read: [Some("a.zip"), Some("a.zip"), Some("b.zip"), None].map(one).into() };
+        files.end_archives(&["a.zip!/c.zip".into()]);
+        assert_eq!(files.read.iter().map(|f| matches!(f.at.ending, Ending::Cut(_))).collect::<Vec<_>>(), [false, true, false, false]);
+    }
+
+    #[test]
+    fn pieces_are_put_in_order() {
+        let mut all = vec![track(&[10.0])];
+        join(&mut all, track(&[5.0, 10.5, 15.0]));
+        assert_eq!((all.len(), &all[0].coefficients[..]), (1, &[5.0, 5.0, 5.0, 10.0, 10.0, 10.0, 15.0, 15.0, 15.0][..]));
+        // a piece needs another one that begins at most 100 days after its end
+        for (gap, n) in [(100.0, 2), (100.0005, 0)] {
+            let mut all = vec![track(&[0.0, 1.0 + gap])];
+            without_lonely(&mut all);
+            assert_eq!(all.iter().map(|t| t.starts.len()).sum::<usize>(), n, "{gap}");
+        }
+    }
+}

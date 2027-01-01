@@ -200,3 +200,22 @@ fn solve<const N: usize>(mut rows: [[Gradient<N>; 6]; 6], mut x: [Gradient<N>; 6
     }
     Some(x)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_with_a_rate() {
+        let number = |v: [f64; 3], d: [f64; 3]| First::<2> { v: Gradient { v: v[0], d: [v[1], v[2]] }, d: Gradient { v: d[0], d: [d[1], d[2]] } };
+        let x = number([1.0, -2.0, 4.0], [8.0, 16.0, -32.0]);
+        assert_eq!(x.size(), 63.0);
+        assert!(x.is_small(x, 1.0) && !x.is_small(x, 0.5));
+        assert!(!number([1.0, -2.0, 4.0], [9.0, 16.0, -32.0]).is_small(x, 1.0) && !number([1.5, -2.0, 4.0], [8.0, 16.0, -32.0]).is_small(x, 1.0));
+        for sign in [1.0, -1.0] { assert_eq!((x.copysign(sign).v.v, (-x).copysign(sign).v.v), (sign, sign)); }
+        // the rate of an angle
+        let (y, x) = (number([0.6, 1.0, 0.0], [0.5, 0.0, 0.0]), number([0.8, 0.0, 1.0], [-0.3, 0.0, 0.0]));
+        let angle = y.atan2(x);
+        assert!((angle.d.v - (0.8 * 0.5 + 0.6 * 0.3)).abs() < 1e-15 && (angle.v.d[0] - 0.8).abs() < 1e-15 && (angle.v.d[1] + 0.6).abs() < 1e-15);
+    }
+}

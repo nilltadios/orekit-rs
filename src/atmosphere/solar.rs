@@ -148,3 +148,15 @@ fn between<T>(table: &[(Epoch, T)], date: Epoch) -> Option<([&(Epoch, T); 2], [f
     let dt = b.0.since(a.0);
     Some(([a, b], [b.0.since(date) / dt, date.since(a.0) / dt]))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_days_and_two_hours_are_enough() {
+        let (span, fluxes) = (Some([Epoch::J2000; 2]), |n| vec![(Epoch::J2000, [0.0; 8]); n]);
+        assert_eq!([1, 2].map(|n| Indexed { fluxes: fluxes(n), span, ..Default::default() }.has_fluxes()), [false, true]);
+        assert_eq!([(1, 2), (2, 1), (2, 2)].map(|(n, m)| Indexed { fluxes: fluxes(n), storms: vec![(Epoch::J2000, 0.0); m], span }.finish().is_ok()), [false, false, true]);
+    }
+}

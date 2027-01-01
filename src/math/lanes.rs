@@ -344,4 +344,17 @@ mod tests {
             assert_eq!(got.map(f64::to_bits), want.map(f64::to_bits), "{x:?} to the {y}");
         }
     }
+
+    #[test]
+    fn equal_numbers_are_not_less() {
+        let (a, b) = (Lanes([1.0, 1.0, 2.0, f64::NAN]), Lanes([1.0, 2.0, 1.0, 1.0]));
+        assert_eq!([a.lt(b), a.le(b)].map(|m| m.pick(Lanes::splat(1.0), Lanes::splat(0.0)).0), [[0.0, 1.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0]]);
+    }
+
+    /// Products whose sum is exactly 1, which is not what it is with every step rounded.
+    #[test]
+    fn a_sum_of_products_keeps_what_is_rounded() {
+        let (a, x, b, y) = (1.0245493006038635, 1.3173727628392975, 0.6487390999498397, -0.5390662329873771);
+        assert_eq!((a * x + b * y, sum_of_products(Lanes([a]), Lanes([x]), Lanes([b]), Lanes([y])).0), (0.9999999999999999, [1.0]));
+    }
 }

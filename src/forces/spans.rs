@@ -34,3 +34,17 @@ pub(crate) fn corners(dates: &[Epoch]) -> Option<Detector> {
     let interval = if dates.len() < 2 { Interval::Constant(LONGEST) } else { Interval::Dates { dates: dates.to_vec(), gap } };
     Some(Detector { measure, interval, threshold: 1.0e-10, max_calls: 100, response: Response::Continue })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_date_changes_a_value_once() {
+        let at = |t: f64| Epoch::J2000.shifted(t);
+        let of = |dates: [f64; 2]| Spans::new(0, dates.iter().zip(1..).map(|(&t, v)| (at(t), v)).collect());
+        assert!(of([1.0, 1.0]).is_none() && of([2.0, 1.0]).is_none());
+        let spans = of([1.0, 2.0]).unwrap();
+        assert_eq!([0.0, 1.0, 1.5, 2.0].map(|t| (*spans.at(at(t)), spans.number(at(t)))), [(0, 0), (1, 1), (1, 1), (2, 2)]);
+    }
+}

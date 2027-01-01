@@ -398,4 +398,27 @@ pub(crate) mod tests {
         assert_eq!(read(3, 2, 2), Ok(()));
         for first in [0, 1, 2, 4, 1000, i32::MAX] { assert!(read(first, 1, 1).unwrap_err().contains("outside"), "{first}"); }
     }
+
+    #[test]
+    fn dates_follow_each_other() { assert_eq!(just_after(Epoch::J2000).0 - Epoch::J2000.0, TimeOffset { seconds: 0, attos: 1 }); }
+
+    /// The number of an ephemeris is at most 2^15, so a larger one means that the bytes are in the other order.
+    #[test]
+    fn the_order_of_the_bytes() {
+        for number in [440_u32, 1 << 15, (1 << 15) + 1, 1 << 16] {
+            let mut bytes = vec![0; 4000];
+            let big = number <= 1 << 15;
+            for (at, v) in [(2696, 3_i32), (2700, 1), (2704, 1)] { bytes[at..at + 4].copy_from_slice(&if big { v.to_be_bytes() } else { v.to_le_bytes() }); }
+            bytes[2840..2844].copy_from_slice(&number.to_be_bytes());
+            assert_eq!(File::new(&bytes).map(|f| f.head.big), Ok(big), "{number}");
+        }
+    }
+
+    #[test]
+    fn times_on_a_clock() {
+        let t = reading(0, TimeOffset { seconds: 3725, attos: 7 });
+        assert_eq!((t.date, t.hour, t.minute, t.second), (Date::from_j2000_day(0), 1, 2, TimeOffset { seconds: 5, attos: 7 }));
+        let t = reading(1, TimeOffset { seconds: -1, attos: 0 });
+        assert_eq!((t.date, t.hour, t.minute, t.second.seconds), (Date::from_j2000_day(0), 23, 59, 59));
+    }
 }

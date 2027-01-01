@@ -263,3 +263,16 @@ impl Reader {
         Some(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_of_a_date() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let of = |line: &str| date(line, &utc).unwrap();
+        assert_eq!(of("  2019    12    31    23    59    58").shifted(2.0), of("  2020     1     1     0     0     0"));
+        assert_eq!(of("  2019    11    30     1     1     1").shifted(86400.0), of("  2019    12     1     1     1     1"));
+    }
+}

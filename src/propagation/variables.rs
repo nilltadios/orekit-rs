@@ -108,3 +108,15 @@ impl Add<Vector3> for Rates<'_> {
         self
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_far_an_orbit_is_from_a_limit() {
+        let y = [7e6, 0.3, 0.4, 0.0, 0.0, 0.0, 1.0];
+        assert_eq!(Variables::Equinoctial(Anomaly::True).margin(&y), 1.0 - (0.3 * 0.3 + 0.4 * 0.4));
+        assert_eq!(Variables::Keplerian(Anomaly::True).margin(&y), 0.3);
+    }
+}

@@ -250,3 +250,27 @@ fn stopping_takes_priority_only_in_the_requested_direction() {
     assert_eq!(Response::together(&[both, Response::StopDecreasing]), Response::Stop);
     assert_eq!(Response::together(&[]), Response::Continue);
 }
+
+/// What is asked only where something else allows it needs all that this other thing needs.
+#[test]
+fn needs_of_measures_within_others() {
+    let plain = || Box::new(Measure::Apside);
+    let enabled = |of: fn() -> Measure| [Measure::Enabled { of: of().into(), when: plain() }, Measure::Enabled { of: plain(), when: of().into() }, Measure::Enabled { of: plain(), when: plain() }];
+    let shifted = || Measure::Shifted { of: Measure::Apside.into(), increasing: 1.0, decreasing: 1.0, keep_date: false };
+    let seen = || Measure::InView { object: Object::Body(crate::bodies::Body::Sun), radius: 0.0, wholly: true, field: Field::Circle { centre: Vector3::PLUS_K, half: 1.0, margin: 0.0 } };
+    assert_eq!(enabled(|| Measure::LatitudeRate).map(|m| m.glides()), [true, true, false]);
+    assert_eq!(enabled(shifted).map(|m| m.shifts()), [true, true, false]);
+    assert_eq!(enabled(seen).map(|m| m.turns()), [true, true, false]);
+}
+
+#[test]
+fn limits_of_intervals_and_dates() {
+    for (limits, fine) in [([0, 1], true), ([2, 3], true), ([0, 2], false), ([0, 3], false), ([1, 2], false), ([1, 3], false)] {
+        let mut interval = Driven::new(START, START.shifted(10.0));
+        assert!(interval.select(Limit::ALL[limits[0]], true));
+        assert_eq!(interval.select(Limit::ALL[limits[1]], true), fine, "{limits:?}");
+    }
+    // dates that are as far apart as allowed do not suffice, they have to be further
+    let dates = |gap: f64| [[0.0, 10.0], [10.0, 0.0]].map(|d| Dates::new(&d.map(|t| START.shifted(t)), gap).is_some());
+    assert_eq!([dates(9.0), dates(10.0)], [[true; 2], [false; 2]]);
+}

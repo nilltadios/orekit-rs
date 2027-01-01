@@ -191,3 +191,14 @@ impl Hull<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panels_have_a_size() {
+        let panel = |area| Panel { facing: Facing::Fixed(Vector3::PLUS_I), two_sided: false, area, drag: 2.0, lift: 0.0, absorption: 0.0, reflection: 0.0 };
+        assert_eq!(Panels::new([1.0, 0.0, -1.0, 2.0].map(panel).into()).panels.iter().map(|p| p.area).collect::<Vec<_>>(), [1.0, 2.0]);
+    }
+}

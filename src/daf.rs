@@ -277,4 +277,7 @@ mod tests {
         d.first_summary_record = i32::MAX;
         assert!(d.write(Order { big_endian: false }).is_err());
     }
+
+    #[test]
+    fn only_ascii_is_text() { assert_eq!(ascii(b" a\x7f\x80b\0"), "a\x7f\u{fffd}b"); }
 }

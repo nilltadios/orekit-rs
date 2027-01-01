@@ -244,3 +244,17 @@ fn shifted(all: &[Polynomial], shift: f64) -> Vec<Polynomial> {
         Polynomial::new(new)
     }).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The first step of the recurrence is that of Orekit from left to right, which is not the same with the last two factors together.
+    #[test]
+    fn a_bound_is_rounded_like_orekit() {
+        let (chi2, power) = (1.6257203041080541, 0.06552885923981311);
+        assert_eq!(hansen_bound(chi2, power, 4, 2), 3.0 * chi2 * power);
+        assert_ne!(3.0 * chi2 * power, 3.0 * (chi2 * power));
+        assert_eq!([hansen_bound(chi2, power, 3, 2), hansen_bound(2.0, 3.0, 4, 1)], [power, 40.5]);
+    }
+}

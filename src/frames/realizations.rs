@@ -142,4 +142,10 @@ mod tests {
         assert_eq!(versions.of_file("eopc04.20")(55000), ItrfVersion::I2014);
         assert!(ItrfVersions::parse("finals. 2011-02-01 ITRF-2005").is_err());
     }
+
+    #[test]
+    fn years_have_only_digits() {
+        let version = |name: &str| ItrfVersions::parse(&format!("eopc04 ---------- ---------- {name}")).is_ok();
+        assert_eq!(["ITRF-2014", "itrf14", "ITRF 2008", "ITRF+14", "ITRF4", "ITRF02014"].map(version), [true, true, true, false, false, false]);
+    }
 }

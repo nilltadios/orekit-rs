@@ -112,3 +112,18 @@ pub fn with_transition(state: &State) -> WithTransition {
 
 /// The derivatives as a matrix.
 pub fn transition(y: &WithTransition) -> Matrix6 { from_fn(|i| from_fn(|j| y[7 + 6 * i + j])) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derivatives_begin_with_ones_in_the_diagonal() {
+        let y = with_transition(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
+        assert_eq!(y[..7], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
+        assert_eq!(transition(&y), from_fn(|i| from_fn(|j| f64::from(u8::from(i == j)))));
+        let mut y = y;
+        for i in 7..43 { y[i] = i as f64; }
+        assert_eq!(transition(&y)[1], [13.0, 14.0, 15.0, 16.0, 17.0, 18.0]);
+    }
+}

@@ -98,3 +98,17 @@ impl AttitudeFile {
         Some((segment.frame, segment.table()?.at(date)?))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_of_satellites_and_segments() {
+        let mut file = EphemerisFile::default();
+        let points = || vec![Point { date: Epoch::J2000, state: [[0.0; 3]; 3] }];
+        assert_eq!(["A", "B", "A"].map(|id| file.add_satellite(id)), [0, 1, 0]);
+        assert_eq!([0, 1, 0].map(|k| file.add_segment(k, Frame::Gcrf, 2, points()).unwrap()), [0, 1, 2]);
+        assert_eq!(file.satellites[0].segments, [0, 2]);
+    }
+}

@@ -307,4 +307,7 @@ mod tests {
         }
         assert!(decompose(&[[0.0; 6]; 6], EPSILON).is_none());
     }
+
+    #[test]
+    fn the_smallest_number_vanishes() { assert_eq!([0.0, f64::from_bits(1), -f64::from_bits(1), f64::from_bits(2)].map(vanishes), [true, true, true, false]); }
 }

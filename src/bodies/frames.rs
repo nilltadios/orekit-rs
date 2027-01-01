@@ -286,4 +286,7 @@ mod tests {
             assert!(steps <= 6);
         }
     }
+
+    #[test]
+    fn which_frames_are_still() { assert_eq!([BodyAxes::Icrf, BodyAxes::Equator, BodyAxes::Fixed].map(|axes| BodyFrame { center: Center::Mars, axes }.is_still()), [true, false, false]); }
 }

@@ -658,4 +658,10 @@ G01 2021 03 05 23 59 44 7.477793842554E-04-8.412825991400E-12 0.000000000000E+00
         assert_eq!(["inf", "nan", "infinity", "1 2", "--1", "e5", ".", "+", "1e", "0.1.2"].map(one), [None; 10]);
         assert!(one("   ").unwrap().is_nan() && one("NaN").unwrap().is_nan() && one("-Infinity") == Some(f64::NEG_INFINITY));
     }
+
+    #[test]
+    fn the_width_of_the_third_number() {
+        let line = " 1.000000000000D+005";
+        assert_eq!([real_unless(false, line, 0), real_unless(true, line, 0)], [Some(1.0), Some(0.0)]);
+    }
 }

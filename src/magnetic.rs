@@ -381,3 +381,16 @@ impl FieldWork {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_end_in_three_ways() {
+        let text = "a\rb\nc\r\nd\re";
+        let mut words = Words { rest: text, line: 1, slashes: false, number: 0.0, last: 1, ended: false };
+        words.advance(text.len() - 1);
+        assert_eq!((words.line, words.rest), (5, "e"));
+    }
+}

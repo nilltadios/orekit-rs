@@ -161,4 +161,12 @@ mod tests {
         let two = Transformer::new(2).unwrap();
         assert_eq!((two.update, two.c1), (vec![vec![0.0]], vec![-0.5]));
     }
+
+    /// The remembered derivatives change by what the slope changed.
+    #[test]
+    fn corrections_follow_the_change_of_the_slope() {
+        let mut high = [[1.0, 2.0]];
+        Transformer::new(2).unwrap().correct(&[3.0, 1.0], &[1.0, 1.0], &mut high);
+        assert_eq!(high, [[0.0, 2.0]]);
+    }
 }

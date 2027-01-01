@@ -308,3 +308,15 @@ pub fn fix(hour: i32, minute: i32, second: f64, [latitude, longitude, altitude]:
     let sum = text.bytes().fold(0, |sum, b| sum ^ b);
     format!("${text}*{sum:02X}")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_usual() {
+        let usual = Retries::default();
+        assert_eq!((usual.delay, usual.factor, usual.most), (1.0, 1.5, 20));
+        assert_eq!(Server::new("caster").port, 2101);
+    }
+}

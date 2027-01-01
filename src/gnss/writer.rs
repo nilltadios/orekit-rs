@@ -283,3 +283,18 @@ impl<'a> Writer<'a> {
 
 /// Characters as Java counts them.
 fn length(s: &str) -> usize { if s.is_ascii() { s.len() } else { s.encode_utf16().count() } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_moment_of_a_year_and_of_a_line() {
+        let t = |year, month, day, hour, minute| DateTime { date: Date { year, month, day }, hour, minute, second: TimeOffset::ZERO };
+        let limit = TimeOffset { seconds: 60, attos: 0 };
+        assert_eq!(rounded(DateTime { second: limit, ..t(2019, 12, 31, 23, 59) }, limit), t(2020, 1, 1, 0, 0));
+        assert_eq!(rounded(DateTime { second: limit, ..t(2019, 12, 31, 22, 59) }, limit), t(2019, 12, 31, 23, 0));
+        let writer = Writer::new(0, 60, &[]);
+        assert_eq!([59, 60, 61].map(|column| writer.too_far(column)), [false, false, true]);
+    }
+}

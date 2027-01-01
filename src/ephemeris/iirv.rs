@@ -307,4 +307,15 @@ mod tests {
         assert!(Iirv::parse(&text.replace("7000000", "7000001"), 2024, 7, &utc()).is_err());
         for i in 0..text.len() - BREAK.len() { assert!(Iirv::parse(&text[..i], 2024, 7, &utc()).is_err(), "{i}"); }
     }
+
+    #[test]
+    fn times_of_a_day() {
+        let line = |clock: &str| format!("1111000001000366{clock}");
+        let read = |clock| read_second(&line(clock), &mut Settings::default());
+        assert!(read("235959999").is_some() && read("235960000").is_none() && read("236059999").is_none() && read("245959999").is_none());
+        let at = |hour, minute, second| clock(&Vector { hour, minute, second: TimeOffset::from_f64(second), ..read("000000000").unwrap() });
+        assert_eq!([at(1, 2, 3.25), at(1, 2, 59.9996), at(1, 59, 59.9996), at(23, 59, 59.9996)], ["010203250", "010300000", "020000000", "000000000"]);
+        // that of Orekit's `IIRVBuilder`
+        assert_eq!(Settings::default().vehicle_id, 1);
+    }
 }

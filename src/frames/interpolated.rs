@@ -185,3 +185,15 @@ impl Shifting {
         (t.shifted(dt), f.shifted(dt))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_many_samples_are_possible() {
+        let new = |points, order| Interpolating::new(points, Conditions { translation: order, rotation: order }, Grid { step: 1.0, series: 1, span: 1e9, gap: 1e9 }).is_some();
+        for order in 1..=3 { assert_eq!([1, 2, MOST_CONDITIONS / order, MOST_CONDITIONS / order + 1].map(|points| new(points, order)), [false, true, true, false], "{order}"); }
+        assert!(!new(2, 0) && !new(2, 4));
+    }
+}

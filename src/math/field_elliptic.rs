@@ -187,4 +187,29 @@ mod tests {
         let u = Gradient::<1>::variable(0, 0.7);
         assert!((e.arcsn(e.values(u).sn).d[0] - 1.0).abs() < 1e-13 && (e.arccn(e.values(u).cn).d[0] - 1.0).abs() < 1e-13);
     }
+
+    /// Hipparchus computes some of them in another way for numbers with derivatives, so that not all have the same bits. How many do shows a change in the last place.
+    #[test]
+    fn plain_numbers_are_close_to_the_plain_functions() {
+        let (mut state, mut equal) = (7u64, 0);
+        let mut next = || { state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (state >> 11) as f64 / (1u64 << 53) as f64 };
+        for i in 0..3000 {
+            let (m, u) = ([next(), 1.0 + 9.0 * next(), -5.0 * next(), 1e-10 * next(), 1.0 - 1e-10 * next(), 1.0 + 1e-10 * next(), -1e-10 * next()][i % 7], 6.0 * next() - 3.0);
+            let (a, b) = (FieldElliptic::new(m).values(u), Elliptic::new(m).values(u));
+            for (a, b) in [(a.sn, b.sn), (a.cn, b.cn), (a.dn, b.dn)] {
+                assert!((a - b).abs() < 1e-12 * (1.0 + b.abs()), "{m} {u}: {a} {b}");
+                equal += u32::from(a == b);
+            }
+            assert!((b.sn * b.sn + b.cn * b.cn - 1.0).abs() < 1e-9 && (b.dn * b.dn + m * b.sn * b.sn - 1.0).abs() < 1e-9, "{m} {u}");
+        }
+        assert_eq!(equal, 7293);
+    }
+
+    /// At the limits the branch counts that Hipparchus takes, whose derivatives are rounded in another way.
+    #[test]
+    fn limits_belong_to_the_branch_of_hipparchus() {
+        let m = Gradient::<1>::variable(0, 1.0e7 * EPSILON);
+        assert_eq!(complete(m), carlson(Gradient::ZERO, Gradient::ONE - m, Gradient::ONE));
+        assert!(matches!(FieldElliptic::new(1.0).range, Range::Inside) && matches!(FieldElliptic::new(1.0f64.next_up()).range, Range::Above));
+    }
 }

@@ -79,4 +79,7 @@ mod tests {
         let ahead = walker.state(first, state, mu, Slot { satellite: 0.0, plane: 1 }).unwrap()[0];
         assert!((ahead.z / r - 0.8 * (PI / 12.0).sin()).abs() < 1e-9);
     }
+
+    #[test]
+    fn a_constellation_needs_satellites() { assert_eq!([(0, 1), (-3, 1), (3, 0), (3, 3)].map(|(total, planes)| Walker::new(total, planes, 0, Pattern::Delta).is_some()), [false, false, false, true]); }
 }
