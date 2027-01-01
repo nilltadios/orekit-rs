@@ -4959,7 +4959,7 @@ try FrameTree $m "Convention::VectorOperator)" "Convention::FrameTransform)"
 try FrameTree $m "rate + rotation.apply(back.rate)" "rate + back.rate"
 try FrameTree $m "acceleration + rotation.apply(back.acceleration)" "acceleration"
 try FrameTree src/orbits/orbit.rs "self.extra_acceleration()?.scale(dt * dt / 2.0) + ahead" "ahead"
-try FrameTree src/orbits/orbit.rs "let ahead = self.kepler_shifted(dt)?.position;" "let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?.position;"
+try FrameTree src/orbits/orbit.rs "let ahead = reached(&self.kepler_shifted(dt)?)?;" "let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?.position;"
 CASES=
 m=src/math/vector.rs
 try FieldTime $m "if ARRAYS || n > 4 { low += sum; }" "if n > 4 { low += sum; }"
@@ -9655,6 +9655,9 @@ try Signal $m "Some(guesses.map_or(date, |g| g[1]))" "Some(guesses.map_or(receiv
 try Signal $m "guesses.map(|g| g[0]))?])" "guesses.map(|g| g[1]))?])"
 try Signal $m "(received.position - emitter(&received.date)?).norm() * -PER_METRE" "-(received.position - emitter(&received.date)?).norm() * PER_METRE * 0.5"
 try Signal $m "mover(&guess.shifted_by(shift(delay)))?.distance(there)" "there.distance(mover(&guess.shifted_by(shift(delay)))?)"
+CASES=6000
+# a relay with elements for which Kepler's equation has no solution
+try Signal src/orbits/orbit.rs "{ orbit.angle_alone(Anomaly::Eccentric)?; }" "{}"
 CASES=60
 # a relay whose own leg is known although the emitter has no position
 try Signal src/ffi/signals.rs "tree.position(self.frame, to, date, p) })" "tree.position(self.frame, to, date, p) }).filter(|p| !p.x.is_nan())"

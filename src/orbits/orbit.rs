@@ -429,10 +429,14 @@ impl Orbit {
         Self::from_motion(self.variables, p, v, extra + ahead.position.scale(-mu / (r2 * r2.sqrt())), mu)
     }
 
-    /// The position `dt` seconds later. As in Orekit it exists even where there is no orbit like this one through it.
+    /// The position `dt` seconds later. As in Orekit it exists even where there is no orbit like this one through it, and may be no number; there is none where Kepler's equation has no solution.
     pub(crate) fn position_after(&self, dt: f64) -> Option<Vector3> {
-        if dt == 0.0 { return Some(self.position); }
-        let ahead = self.kepler_shifted(dt)?.position;
+        let reached = |orbit: &Self| {
+            if orbit.position.x.is_nan() && orbit.variables != Variables::Cartesian { orbit.angle_alone(Anomaly::Eccentric)?; }
+            Some(orbit.position)
+        };
+        if dt == 0.0 { return reached(self); }
+        let ahead = reached(&self.kepler_shifted(dt)?)?;
         Some(if self.forced { self.extra_acceleration()?.scale(dt * dt / 2.0) + ahead } else { ahead })
     }
 
