@@ -81,7 +81,7 @@ public final class RustErrors {
      * What is different between an exception of Java and the error of the last call on this thread, which failed too; {@code null} if nothing is. For one without a message Rust must say so.
      * Rust may also refuse a file before, because of some damage that Java passes over, if {@code strict}.
      */
-    static String difference(Throwable java, RustContext c, boolean strict) { return difference(java, c, file, strict); }
+    static String difference(Throwable java, RustContext c, boolean strict) { return difference(java, c, FILE.get(), strict); }
 
     static String difference(Throwable java, RustContext c, String file, boolean strict) {
         Error want = of(java), got = last(c, file);
@@ -116,12 +116,14 @@ public final class RustErrors {
 
     /** The error of the last call as {@link #noted} gives it; {@code null} if there is none. */
     static String lastLine(RustContext c) {
-        Error error = last(c, file);
+        Error error = last(c, FILE.get());
         return error == null ? null : (List.of("UNCHECKED", "REFUSED", "DAMAGED", "ENDLESS", "TOLD").contains(error.name) ? "!" + error.name : "!" + error.name + "!" + error.text).replace('|', ' ').replace('\n', ' ');
     }
 
-    /** The name that a file has in the errors of Java in a comparison that is about files; "x" unless a loader wants another. */
-    static String file = "x";
+    private static final ThreadLocal<String> FILE = ThreadLocal.withInitial(() -> "x");
+
+    /** The name that a file has in the errors of Java in this thread, for a comparison that is about files; "x" unless a loader wants another. */
+    static void file(String name) { FILE.set(name); }
 
     private static final Pattern CELL = Pattern.compile("(?<=[|\n])![A-Z][A-Z0-9_x]*(![^|\n]*)?"), DATE = Pattern.compile("-?\\d{4,}-\\d\\d-\\d\\dT[\\d:.]+(Z|[-+]\\d\\d:\\d\\d)?");
 

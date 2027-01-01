@@ -312,7 +312,7 @@ mod tests {
         let elements = [26345272.77435343, 0.9999999999999999, 1.4882642663214942, 3.6656204458369643, 5.293200419440687, 0.8568265241324716];
         let message = Broadcast { system: System::Gps, message: Message::Lnav, prn: 1, issue: 0, toe, toc: toe, sent: toe, elements,
             rates: [0.0; 3], motion: [0.0; 2], harmonics: [[0.0; 2]; 3], clock: [0.0; 3], tgd: 0.0, delays: [0.0; 2], accuracy: 0.0, health: 0.0 };
-        assert!(matrices(&message, Inertial::Gcrf, &earth, &[toe.date], &mut [[[0.0; 6]; 6]]).unwrap_err().is(Orekit::OrbitAEMismatchWithConicType));
+        assert!(matrices(&message, Inertial::Gcrf, &earth, &[toe.date], &mut [[[0.0; 6]; 6]]).unwrap_err().is(crate::errors::Orekit::OrbitAEMismatchWithConicType));
     }
 
     /// Without optimization the numbers with 21 times 6 derivatives need more stack than a test has.

@@ -343,6 +343,7 @@ mod tests {
     use crate::frames::Tree;
     use crate::math::{Rotation, Vector3};
     use crate::propagator::Path;
+    use std::cell::Cell;
 
     /// Constant slopes, up to a call where the force gives out.
     struct Fading<'a> { left: u32, over: &'a Cell<bool> }

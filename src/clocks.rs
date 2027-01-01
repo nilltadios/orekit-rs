@@ -272,8 +272,8 @@ mod tests {
         assert_eq!(Clock::Polynomial { reference: None, terms: vec![1.0] }.offset(&at(0.0)).unwrap().rate, 0.0);
         assert_eq!(Clock::Polynomial { reference: None, terms: vec![] }.offset(&at(0.0)).unwrap().bias, 0.0);
         let later = Clock::Aggregated(vec![(PAST, None), (at(0.0).date, Some(line)), (at(9.0).date, None)]);
-        assert_eq!(later.validity(), Some([at(0.0).date, at(9.0).date]));
-        assert!(later.offset(&at(-1.0)).is_none() && later.offset(&at(9.0)).is_none() && later.offset(&at(0.0)).is_some());
+        assert_eq!(later.validity(), Ok([at(0.0).date, at(9.0).date]));
+        assert!(later.offset(&at(-1.0)).is_err() && later.offset(&at(9.0)).is_err() && later.offset(&at(0.0)).is_ok());
     }
 
     #[test]
@@ -285,8 +285,8 @@ mod tests {
         let date = reference.shifted(1.5).into();
         let o = sampled.offset(&date).unwrap();
         assert!((o.bias.v - 10.75).abs() < 1e-12 && o.bias.d.iter().zip([1.0, 1.5, 2.25]).all(|(a, b)| (a - b).abs() < 1e-12), "{o:?}");
-        assert!(sampled.offset(&reference.shifted(4.5).into()).is_none());
-        assert!(interpolate(&offsets, 2, 1.0, &reference.shifted(4.5).into()).is_some());
-        assert!(Samples::new(offsets, 6).is_none());
+        assert!(sampled.offset(&reference.shifted(4.5).into()).is_err());
+        assert!(interpolate(&offsets, 2, 1.0, &reference.shifted(4.5).into()).is_ok());
+        assert!(Samples::new(offsets, 6).is_err());
     }
 }

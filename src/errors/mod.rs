@@ -170,9 +170,6 @@ impl From<&str> for Part { fn from(text: &str) -> Self { Self::Text(text.to_stri
 impl From<String> for Part { fn from(text: String) -> Self { Self::Text(text.into()) } }
 impl From<Epoch> for Part { fn from(date: Epoch) -> Self { Self::Date(date) } }
 
-/// For readers that still have texts for errors.
-impl From<String> for Error { fn from(text: String) -> Self { Self::told(text) } }
-
 #[cfg(test)]
 mod tests {
     use super::*;

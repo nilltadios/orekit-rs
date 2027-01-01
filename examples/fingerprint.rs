@@ -214,7 +214,7 @@ fn main() {
         for (satellite, s) in sp3.satellites.iter().enumerate() {
             let Some((from, to)) = s.span() else { continue };
             for _ in 0..200 {
-                let Some(s) = sp3.state(satellite, from.shifted(r.between(0.0, to.since(from))), 7) else { continue };
+                let Ok(s) = sp3.state(satellite, from.shifted(r.between(0.0, to.since(from))), 7) else { continue };
                 h.all(&s.position); h.all(&s.velocity); h.all(&s.acceleration); h.all(&[s.clock, s.clock_rate]);
             }
         }
@@ -366,7 +366,7 @@ fn main() {
             let path = Signal { base, ends: [Vector3::ZERO, Vector3::from_angles(r.between(-3.0, 3.0), r.between(0.1, 1.5)).scale(2.2e7)] };
             let to_earth = ToEarth::new(&ellipsoid, &base);
             h.add(Klobuchar { alpha: [1.1e-8, 0.0, -6e-8, 0.0], beta: [9e4, 0.0, -2e5, 0.0] }.path_delay(date, &path, 1.57542e9));
-            h.add(maps.path_delay(&ellipsoid, &to_earth, Interpolation::Linear, date, &path, 1.57542e9));
+            h.add(maps.path_delay(&ellipsoid, &to_earth, Interpolation::Linear, date, &path, 1.57542e9).unwrap_or(f64::NAN));
             if i % 4 == 0 { for m in [NeQuick(Version::Galileo([236.831641, -0.39362878, 0.00402826613])), NeQuick(Version::Itu(120.0))] { h.add(m.path_delay(&ellipsoid, &to_earth, &m.day(&utc, date), &path, 1.57542e9)); } }
         }
     }
@@ -506,7 +506,7 @@ fn main() {
     {
         let mut h = Hash::new("CCSDS messages");
         let defaults = Defaults { mu: MU, mass: 1000.0 };
-        let mut message = |read: Result<&dyn Message, &String>| {
+        let mut message = |read: Result<&dyn Message, &orekit_rs::errors::Error>| {
             let Ok(message) = read else { h.add(-1.0); return };
             let mut dump = Dump::default();
             message.dump(&mut dump);

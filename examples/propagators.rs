@@ -3,11 +3,12 @@
 use orekit_rs::analytical::{flight::Theory, Zonal};
 use orekit_rs::attitude::{Law, Motion};
 use orekit_rs::dsst::{self, Kind};
+use orekit_rs::errors::{Error, Orekit};
 use orekit_rs::frames::{Conventions, Earth, EarthFrame, Eop, Frame, Tree};
 use orekit_rs::math::Rotation;
 use orekit_rs::orbits::{Anomaly, Orbit};
 use orekit_rs::propagation::{Forces, Gravity, Steps, Variables};
-use orekit_rs::propagator::{Along, Analytical, Averaging, Each, Error, FixedStepHandler, Handlers, Integrated, Path, Propagator, Recorder, State, World};
+use orekit_rs::propagator::{Along, Analytical, Averaging, Each, FixedStepHandler, Handlers, Integrated, Path, Propagator, Recorder, State, World};
 use orekit_rs::time::{Epoch, Utc};
 use orekit_rs::tle::{Sgp4, Tle};
 
@@ -30,7 +31,7 @@ impl FixedStepHandler for Northernmost<'_, '_> {
 /// Knows nothing of the kind of the propagator. Three handlers see the same propagation: two at equal distances, one that keeps the states at the ends of all steps.
 fn report<'a>(name: &str, satellite: &mut dyn Propagator<'a>, seconds: f64) -> Result<(), Error> {
     let World { tree, ground, .. } = satellite.world();
-    let start = satellite.start().ok_or(Error::NoState)?;
+    let start = satellite.start().ok_or(Orekit::InitialStateNotSpecifiedForOrbitPropagation)?;
     let (mut north, mut recorder, mut points) = (Northernmost { tree, frame: ground, best: None }, Recorder::default(), 0);
     let mut all = Handlers::new();
     all.every(10.0, &mut north)?;
@@ -56,7 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let tle = Tle::parse("1 25544U 98067A   24001.50000000  .00016717  00000-0  30000-3 0  9990", "2 25544  51.6400 208.9163 0006703 130.5360 325.0288 15.50000000000011", &utc)?;
     let date = tle.epoch;
-    let orbit = Orbit::new(Variables::Keplerian(Anomaly::Mean), [6.8e6, 1.0e-3, 0.9, 2.2, 3.6, 5.6], MU).ok_or("no orbit")?;
+    let orbit = Orbit::new(Variables::Keplerian(Anomaly::Mean), [6.8e6, 1.0e-3, 0.9, 2.2, 3.6, 5.6], MU)?;
     let law = Law::Fixed(Rotation::IDENTITY);
     let first = State::new(date, Tree::GCRF, Path::Orbit(orbit), Motion::still(Rotation::IDENTITY), 1000.0);
     let zonal = Zonal { radius: RADIUS, mu: MU, c: C };

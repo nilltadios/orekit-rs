@@ -369,7 +369,7 @@ mod tests {
     fn rates_are_those_of_the_rotation() {
         let ground = Vector3::new(5.9e6, 2.4e6, 0.5e6);
         let sun = State::fixed(Vector3::new(1.2e11, 0.8e11, 0.3e11));
-        let laws: [fn(State, State, Spin, State) -> Option<Motion>; 3] = [|s, t, _, _| facing(s, t), |s, t, earth, _| compensated(s, t, earth),
+        let laws: [fn(State, State, Spin, State) -> Result<Motion, Error>; 3] = [|s, t, _, _| facing(s, t), |s, t, earth, _| compensated(s, t, earth),
             |s, t, _, sun| steered(facing(s, t)?, s, sun, Vector3::PLUS_I)];
         for target in [Target::Point(ground), Target::Centre(EARTH), Target::Nadir(EARTH)] {
             for (k, law) in laws.iter().enumerate() {
@@ -391,13 +391,13 @@ mod tests {
     }
 
     #[test]
-    fn impossible_attitudes_are_none() {
+    fn impossible_attitudes_are_refused() {
         let (s, earth) = at(0.0);
-        assert!(facing(s, State::fixed(s.position)).is_none());
-        assert!(Target::Nadir(EARTH).state(State { acceleration: Vector3::ZERO, ..s }, earth).is_none());
+        assert!(facing(s, State::fixed(s.position)).is_err());
+        assert!(Target::Nadir(EARTH).state(State { acceleration: Vector3::ZERO, ..s }, earth).is_err());
         // two directions whose angle changes cannot follow two that keep theirs
         let moving = State { velocity: Vector3::PLUS_I, ..State::fixed(Vector3::PLUS_J) };
-        assert!(Motion::aligning([State::fixed(Vector3::PLUS_I), moving], [State::fixed(Vector3::PLUS_I), State::fixed(Vector3::PLUS_J)], 1e-9).is_none());
+        assert!(Motion::aligning([State::fixed(Vector3::PLUS_I), moving], [State::fixed(Vector3::PLUS_I), State::fixed(Vector3::PLUS_J)], 1e-9).is_err());
     }
 
     #[test]

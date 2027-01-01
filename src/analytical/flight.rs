@@ -410,6 +410,6 @@ mod tests {
         assert_eq!(dates, span(-100.0, 900.0));
         for (t, part) in [(-1000.0, &low), (499.0, &low), (500.0, &high), (5000.0, &high)] { assert_eq!(at(&all, t).orbit.position, at(part, t).orbit.position); }
         assert!(all.reset_from(&state(7e6, 0.0, 1.0), true, None).unwrap_err().is(Orekit::NonResetableState));
-        assert!(Flight::joined(&[]).is_none());
+        assert!(Flight::joined(&[]).is_err());
     }
 }

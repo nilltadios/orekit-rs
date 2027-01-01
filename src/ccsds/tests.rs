@@ -33,7 +33,7 @@ fn acm() -> String {
         NUMBER_STATES = 6\nATT_TYPE = EULER_ANGLES\nRATE_TYPE = ANGVEL\nEULER_ROT_SEQ = ZYX\n0 0 0 0 0 0 1\n10 10 0 0 0 0 1\nATT_STOP\nMAN_START\nMAN_PURPOSE = X\nMAN_BEGIN_TIME = 60\nMAN_STOP\n")
 }
 
-type Outcome = Result<(), String>;
+type Outcome = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
 fn orbit_with_a_manoeuvre() -> Outcome {
@@ -140,7 +140,7 @@ fn messages_in_a_message() -> Outcome {
 #[test]
 fn written_messages_are_read_again() -> Outcome {
     let all = Defaults { mu: 3.986e14, mass: 1000.0 };
-    type Read = fn(&[u8], Defaults) -> Result<Box<dyn Message>, String>;
+    type Read = fn(&[u8], Defaults) -> Result<Box<dyn Message>, crate::errors::Error>;
     let kinds: [(String, Read); 5] = [
         (opm(), |text, all| Ok(Box::new(Opm::parse(text, &utc(), all)?))), (tdm(), |text, _| Ok(Box::new(Tdm::parse(text, &utc())?))),
         (aem(), |text, _| Ok(Box::new(Aem::parse(text, &utc())?))), (ocm(), |text, all| Ok(Box::new(Ocm::parse(text, &utc(), all.mu)?))),

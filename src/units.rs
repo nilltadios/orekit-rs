@@ -423,7 +423,7 @@ mod tests {
         for (text, scale, powers) in [("km", 1.0e3, [0, 1, 0, 0, 0]), ("km**2/s", 1.0e6, [0, 2, -1, 0, 0]), ("km²/s^2", 1.0e6, [0, 2, -2, 0, 0]),
             ("m³/(kg.s)", 1.0, [-1, 3, -1, 0, 0]), ("kg", 1.0, [1, 0, 0, 0, 0]), ("1/d", 1.0 / DAY, [0, 0, -1, 0, 0]), ("Pa", 1.0, [1, -1, -2, 0, 0]),
             ("day", DAY, [0, 0, 1, 0, 0]), ("6 km", 6.0e3, [0, 1, 0, 0, 0]), ("#/yr", 1.0 / (365.25 * DAY), [0, 0, -1, 0, 0]), ("%", 0.01, [0; 5])] {
-            let unit = Unit::parse(text).unwrap_or_else(|| panic!("{text}"));
+            let unit = Unit::parse(text).unwrap_or_else(|_| panic!("{text}"));
             assert!((unit.scale / scale - 1.0).abs() < 1.0e-15 && unit.same_dimension(&Unit::new(1.0, powers)), "{text}: {unit:?}");
         }
         assert!(Unit::parse("°/√s").unwrap().same_dimension(&Unit::parse("rad/s^(1/2)").unwrap()));

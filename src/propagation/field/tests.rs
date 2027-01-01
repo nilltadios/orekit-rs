@@ -26,7 +26,7 @@ fn numbers_of_a_state_change_by_their_rates() {
     assert_eq!((later.mass.v, later.mass.d[0]), (950.0, -0.5));
     let charge = later.numbers("charge").unwrap();
     assert_eq!((charge[0].v, charge[0].d[0], charge[1].v), (30.0, 0.25, 6.0));
-    assert_eq!(later.numbers("spin").unwrap_err(), Error::Unknown("spin".into()));
+    assert!(later.numbers("spin").unwrap_err().is(Orekit::UnknownAdditionalData));
     assert!(state.is_compatible(&later.with("spin", vec![dt])).is_err());
 }
 
@@ -37,7 +37,7 @@ fn an_attitude_must_be_for_the_date_of_the_path() {
     let tree = FieldTree::new(&plain);
     let at = |seconds: f64| FieldState::new(&plain, path(), FieldAttitude::aligned(&tree, Tree::GCRF, &date.shifted(seconds), Tree::GCRF).unwrap(), N::from(10.0));
     assert!(at(5e-8).is_ok());
-    assert_eq!(at(1.0).unwrap_err(), Error::Dates);
+    assert!(at(1.0).unwrap_err().is(Orekit::OrbitAndAttitudeDatesMismatch));
 }
 
 #[test]
@@ -51,7 +51,7 @@ fn states_between_two_others() {
     let got = Interpolator::new(rules, Tree::GCRF).state(&tree, &samples, &wanted.at()).unwrap();
     let apart = (got.path.position().unwrap() - wanted.path.position().unwrap()).norm();
     assert!(apart.v < 1e-3, "{apart:?}");
-    assert_eq!(Interpolator::new(rules, Tree::GCRF).state(&tree, &samples, &start.at().shifted(500.0)).unwrap_err(), Error::Samples);
+    assert!(Interpolator::new(rules, Tree::GCRF).state(&tree, &samples, &start.at().shifted(500.0)).unwrap_err().is(Orekit::UnableToGenerateNewDataAfter));
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn known_states_cannot_be_changed() {
     drop(both);
     // at 0, 30, 60 and 90 s
     assert_eq!((seen.states.len(), every.into_inner().0), (1, 4));
-    assert_eq!(model.reset(&start).unwrap_err(), Error::Fixed);
+    assert!(model.reset(&start).unwrap_err().is(Orekit::NonResetableState));
 }
 
 struct Count(usize);

@@ -351,6 +351,6 @@ mod tests {
         let k = orbits::Keplerian::new([5.0e6, 0.02, 1.2, 0.5, 2.0, 3.0], Anomaly::Mean);
         let (position, velocity) = k.position_velocity(EARTH.mu);
         let start = Start { date: Epoch::J2000, position, velocity, mu: EARTH.mu };
-        assert!(eckstein_hechler(&EARTH, &start, &[], &mut []).unwrap_err().is(Orekit::TrajectoryInsideBrillouinSphere));
+        assert!(eckstein_hechler(&EARTH, &start, &[], &mut []).unwrap_err().is(crate::errors::Orekit::TrajectoryInsideBrillouinSphere));
     }
 }

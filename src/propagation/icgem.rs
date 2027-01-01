@@ -449,13 +449,13 @@ mod tests {
         let (parts, whole) = ("gfct 2 0 1 0 20000101.0000 20010101.0000\ngfct 2 0 1 0 20020101.0000 20030101.0000\n", "gfct 1 0 1 0 20000101.0000 20030101.0000\n");
         assert!(GravityFile::parse(format!("{HEAD}{whole}{parts}").as_bytes(), 9, 9).is_ok() && GravityFile::parse(format!("{HEAD}{parts}{whole}").as_bytes(), 9, 9).is_err());
         // dates in the wrong order are read, but there is no value then
-        let dated = |from: &str, to: &str| GravityFile::parse(format!("{HEAD}gfct 2 0 -4.8e-4 0 {from} {to}\n").as_bytes(), 9, 9).unwrap().at(date("20020101.0000").unwrap()).is_ok();
+        let dated = |from: &str, to: &str| GravityFile::parse(format!("{HEAD}gfct 2 0 -4.8e-4 0 {from} {to}\n").as_bytes(), 9, 9).unwrap().at(date("20020101.0000", &mut Reading::strict()).unwrap()).is_ok();
         assert!(dated("20000101.0000", "20050101.0000") && !dated("20050101.0000", "20000101.0000") && !dated("20000101.0000", "20000101.0000"));
     }
 
     #[test]
     fn a_later_line_can_change_the_values_of_another_coefficient() {
-        let c20 = |lines: &str| GravityFile::parse(format!("{HEAD}{lines}").as_bytes(), 9, 9).unwrap().at(date("20080101.0000").unwrap()).map(|f| f(2, 0)[0]);
+        let c20 = |lines: &str| GravityFile::parse(format!("{HEAD}{lines}").as_bytes(), 9, 9).unwrap().at(date("20080101.0000", &mut Reading::strict()).unwrap()).map(|f| f(2, 0)[0]);
         let (first, second, other) = ("gfct 2 0 1 0 19810101.0000 20030101.0000\n", "gfct 2 0 2 0 20030101.0000 20130101.0000\n", "gfct 1 0 3 0 19900101.0000 20030101.0000\n");
         assert_eq!([c20(&format!("{first}{second}{other}")), c20(&format!("{other}{first}{second}")), c20(&format!("{first}{other}"))], [Ok(1.0), Ok(2.0), Ok(1.0)]);
     }

@@ -1,4 +1,3 @@
-use crate::errors::Orekit;
 use super::{Along, Answer, Event, Events, Integrated, Path, Propagator, Recorder, State, World, never_there};
 use crate::attitude::{Attitude, Law, Motion, Table};
 use crate::ellipsoid::Ellipsoid;

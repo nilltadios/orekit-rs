@@ -204,7 +204,8 @@ public final class TogetherParity {
             } catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | NullPointerException | ArrayIndexOutOfBoundsException e) {
                 if (EventParity.ONE >= 0) e.printStackTrace(System.out);
                 if (endless(e)) { met("left out: too long"); return null; }
-                log.failed(e);
+                // what is no OrekitException comes as the text of another one, with the class of the first in Java
+                log.failed(e instanceof OrekitException && e.getCause() != null && e.getMessage().equals(e.getCause().toString()) ? e.getCause() : e);
                 unneeded = unneeded(e, all);
             }
             met((n == 1 ? "alone" : n + " satellites") + (done ? "" : ", refused"));

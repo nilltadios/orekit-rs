@@ -32,7 +32,7 @@ public final class TimeFilesParity {
         byte[] want = null, got = null;
         String wrong = "";
         Exception thrown = null;
-        RustErrors.file = "x";
+        RustErrors.file("x");
         try { want = orekit.read(); } catch (Exception e) { wrong = e.toString(); thrown = e; }
         String message = "";
         try { got = rust.read(); } catch (IOException e) { message = e.getMessage(); } catch (Exception e) { return new Outcome("failed", 0, name + ": " + e); }
@@ -133,7 +133,7 @@ public final class TimeFilesParity {
     }
 
     static byte[] orekitLeaps(LeapFormat format, List<byte[]> files, List<AbsoluteDate> dates) {
-        RustErrors.file = switch (format) { case HISTORY -> "UTC-TAI.history"; case AGI -> "LeapSecond.dat"; case BULLETIN_A -> "bulletina.txt"; case TAI_UTC -> "tai-utc.dat"; };
+        RustErrors.file(switch (format) { case HISTORY -> "UTC-TAI.history"; case AGI -> "LeapSecond.dat"; case BULLETIN_A -> "bulletina.txt"; case TAI_UTC -> "tai-utc.dat"; });
         UTCTAIOffsetsLoader loader = switch (format) {
             case HISTORY -> new UTCTAIHistoryFilesLoader(manager(files, "UTC-TAI.history"));
             case AGI -> new AGILeapSecondFilesLoader("^LeapSecond\\.dat$", manager(files, "LeapSecond.dat"));
@@ -299,6 +299,7 @@ public final class TimeFilesParity {
     // .Z files
 
     static byte[] orekitContent(byte[] file) throws IOException {
+        RustErrors.file("file.Z");
         try (InputStream in = new UnixCompressFilter().filter(new DataSource("file.Z", () -> new ByteArrayInputStream(file))).getOpener().openStreamOnce()) { return in.readAllBytes(); }
     }
 

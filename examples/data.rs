@@ -17,7 +17,7 @@ fn data() -> &'static DataSet {
     })
 }
 
-fn main() -> Result<(), String> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     // read once, by the thread that comes first; the others wait for it
     let (earth, planets) = std::thread::scope(|s| {
         let threads = [1, 2].map(|_| s.spawn(|| (data().earths.earth(Conventions::Iers2010, false), data().bodies.ephemeris())));

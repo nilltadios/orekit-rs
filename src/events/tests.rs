@@ -1,4 +1,5 @@
 use super::*;
+use crate::errors::Own;
 use crate::attitude::Attitude;
 use crate::frames::{Conventions, Earth, Eop, NutationGrid, TemeGrid};
 use crate::math::Rotation;
@@ -42,7 +43,7 @@ fn a_zero_interval_at_perigee_repeats_the_check_date() {
         from: START, to: START.shifted(-1e-10), together: true };
     let (found, failed) = search.run(1).unwrap();
     assert!(found.is_empty());
-    assert_eq!(failed, [Failed { satellite: 0, detector: 0, date: START }]);
+    assert_eq!(failed.iter().map(|f| (f.satellite, f.detector, f.date)).collect::<Vec<_>>(), [(0, 0, START)]);
 }
 
 #[test]
@@ -176,7 +177,7 @@ fn a_function_that_is_always_zero_is_given_up() {
         fn switch(&mut self, _: usize, _: f64, _: &[f64; 1]) -> f64 { 0.0 }
     }
     let steps = Steps { min: 1e-3, max: 10.0, absolute: [1.0], relative: [1.0] };
-    assert_eq!(integrate(&mut Still, &[1.0], 10.0, &steps, &[], |_, _, _| {}).unwrap_err(), Failure::Event(0.0));
+    assert!(matches!(integrate(&mut Still, &[1.0], 10.0, &steps, &[], |_, _, _| {}), Err(Failure::Event(0.0, why)) if why.is(Own::Endless)));
 }
 
 #[test]
