@@ -4,6 +4,15 @@ A Rust port of parts of [Orekit](https://www.orekit.org) with no external crates
 run in one program. Unless stated otherwise, results are bit-identical to Orekit 14.1-SNAPSHOT (commit `456fa3608`)
 with Hipparchus 5.0. Orekit itself is not modified.
 
+### What is claimed, and what is not
+
+- **Claimed:** the port has the same bits as Orekit in everything that a comparison has run, except for what is listed in
+  [Where the port is known to differ from Orekit](docs/PORTING.md#where-the-port-is-known-to-differ-from-orekit). Each entry there has its input, its reason and a command that shows it.
+- **Claimed:** the lines of Orekit that no comparison runs are listed, class by class and with the reason, in [Code without results](docs/PORTING.md#code-without-results).
+- **Not claimed:** that there is no difference for any possible input. Most comparisons draw their inputs at random, and a few differences were only found with the one input of thousands that shows them, or by reading both sources.
+- **Not claimed:** the same texts of errors, and the same reason for an error where both refuse. Most comparisons only check that both refuse.
+- **Not claimed:** the same bits with another version of Orekit, Hipparchus or Java's mathematics, or on a processor whose arithmetic is not that of IEEE 754.
+
 ## What is ported
 
 | Part | Rust | Checked against Java by |

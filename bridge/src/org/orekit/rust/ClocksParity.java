@@ -115,7 +115,7 @@ public final class ClocksParity {
                 double[] slopes = slopes(1e-3);
                 // a single term needs no date; without terms Orekit has no validity and no version with derivatives, see UPSTREAM-FINDINGS.md
                 boolean dated = terms.length != 1 || c.random.nextBoolean();
-                return new Clock(terms.length == 0 ? new Empty(reference) : new PolynomialClockModel(dated ? reference : null, "a", values),
+                return new Clock(terms.length == 0 ? c.random.nextBoolean() ? new Empty(reference) : new PolynomialClockModel(reference, "a") : new PolynomialClockModel(dated ? reference : null, "a", values),
                     terms.length == 0 ? new PerfectFieldClockModel<>(FIELD) : new PolynomialFieldClockModel<>(moving(reference, slopes), "a", terms),
                     RustClock.polynomial(dated ? reference : null, slopes, rows(terms)));
             }

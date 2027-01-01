@@ -9930,5 +9930,36 @@ try AttitudeFrames src/gnss/attitude.rs "if sun.norm() * momentum.norm() == 0.0 
 CASES=30
 # a letter at the end of a number that Java reads with a Scanner
 try GnssFiles src/gnss/clock.rs "scanned(words.next()?)?" "number(words.next()?)?"
+# what an integration does with slopes that serve nothing and are not numbers (F290)
+CASES=40
+try ForceEstimation src/propagation/ode.rs "if step.is_lost(P::CONTROLLED) { return Err(Failure::NotANumber(step.t0 + h)); }" ""
+unset CASES
+# infinite times, products of times, and the first and last days that can be counted
+try Calendar src/time/offset.rs "if !self.is_finite() && !self.is_nan() && o.is_finite() {" "if false {"
+try Calendar src/time/offset.rs "if p < 0 { None }" "if false { None }"
+try Calendar src/time/calendar.rs "if year <= YEARS[0] || year > YEARS[1] { return None; }" ""
+# signs of zeros for a date whose derivatives are all zero
+try ForcedShift src/measurements/partials.rs "if at.shift == Gradient::ZERO {" "if false {"
+# chains of frames that ask each other
+try FrameChain src/frames/tree/chain.rs "if chain <= USUAL {" "if true {"
+try FrameChain src/frames/tree/chain.rs "const EACH: usize = 48 << 10;" "const EACH: usize = 1 << 10;"
+# accelerations of one's own in the adjoint equations
+try FieldControl src/control/own.rs "x.d[first + i] * lx" "x.d[first + i] * ly"
+try FieldControl src/control/own.rs "ax * lx" "ax * ly"
+# series of periodic terms at dates with derivatives
+try IersTables src/iers/poisson.rs "v * at.tc + j as f64 * a[k]" "v * at.tc + a[k]"
+try IersTables src/iers/arguments.rs "f(&self.coefficients[k - 1], tc)" "f(&self.coefficients[(k - 1).min(12)], tc)"
+# a variation that is off, with an activity that makes it infinite
+try MsisSettings src/atmosphere/msis.rs "if !USUAL && switch == 0.0 { T::ZERO } else { t * switch }" "t * switch"
+# products of times that are too large for a whole number of 64 bits
+try Calendar src/time/offset.rs "p as i128 - (1i128 << 64)" "p as i128 - (1i128 << 63)"
+# units in the text format, the parameter of the center, names of satellites, and sections of blanks
+try Ccsds src/ccsds/write.rs "saturating_sub(length)" "saturating_sub(length + 1)"
+try MessageSettings src/ccsds/odm.rs "[self.parsed, self.defaults.mu, self.of_center]" "[self.of_center, self.parsed, self.defaults.mu]"
+try MessageSettings src/ccsds/ocm.rs "r.histories[TRAJECTORIES].iter().rev().map(" "r.histories[TRAJECTORIES].iter().map("
+try Ccsds src/ccsds/ocm_states.rs '"INTERNATIONAL_DESIGNATOR", "OBJECT_DESIGNATOR"]' '"OBJECT_DESIGNATOR", "INTERNATIONAL_DESIGNATOR"]'
+try Ccsds src/ccsds/cdm.rs '"relativeMetadataData" => self.core.next = State::Structure,' ""
+# the receiver of a navigation file
+try RinexWriter src/gnss/navigation_writer.rs "w.left(text, 20 * (i + 1))" "w.left(text, 19 * (i + 1))"
 unset CASES
 exit $missed
