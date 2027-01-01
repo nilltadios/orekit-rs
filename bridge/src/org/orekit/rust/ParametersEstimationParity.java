@@ -127,7 +127,7 @@ public final class ParametersEstimationParity {
     }
 
     static NumericalPropagatorBuilder builder(CartesianOrbit guess, double scale, double tolerance, AttitudeProvider law, List<ForceModel> forces) {
-        var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(guess, scale), new ForceEstimationParity.Steady(tolerance));
+        var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(guess, scale), new DormandPrince853IntegratorBuilder(0.001, 300, tolerance));
         builder.setMass(500);
         builder.setAttitudeProvider(law);
         for (ForceModel f : forces) builder.addForceModel(f);
