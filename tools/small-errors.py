@@ -11,7 +11,7 @@ comparison first, until one differs. Errors that have a result for these sources
   tools/small-errors.py list RESULT     the errors with that result, with their numbers
   tools/small-errors.py alone           tries those with the result "single" in programs of their own, several in one where no tape that is played for one reaches the file of another
   tools/small-errors.py table           the results for each part of the library, for docs/PURE-RUST.md
-  tools/small-errors.py units RESULT .. tries those with one of these results with the tests inside of the library (cargo test --lib)
+  tools/small-errors.py units RESULT .. tries those with one of these results, or these numbers, with the tests inside of the library (cargo test --lib)
   tools/small-errors.py build RESULT .. builds the tests and the library for Java with all errors that have one of these results in them, for tools/small-errors-java.py
 
 tools/small-errors-same.jsonl has changes that were taken out of the list since they cannot alter any result, each with the reason.
@@ -431,16 +431,19 @@ def alone(wanted):
         os.remove(binary)
 
 def units(wanted):
-    """Tries these errors with the tests inside of the library: an assertion must fail; a panic of the library does not count."""
+    """Tries these errors with the tests inside of the library: an assertion must fail, or a test misses a result that it needs; a panic of the library does not count."""
     commit = subprocess.run(["git", "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True).stdout.strip()
     all_, found, count = errors(), results(), collections.Counter()
     parts = -(-len(wanted) // 800)
+    def in_test(path, line):
+        text = open(f"{FOLDER}/library/{path}").read() if os.path.exists(f"{FOLDER}/library/{path}") else ""
+        return path.endswith("tests.rs") or path == "src/unasked.rs" or "mod tests {" in text and int(line) > text[:text.index("mod tests {")].count("\n")
     def run(binary, number, limit, *tests):
         env = dict(os.environ, RUST_MIN_STACK="16777216", CHANGED=str(number))
         try: p = subprocess.run(["bash", "-c", 'ulimit -v 12000000; ulimit -c 0; exec nice -n 5 "$@"', "-", binary, "--exact", *tests], cwd=f"{FOLDER}/library", env=env, capture_output=True, text=True, errors="replace", timeout=limit)
         except subprocess.TimeoutExpired: return "endless", ""
         text = p.stdout + p.stderr
-        return "unit" if re.search(r"panicked at [^\n]*\n?assertion", text) else "crash" if p.returncode else "missed", text
+        return "unit" if re.search(r"panicked at [^\n]*\n?assertion", text) or any(in_test(*at) for at in re.findall(r"panicked at ([^\s:]+):(\d+):", text)) else "crash" if p.returncode else "missed", text
     with ThreadPoolExecutor(int(os.environ.get("WORKERS", os.cpu_count()))) as pool:
         for k in range(parts):
             file, some, _ = build(f"{FOLDER}/library", wanted[k::parts], "--lib", "--tests")
@@ -474,7 +477,7 @@ def main():
         os.makedirs(FOLDER, exist_ok=True)
         if wanted: attempt(wanted)
         what = "count"
-    if what == "units": units([n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] in args]); what, args, found = "count", [], results()
+    if what == "units": units([n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] in args or str(n) in args]); what, args, found = "count", [], results()
     if what == "alone": alone([n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] == "single"]); what, args, found = "count", [], results()
     if what == "build":
         some, parts = [n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] in args], []
