@@ -111,7 +111,10 @@ public final class MeanEventsParity {
             int[] changes = {0};
             for (int i = 0; i < ties.size(); i++) p.addEventDetector(ties.get(i).java(i, log, stopped, changes));
             p.getMultiplexer().add(step -> {
-                double from = step.getPreviousState().getDate().durationFrom(start.date()), to = step.getCurrentState().getDate().durationFrom(start.date());
+                double from, to;
+                // Rust gives the step without these states, so it goes on without an orbit there, and fails later
+                try { from = step.getPreviousState().getDate().durationFrom(start.date()); to = step.getCurrentState().getDate().durationFrom(start.date()); }
+                catch (RuntimeException e) { throw new org.orekit.errors.OrekitException(org.orekit.errors.OrekitMessages.INTERNAL_ERROR, e.getMessage()); }
                 for (int k = 0; k < 6; k++) {
                     double x = dates.get(k).durationFrom(start.date());
                     if (k == 0 ? from == 0 : span > 0 ? x > from && x <= to : x < from && x >= to) want[k] = state(step.getInterpolatedState(dates.get(k)), beside);

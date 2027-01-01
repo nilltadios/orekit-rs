@@ -133,6 +133,13 @@ impl<'a> Averaged<'a> {
         ShortPeriods { turning: self.forces.turning(), dates, terms }
     }
 
+    /// Osculating elements at the date of these mean ones. An error if a force has no terms there, or if the orbit is not an ellipse.
+    fn osculating_now(&mut self, date: Epoch, mean: &Orbit, mass: f64) -> Result<State, Error> {
+        let all = self.short_periods(&[(date, *mean, mass)]).add_to(date, mean, mass);
+        if all.iter().any(|x| x.is_nan()) && let Some(why) = self.fault(date, &mean.state(mass)) { return Err(why); }
+        Auxiliary::of(&all).closed().map(|()| all)
+    }
+
     /// The terms for one force after the other, given also the true longitude argument.
     fn terms<T: Pushed>(&mut self, at: &Place<T>, longitude: T) -> Vec<(Angle, Vec<[T; 6]>)> {
         let (forces @ Forces { bodies, .. }, &Place { x, date, parameters, .. }) = (self.forces, at);
@@ -391,8 +398,7 @@ impl<'a> ShortPeriods<'a> {
 /// Osculating elements for mean ones. An error if one of the orbits is not an ellipse.
 pub fn osculating_elements(forces: Forces, date: Epoch, mean: &State) -> Result<State, Error> {
     let orbit = Orbit::mean(mean);
-    let state = Averaged::new(forces, date, mean, true)?.short_periods(&[(date, orbit, mean[6])]).add_to(date, &orbit, mean[6]);
-    Auxiliary::of(&state).closed().map(|()| state)
+    Averaged::new(forces, date, mean, true)?.osculating_now(date, &orbit, mean[6])
 }
 
 /// The factors of all short-period terms at a date by the names that Orekit gives them (`ShortPeriodTerms.getCoefficients`), for the elements a, ex, ey, hx, hy and the longitude: made for some dates with their mean
@@ -470,8 +476,7 @@ pub(super) fn converted(averaged: &mut Averaged, date: Epoch, given: Orbit, mass
     let mut mean = given;
     for _ in 0..limit {
         averaged.restart(date, &mean.state(mass), true)?;
-        let updated = averaged.short_periods(&[(date, mean, mass)]).add_to(date, &mean, mass);
-        Auxiliary::of(&updated).closed()?;
+        let updated = averaged.osculating_now(date, &mean, mass)?;
         let updated_longitude = Orbit::mean(&updated).longitude(Anomaly::True);
         let differences = [a - updated[0], ex - updated[1], ey - updated[2], hx - updated[3], hy - updated[4], normalize_angle(longitude - updated_longitude, 0.0)];
         if differences.iter().zip(limits).all(|(d, limit)| d.abs() < limit) { return Ok(mean); }

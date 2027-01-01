@@ -219,8 +219,9 @@ public final class DataParity {
         RustErrors.CLOCK.set(clock);
         TimeFilesParity.Outcome o = TimeFilesParity.compare(name + " " + c, List.of(""), () -> orekit(places, c), () -> rust(places, c));
         byte[] want = null;
-        RuntimeException thrown = null;
-        try { want = orekit(places, c); } catch (RuntimeException e) { thrown = e; }
+        RuntimeException found = null;
+        try { want = orekit(places, c); } catch (RuntimeException e) { found = e; }
+        RuntimeException thrown = found;
         // both may fail, but Rust for a file that Orekit leaves out
         if (!o.kind().contains("Rust only") && !(o.kind().equals("different") && thrown != null)) return o;
         try {
@@ -232,11 +233,19 @@ public final class DataParity {
                 // it also leaves out the files of the same folder that it would have read after that one
                 return Arrays.equals(orekit(places, c), rust(places, c)) ? new TimeFilesParity.Outcome("refused by Rust only (Orekit leaves out a file and those after it)", 0, null) : new TimeFilesParity.Outcome("different", 0, name + " " + c + ": without " + left + "\n  Orekit " + TimeFilesParity.excerpt(want, rust(places, c)) + "\n  Rust " + TimeFilesParity.excerpt(rust(places, c), want));
             } catch (IOException e) {
+                // Orekit reads compressed text until it gets to the damage, and may find something wrong before
+                if (thrown != null && left.stream().anyMatch(other -> other.endsWith(": this file is damaged") && Pattern.compile(Pattern.quote(TREES.toString()) + "/[^\\s:,]*").matcher(other).results().anyMatch(m -> thrown.getMessage().contains(m.group()))))
+                    return new TimeFilesParity.Outcome("refused by both, for damage by Rust", 0, null);
                 if (thrown != null && !left.isEmpty() && RustErrors.difference(thrown, null, false) == null) return new TimeFilesParity.Outcome("refused by both, by Rust also before (Orekit leaves out a file)", 0, null);
                 // Orekit gives a history without any days then
                 if (want != null && want.length == 0 && e.getMessage().endsWith(": there is no file with Earth orientation")) return new TimeFilesParity.Outcome("refused by Rust only (no days in Orekit)", 0, null);
                 String why = TimeFilesParity.damage(e.getMessage());
                 Path file = Pattern.compile(Pattern.quote(TREES.toString()) + "/[^\\s:,]*").matcher(why).results().map(m -> Path.of(m.group())).findFirst().orElse(Path.of(""));
+                // a file within others is named without its place
+                java.util.regex.Matcher bare = Pattern.compile("file ([^/\\s]+) is (?:corrupted|not a supported)").matcher(why);
+                if (bare.find()) for (Path place : places) try (Stream<Path> all = Files.walk(place)) {
+                    file = all.filter(f -> Files.isRegularFile(f) && f.getFileName().toString().startsWith(bare.group(1))).findFirst().orElse(file);
+                }
                 // Orekit's message does not say which file wants a realization of the ITRF that there is not
                 java.util.regex.Matcher frame = Pattern.compile("ITRF frame (ITRF-\\d+) not found").matcher(why);
                 if (frame.find()) for (Path place : places) try (Stream<Path> all = Files.walk(place)) {
