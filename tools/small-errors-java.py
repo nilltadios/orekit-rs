@@ -7,6 +7,7 @@
   tools/small-errors-java.py java [N ...]    runs the comparison with Java with each missed error that has no note, with the cases of tools/check-small-errors.sh
   tools/small-errors-java.py cut             cuts the noted calls out of the large tapes: new tapes in target/small-errors/new
 
+ONLY_RECORDED=1 tools/small-errors-java.py seek .. leaves out what is not recorded yet.
 <data> is a folder of tools/make_test_data.py. Notes are in target/small-errors/shown.json: for each error the large tape and the fingerprints of the calls."""
 import collections, importlib.util, json, os, re, shutil, subprocess, sys, time, zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -64,7 +65,8 @@ def planned(seeds, names, left):
                 arguments, options = known[S.sign(all_[n])]
                 some[all_[n][0], (*arguments, *re.findall(r"-D\S+", options))] += 1
         for (c, arguments), _ in some.most_common(): jobs.append((c, f"{c}Parity-c{zlib.crc32(repr(arguments).encode()):08x}", list(arguments), os.environ.get("QUOTA", "4000000"), None))
-    return jobs
+    nothing = set(open(f"{LARGE}/nothing.txt").read().split()) if os.path.exists(f"{LARGE}/nothing.txt") else ()
+    return [j for j in jobs if j[1] not in nothing]
 
 def many(what, jobs):
     """Several at once, and then one after the other those that need it."""
@@ -86,6 +88,7 @@ def seek(data, seeds, names):
     all_, found, shown, parts = S.errors(), S.results(), notes(), built()
     left = {n for _, _, some in parts for n in some if found.get(S.sign(all_[n]), ("",))[0] in MISSED and S.sign(all_[n]) not in shown}
     jobs = planned(seeds, names, left)
+    if os.environ.get("ONLY_RECORDED"): jobs = [j for j in jobs if os.path.exists(f"{LARGE}/{j[1]}.tape.gz")]
     def one(job):
         c, tape, arguments, quota, seed = job
         if not any(all_[n][0] in (c, "New") for n in left): return tape, {}
@@ -104,7 +107,9 @@ def seek(data, seeds, names):
                 chain = re.search(rb"CHOSEN((?: [0-9a-f]{16})+)", text)
                 if status == "tape" and chain: new[n] = chain[1].decode().split()
         print(f"{tape} {' '.join(arguments)}: {tried} reached, {len(new)} shown, plays {usual:.0f} s, {time.time() - start:.0f} s", flush=True)
-        if not new: os.remove(f"{LARGE}/{tape}.tape.gz")
+        if not new:
+            with open(f"{LARGE}/nothing.txt", "a") as f: f.write(tape + "\n")
+            os.remove(f"{LARGE}/{tape}.tape.gz")
         return tape, new
     for tape, new in many(one, jobs):
         for n, chain in new.items():

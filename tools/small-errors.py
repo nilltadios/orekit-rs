@@ -416,7 +416,7 @@ def main():
         os.makedirs(FOLDER, exist_ok=True)
         if wanted: attempt(wanted)
         what = "count"
-    if what == "units": units([n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] in args]); what = "count"
+    if what == "units": units([n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] in args]); what, args, found = "count", [], results()
     if what == "build":
         some, parts = [n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] in args], []
         count = -(-len(some) // 800)
