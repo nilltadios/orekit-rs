@@ -25,7 +25,7 @@ pub struct AtRest { pub frame: Frame, pub position: Vector3 }
 
 impl<T: Scalar> Whereabouts<T> for AtRest {
     fn stamped_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<StampedPlace<T>, Error> {
-        Ok(tree.place(&FieldAbsolute { frame: self.frame, stamped: FieldPlace::new(Triple::fixed(self.position), Triple::ZERO).at(*at) }, frame)?)
+        tree.place(&FieldAbsolute { frame: self.frame, stamped: FieldPlace::new(Triple::fixed(self.position), Triple::ZERO).at(*at) }, frame)
     }
     fn position_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> {
         if frame == self.frame { return Ok(Triple::fixed(self.position)); }
@@ -90,7 +90,7 @@ pub struct AlongPath { pub axes: Lof, pub offset: Rotation, pub inertial: Frame 
 impl AlongPath {
     /// The axes at this place, and what comes before them.
     fn check<T: Scalar>(&self, tree: &FieldTree<'_, T>) -> Result<(), Error> {
-        if tree.plain().is_inertial(self.inertial) { Ok(()) } else { Err(tree.plain().turning(self.inertial).into()) }
+        if tree.plain().is_inertial(self.inertial) { Ok(()) } else { Err(tree.plain().turning(self.inertial)) }
     }
 }
 

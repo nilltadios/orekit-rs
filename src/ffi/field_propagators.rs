@@ -439,7 +439,7 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
                     Model::Navigation(Box::new(Analytical::navigation_with(tree, message, growing.frames[some(case.frame)], fixed, laws[0].clone(), mass)?))
                 })
             }),
-            (0 | 1 | 5..=7, _) => return Err(Orekit::UndefinedOrbit.into()),
+            (0 | 1 | 5..=7, _) => Err(Orekit::UndefinedOrbit.into()),
             (4 | 10, _) => apart(|| {
                 let [min, max, first, fixed, most] = n.steps;
                 let method = if n.method == 8 { Method::DormandPrince853(Control { min, max, absolute: n.absolute.to_vec(), relative: n.relative.to_vec(), first: (first > 0.0).then_some(first) }) } else { Method::RungeKutta4(fixed) };

@@ -24,7 +24,7 @@ impl<'a> SbasBuilder<'a> {
     pub fn new(world: World<'a>, frame: Frame, message: StateMessage) -> Self { Self { world, message, ground: world.ground, frame, law: Law::Fixed(Rotation::IDENTITY), mass: 1000.0, mu: 3.986005e14 } }
     pub fn build(&self) -> Result<Analytical<'a, Fixed<Sbas>>, Error> {
         let motion = Sbas { message: self.message, mu: self.mu };
-        Ok(Analytical::of(self.world, self.frame, Fixed { motion, mass: self.mass, ground: self.ground }, self.law.clone())?)
+        Analytical::of(self.world, self.frame, Fixed { motion, mass: self.mass, ground: self.ground }, self.law.clone())
     }
 }
 
@@ -39,7 +39,7 @@ pub struct GlonassBuilder<'a> { pub world: World<'a>, pub almanac: Almanac,
 impl<'a> GlonassBuilder<'a> {
     /// For 1000 kg that do not turn in this frame.
     pub fn new(world: World<'a>, frame: Frame, almanac: Almanac) -> Self { Self { world, almanac, ground: world.ground, frame, law: Law::Fixed(Rotation::IDENTITY), mass: 1000.0 } }
-    pub fn build(&self) -> Result<Analytical<'a, Fixed<Glonass>>, Error> { Ok(Analytical::of(self.world, self.frame, Fixed { motion: Glonass(self.almanac), mass: self.mass, ground: self.ground }, self.law.clone())?) }
+    pub fn build(&self) -> Result<Analytical<'a, Fixed<Glonass>>, Error> { Analytical::of(self.world, self.frame, Fixed { motion: Glonass(self.almanac), mass: self.mass, ground: self.ground }, self.law.clone()) }
 }
 
 /// `GLONASSNumericalPropagatorBuilder`.
@@ -62,6 +62,6 @@ impl<'a> IntegratedGlonassBuilder<'a> {
         // without accelerations in the message those of the bodies count
         let (mut message, mut settings) = (self.message, self.settings);
         if self.accelerations { if message.state[2] == [0.0; 3] { (settings.moon, settings.sun) = (0.0, 0.0); } } else { message.state[2] = [0.0; 3]; }
-        Ok(Integrated::glonass(self.world, self.frame, self.ground, message, settings, self.law.clone(), self.mass)?)
+        Integrated::glonass(self.world, self.frame, self.ground, message, settings, self.law.clone(), self.mass)
     }
 }

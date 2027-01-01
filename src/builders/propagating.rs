@@ -247,8 +247,8 @@ impl<'a> PropagatorBuilder<'a> {
         self.change(name, |d| d.selected = selected, |all, id| all.select(id, selected))
     }
     /// Between what the value stays.
-    pub fn set_least(&mut self, name: &str, least: f64) -> Result<(), Error> { self.limit(name, |s| Ok(s.change(name, |d| d.set_least(least), |all, id| all.set_least(id, least))??)) }
-    pub fn set_most(&mut self, name: &str, most: f64) -> Result<(), Error> { self.limit(name, |s| Ok(s.change(name, |d| d.set_most(most), |all, id| all.set_most(id, most))??)) }
+    pub fn set_least(&mut self, name: &str, least: f64) -> Result<(), Error> { self.limit(name, |s| s.change(name, |d| d.set_least(least), |all, id| all.set_least(id, least))?) }
+    pub fn set_most(&mut self, name: &str, most: f64) -> Result<(), Error> { self.limit(name, |s| s.change(name, |d| d.set_most(most), |all, id| all.set_most(id, most))?) }
 
     fn limit(&mut self, name: &str, change: impl FnOnce(&mut Self) -> Result<(), Error>) -> Result<(), Error> {
         let value = |s: &Self| s.parameter(name).map(|d| d.value().to_bits());

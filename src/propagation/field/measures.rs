@@ -129,7 +129,7 @@ impl<T: Scalar> Whereabouts<T> for Celestial<'_> {
     }
     fn position_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> {
         let (place, _) = self.ephemeris.field_place(self.center, at)?;
-        Ok(tree.position(self.frame, frame, at, place.position)?)
+        tree.position(self.frame, frame, at, place.position)
     }
     fn plain_position_at(&self, tree: &FieldTree<'_, T>, date: Epoch, frame: Frame) -> Result<Vector3, Error> {
         let mover = Mover { frame: self.frame, path: Track { ephemeris: self.ephemeris, center: self.center } };

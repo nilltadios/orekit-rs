@@ -266,7 +266,7 @@ pub fn propagate_free_watching<'a>(free: &'a Free<'a>, start: Epoch, state: &Sta
     let mut motion = Motion::free(free, start, end >= start, state, watching)?;
     let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
     if motion.lost() { return Err(motion.why()); }
-    if let Ok(o) = &outcome { if motion.tell_end(end, o).is_none() { return Err(motion.why()); } }
+    if let Ok(o) = &outcome && motion.tell_end(end, o).is_none() { return Err(motion.why()); }
     if let (Ok(o), Some(w)) = (&outcome, motion.watching) { w.end(o.t); }
     outcome
 }

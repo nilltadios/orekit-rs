@@ -225,16 +225,18 @@ impl<T: Clock> EventState<T> {
     fn g<S: Clone>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> T::Value {
         match self.last {
             Some((t, g, true)) if t == at.0 => g,
-            _ => { let g = track.switch(i, at); self.last = Some((at.0, g, true)); g }
+            _ => { let g = track.switch(i, at); self.keep((at.0, g, true), track); g }
         }
     }
     /// A value with the right sign.
     fn sign<S: Clone>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> T::Value {
         if let Some((t, g, _)) = self.last && t == at.0 { return g; }
         let Some(g) = track.sign(i, at) else { return self.g(i, at, track) };
-        self.last = Some((at.0, g, false));
+        self.keep((at.0, g, false), track);
         g
     }
+    /// Orekit remembers nothing of a call that fails.
+    fn keep(&mut self, asked: (T, T::Value, bool), track: &impl Track<Time = T>) { if !track.is_lost() { self.last = Some(asked); } }
     fn g_at(&mut self, i: usize, t: T, track: &mut impl Track<Time = T>) -> T::Value {
         let at = track.at(t);
         self.g(i, &at, track)

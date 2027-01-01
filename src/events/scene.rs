@@ -539,11 +539,11 @@ impl<'a> View<'a> {
             (Angle::Longitude, None) if is_fall(p, v) && self.a() > 0.0 => Err(Hipparchus::CannotNormalizeAZeroNormVector.into()),
             (_, None) if is_fall(p, v) && (angle == Angle::Anomaly || self.a() > 0.0) => Err(Hipparchus::ZeroNorm.into()),
             (Angle::Anomaly, Some(k)) => Ok(k.angle(kind)),
-            (Angle::Anomaly, None) => Keplerian::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)).map_err(Error::from),
+            (Angle::Anomaly, None) => Keplerian::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
             (Angle::Latitude, Some(k)) => Ok(Circular::from_keplerian(&k, kind).angle(kind)),
-            (Angle::Latitude, None) => Circular::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)).map_err(Error::from),
+            (Angle::Latitude, None) => Circular::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
             (Angle::Longitude, Some(k)) => Ok(Equinoctial::from_keplerian(&k, kind).angle(kind)),
-            (Angle::Longitude, None) => Equinoctial::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)).map_err(Error::from),
+            (Angle::Longitude, None) => Equinoctial::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
         }.unwrap_or_else(|why| self.fails(why))
     }
 }

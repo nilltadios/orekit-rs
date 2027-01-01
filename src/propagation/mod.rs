@@ -898,7 +898,7 @@ fn run<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &S
     motion.begin(state);
     let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, output);
     if motion.lost() { return Err(motion.why()); }
-    if let Ok(o) = &outcome { if motion.tell_end(end, o).is_none() { return Err(motion.why()); } }
+    if let Ok(o) = &outcome && motion.tell_end(end, o).is_none() { return Err(motion.why()); }
     let Motion { watching, recording, ends: finished, .. } = motion;
     if let (Ok(o), Some(w)) = (&outcome, watching) { w.end(o.t); }
     if let (Ok(o), Some(ends)) = (&outcome, ends) {

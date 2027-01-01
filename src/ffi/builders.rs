@@ -251,7 +251,7 @@ impl<'a> Orders<'a> {
                 6 => {
                     let numbers = if self.c.flag()? { Some(self.c.list(Reader::double)?) } else { None };
                     let date = self.c.date()?;
-                    let gone = b.build(numbers.as_deref()).and_then(|mut p| Ok(p.propagate(date)?));
+                    let gone = b.build(numbers.as_deref()).and_then(|mut p| p.propagate(date));
                     // a way of no length gives back what was given; Java refuses a place that is no number too
                     log.result(gone.and_then(|s| if s.position().x.is_nan() { Err(Error::refused("the position is not a number")) } else { Ok(s) }));
                 }

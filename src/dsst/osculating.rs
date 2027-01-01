@@ -475,5 +475,5 @@ pub(super) fn converted(averaged: &mut Averaged, date: Epoch, given: Orbit, mass
         let [a, ex, ey, hx, hy, longitude] = elements;
         mean = Orbit(Equinoctial { a, ex, ey, hx, hy, longitude, kind: Anomaly::True });
     }
-    Err(not_found("DSST", limit as u32))
+    Err(not_found("DSST", limit))
 }

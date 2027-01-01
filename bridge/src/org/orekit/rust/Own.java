@@ -33,7 +33,8 @@ record Own(Map<String, ObservationType> types, Map<SatelliteSystem, TimeScale> s
     private static <T> T found(T t, String name) { if (t == null) throw new IllegalArgumentException("no " + name); return t; }
     Function<String, ObservationType> typeBuilder() { return name -> found(types.get(name), name); }
     BiFunction<SatelliteSystem, TimeScales, TimeScale> scaleBuilder() { return (system, known) -> scales.get(system); }
-    Function<String, TimeSystem> systemBuilder() { return name -> found(systems.get(name), name); }
+    /** Without a system of that name, what Orekit's own function says. */
+    Function<String, TimeSystem> systemBuilder() { return name -> Optional.ofNullable(systems.get(name)).orElseThrow(() -> new org.orekit.errors.OrekitException(org.orekit.errors.OrekitMessages.UNKNOWN_TIME_SYSTEM, name)); }
     RustGnssFiles.Definitions rust() { return new RustGnssFiles.Definitions(types, scales, systems, SCALES); }
 
     private static <T> T pick(SplittableRandom r, List<T> list) { return list.get(r.nextInt(list.size())); }

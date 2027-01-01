@@ -114,7 +114,7 @@ pub(super) fn almanac(ctx: &Context, c: &mut Reader) -> Option<Result<glonass::A
     let utc = &ctx.earth.utc;
     let dut1 = |date| ctx.earth.eop.at(date).ut1_utc;
     let node = if c.flag()? { Ok(c.date()?) } else {
-        let day = Date::new(c.int()? as i32, c.int()? as i32, c.int()? as i32).map_err(Error::from);
+        let day = Date::new(c.int()? as i32, c.int()? as i32, c.int()? as i32);
         let id = c.int()? as i32;
         Err((day, if id == 10 { Scale::Glonass(utc) } else { scale(ctx, id, &dut1)? }))
     };

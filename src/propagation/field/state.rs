@@ -74,7 +74,7 @@ impl<T: Scalar> Dated<T> for FieldPath<T> { fn at(&self) -> FieldEpoch<T> { matc
 impl<T: Scalar> FieldPath<T> {
     /// An orbit, whose frame must be inertial.
     pub fn on_orbit(tree: &Tree, orbit: FieldOrbit<T>, frame: Frame) -> Result<Self, Error> {
-        if tree.is_inertial(frame) { Ok(Self::Orbit(orbit, frame)) } else { Err(tree.turning(frame).into()) }
+        if tree.is_inertial(frame) { Ok(Self::Orbit(orbit, frame)) } else { Err(tree.turning(frame)) }
     }
 
     pub fn frame(&self) -> Frame { match self { Self::Orbit(_, frame) => *frame, Self::Free(place) => place.frame } }

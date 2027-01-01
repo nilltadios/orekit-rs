@@ -576,7 +576,7 @@ impl Formula for Flight {
             (Theory::Kepler(_), _) => Adopted::Fitted,
             _ => Adopted::Own,
         };
-        (adopted, done.map_err(Error::from))
+        (adopted, done)
     }
     fn flight(&self) -> Option<&Flight> { Some(self) }
     fn weigh(&mut self, mass: f64) { Flight::weigh(self, mass); }
@@ -625,7 +625,7 @@ impl<M> Fixed<M> {
     /// What the formula gives in the frame of the propagator, about a central body for which it is an orbit.
     fn seen(&self, site: Site, date: Epoch, s: attitude::State, mu: f64) -> Result<Point, Error> {
         let Site { world, frame, .. } = site;
-        if !world.tree.is_inertial(frame) { return Err(world.tree.turning(frame).into()); }
+        if !world.tree.is_inertial(frame) { return Err(world.tree.turning(frame)); }
         // what the propagator keeps is for the frame of the Earth, which this one need not be
         let change = if self.ground == world.ground { site.from_ground(date) } else { world.tree.transform::<FullTransform>(self.ground, frame, date) };
         let [p, v, a] = change.apply([s.position, s.velocity, s.acceleration]);

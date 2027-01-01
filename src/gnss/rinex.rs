@@ -268,7 +268,7 @@ impl Reader<'_> {
             }
             ("CORR TO SYSTEM TIME", 2) => {
                 let (year, month, day, offset) = (integer(0, 6)?, integer(6, 6)?, integer(12, 6)?, real(21, 19)?);
-                let day = self.how.part(DateTime::new(year, month, day, 0, 0, 0.0).map_err(Error::from))?;
+                let day = self.how.part(DateTime::new(year, month, day, 0, 0, 0.0))?;
                 h.time.push(TimeCorrection { kind: "GLUT".into(), date: Some(FileScale::Glonass(self.utc).epoch(&day)), offset: [offset, 0.0], satellite: String::new(), utc: 0 });
             }
             ("IONOSPHERIC CORR", 3) => {
@@ -365,7 +365,7 @@ impl Reader<'_> {
             let scale = if shift == 1 { Scale::Utc(self.utc) } else { Scale::Gps };
             let second = real(line, 17, 5)?;
             let date = DateTime::new(year.checked_add(if year >= 80 { 1900 } else { 2000 })?, part(1)?, part(2)?, part(3)?, part(4)?, if second.is_nan() { 0.0 } else { second });
-            let date = self.how.part(date.map_err(Error::from))?;
+            let date = self.how.part(date)?;
             if second.is_nan() { self.how.note(self.number, "a date without seconds").ok()?; }
             let date = if second.is_nan() { Epoch(TimeOffset::NAN) } else { scale.to_epoch(&date) };
             return self.message(family, message, integer(line, 0, 2)?, date, [real(line, 22, 19)?, real(line, 41, 19)?, real_unless(shift == 1, line, 60)?]);
@@ -562,7 +562,7 @@ impl Reader<'_> {
 /// Date with a year of four digits, and whole seconds.
 fn date_time(line: &str, how: &mut Reading) -> Option<DateTime> {
     let part = |start| integer(line, start, 2);
-    how.part(DateTime::new(integer(line, 4, 4)?, part(9)?, part(12)?, part(15)?, part(18)?, part(21)? as f64).map_err(Error::from))
+    how.part(DateTime::new(integer(line, 4, 4)?, part(9)?, part(12)?, part(15)?, part(18)?, part(21)? as f64))
 }
 
 fn dated(how: &mut Reading, week: i32, seconds: f64, calendar: Calendar, rollover: Option<i32>) -> Option<GnssDate> {

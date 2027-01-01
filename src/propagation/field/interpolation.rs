@@ -44,7 +44,7 @@ impl Interpolator {
 
     /// The state at a date from samples in the order of their dates.
     pub fn state<T: Scalar>(&self, tree: &FieldTree<'_, T>, samples: &[FieldState<T>], at: &FieldEpoch<T>) -> Result<FieldState<T>, Error> {
-        if let Some(part) = &self.orbit && !tree.plain().is_inertial(part.frame) { return Err(tree.plain().turning(part.frame).into()); }
+        if let Some(part) = &self.orbit && !tree.plain().is_inertial(part.frame) { return Err(tree.plain().turning(part.frame)); }
         self.check(tree, samples)?;
         // each part then chooses among these
         let near = Interpolation { points: self.points(), ..self.rules }.neighbors(samples, at.date, |s| s.at().date)?;

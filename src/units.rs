@@ -357,7 +357,7 @@ impl<'a> Lexer<'a, '_> {
         self.pushed = true;
         if matches!(after, None | Some(Token::Times | Token::Over)) { return Ok(vec![Term { scale: scale as f64, base: "1", power: Fraction::ONE }]); }
         let mut terms = self.term()?;
-        if scale != 1 { if let Some(first) = terms.first_mut() { first.scale *= scale as f64; } }
+        if scale != 1 && let Some(first) = terms.first_mut() { first.scale *= scale as f64; }
         Ok(terms)
     }
 

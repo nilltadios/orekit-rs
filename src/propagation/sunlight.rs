@@ -68,12 +68,19 @@ impl Sunlight {
         Angles { separation: to_sun.angle(satellite), earth: to_limb.angle(satellite), sun: radius }
     }
 
+    /// Whether a place has no limb of the body, since it is inside.
+    pub(crate) fn is_inside<T: Real>(body: &Ellipsoid, Triple([x, y, z]): Triple<T>) -> bool {
+        let (a, c) = (body.radius, body.radius * (1.0 - body.flattening));
+        let [x, y, z] = [x / a, y / a, z / c];
+        (x * x + y * y + z * z).value() <= 1.0
+    }
+
     /// Point of the Earth's limb seen by `observer` nearest to the direction of `outside`; NaN from inside the Earth.
     fn limb<T: Real>(body: &Ellipsoid, observer: Triple<T>, outside: Triple<T>) -> Triple<T> {
+        if Self::is_inside(body, observer) { return Triple([T::constant(f64::NAN); 3]); }
         let (a, c) = (body.radius, body.radius * (1.0 - body.flattening));
         let scaled = |Triple([x, y, z]): Triple<T>| [x / a, y / a, z / c];
         let squares = |[x, y, z]: [T; 3]| x * x + y * y + z * z;
-        if squares(scaled(observer)).value() <= 1.0 { return Triple([T::constant(f64::NAN); 3]); }
         // ellipse where the plane of the observer, the centre and `outside` cuts the Earth
         let normal = observer.cross(outside);
         let u = normal.orthogonal();

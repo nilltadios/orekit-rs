@@ -396,7 +396,7 @@ impl<'a> Reader<'a> {
             "PRN LIST" => for i in 0..if newest { 16 } else { 15 } {
                 let code = row.text(4 * i, 3);
                 if code.is_empty() { break; }
-                let satellite = how.part(SatId::parse(code))?;
+                let satellite = SatId::named(code, how)?;
                 if !h.satellites.contains(&satellite) { h.satellites.push(satellite); }
             },
             "END OF HEADER" => { self.end_of_header(how)?; return Some(State::Data); }

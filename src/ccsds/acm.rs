@@ -225,7 +225,7 @@ impl Message for Acm {
             write_history(out, h, ["att", "ATT", "attLine"], &attitude_units(m)?, |name| name != "EULER_ROT_SEQ" || m.text("ATT_TYPE") == Some("EULER_ANGLES"));
         }
         if let Some(p) = &self.physical {
-            if INERTIA.iter().any(|k| p.get(k).is_some()) { if let Some(k) = INERTIA.iter().find(|k| p.number(k).is_none()) { return Err(unwritten(k)); } }
+            if INERTIA.iter().any(|k| p.get(k).is_some()) && let Some(k) = INERTIA.iter().find(|k| p.number(k).is_none()) { return Err(unwritten(k)); }
             out.enter("phys", "PHYS");
             out.block(p, |_| true);
             out.exit();

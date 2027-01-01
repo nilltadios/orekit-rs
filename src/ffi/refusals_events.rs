@@ -27,7 +27,8 @@ pub(super) fn answer(name: &str, mut q: Words) -> Result<(), Error> {
         "old value" => {
             let limits = Limits { count: q.whole() as usize, range: q.number(), give_up: [GiveUp::Earliest, GiveUp::Latest, GiveUp::Farthest][q.whole() as usize] };
             let (mut plain, mut field) = (Timeline::always(0), FieldSpans::always(0));
-            (plain.limit(limits), field.limit(limits));
+            plain.limit(limits);
+            field.limit(limits);
             let asked = q.date();
             for i in 0..q.whole() { let date = q.date(); plain.after(date, i, false); field.change_after(FieldEpoch::<f64>::from(date), i, false); }
             let found = plain.find(asked).copied();
