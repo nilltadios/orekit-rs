@@ -403,6 +403,10 @@ impl<'a, 'w> Motion<'a, 'w> {
         if let (false, Some(reason)) = (self.underivable, &self.reason) { return Failure::Because(reason.clone()); }
         let looks = self.guide.iter().map(|g| &g.watching).chain(self.watchers.iter().flatten()).chain(self.watching.as_deref());
         if let (false, Some(reason)) = (self.underivable, looks.filter_map(Watching::why).next()) { return Failure::Because(reason.clone()); }
+        self.cause()
+    }
+    /// The same without the reason of a force or a detector.
+    fn cause(&self) -> Failure {
         match self.fault {
             _ if self.underivable => Failure::NoDerivatives,
             Some(Fault::State) => Failure::Singular,

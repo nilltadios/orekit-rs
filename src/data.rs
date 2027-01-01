@@ -149,7 +149,12 @@ impl Data {
                 if read.is_err() { days.truncate(start); }
                 read
             }, |_, ()| true);
-            match read { Ok(()) => {} Err(Stop::All(why)) => return Err(why), Err(why) if how.is_strict() => return Err(why.why()), Err(why) => { days.truncate(start); last = Some(why.why()); } }
+            match read { Ok(()) => {} Err(Stop::All(why)) => return Err(why), Err(why) if how.is_strict() => return Err(why.why()), Err(why) => {
+                    days.truncate(start);
+                    // later readers would find the same wrong versions once more
+                    if versions.is_some() { last = Some(why.why()); }
+                }
+            }
         }
         if days.len() == 0 {
             if let Some(why) = last { return Err(why); }

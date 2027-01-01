@@ -331,7 +331,7 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
             (outcome, varied.motion, landed)
         }
     };
-    if motion.lost() { fault.replace(Some(motion.why())); return Err(motion.why().into()); }
+    if motion.lost() { fault.replace(Some(motion.cause())); return Err(motion.why().into()); }
     let outcome = outcome.inspect_err(|why| { fault.replace(Some(why.clone())); })?;
     Ok((outcome, motion.recording, landed))
 }

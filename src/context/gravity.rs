@@ -91,9 +91,10 @@ impl GravityFields {
 struct TideReader { heights: Option<(Load, HashMap<i32, f64>)>, kept: Option<Arc<Waves>> }
 
 impl TideReader {
-    /// The first file that is only too small is left in `short`.
+    /// The last file that is only too small is left in `short`, if no other reader had one.
     fn read(&mut self, data: &Data, degree: usize, order: usize, how: &mut Reading, short: &mut Option<Error>) -> Outcome<Option<Arc<Waves>>> {
         let Self { heights, kept } = self;
+        let mut small = None;
         let fits = |kept: &Option<Arc<Waves>>| kept.as_ref().is_some_and(|w| w.ends_at(degree, order));
         if fits(kept) { data.nothing(how).map_err(Stop::why)?; } else {
             let kept = std::cell::RefCell::new(&mut *kept);
@@ -103,13 +104,14 @@ impl TideReader {
                 // nothing is wrong with a file that is only too small
                 let is_short = |e: &Error| e.is(Orekit::OceanTideDataDegreeOrderLimits) || e.is(Orekit::OceanTideLoadDeformationLimits);
                 if how.is_strict() && file.damage.is_none() && let Err(e) = &read && is_short(e) {
-                    short.get_or_insert_with(|| e.clone().in_file(&file.path));
+                    small = Some(e.clone().in_file(&file.path));
                     return Err(Stop::Unfit);
                 }
                 **kept.borrow_mut() = Some(Arc::new(file.closed(read, how)?));
                 Ok(())
             }, |_, ()| !fits(*kept.borrow())).map_err(Stop::why)?;
         }
+        if short.is_none() { *short = small; }
         Ok(kept.clone().filter(|_| fits(kept)))
     }
 }
