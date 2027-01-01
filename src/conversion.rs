@@ -297,6 +297,8 @@ impl Unknowns<'_> {
                 Model::EcksteinHechler(field) => Path::EcksteinHechler(field),
                 _ => return Err(other_model()),
             };
+            // a propagator first asks how the satellite is turned
+            if !scene.attitude.is_defined(orbit.position, orbit.velocity) { return Err(crate::attitude::no_axes()); }
             let mut flight = Flight::new(path, &flight::State { date: self.start, orbit, mass: self.mass })?;
             // the satellite goes on from each place, after the impulses up to there
             return dates.map(|date| fly(&mut flight, scene, None, watches, None, date, 0).map(|f| [f.end.orbit.position, f.end.orbit.velocity]).map_err(Error::from)).collect();
