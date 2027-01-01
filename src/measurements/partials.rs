@@ -422,7 +422,13 @@ impl<'a, const N: usize> Place<'a, N> {
     /// Without variables.
     pub fn known(observer: &'a Observer<'a>, earth: &'a Earth) -> Self { Self::new(observer, earth, Unknowns::NONE, 0, None) }
 
-    fn at(&self, date: Moment<N>) -> Result<V<N>, Error> { Ok(self.moving(date).0) }
+    fn at(&self, date: Moment<N>) -> Result<V<N>, Error> { Ok(self.seen(date)?.0) }
+
+    /// Position and velocity in GCRF, or an error where the tides that move it are not known.
+    fn seen(&self, date: Moment<N>) -> Result<(V<N>, V<N>), Error> {
+        let there = self.moving(date);
+        self.observer.exists(self.earth, date.date, there.0.0[0].v).map(|_| there)
+    }
 
     /// Where it is on the Earth at a date. Orekit has no derivatives of what moves it.
     fn origin(&self, date: Epoch) -> V<N> {
@@ -567,7 +573,7 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
     // the sender of a signal has a clock then, but maybe not now, and Orekit does not correct the other one with derivatives (F192 in docs/UPSTREAM-FINDINGS.md)
     let date = if let Kind::OneWay(_) | Kind::TurnAroundRange { .. } = kind { measured } else { measured.later(-station.clock.offset(measured)?) };
     let orbit = Orbit::of(satellite, 0);
-    let (receiver, receiver_velocity) = station.moving(date);
+    let (receiver, receiver_velocity) = if let Kind::OneWay(_) = kind { station.moving(date) } else { station.seen(date)? };
     let signal = Signal { orbit, date, receiver };
     let to = |there: Moment<N>| there.date.since(satellite.date);
     let one = |x: Gradient<N>, sent: Moment<N>| Ok(([x, Gradient::ZERO], Passage::new(to(sent), [satellite.stamp(sent.date), date.date], true)));
@@ -598,7 +604,7 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
             let [up, down] = signal.return_trip(first, Some(first.later(-up)), |d| station.at(d))?;
             let transit = date.later(-down);
             let there = orbit.at(transit)?;
-            let (q, w) = station.moving(transit.later(-up));
+            let (q, w) = station.seen(transit.later(-up))?;
             relay(((receiver - there.p).normalize().dot(receiver_velocity - there.v) + (q - there.p).normalize().dot(w - there.v)) / 2.0, date, first, up)
         }
         Kind::AzimuthElevation { near } => {
@@ -647,13 +653,13 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
             let place = |d: Moment<N>| emitter.at(d);
             let [up, down] = signal.return_trip(date, None, place)?;
             let again = Moment { date: handed_on(date.date, measured.date), ..date };
-            let (receiver, receiver_velocity) = if again.date == date.date { (receiver, receiver_velocity) } else { station.moving(again) };
+            let (receiver, receiver_velocity) = if again.date == date.date { (receiver, receiver_velocity) } else { station.seen(again)? };
             let (date, signal) = (again, Signal { date: again, receiver, ..signal });
             let first = date.later(-down);
             let [up, down] = signal.return_trip(first, Some(first.later(-up)), place)?;
             let transit = date.later(-down);
             let there = orbit.at(transit)?;
-            let (q, w) = emitter.moving(transit.later(-up));
+            let (q, w) = emitter.seen(transit.later(-up))?;
             relay((receiver - there.p).normalize().dot(receiver_velocity - there.v) + (q - there.p).normalize().dot(w - there.v), date, first, up)
         }
         Kind::ArrivalTime { second } => {
@@ -668,7 +674,7 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
             let sent = date.later(-here);
             let orbit = orbit.at(sent)?;
             let rate = |(q, w): (V<N>, V<N>)| (q - orbit.p).normalize().dot(w - orbit.v);
-            one((rate((receiver, receiver_velocity)) - rate(second.moving(sent.later(there)))) * (-frequency / C), sent)
+            one((rate((receiver, receiver_velocity)) - rate(second.seen(sent.later(there))?)) * (-frequency / C), sent)
         }
         Kind::Phase { wavelength, ambiguity } => {
             let time = Signal { receiver: station.in_own_frame(date), ..signal }.from(orbit.date, false)?;
@@ -678,7 +684,7 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
             Ok(([cycles, Gradient::ZERO], Passage::new(step, [satellite.date.shifted(step), date.date], true)))
         }
         Kind::OneWay(kind) => {
-            let way = oneway::way_with_derivatives(Orbit::whole(satellite, 0), measured, [clock, station.clock], |d| station.at(d), |d| Ok(station.moving(d)))?;
+            let way = oneway::way_with_derivatives(Orbit::whole(satellite, 0), measured, [clock, station.clock], |d| station.at(d), |d| station.seen(d))?;
             let dates = way.dates;
             Ok(([kind.value(way, unknowns.number(order.ambiguity, kind.ambiguity())), Gradient::ZERO], Passage::new(0.0, dates, true)))
         }

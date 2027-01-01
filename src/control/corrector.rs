@@ -123,9 +123,13 @@ impl Way for Modelled<'_, '_> {
             return Ok(Some([Vector3::new(f64::NAN, f64::NAN, f64::NAN); 2]));
         }
         let (start, target) = (self.flight.start, self.correction.dates[1]);
-        let end = fly(self.flight, self.scene, self.rough, self.watches, None, target, 0).map_err(Lost::At)?.end;
-        // Orekit needs the derivatives at the end wherever that is
         let mut rows = [Default::default(); 2];
+        let end = match fly(self.flight, self.scene, self.rough, self.watches, None, target, 0) {
+            Ok(run) => run.end,
+            // Orekit needs the derivatives at the second date before it looks for events
+            Err(why) => { self.flight.matrices(self.scene.earth, &[start, target], &mut rows).map_err(Lost::Refused)?; return Err(Lost::At(why)) }
+        };
+        // and at the end wherever that is
         self.flight.matrices(self.scene.earth, &[start, end.date], &mut rows).map_err(Lost::Refused)?;
         self.matrix = rows[1];
         // which Orekit computes from the elements of a navigation satellite

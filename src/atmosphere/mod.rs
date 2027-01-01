@@ -102,8 +102,11 @@ impl Atmosphere<'_> {
         let low = |altitude: f64, lowest: f64| (altitude < lowest).then(|| too_low(altitude, lowest));
         let altitude = || ellipsoid.geodetic(p).altitude;
         match self {
-            Self::HarrisPriester { ephemeris, .. } => sun(ephemeris).or_else(|| low(harris_priester::altitude(ellipsoid, p), tables::ALT_RHO[0][0]))
-                .or_else(|| (!p.x.is_nan()).then(|| Hipparchus::CannotNormalizeAZeroNormVector.into())),
+            Self::HarrisPriester { ephemeris, .. } => {
+                // it goes on with an altitude that is no number
+                let altitude = harris_priester::altitude(ellipsoid, p);
+                sun(ephemeris).or_else(|| low(altitude, tables::ALT_RHO[0][0])).or_else(|| (!altitude.is_nan()).then(|| Hipparchus::CannotNormalizeAZeroNormVector.into()))
+            }
             Self::JacchiaBowman { ephemeris, activity, .. } => {
                 // that there is no activity at a date comes first, that there is none some days before it last
                 let missing = match activity { Known::Table(t) => t.at(date).err().map(|e| unknown(e, t.dates(), date)), Known::Always(_) => None };

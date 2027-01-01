@@ -403,10 +403,10 @@ impl<'a, 'w> Motion<'a, 'w> {
         if let (false, Some(reason)) = (self.underivable, &self.reason) { return Failure::Because(reason.clone()); }
         let looks = self.guide.iter().map(|g| &g.watching).chain(self.watchers.iter().flatten()).chain(self.watching.as_deref());
         if let (false, Some(reason)) = (self.underivable, looks.filter_map(Watching::why).next()) { return Failure::Because(reason.clone()); }
-        self.cause()
+        self.culprit()
     }
     /// The same without the reason of a force or a detector.
-    fn cause(&self) -> Failure {
+    fn culprit(&self) -> Failure {
         match self.fault {
             _ if self.underivable => Failure::NoDerivatives,
             Some(Fault::State) => Failure::Singular,
@@ -463,6 +463,9 @@ impl<'a> Motion<'a, '_> {
     fn turns_nowhere(&mut self, date: Epoch, y: &State) -> bool {
         self.guided_on(&Course::Orbit(Orbit::unseen(self.variables, std::array::from_fn(|i| y[i]), self.forces.mu)), |guide, orbit, world| guide.rotation(date, orbit, world)).is_some_and(|q| q.is_ok())
     }
+    /// Notes why no place belongs to these elements, if they are the reason.
+    #[cold]
+    fn unsolved(&mut self, y: &State) { if self.free.is_none() && let Some(Err(why)) = self.orbit(y, None).map(|orbit| orbit.converges()) { self.reason.get_or_insert(why); } }
     /// Whether there is no orbit with these elements, which some of them can tell even if others are no numbers.
     fn refused(&self, y: &State) -> bool { self.free.is_none() && Orbit::new(self.variables, std::array::from_fn(|i| y[i]), self.forces.mu).ok().is_none() }
     /// Whether the law fails at a state that is no number, or an immense one. Without one, Kepler's equation has no answer for it.
@@ -533,7 +536,7 @@ impl<'a> Motion<'a, '_> {
                 return [f64::NAN; 7];
             }
             if self.turn_engines(date, y).is_none() { self.ends(Fault::State); return [f64::NAN; 7]; }
-        } else if odd && (self.refused(y) || self.fails_nowhere(date, y)) { self.ends(Fault::State); return [f64::NAN; 7]; }
+        } else if odd && (self.refused(y) || self.fails_nowhere(date, y)) { self.unsolved(y); self.ends(Fault::State); return [f64::NAN; 7]; }
         // where the law has turned the satellite, Orekit solves Kepler's equation before it asks a force
         if none && self.variables.solved() && y[..6].iter().any(|y| y.is_nan()) { self.ends(Fault::Force); return [f64::NAN; 7]; }
         let trial = t != 0.0 && !std::mem::replace(&mut self.tried, t != 0.0);
@@ -541,6 +544,8 @@ impl<'a> Motion<'a, '_> {
         let rates = if self.variables == Variables::Cartesian { self.cartesian_slope(date, y, along) } else { self.element_rates(date, y, along) };
         if !rates.iter().fold(false, |none, r| none | r.is_nan()) { return rates; }
         self.blame(date, y);
+        // a force without an answer ends everything at once, also where its number went on to others as if it were one
+        self.left_range |= t != 0.0 && self.reason.is_some();
         if self.fault != Some(Fault::Force) { self.fault = Some(self.fault_at(date, trial, none, y)); }
         // from the start handlers still hear, and the first trial finds no state then
         self.left_range |= t != 0.0 && match self.fault { Some(Fault::State) => true, Some(Fault::Force) => self.variables != Variables::Cartesian, _ => false };

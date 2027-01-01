@@ -352,7 +352,8 @@ impl Ephemeris {
         let Some(first) = tracks().map(|t| t.starts[0].0).reduce(|a, b| if b < a { b } else { a }) else { return Some(Error::refused("a body that was not read from the ephemeris")) };
         let (last, end) = tracks().map(|t| { let start = t.last_start(); (start, start.shifted(t.duration)) }).reduce(|a, b| if b.0 > a.0 { b } else { a })?;
         let date = at.date;
-        Some(if first.since(date) > NEAR || date.since(end) > NEAR { Error::new(Orekit::NoDataGenerated, [date.into()]) }
+        // also a date that is none
+        Some(if !(first.since(date) <= NEAR && date.since(end) <= NEAR) { Error::new(Orekit::NoDataGenerated, [date.into()]) }
             else if date < first { Error::new(Orekit::NoDataGenerated, [tracks().find(|t| t.starts[0].0 == first)?.before(date.shifted(NEAR)).into()]) }
             else if date > last { beyond(date, first, last) }
             else { Error::refused("a date between the files of an ephemeris") })

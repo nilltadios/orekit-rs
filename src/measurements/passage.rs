@@ -49,8 +49,8 @@ impl Passage {
 pub(crate) fn passage(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Result<Passage, Error> {
     let measured = date;
     let date = if let Kind::OneWay(_) = kind { measured } else { observer.clock.correct(date)? };
-    let signal = Signal { satellite, date, receiver: observer.at(earth, date).0 };
-    let place = |o: &Observer, d: Epoch| Ok(o.at(earth, d).0);
+    let signal = Signal { satellite, date, receiver: if let Kind::OneWay(_) = kind { observer.at(earth, date) } else { observer.seen(earth, date)? }.0 };
+    let place = |o: &Observer, d: Epoch| Ok(o.seen(earth, d)?.0);
     let after = |d: Epoch| d.since(satellite.date);
     let relay = |emitter: &Observer, received: Epoch| {
         let [up, down] = signal.return_trip(date, None, false, |d| place(emitter, d))?;

@@ -197,7 +197,7 @@ impl Orbit {
     fn has_place(&self) -> Result<(), Error> { if self.acceleration.is_some() { Ok(()) } else { self.converges() } }
 
     /// Whether Orekit's iteration from a mean argument ends.
-    fn converges(&self) -> Result<(), Error> {
+    pub(crate) fn converges(&self) -> Result<(), Error> {
         match self.variables {
             Variables::Circular(Anomaly::Mean) if Circular::new(self.values, Anomaly::Mean).angle(Anomaly::Eccentric).is_nan() => Err(no_argument(Origin::Latitude)),
             Variables::Equinoctial(Anomaly::Mean) if Equinoctial::new(self.values, Anomaly::Mean).angle(Anomaly::Eccentric).is_nan() => Err(no_argument(Origin::Longitude)),

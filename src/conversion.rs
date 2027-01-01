@@ -297,9 +297,11 @@ impl Unknowns<'_> {
                 Model::EcksteinHechler(field) => Path::EcksteinHechler(field),
                 _ => return Err(other_model()),
             };
+            // a propagator first asks how the satellite is turned
+            if !scene.attitude.is_defined(orbit.position, orbit.velocity) { return Err(crate::attitude::no_axes()); }
             let mut flight = Flight::new(path, &flight::State { date: self.start, orbit, mass: self.mass })?;
             // the satellite goes on from each place, after the impulses up to there
-            return dates.map(|date| fly(&mut flight, scene, None, watches, None, date, 0).map(|f| [f.end.orbit.position, f.end.orbit.velocity]).map_err(|_| Error::unchecked("a flight that an impulse or a detector stops"))).collect();
+            return dates.map(|date| fly(&mut flight, scene, None, watches, None, date, 0).map(|f| [f.end.orbit.position, f.end.orbit.velocity]).map_err(Error::from)).collect();
         }
         match (model, parameters) {
             (Model::Keplerian, _) => {
@@ -376,7 +378,7 @@ impl Unknowns<'_> {
             let [p, v] = [Vector3::new(state[0], state[1], state[2]), Vector3::new(state[3], state[4], state[5])];
             if possible.is_ok() {
                 if state[6] <= 0.0 { possible = Err(Error::new(Orekit::NotPositiveSpacecraftMass, [state[6].into()])); }
-                else if forces.more.is_some_and(|more| !more.scene.attitude.is_defined(p, v)) { possible = Err(Error::unchecked("an attitude that is not defined at a place")); }
+                else if forces.more.is_some_and(|more| !more.scene.attitude.is_defined(p, v)) { possible = Err(crate::attitude::no_axes()); }
             }
             let (matrix, rows) = (tangent.matrix(), width * place..width * (place + 1));
             values[rows.clone()].copy_from_slice(&state[..width]);
