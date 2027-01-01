@@ -63,6 +63,8 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
         put(&self.equations, equations);
     }
 
+    fn converts(&self) -> bool { self.given == Kind::Osculating }
+
     /// Orekit looks for the matrix in the mean elements, and what the forces decide for these stays.
     fn looks(&mut self, from: &State) -> Result<(), Error> {
         if self.given == Kind::Mean { return Ok(()); }
@@ -82,6 +84,7 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
 
     /// By equinoctial elements, which never keep a satellite exactly above a pole. Mean ones that are still to be found are not far from the osculating ones.
     fn first(&self, from: &State) -> Result<Path, Error> {
+        if self.converts() && let Some(orbit) = from.orbit() { high_enough(orbit)?; }
         from.orbit().ok_or_else(|| Error::from(Orekit::UndefinedOrbit)).and_then(Orbit::of).and_then(|o| path(Some((ELEMENTS, self.forces.mu)), &o.state(from.mass), None)).or_else(|_| from.path.without_rates())
     }
 

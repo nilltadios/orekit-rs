@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.hipparchus.exception.Localizable;
 import org.hipparchus.exception.LocalizedException;
 import org.orekit.errors.OrekitMessages;
@@ -87,7 +88,9 @@ public final class RustErrors {
         if (!(message instanceof Enum<?>) && java.getCause() instanceof org.orekit.errors.LocalizedException) return of(java.getCause());
         // what the XML parser of Java says is none of Orekit's messages
         if (!(message instanceof Enum<?> m) || java.getCause() instanceof org.xml.sax.SAXException) return null;
-        return new Error(List.of("INTERNAL_ERROR", "SIMPLE_MESSAGE").contains(m.name()) && java.getStackTrace()[0].getClassName().startsWith("org.orekit.rust.") ? OURS : m.name(), java.getMessage());
+        // Orekit wraps some of those of the comparison
+        boolean ours = Stream.iterate(java, Objects::nonNull, Throwable::getCause).anyMatch(e -> e.getStackTrace().length > 0 && e.getStackTrace()[0].getClassName().startsWith("org.orekit.rust."));
+        return new Error(List.of("INTERNAL_ERROR", "SIMPLE_MESSAGE").contains(m.name()) && ours ? OURS : m.name(), java.getMessage());
     }
 
     /** With -Dtraces each error of Java shows where it comes from. */

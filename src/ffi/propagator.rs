@@ -149,7 +149,7 @@ impl EventHandler for Listener {
             (None, _) if own => if self.looked.contains(&k) { Answer::Continue } else { self.looked.push(k); Answer::LookAgain },
             (None, _) => Answer::Stop,
             (Some(Effect::Add { position, velocity, mass }), Path::Orbit(o)) if own => {
-                let orbit = Orbit::from_motion(Variables::Cartesian, o.position + position, o.velocity + velocity, Vector3::ZERO, o.mu).ok().ok_or(Orekit::UndefinedOrbit)?;
+                let orbit = Orbit::from_motion(Variables::Cartesian, o.position + position, o.velocity + velocity, Vector3::ZERO, o.mu)?;
                 let mut new = State { path: Path::Orbit(orbit), mass: s.mass + mass, ..s.clone() };
                 for (name, values) in s.data.iter() { new.data.put(name.clone(), values.iter().map(|x| x + 1.0).collect::<Vec<_>>()); }
                 Answer::Reset(new)
@@ -211,7 +211,7 @@ impl Equations for Rated {
 /// Changes the mass and the velocity of each state.
 fn changed(s: State, x: f64) -> Result<State, Error> {
     let path = match s.path {
-        Path::Orbit(o) => Path::Orbit(Orbit::from_motion(Variables::Cartesian, o.position, o.velocity + Vector3::new(x, 0.0, 0.0), Vector3::ZERO, o.mu).ok().ok_or(Orekit::UndefinedOrbit)?),
+        Path::Orbit(o) => Path::Orbit(Orbit::from_motion(Variables::Cartesian, o.position, o.velocity + Vector3::new(x, 0.0, 0.0), Vector3::ZERO, o.mu)?),
         free => free,
     };
     Ok(State { path, mass: s.mass * 0.9, ..s })
@@ -338,7 +338,7 @@ impl<'a> Orders<'a> {
 
     /// A state of its own, or the latest one, with changes. The inner one is missing if there is no latest one, and not a state if a change gives none.
     fn state(&mut self, latest: &Option<State>) -> Option<Option<Result<State, Error>>> {
-        let mut fails = false;
+        let mut why = None;
         let mut state = if self.c.flag()? {
             let (date, frame) = (self.c.date()?, self.frame()?);
             let path = if self.c.flag()? { Path::Free(crate::attitude::State { position: self.c.vector()?, velocity: self.c.vector()?, acceleration: self.c.vector()? }) } else { Path::Orbit(self.orbit()?) };
@@ -356,14 +356,14 @@ impl<'a> Orders<'a> {
                 _ => {
                     let kick = self.c.vector()?;
                     match state.as_mut().map(|s| &mut s.path) {
-                        Some(Path::Orbit(o)) => match o.acceleration().and_then(|a| Orbit::from_motion(o.variables, o.position, o.velocity + kick, a, o.mu)) { Ok(new) => *o = new, Err(_) => fails = true },
+                        Some(Path::Orbit(o)) => match o.acceleration().and_then(|a| Orbit::from_motion(o.variables, o.position, o.velocity + kick, a, o.mu)) { Ok(new) => *o = new, Err(e) => { why.get_or_insert(e); } },
                         Some(Path::Free(s)) => s.velocity = s.velocity + kick,
                         None => (),
                     }
                 }
             }
         }
-        Some(state.map(|s| if fails { Err(Orekit::UndefinedOrbit.into()) } else { Ok(s) }))
+        Some(state.map(|s| why.map_or(Ok(s), Err)))
     }
 
     fn scheme(&self, steps: Steps<7>) -> Scheme<7> { self.method.map_or(steps.into(), |m| m.scheme(steps)) }

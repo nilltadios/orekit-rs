@@ -57,6 +57,7 @@ pub use formula::{Adopted, Analytical, Fixed, Formula, Glonass, Point, Sbas};
 pub use glonass::FromMessage;
 pub use impelled::Impelled;
 pub use integrated::{Arrived, Coasting, Dynamics, Integrated, Leg, Numerical};
+pub(crate) use integrated::without_end;
 pub use joined::{Adapted, Effect, Joined};
 pub use kept::{Kept, Limited, Listed};
 pub use matrices::{By, Column, Harvester, Wanted};

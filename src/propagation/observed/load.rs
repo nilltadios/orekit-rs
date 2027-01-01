@@ -128,7 +128,7 @@ pub(crate) fn carry<P: Host<7>>(problem: P, freight: Option<Freight>, show: &Lad
         return Ok((done, problem, Landed::default()));
     };
     load.begin(end, y, &x)?;
-    if end.is_infinite() { return Err(Orekit::CannotStartPropagationFromInfinity.into()); }
+    if end.is_infinite() { return Err(crate::propagator::without_end()); }
     // the number of places is one of a few sizes; those that are left over stay zero
     macro_rules! with { ($places:literal) => { carried::<P, { 7 + $places }>(problem, load, &x, show, handler, watch, start, y, end, pace, keep) } }
     match x.len() { 0..=12 => with!(12), 13..=60 => with!(60), 61..=MOST => with!(240), n => Err(Error::refused(format!("{n} numbers beside the motion are too many"))) }

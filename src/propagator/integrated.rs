@@ -27,6 +27,9 @@ pub struct Leg<'x, 'a, 'h> { pub(super) common: &'x Common<'a>, pub from: State,
 /// Where a [`Leg`] ended, and all of it if that is wanted.
 pub type Arrived<'a> = (State, Option<Kept<'a>>);
 
+/// For an integration that would have to start at an infinite date. Orekit sets out for it, and fails on the way.
+pub(crate) fn without_end() -> Error { Error::refused("an integration that first goes to a date without end; Orekit sets out for it") }
+
 /// How a satellite moves under forces, for [`Integrated`].
 pub trait Dynamics<'a>: Send {
     /// Whether this is Orekit's `NumericalPropagator`: its forces see an attitude without its rate, and its states have the rate of the mass.
@@ -36,6 +39,8 @@ pub trait Dynamics<'a>: Send {
     /// What the forces decide about the first state from which a motion is tried, even if the law of the propagator then fails.
     /// `whole` if that state has all numbers that are integrated.
     fn begins(&mut self, _from: &State, _whole: bool) {}
+    /// Whether it first looks for other elements, for which Orekit asks the law, and for the numbers beside the motion after that.
+    fn converts(&self) -> bool { false }
     /// Where the satellite is at first, as the law sees it.
     fn first(&self, from: &State) -> Result<Path, Error> { from.path.without_rates() }
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error>;
@@ -116,10 +121,12 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
         if from.mass <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [from.mass.into()])); }
         let numbers = beside(&self.common.integrated, &from);
         self.dynamics.begins(&from, numbers.is_ok());
-        numbers?;
+        if !self.dynamics.converts() { numbers.as_ref().map_err(Error::clone)?; }
         // the law must turn the satellite from the first moment on, even if nothing else asks how
         let path = self.dynamics.first(&from)?;
         if self.common.still.get() { self.common.rotation_alone(from.date, path)?; } else { self.common.attitude_alone(from.date, path)?; }
+        if numbers.is_err() { self.dynamics.looks(&from)?; }
+        numbers?;
         self.common.fault.take();
         let gone = self.dynamics.go(Leg { common: &self.common, from, target, steps, watch: watch.as_mut(), keep, ahead });
         if let (true, Some(why @ (Failure::Singular | Failure::NoAttitude | Failure::NoForce | Failure::Because(_)))) = (D::NUMERICAL, self.common.fault.take()) { self.common.still.set(why != Failure::NoForce); }
@@ -173,7 +180,7 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
         if [TimeOffset::NEG_INFINITY, TimeOffset::POS_INFINITY].contains(&start.0) {
             // which is noticed once the equations have begun
             if self.common.integrated.is_empty() { self.common.begin(); } else { self.leg(start, Along::default(), true)?; }
-            return Err(Error::refused("an integration that first goes to a date without end; Orekit sets out for it"));
+            return Err(without_end());
         }
         if first != start { self.leg(start, Along::default(), true)?; }
         self.leg(target, along, false)
