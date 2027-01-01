@@ -1,10 +1,10 @@
 //! Navigation satellites that go on from another state: Orekit's `GNSSPropagator.buildOrbitalElements`.
-use crate::orbits::smooth::no_hyperbola;
+use crate::orbits::smooth::{anomaly_on, no_hyperbola};
 use crate::orbits::wrong_conic;
 use crate::errors::{Error, Hipparchus};
 use super::partials::{fixed_by, turn, Frozen, Inertial};
 use super::{wrapped, Broadcast};
-use crate::frames::{Earth, FullTransform, Spin};
+use crate::frames::{dual::Dual, Earth, FullTransform, Spin};
 use crate::math::fast::{atan2, hypot, sin_cos};
 use crate::math::gradient::Gradient;
 use crate::math::lanes::Lanes;
@@ -57,7 +57,10 @@ impl Orbiting {
             let [a, e, ..] = o.values;
             if a > 0.0 { return Ok(o); }
             let m = o.angle(Anomaly::Mean)?.0;
-            if convert_anomaly(Anomaly::Mean, m, e, Anomaly::Eccentric).is_nan() { Err(no_hyperbola()) } else { Ok(o) }
+            let still = |v: f64| Dual { v, d: 0.0 };
+            // with derivatives, which round differently and may miss a solution that there is without them
+            let found = anomaly_on(true, Anomaly::Mean, still(m), still(e), Anomaly::Eccentric)?;
+            if found.v.is_nan() { Err(no_hyperbola()) } else { Ok(o) }
         })
     }
 

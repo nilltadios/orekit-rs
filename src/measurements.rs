@@ -446,7 +446,9 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
     match kind {
         Kind::Range { two_way: false } => {
             let emission = satellite.stamp(date.shifted(-signal.first()?));
-            one((observer.clock.offset(date)? - satellite.clock.offset(emission)? + date.since(emission)) * C)
+            // the clock of the sender is asked first, as in Orekit, here and below
+            let sent = satellite.clock.offset(emission)?;
+            one((observer.clock.offset(date)? - sent + date.since(emission)) * C)
         }
         Kind::Range { two_way: true } => {
             let [up, down] = signal.return_trip(date, None, false, station)?;
@@ -455,7 +457,8 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
         Kind::RangeRate { two_way: false } => {
             let emission = satellite.stamp(date.shifted(-signal.first()?));
             let (p, v) = satellite.at(date.shifted(-signal.from(emission, true)?))?;
-            one((receiver_velocity - v).dot((receiver - p).normalize()) + (observer.clock.rate(date)? - satellite.clock.rate(emission)?) * C)
+            let sent = satellite.clock.rate(emission)?;
+            one((receiver_velocity - v).dot((receiver - p).normalize()) + (observer.clock.rate(date)? - sent) * C)
         }
         Kind::RangeRate { two_way: true } => {
             let [up, down] = signal.return_trip(date, None, false, station)?;
@@ -489,7 +492,8 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
             let date = handed_on(date, measured);
             let transit = date.shifted(-down);
             let start = transit.shifted(-up);
-            one((transit.since(start) + date.since(transit) + observer.clock.offset(date)? - emitter.clock.offset(start)?) * C)
+            let sent = emitter.clock.offset(start)?;
+            one((transit.since(start) + date.since(transit) + observer.clock.offset(date)? - sent) * C)
         }
         Kind::BistaticRangeRate { emitter } => {
             let place = |d: Epoch| place(&emitter, d);
@@ -520,7 +524,8 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
         }
         Kind::Phase { wavelength, ambiguity } => {
             let time = signal.from(satellite.date, false)?;
-            one((time + observer.clock.offset(measured)? - satellite.clock.offset(satellite.date)?) * (C / wavelength) + ambiguity)
+            let sent = satellite.clock.offset(satellite.date)?;
+            one((time + observer.clock.offset(measured)? - sent) * (C / wavelength) + ambiguity)
         }
         Kind::OneWay(kind) => {
             one(kind.value(oneway::way(satellite, measured, &observer.clock, |d| Ok(observer.at(earth, d)))?, kind.ambiguity()))
