@@ -13,6 +13,10 @@ use crate::time::Epoch;
 /// The local orbital frame that carries a covariance which has none itself from one orbit to the next.
 const BETWEEN: Lof = Lof { axes: Axes::Qsw, inertial: false };
 
+/// A Cartesian orbit has no kind of angle, without which Orekit does not convert to or from elements.
+#[cold]
+fn no_kind() -> Error { Error::unchecked("no kind of angle") }
+
 /// The covariance at a later or earlier orbit of the satellite, and what it is about: the same as before, except that
 /// elements get the kind of angle of the first orbit. An error where Orekit throws.
 ///
@@ -21,8 +25,8 @@ pub fn map(covariance: &Matrix6, about: Representation, (start, from): (Epoch, &
     use Representation::{Inertial, Local};
     let cartesian = Inertial(Variables::Cartesian);
     let kind = from.variables.angle();
-    // without a kind of angle Orekit cannot convert to or from elements
-    let with_kind = |v: Variables| match kind { Some(kind) => Ok(v.with_angle(kind)), None if v == Variables::Cartesian => Ok(v), None => return Err(Error::unchecked("no kind of angle")) };
+    let with_kind = |v: Variables| match kind { Some(kind) => Ok(v.with_angle(kind)), None if v == Variables::Cartesian => Ok(v), None => Err(no_kind()) };
+    if let Inertial(v) = about && kind.is_none() && v != Variables::Cartesian { return Err(no_kind()); }
     let dt = end.since(start);
     let first = convert_at(covariance, from, about, Inertial(from.variables))?;
     let moved = transform_covariance(&from.transition(dt)?, &first);
@@ -59,9 +63,10 @@ pub fn map_in<L: LocalFrame + Copy + PartialEq + From<Lof>>(tree: &Tree<'_>, cov
     use Reference::{Frame as At, Local};
     use Variables::Cartesian;
     let kind = from.orbit.variables.angle();
-    let with_kind = |v: Variables| match kind { Some(kind) => Ok(v.with_angle(kind)), None if v == Cartesian => Ok(v), None => return Err(Error::unchecked("no kind of angle")) };
+    let with_kind = |v: Variables| match kind { Some(kind) => Ok(v.with_angle(kind)), None if v == Cartesian => Ok(v), None => Err(no_kind()) };
     let dt = to.date.since(from.date);
     let (first, now) = change_frame(tree, covariance, from.date, from.orbit, from.frame, about, At(from.frame, Cartesian))?;
+    if let At(_, v) = now && kind.is_none() && v != Cartesian { return Err(no_kind()); }
     let first = change_type(tree, &first, from.orbit, now, from.orbit.variables)?;
     let moved = transform_covariance(&from.orbit.transition(dt)?, &first);
     let ahead = from.orbit.shifted(dt)?;

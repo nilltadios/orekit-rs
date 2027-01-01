@@ -1,6 +1,6 @@
 //! Interpolation of covariances between dates: `StateCovarianceBlender` and `StateCovarianceKeplerianHermiteInterpolator`.
-use super::{change_frame, change_type, convert_at, LocalFrame, Reference, Representation};
-use crate::errors::{Error, Hipparchus};
+use super::{no_elements, change_frame, change_type, convert_at, LocalFrame, Reference, Representation};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::frames::{Frame, Tree};
 use crate::lof::Lof;
 use crate::interpolation::{hermite, orbit, same_attraction, Nodes};
@@ -79,6 +79,7 @@ impl Interpolator {
     /// about `to`; but if `to` is in a frame that turns, it is about position and velocity there, whatever variables are wanted. What it is about comes last.
     pub fn at_in<L: LocalFrame + Copy + PartialEq>(&self, tree: &Tree<'_>, given: &Tabulated<'_, L>, date: Epoch, orbits_in: Frame, to: Reference<L>) -> Result<(Orbit, Matrix6, Reference<L>), Error> {
         let Tabulated { dates, orbits, frame, covariances, about } = *given;
+        if let Reference::Frame(at, variables) = about && variables != Variables::Cartesian && !tree.is_inertial(at) { return Err(no_elements(variables)); }
         if !tree.is_inertial(orbits_in) { return Err(tree.turning(orbits_in)); }
         let equinoctial = |i: usize| {
             // the variables of the wanted frame do not matter
@@ -99,6 +100,8 @@ impl Interpolator {
         let (dates, orbits) = (&dates[all.clone()], &orbits[all.clone()]);
         same_attraction(orbits)?;
         let here = seen(orbit(dates, orbits, date, self.orbit.derivatives)?)?;
+        // Orekit has another message where it chooses from samples that were chosen before
+        if self.nodes.points > dates.len() { return Err(Error::new(Orekit::NotEnoughData, [dates.len().into()])); }
         let near = self.nodes.around(dates, date)?;
         let first = all.start + near.start;
         let (dates, orbits) = (&dates[near.clone()], &orbits[near]);

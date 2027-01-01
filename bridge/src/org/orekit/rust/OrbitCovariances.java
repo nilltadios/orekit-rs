@@ -43,7 +43,11 @@ final class OrbitCovariances implements AutoCloseable {
     private final RustMagneticField.Models models;
     private final double[] attractions;
 
+    /** For the dates in reasons. */
+    private static RustContext reasons;
+
     OrbitCovariances(Path data) throws Exception {
+        reasons = new RustContext(data);
         TimeScale tdb = TimeScalesFactory.getTDB();
         AbsoluteDate from = new AbsoluteDate(1995, 1, 1, tdb);
         // all dates of the random navigation messages, those of Galileo up to 2047
@@ -64,7 +68,7 @@ final class OrbitCovariances implements AutoCloseable {
             CelestialBodyFactory.getJupiter().getGM()};
     }
 
-    @Override public void close() { rustField.close(); models.close(); world.close(); }
+    @Override public void close() { rustField.close(); models.close(); world.close(); reasons.close(); }
 
     /** Something that a covariance can be about, on both sides: the variables and a frame, or a local orbital frame. */
     record Subject(Frame frame, LOF lof, OrbitParamsType type, PositionAngleType angle, About rust) {
@@ -164,7 +168,7 @@ final class OrbitCovariances implements AutoCloseable {
             } catch (RuntimeException e) { return new Told(NONE, "none", null, e); }
         }
         static String words(OrbitParamsType type, PositionAngleType angle) { return type + " " + (type == OrbitParamsType.CARTESIAN ? null : angle); }
-        void compare(Scene s, Count count, Answers answers, String what, Changed got) { compare(s, count, answers, what, got, RustErrors.noted(null), 0); }
+        void compare(Scene s, Count count, Answers answers, String what, Changed got) { compare(s, count, answers, what, got, RustErrors.noted(reasons), 0); }
         /** Also why neither side has anything, if it is known: Rust's reason is at this place of what the call noted. */
         void compare(Scene s, Count count, Answers answers, String what, Changed got, Map<Integer, String> noted, int place) {
             count.compare(what, numbers, InterpolationParity.flat(got.covariance()));
@@ -300,7 +304,7 @@ final class OrbitCovariances implements AutoCloseable {
                 try { rows = states.stream().map(at -> row(at.getOrbit())).toList(); } catch (RuntimeException e) { left++; continue; }
                 Changed[] got = RustOrbitCovariances.propagated(s.tree, home.rust(), first.getDate(), row(first), harvester.getOrbitParamsType(), harvester.getPositionAngleType(), about.rust, m, dates, rows,
                     transitions.toArray(RealMatrix[]::new));
-                Map<Integer, String> noted = RustErrors.noted(null);
+                Map<Integer, String> noted = RustErrors.noted(reasons);
                 for (int k = 0; k < count; k++) {
                     SpacecraftState at = states.get(k);
                     String what = model + " " + i + "." + k + ", " + about + ", " + at.getOrbit() + " in " + home.orekit() + " at " + at.getDate();
@@ -351,7 +355,7 @@ final class OrbitCovariances implements AutoCloseable {
                 AbstractStateCovarianceInterpolator orekit = blend ? blender(step, interpolator, wanted) : hermite(nodes, interpolator, wanted);
                 List<AbsoluteDate> dates = t.wanted(r, 4);
                 RustOrbitCovariances.Uncertain[] got = RustOrbitCovariances.between(s.tree, t.dates, t.rows(), s.home.rust(), m, from.rust, in.rust(), to.rust, step, nodes, path, dates);
-                Map<Integer, String> noted = RustErrors.noted(null);
+                Map<Integer, String> noted = RustErrors.noted(reasons);
                 for (int k = 0; k < dates.size(); k++) {
                     AbsoluteDate date = dates.get(k);
                     Orbit[] there = new Orbit[1];
@@ -403,7 +407,7 @@ final class OrbitCovariances implements AutoCloseable {
                 rows.add(b.row());
             }
             Changed[] got = RustOrbitCovariances.follow(s.tree, t.dates, rows, Arrays.stream(in).mapToInt(Pair::rust).toArray(), m, about.rust);
-            Map<Integer, String> noted = RustErrors.noted(null);
+            Map<Integer, String> noted = RustErrors.noted(reasons);
             LinearKeplerianCovarianceHandler handler;
             boolean[] lost = new boolean[1];
             try {
