@@ -435,7 +435,12 @@ public final class FrameTreeParity {
             // where there is no transform either, Orekit complains about that first, and it computes the transform before it looks at the frame
             if (remembers) return;
             String rust = error(() -> tree.orbit(from.rust, to.rust, orbit));
-            try { out.answers.add(error(() -> orbit.inFrame(to.orekit)), rust, "orbit in " + to.orekit); } catch (org.hipparchus.exception.MathRuntimeException e) { out.answers.add(false, rust.equals("none"), "orbit in " + to.orekit); }
+            String orekit;
+            try {
+                orekit = error(() -> orbit.inFrame(to.orekit));
+                if (!error(() -> from.orekit.getTransformTo(to.orekit, orbit.getDate())).equals("none")) orekit = null;
+            } catch (org.hipparchus.exception.MathRuntimeException e) { orekit = null; }
+            if (orekit == null) out.answers.add(false, rust.equals("none"), "orbit in " + to.orekit); else out.answers.add(orekit, rust, "orbit in " + to.orekit);
             return;
         }
         double[] rust;
