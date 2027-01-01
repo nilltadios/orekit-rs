@@ -9923,6 +9923,6 @@ CASES="8000 61 NUMERICAL"
 one 1248 Propagator src/propagator/formula.rs "        there.motion().ok_or(Error::Model(date))?;" ""
 CASES="64 0 NUMERICAL"
 # a propagator from a builder that starts above a pole
-one 49 PropagatorBuilder src/builders/named.rs "Numerical::first_of((self.variables, self.forces.forces().mu), from)" "from.path.without_rates()"
+one 49 PropagatorBuilder src/builders/named.rs "    fn first(&self, from: &State) -> Option<Path> { Numerical::first_of((self.variables, self.forces.forces().mu), from) }" ""
 unset CASES
 exit $missed
