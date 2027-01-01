@@ -118,9 +118,12 @@ def play(binary, name, number, limit):
     if number is not None: env["CHANGED"] = str(number)
     start = time.time()
     # the client for casters has a test of its own instead of a tape
-    test = "casters" if name == "NtripParity" else "others"
+    test = "casters::casters" if name == "NtripParity" else "others"
     # an error may also make it run for ever, or take all memory
-    try: status = subprocess.run(["bash", "-c", 'ulimit -v 12000000; exec "$0" "$1" --exact', binary, test], env=env, capture_output=True, timeout=limit).returncode
+    try:
+        run = subprocess.run(["bash", "-c", 'ulimit -v 12000000; exec "$0" "$1" --exact', binary, test], env=env, capture_output=True, timeout=limit)
+        status = run.returncode
+        if status == 0 and b" 1 passed" not in run.stdout: status = "no test"
     except subprocess.TimeoutExpired: status = "late"
     return status, time.time() - start
 
