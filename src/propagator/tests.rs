@@ -34,7 +34,7 @@ fn events_of_a_step_that_ends_without_attitude() {
     assert!(done.is_ok() && all.len() == 39);
     let last = ends.states.iter().map(|s| s.date.since(start)).filter(|t| (t / 50.0 - (t / 50.0).round()).abs() > 1e-3 && *t < 1000.0).fold(0.0, f64::max);
     let (done, heard, _) = fly(1000.0);
-    assert!(matches!(done, Err(ref why) if why.to_string().contains("attitude")), "{done:?}");
+    assert!(matches!(done, Err(ref why) if why.is(crate::errors::Orekit::UnableToGenerateNewDataAfter)), "{done:?}");
     assert_eq!(heard, all[..heard.len()]);
     assert!(last > 600.0 && heard.last().is_some_and(|&t| t < last) && all[heard.len()] > last && all[heard.len()] < 1000.0, "{heard:?} {last}");
 }

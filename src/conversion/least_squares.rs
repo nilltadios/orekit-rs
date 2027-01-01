@@ -69,9 +69,10 @@ impl<'a> Theory<'a> {
         match self {
             Self::BrouwerLyddane(field) => brouwer_lyddane::Model::from_mean(mean, field, false)?.osculating(0.0, G::ZERO).state(field.mu),
             Self::EcksteinHechler(field) => {
-                if mean.a.v <= 0.0 { return Err(not_closed("FieldCircularOrbit")); }
-                let found = eckstein_hechler::Model::from_mean(circular(&mean)?, field, false)?.at_start();
-                if found.ex.v * found.ex.v + found.ey.v * found.ey.v < 1.0 { place(&found, field.mu) } else { Err(not_closed("FieldCircularOrbit")) }
+                // Orekit has circular elements of a hyperbola too
+                if mean.a.v < 0.0 { eckstein_hechler::allowed(mean.i.v, mean.i.sin_cos().0.square().v)?; return Err(crate::analytical::too_eccentric(mean.e.v)); }
+                let found = eckstein_hechler::Model::from_mean(circular(&mean), field, false)?.at_start();
+                if found.ex.v * found.ex.v + found.ey.v * found.ey.v >= 1.0 { Err(not_closed("FieldCircularOrbit")) } else { place(&found, field.mu) }
             }
             Self::Sgp4(utc) => {
                 let Keplerian { a, e, i, perigee, node, .. } = mean;
@@ -97,22 +98,22 @@ impl<'a> Theory<'a> {
 /// The components of the inclination vector, which are not numbers for an inclination of half a turn. Orekit finds that out somewhere behind.
 fn inclination(i: G, node: G) -> Result<[G; 2], Error> { if (i.v - PI).abs() >= 1.0e-10 { Ok(inclination_vector(i, node)) } else { Err(Error::refused("an inclination of half a turn")) } }
 
-fn circular(k: &Keplerian<G>) -> Result<Circular<G>, Error> {
-    let [hx, hy] = inclination(k.i, k.node)?;
+fn circular(k: &Keplerian<G>) -> Circular<G> {
+    let [hx, hy] = inclination_vector(k.i, k.node);
     let h = (hx.square() + hy.square()).sqrt();
     let node = hy.atan2(hx);
     let (sn, cn) = if h.v == 0.0 { node.sin_cos() } else { (hy / h, hx / h) };
     let perigee = k.perigee + k.node;
     let (s, c) = perigee.sin_cos();
     let (x, y) = (k.e * c, k.e * s);
-    Ok(Circular { a: k.a, ex: x * cn + y * sn, ey: y * cn - x * sn, i: k.i, node, latitude: perigee + k.angle(Anomaly::True) - node, kind: Anomaly::True })
+    Circular { a: k.a, ex: x * cn + y * sn, ey: y * cn - x * sn, i: k.i, node, latitude: perigee + k.angle(Anomaly::True) - node, kind: Anomaly::True }
 }
 
 /// Position and velocity for circular elements.
 fn place(orbit: &Circular<G>, mu: f64) -> Result<State<G>, Error> {
     let (sn, cn) = orbit.node.sin_cos();
     let (ex, ey) = (orbit.ex * cn - orbit.ey * sn, orbit.ey * cn + orbit.ex * sn);
-    let [hx, hy] = inclination(orbit.i, orbit.node)?;
+    let [hx, hy] = inclination_vector(orbit.i, orbit.node);
     let (sl, cl) = (orbit.angle(Anomaly::Eccentric)? + orbit.node).sin_cos();
     let (hx2, hy2) = (hx * hx, hy * hy);
     let f = (hx2.plus(1.0) + hy2).inverse();

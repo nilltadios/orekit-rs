@@ -4,14 +4,22 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import org.hipparchus.ode.nonstiff.ClassicalRungeKuttaIntegrator;
 import org.orekit.data.*;
+import org.orekit.files.ccsds.ndm.ParserBuilder;
 import org.orekit.files.iirv.*;
 import org.orekit.files.ilrs.*;
 import org.orekit.files.spice.binary.daf.generic.*;
+import org.orekit.frames.FramesFactory;
 import org.orekit.gnss.antenna.AntexLoader;
+import org.orekit.propagation.SpacecraftState;
+import org.orekit.propagation.numerical.NumericalPropagator;
+import org.orekit.propagation.numerical.cr3bp.CR3BPMultipleShooter;
 import org.orekit.time.*;
+import org.orekit.time.clocks.ClockOffset;
+import org.orekit.utils.*;
 
-/** Messages of Orekit that say something wrong, and errors without one: NEW-3 to NEW-9 in docs/UPSTREAM-FINDINGS.md. Only Orekit is used. */
+/** Messages of Orekit that say something wrong, and errors without one: NEW-3 to NEW-14 in docs/UPSTREAM-FINDINGS.md. Only Orekit is used. */
 public final class ErrorFindings {
     interface Try { Object run() throws Exception; }
     static void show(String what, Try t) {
@@ -60,5 +68,24 @@ public final class ErrorFindings {
         System.out.println("UnixCompressFilter with a file of 6 bytes that ends where the table is cleared: " + Arrays.toString(content));
         show("the rest of it", old::readAllBytes);
         show("CRDHeader.DataType", () -> CRDHeader.DataType.getDataType(7));
+
+        String opm = Files.readString(tests.resolve("ccsds/odm/opm/OPMExample3.txt"));
+        show("OPM with a covariance without CZ_Z", () -> new ParserBuilder().buildOpmParser().parseMessage(source("message.txt", opm.replaceFirst("(?m)^CZ_Z .*\\R", ""))));
+        String cdm = Files.readString(tests.resolve("ccsds/cdm/CDMExample1.txt")).replaceFirst("CCSDS_CDM_VERS *= *1.0", "CCSDS_CDM_VERS = 2.0").replace("TCA ", "SCREEN_TYPE = PC\nTCA ");
+        show("CDM with a screen without its threshold", () -> new ParserBuilder().buildCdmParser().parseMessage(source("message.txt", cdm)));
+
+        String start = " = 3.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nOBJECT_NAME = A\nTIME_SYSTEM = UTC\nEPOCH_TZERO = 2021-04-13T00:00:00\n", ocm = "CCSDS_OCM_VERS" + start, leap = "NEXT_LEAP_EPOCH = 2022-01-01T00:00:00\n";
+        for (String gm : List.of("", "PERT_START\nGM = 42828.37\nPERT_STOP\n")) show("OCM around Phobos " + (gm.isEmpty() ? "without" : "with") + " GM", () -> new ParserBuilder().buildOcmParser().parseMessage(
+            source("message.txt", ocm + "META_STOP\nTRAJ_START\nCENTER_NAME = PHOBOS\nTRAJ_TYPE = CARTPV\n0 7000 0 0 0 7.5 0\nTRAJ_STOP\n" + gm)));
+        show("OCM without NEXT_LEAP_TAIMUTC", () -> new ParserBuilder().buildOcmParser().parseMessage(source("message.txt", ocm + leap + "META_STOP\nPHYS_START\nPHYS_STOP\n")));
+        show("ACM without NEXT_LEAP_TAIMUTC", () -> new ParserBuilder().buildAcmParser().parseMessage(source("message.txt", "CCSDS_ACM_VERS" + start.replace("3.0", "2.0") + leap
+            + "META_STOP\nATT_START\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nNUMBER_STATES = 4\nATT_TYPE = QUATERNION\n0 0 0 0 1\nATT_STOP\n")));
+        show("OCM with MAN_STOP alone", () -> new ParserBuilder().buildOcmParser().parseMessage(source("message.txt", ocm + "META_STOP\nMAN_STOP\n")));
+
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        show("ClockOffset with four coefficients", () -> new ClockOffset(date, new double[] {1, 2, 3, 4}));
+        show("InvalidPVProvider", () -> new AggregatedPVCoordinatesProvider.InvalidPVProvider().getPVCoordinates(date, FramesFactory.getGCRF()));
+        SpacecraftState state = new SpacecraftState(new AbsolutePVCoordinates(FramesFactory.getGCRF(), date, PVCoordinates.ZERO));
+        show("CR3BPMultipleShooter.setEpochFreedom", () -> { new CR3BPMultipleShooter(List.of(state, state), List.of(new NumericalPropagator(new ClassicalRungeKuttaIntegrator(1))), List.of(), 1, 1).setEpochFreedom(0, true); return ""; });
     }
 }

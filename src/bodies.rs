@@ -337,7 +337,7 @@ impl Ephemeris {
 
     /// Orekit's error for the place of a body, seen from the Earth, at a date that the ephemeris does not have: where that is a number with a plain date, this is an error.
     pub fn check(&self, body: Body, date: Epoch) -> Result<(), Error> {
-        let needed = if body == Body::Moon { &[Body::Moon][..] } else { &[body, Body::Moon, Body::EarthMoon] };
+        let needed = match body { Body::Moon => &[Body::Moon][..], Body::EarthMoon => &[Body::Moon, Body::EarthMoon], _ => &[body, Body::Moon, Body::EarthMoon] };
         needed.iter().find_map(|&b| self.fault(b, Moment::new(date))).map_or(Ok(()), Err)
     }
 

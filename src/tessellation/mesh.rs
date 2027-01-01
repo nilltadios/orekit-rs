@@ -59,7 +59,7 @@ impl<'a> Mesh<'a> {
         let ground = on_ground(&point);
         let position = self.body.position(&ground);
         let along = self.aiming.direction(position, &ground);
-        if along.x.is_nan() && matches!(self.aiming, Aiming::Own(_)) { return Err(Error::refused("no direction of the tiles at a place")); }
+        if along.x.is_nan() && matches!(self.aiming, Aiming::Own(_)) { return Err(Error::told("the tiles have no direction at a place")); }
         let inside = self.zone.place(&point)? != Place::Outside;
         self.nodes.push(Node { point, position, along, across: position.cross(along).normalize(), inside, index, enabled: false });
         self.numbers.insert(index, self.nodes.len() - 1);

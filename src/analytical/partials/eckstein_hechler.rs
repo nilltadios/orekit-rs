@@ -54,6 +54,13 @@ pub struct Model<T: Varying> {
     latitude: [T; 5],
 }
 
+/// Of an inclination and the square of its sine: the theory does not hold close to the equator nor to the critical inclination.
+pub(crate) fn allowed(i: f64, s2: f64) -> Result<(), Error> {
+    if s2 < 1.0e-10 { return Err(Error::new(Orekit::AlmostEquatorialOrbit, [i.to_degrees().into()])); }
+    if (s2 - 4.0 / 5.0).abs() < 1.0e-3 { return Err(Error::new(Orekit::AlmostCriticallyInclinedOrbit, [i.to_degrees().into()])); }
+    Ok(())
+}
+
 impl<T: Varying> Model<T> {
     /// The model whose osculating state at the start is this one.
     pub fn from_osculating(start: State<T>, mu: f64, field: &Zonal, search: Search) -> Result<Self, Error> {
@@ -80,8 +87,7 @@ impl<T: Varying> Model<T> {
         let s2 = s1 * s1;
         let s4 = s2 * s2;
         let s6 = s2 * s4;
-        if s2.value() < 1.0e-10 { return Err(Error::new(Orekit::AlmostEquatorialOrbit, [i.value().to_degrees().into()])); }
-        if (s2.value() - 4.0 / 5.0).abs() < 1.0e-3 { return Err(Error::new(Orekit::AlmostCriticallyInclinedOrbit, [i.value().to_degrees().into()])); }
+        allowed(i.value(), s2.value())?;
         let e = (ex.square() + ey.square()).sqrt().value();
         if e > 0.1 { return Err(too_eccentric(e)); }
         let poly = |x: T, f: f64, c: f64| (x * f).plus(c);

@@ -138,11 +138,11 @@ impl Request {
             let w = (p.velocity.norm() * p.position.norm_sq() / p.mu).sqrt();
             [1.0, 1.0, 1.0, w, w, w].into_iter().take(self.width())
         }).collect();
+        if start.is_empty() { model(start, places)?; return Err(nothing_to_find()); }
         let mut evaluations = 0;
         let evaluate = |_, point: &[f64]| {
             evaluations += 1;
             let (values, mut columns) = model(point, places)?;
-            if point.is_empty() { return Err(nothing_to_find()); }
             for column in &mut columns { for (x, w) in column.iter_mut().zip(&weights) { *x *= w; } }
             let residuals = target.iter().zip(values).zip(&weights).map(|((t, x), w)| w * (t - x)).collect();
             Ok::<_, Error>(Sample { point: point.to_vec(), residuals, columns, more: () })
