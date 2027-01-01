@@ -8,7 +8,7 @@
 use crate::math::fast::{pow, powi, rint};
 use crate::math::matrix::{decompose, identity, least_squares, solve as solve_linear};
 use crate::math::special::erf;
-use crate::errors::Error;
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::parameters::{Driver, Drivers};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -25,58 +25,52 @@ pub enum Method {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Candidate { pub integers: Vec<i64>, pub distance: f64 }
 
-/// Finds up to `count` candidates, the closest first. `None` if the covariance is not positive definite or something is not finite, and
+/// Finds up to `count` candidates, the closest first. An error if the covariance is not positive definite or something is not finite, and
 /// where Orekit fails: without ambiguities, or for the modified method if one candidate for one ambiguity is wanted.
-pub fn candidates(method: Method, count: usize, estimates: &[f64], covariance: impl Fn(usize, usize) -> f64) -> Option<Vec<Candidate>> {
-    if count == 0 || estimates.is_empty() || method == Method::ModifiedLambda && count == 1 && estimates.len() == 1 { return None; }
+pub fn candidates(method: Method, count: usize, estimates: &[f64], covariance: impl Fn(usize, usize) -> f64) -> Result<Vec<Candidate>, Error> {
+    if count == 0 || estimates.is_empty() || method == Method::ModifiedLambda && count == 1 && estimates.len() == 1 { return Err(Error::unchecked("there are no candidates")); }
     let mut p = Problem::new(estimates, covariance);
     if method == Method::ModifiedLambda { p.decompose_sorted(); } else { p.decompose(); }
     let sound = |x: &[f64]| x.iter().all(|x| x.is_finite());
-    if !p.diagonal.iter().all(|&d| d > 0.0) || !sound(&p.diagonal) || !sound(&p.low) || !sound(estimates) { return None; }
+    if !p.diagonal.iter().all(|&d| d > 0.0) || !sound(&p.diagonal) || !sound(&p.low) || !sound(estimates) { return Err(indefinite()); }
     let mut found = match method {
         Method::ModifiedLambda => { p.reduce_lazily(); p.search_modified(count) }
         Method::Lambda => { p.reduce(); p.invert(); p.search(count) }
-        Method::Bootstrapping(least) => { p.reduce(); p.invert(); p.round_in_turn(least)? }
+        Method::Bootstrapping(least) => { p.reduce(); p.invert(); p.round_in_turn(least).ok_or_else(indefinite)? }
     };
     for c in &mut found { c.integers = p.original(&c.integers); }
-    Some(found)
+    Ok(found)
 }
 
-/// Why ambiguities cannot be fixed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Failure {
-    /// See [`candidates`].
-    NoCandidates,
-    /// The covariance is singular or too small: some 1e-10 squared cycles.
-    Singular,
-}
+#[cold]
+fn indefinite() -> Error { Error::refused("the covariance of the ambiguities is not positive definite") }
 
 /// The integers to fix ambiguities at, if the squared distance of the best candidate is at most `ratio` times that of the second. The covariance
 /// is that of the ambiguities alone; see [`corrections`] for other parameters.
-pub fn fix(method: Method, ratio: f64, estimates: &[f64], covariance: impl Fn(usize, usize) -> f64) -> Result<Option<Vec<i64>>, Failure> {
+pub fn fix(method: Method, ratio: f64, estimates: &[f64], covariance: impl Fn(usize, usize) -> f64) -> Result<Option<Vec<i64>>, Error> {
     // not the same as larger, if both are zero
     fix_by(method, 2, |found| (found[0].distance / found[1].distance <= ratio).then_some(0), estimates, covariance)
 }
 
 /// The same with another test, which gets `count` candidates and may choose one of them.
-pub fn fix_by(method: Method, count: usize, choose: impl FnOnce(&[Candidate]) -> Option<usize>, estimates: &[f64], covariance: impl Fn(usize, usize) -> f64) -> Result<Option<Vec<i64>>, Failure> {
-    let mut found = candidates(method, count, estimates, &covariance).ok_or(Failure::NoCandidates)?;
+pub fn fix_by(method: Method, count: usize, choose: impl FnOnce(&[Candidate]) -> Option<usize>, estimates: &[f64], covariance: impl Fn(usize, usize) -> f64) -> Result<Option<Vec<i64>>, Error> {
+    let mut found = candidates(method, count, estimates, &covariance)?;
     if found.len() < count { return Ok(None); }
     let Some(chosen) = choose(&found) else { return Ok(None) };
-    if !decompose(&mut columns(estimates.len(), covariance), &mut vec![0.0; estimates.len()], SINGULAR) { return Err(Failure::Singular); }
+    if !decompose(&mut columns(estimates.len(), covariance), &mut vec![0.0; estimates.len()], SINGULAR) { return Err(Hipparchus::SingularMatrix.into()); }
     Ok(Some(found.swap_remove(chosen).integers))
 }
 
 fn columns(n: usize, covariance: impl Fn(usize, usize) -> f64) -> Vec<Vec<f64>> { (0..n).map(|j| (0..n).map(|i| covariance(i.max(j), i.min(j))).collect()).collect() }
 
 /// What to subtract from `others` more parameters of the same estimation after ambiguities were fixed at integers. `cross(i, k)` is the covariance of the
-/// further parameter `i` and the ambiguity `k`. `None` if the covariance of the ambiguities is singular. Orekit has the same in mind, but fails (F105).
-pub fn corrections(estimates: &[f64], integers: &[i64], covariance: impl Fn(usize, usize) -> f64, others: usize, cross: impl Fn(usize, usize) -> f64) -> Option<Vec<f64>> {
+/// further parameter `i` and the ambiguity `k`. An error if the covariance of the ambiguities is singular. Orekit has the same in mind, but fails (F105).
+pub fn corrections(estimates: &[f64], integers: &[i64], covariance: impl Fn(usize, usize) -> f64, others: usize, cross: impl Fn(usize, usize) -> f64) -> Result<Vec<f64>, Error> {
     let n = estimates.len();
     let mut gaps: Vec<f64> = estimates.iter().zip(integers).map(|(e, &z)| e - z as f64).collect();
     let mut x = vec![0.0; n];
-    if !least_squares(&mut columns(n, covariance), &mut gaps, &mut x, SINGULAR) { return None; }
-    Some((0..others).map(|i| (0..n).fold(0.0, |sum, k| sum + cross(i, k) * x[k])).collect())
+    if !least_squares(&mut columns(n, covariance), &mut gaps, &mut x, SINGULAR) { return Err(Hipparchus::SingularMatrix.into()); }
+    Ok((0..others).map(|i| (0..n).fold(0.0, |sum, k| sum + cross(i, k) * x[k])).collect())
 }
 
 /// An ambiguity of a signal on its way from an emitter to a receiver, as Orekit's `AmbiguityDriver`.
@@ -150,36 +144,29 @@ pub fn free(all: &Drivers, ambiguities: &[usize]) -> Vec<usize> {
     ambiguities.iter().copied().filter(|&id| all[id].selected && is_free(&all[id])).collect()
 }
 
-/// Why the [`Solver`] cannot fix ambiguities.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Unfixed {
-    /// The parameter with this name was not estimated.
-    Unknown(String),
-    /// Some of the ambiguities are not free, or something else than orbits and ambiguities was estimated, with which Orekit fails (F105 in docs/UPSTREAM-FINDINGS.md). See [`fix_by`] and [`corrections`] for these.
-    Others,
-    Failed(Failure),
-    /// An integer is beyond the limits of its parameter.
-    Limit(Error),
-}
-
 /// How to fix ambiguities that are parameters after an orbit determination, as Orekit's `AmbiguitySolver` does it: the best of two candidates counts if its squared distance is at most `ratio` times that of the other.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Solver { pub method: Method, pub ratio: f64 }
 
 impl Solver {
     /// Fixes all of the `ambiguities` at integers, to which both limits and the value of each are set, and gives them, or nothing if the integers are not sure. `estimated` are the parameters of the measurements in their order in the
-    /// `covariance`, where they come after `first` others. Parameters that it refuses stay as they are, except for those before one with a [`Unfixed::Limit`].
-    pub fn fix(&self, all: &mut Drivers, ambiguities: &[usize], estimated: &[usize], first: usize, covariance: &[Vec<f64>]) -> Result<Vec<usize>, Unfixed> {
-        let place = |id: usize| estimated.iter().position(|&e| all[e].name == all[id].name).ok_or_else(|| Unfixed::Unknown(all[id].name.clone()));
+    /// `covariance`, where they come after `first` others. An error if one of the ambiguities was not estimated, if some of them are not free, or if something else than orbits and ambiguities was estimated, with which Orekit fails
+    /// (F105 in docs/UPSTREAM-FINDINGS.md); see [`fix_by`] and [`corrections`] for these. Then the parameters stay as they are, except for those before one whose integer is beyond its limits.
+    pub fn fix(&self, all: &mut Drivers, ambiguities: &[usize], estimated: &[usize], first: usize, covariance: &[Vec<f64>]) -> Result<Vec<usize>, Error> {
+        let others = || Error::refused("some ambiguities are not free, or something else than orbits and ambiguities was estimated");
+        let place = |id: usize| estimated.iter().position(|&e| all[e].name == all[id].name).ok_or_else(|| {
+            let names: Vec<&str> = estimated.iter().map(|&e| all[e].name.as_str()).collect();
+            Error::new(Orekit::UnsupportedParameterName, [all[id].name.as_str().into(), names.join(", ").into()])
+        });
         let places = free(all, ambiguities).into_iter().map(place).collect::<Result<Vec<_>, _>>()?;
-        if places.len() < ambiguities.len() { return Err(Unfixed::Others); }
+        if places.len() < ambiguities.len() { return Err(others()); }
         let values: Vec<f64> = ambiguities.iter().map(|&id| all[id].value()).collect();
         let entry = |i: usize, j: usize| covariance.get(first + places[i]).and_then(|row| row.get(first + places[j])).copied().unwrap_or(f64::NAN);
-        let Some(integers) = fix(self.method, self.ratio, &values, entry).map_err(Unfixed::Failed)? else { return Ok(Vec::new()) };
-        if places.len() != estimated.len() || covariance.len() != first + estimated.len() { return Err(Unfixed::Others); }
+        let Some(integers) = fix(self.method, self.ratio, &values, entry)? else { return Ok(Vec::new()) };
+        if places.len() != estimated.len() || covariance.len() != first + estimated.len() { return Err(others()); }
         for (&place, &integer) in places.iter().zip(&integers) {
-            all.set_least(estimated[place], integer as f64).map_err(Unfixed::Limit)?;
-            all.set_most(estimated[place], integer as f64).map_err(Unfixed::Limit)?;
+            all.set_least(estimated[place], integer as f64)?;
+            all.set_most(estimated[place], integer as f64)?;
         }
         Ok(places.into_iter().map(|p| estimated[p]).collect())
     }
@@ -531,6 +518,7 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::errors::Own;
 
     /// From P. Joosten and C. Tiberius, LAMBDA: FAQs, 2002.
     const COVARIANCE: [[f64; 3]; 3] = [[6.290, 5.978, 0.544], [5.978, 6.292, 2.340], [0.544, 2.340, 6.288]];
@@ -563,11 +551,11 @@ mod tests {
         let solver = |ratio| Solver { method: Method::Lambda, ratio };
         assert_eq!(solver(0.5).fix(&mut all, ids, &estimated, 2, &covariance), Ok(vec![]));
         assert_eq!(values(&all), ESTIMATES);
-        assert_eq!(solver(0.8).fix(&mut all, ids, &estimated[..2], 2, &covariance), Err(Unfixed::Unknown("ambiguity-G02-station-154.24".into())));
+        assert_eq!(solver(0.8).fix(&mut all, ids, &estimated[..2], 2, &covariance), Err(Error::new(Orekit::UnsupportedParameterName, ["ambiguity-G02-station-154.24".into(), "ambiguity-G03-station-154.24, ambiguity-G01-station-154.24".into()])));
         assert_eq!(solver(0.8).fix(&mut all, ids, &estimated, 2, &covariance).map(|f| f.len()), Ok(3));
         assert_eq!(values(&all), [5.0, 3.0, 4.0]);
         assert!(free(&all, ids).is_empty());
-        assert_eq!(solver(0.8).fix(&mut all, ids, &estimated, 2, &covariance), Err(Unfixed::Others));
+        assert!(solver(0.8).fix(&mut all, ids, &estimated, 2, &covariance).unwrap_err().is(Own::Refused));
         unfix(&mut all, ids[1]);
         assert_eq!(free(&all, ids), [ids[1]]);
     }
@@ -588,11 +576,11 @@ mod tests {
     #[test]
     fn refuses_what_has_no_answer() {
         for method in [Method::Lambda, Method::ModifiedLambda, Method::Bootstrapping(0.0)] {
-            assert_eq!(candidates(method, 2, &[0.1, 0.2], |i, j| if i == j { 1.0 } else { 2.0 }), None);
-            assert_eq!(candidates(method, 2, &[0.1, f64::NAN], |i, j| if i == j { 1.0 } else { 0.0 }), None);
-            assert_eq!(candidates(method, 2, &[], |_, _| 1.0), None);
+            assert!(candidates(method, 2, &[0.1, 0.2], |i, j| if i == j { 1.0 } else { 2.0 }).unwrap_err().is(Own::Refused));
+            assert!(candidates(method, 2, &[0.1, f64::NAN], |i, j| if i == j { 1.0 } else { 0.0 }).unwrap_err().is(Own::Refused));
+            assert!(candidates(method, 2, &[], |_, _| 1.0).unwrap_err().is(Own::Unchecked));
         }
-        assert_eq!(fix(Method::Lambda, 0.5, &[0.1], |_, _| 1e-11), Err(Failure::Singular));
+        assert_eq!(fix(Method::Lambda, 0.5, &[0.1], |_, _| 1e-11), Err(Hipparchus::SingularMatrix.into()));
     }
 
     #[test]

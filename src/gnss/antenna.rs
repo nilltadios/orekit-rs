@@ -124,7 +124,7 @@ impl AntennaFile {
         let start = |a: &Antenna| match &a.owner { Owner::Satellite(s) if !last(s.from) && s.from <= date && (last(s.until) || date <= s.until) => Some(s.from), _ => None };
         let found = self.antennas.iter().filter(of).filter_map(|a| Some((start(a)?, a))).max_by_key(|(from, _)| *from).filter(|_| !date.0.is_nan());
         found.map(|(_, a)| a).ok_or_else(|| if self.antennas.iter().any(|a| of(&a)) { Error::refused("the satellite has no antenna at this date") } else {
-            Error::new(Orekit::CannotFindSatelliteInSystem, [satellite.prn.into(), system_name(satellite.system)])
+            Error::new(Orekit::CannotFindSatelliteInSystem, [(satellite.prn as i32).into(), system_name(satellite.system)])
         })
     }
 

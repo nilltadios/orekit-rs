@@ -2,7 +2,7 @@
 use super::gnss_files::GnssFile;
 use crate::ellipsoid::Ellipsoid;
 use crate::events::Mask;
-use crate::gnss::ambiguity::{candidates, corrections, fix, Ambiguities, Failure, Method};
+use crate::gnss::ambiguity::{candidates, corrections, fix, Ambiguities, Method};
 use crate::gnss::dop::Dop;
 use crate::gnss::slips::{Detector, Series};
 use crate::gnss::smoothing::{Aid, Smoothed, Smoother};
@@ -16,7 +16,7 @@ use super::slice;
 fn method(id: i32, least: f64) -> Method { match id { 0 => Method::Lambda, 1 => Method::ModifiedLambda, _ => Method::Bootstrapping(least) } }
 
 /// Finds up to `count` sets of integers for `n` ambiguities, whose covariance (`n` x `n`) is given by rows. `id` is 0 for LAMBDA, 1 for the
-/// modified method and 2 for bootstrapping with a probability of at least `least`. Returns how many there are, or -1 if there can be none.
+/// modified method and 2 for bootstrapping with a probability of at least `least`. Returns how many there are, or -1 if there can be none, with an error.
 /// # Safety
 /// `estimates` must point to `n` numbers, `covariance` to `n * n`, `integers` to `count * n` and `distances` to `count`.
 #[unsafe(no_mangle)]
@@ -24,13 +24,13 @@ fn method(id: i32, least: f64) -> Method { match id { 0 => Method::Lambda, 1 => 
 pub unsafe extern "C" fn orekit_rs_ambiguities(id: i32, least: f64, count: usize, n: usize, estimates: *const f64, covariance: *const f64, integers: *mut i64, distances: *mut f64) -> i32 {
     let (estimates, covariance) = unsafe { (slice::from_raw_parts(estimates, n), slice::from_raw_parts(covariance, n * n)) };
     let (integers, distances) = unsafe { (slice::from_raw_parts_mut(integers, count * n), slice::from_raw_parts_mut(distances, count)) };
-    let Some(found) = candidates(method(id, least), count, estimates, |i, j| covariance[i * n + j]) else { return -1 };
+    let found = match candidates(method(id, least), count, estimates, |i, j| covariance[i * n + j]) { Ok(found) => found, Err(e) => { keep(e); return -1; } };
     for (c, (z, d)) in found.iter().zip(integers.chunks_mut(n).zip(distances)) { z.copy_from_slice(&c.integers); *d = c.distance; }
     found.len() as i32
 }
 
-/// Integers to fix `n` ambiguities at, if the best ones pass the ratio test. Returns 1 if so, 0 if not, -1 if there are no candidates and -2 if
-/// the covariance is singular. Other arguments as before.
+/// Integers to fix `n` ambiguities at, if the best ones pass the ratio test. Returns 1 if so, 0 if not, and -1 if there are no candidates or
+/// the covariance is singular, with an error. Other arguments as before.
 /// # Safety
 /// `estimates` must point to `n` numbers, `covariance` to `n * n` and `integers` to `n`.
 #[unsafe(no_mangle)]
@@ -39,20 +39,19 @@ pub unsafe extern "C" fn orekit_rs_fix_ambiguities(id: i32, least: f64, ratio: f
     match fix(method(id, least), ratio, estimates, |i, j| covariance[i * n + j]) {
         Ok(Some(z)) => { unsafe { slice::from_raw_parts_mut(integers, n) }.copy_from_slice(&z); 1 }
         Ok(None) => 0,
-        Err(Failure::NoCandidates) => -1,
-        Err(Failure::Singular) => -2,
+        Err(e) => { keep(e); -1 }
     }
 }
 
 /// What to subtract from `m` other parameters after `n` ambiguities were fixed at `integers`. `cross` (`m` x `n`) has their covariances with the ambiguities by rows.
-/// Returns 0, or 1 if the covariance is singular.
+/// Returns 0, or 1 with an error if the covariance is singular.
 /// # Safety
 /// `estimates` and `integers` must point to `n` numbers, `covariance` to `n * n`, `cross` to `m * n` and `out` to `m`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ambiguity_corrections(n: usize, estimates: *const f64, integers: *const i64, covariance: *const f64, m: usize, cross: *const f64, out: *mut f64) -> i32 {
     let (estimates, integers) = unsafe { (slice::from_raw_parts(estimates, n), slice::from_raw_parts(integers, n)) };
     let (covariance, cross) = unsafe { (slice::from_raw_parts(covariance, n * n), slice::from_raw_parts(cross, m * n)) };
-    let Some(all) = corrections(estimates, integers, |i, j| covariance[i * n + j], m, |i, k| cross[i * n + k]) else { return 1 };
+    let all = match corrections(estimates, integers, |i, j| covariance[i * n + j], m, |i, k| cross[i * n + k]) { Ok(all) => all, Err(e) => { keep(e); return 1; } };
     unsafe { slice::from_raw_parts_mut(out, m) }.copy_from_slice(&all);
     0
 }

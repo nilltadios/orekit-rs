@@ -129,9 +129,9 @@ public final class NamedAmbiguityParity {
             }
             for (int round = 0; round < 2; round++) {
                 List<String> fixed = null;
-                boolean unknown = false;
+                RuntimeException why = null;
                 try { fixed = new AmbiguitySolver(ambiguities, solver(method, least), new SimpleRatioAmbiguityAcceptance(ratio)).fixIntegerAmbiguities(first, list.getDrivers().stream().map(d -> (ParameterDriver) d).toList(), MatrixUtils.createRealMatrix(covariance)).stream().map(ParameterDriver::getName).toList(); }
-                catch (RuntimeException e) { unknown = e instanceof OrekitIllegalArgumentException x && x.getSpecifier() == OrekitMessages.UNSUPPORTED_PARAMETER_NAME; }
+                catch (RuntimeException e) { why = e; }
                 int[] got = named.fix(method, least, ratio, first, covariance);
                 List<String> names = list.getDrivers().stream().map(ParameterDriver::getName).toList();
                 List<String> same = got == null ? null : Arrays.stream(got).mapToObj(names::get).toList();
@@ -139,8 +139,9 @@ public final class NamedAmbiguityParity {
                 values++;
                 if (!Objects.equals(fixed, same)) { bad++; text.append("  case %d, method %d: fixed %s, not %s%n".formatted(i, method, same, fixed)); }
                 // where nothing was estimated there is no covariance to give to Orekit, as a matrix needs a row
-                if (whole > 0 && unknown != (got == null && named.unknown)) { bad++; text.append("  case %d: an unknown parameter for one of both%n".formatted(i)); }
-                kinds.count("an unknown parameter", unknown);
+                String other = whole > 0 && why != null && got == null ? RustErrors.difference(why, null, "", false) : null;
+                if (other != null) { bad++; text.append("  case %d: %s%n".formatted(i, other)); }
+                kinds.count("an unknown parameter", why instanceof OrekitIllegalArgumentException x && x.getSpecifier() == OrekitMessages.UNSUPPORTED_PARAMETER_NAME);
                 // some are changed before Orekit fails
                 if (fixed == null) return new Done(values, bad, text.toString());
                 values += 6 * names.size();
@@ -242,7 +243,7 @@ public final class NamedAmbiguityParity {
             Moving.close();
         }
         boolean all = cases < 2000 || fits < 48 || kinds.all();
-        System.out.println((all ? "PASS" : "FAIL") + " kinds of cases: " + kinds);
+        System.out.println((all ? "PASS" : "FAIL") + " kinds of cases: " + kinds + ", " + RustErrors.compared());
         System.out.println(bad == 0 && all ? "ALL BIT-IDENTICAL" : bad + " VALUES DIFFER");
         System.exit(bad == 0 && all ? 0 : 1);
     }

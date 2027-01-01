@@ -6,11 +6,12 @@ use super::parameters::Out;
 use super::Context;
 use crate::ellipsoid::Ellipsoid;
 use crate::estimation::Numbers;
-use crate::gnss::ambiguity::{unfix, Cache, Method, Solver, Unfixed};
+use crate::gnss::ambiguity::{unfix, Cache, Method, Solver};
 use crate::math::Vector3;
 use crate::measurements::{Clock, Found, Now, Participant, Role, Satellite, AMBIGUITY, PARAMETERS};
 use crate::parameters::{Driver, Drivers};
 use crate::time::Epoch;
+use super::errors::keep;
 use super::slice;
 
 /// Which parameters are among the numbers that are to be found, and where.
@@ -175,7 +176,7 @@ pub unsafe extern "C" fn orekit_rs_named_take(named: &mut Named, values: *const 
 }
 
 /// Fixes the ambiguities after an orbit determination, whose `covariance` of `n` numbers has `first` others before those of the measurements. The method is 0 for LAMBDA, 1 for the modified one and 2 for bootstrapping with at `least` such a
-/// probability. The places of the fixed ones among the numbers go to `fixed`. Returns how many there are, or -1 for an unknown parameter, -2 for others that were estimated, -3 without candidates or for a singular covariance and -4 for an integer beyond limits.
+/// probability. The places of the fixed ones among the numbers go to `fixed`. Returns how many there are, or -1 with an error.
 /// # Safety
 /// `covariance` must point to `n * n` numbers, and `fixed` to one for each that is looked for.
 #[unsafe(no_mangle)]
@@ -192,10 +193,7 @@ pub unsafe extern "C" fn orekit_rs_named_fix(named: &mut Named, method: i32, lea
             for (k, id) in ids.iter().enumerate() { unsafe { *fixed.add(k) = estimated.iter().position(|e| e == id).map_or(-1, |p| p as i64); } }
             ids.len() as i64
         }
-        Err(Unfixed::Unknown(_)) => -1,
-        Err(Unfixed::Others) => -2,
-        Err(Unfixed::Failed(_)) => -3,
-        Err(Unfixed::Limit(_)) => -4,
+        Err(e) => { keep(e); -1 }
     }
 }
 

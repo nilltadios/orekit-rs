@@ -714,6 +714,22 @@ public final class GnssFilesParity {
                     if (!same(w, v[i])) fail("pattern " + p + " towards " + directions.get(i) + ", " + w + " and " + v[i]);
                 }
             }
+            // signals and satellites that the file does not have
+            Iterator<ReceiverAntenna> again = java.getReceiversAntennas().iterator();
+            for (int i = 0; i < owners.size(); i++) if (owners.get(i).getFirst().equals("receiver") && again.hasNext()) {
+                ReceiverAntenna a = again.next();
+                for (int k = 0; k < 3; k++) {
+                    PredefinedGnssSignal signal = pick(PredefinedGnssSignal.values());
+                    int index = i, found = rust.findPattern(index, signal.toString());
+                    if (a.getType() != null) missing("signal " + signal, found, () -> a.getPattern(signal));
+                }
+            }
+            for (int i = 0; i < 5; i++) {
+                SatInSystem satellite = new SatInSystem(pick(SatelliteSystem.values()), R.nextInt(1, 60));
+                int found = rust.findAntenna(satellite, AbsoluteDate.J2000_EPOCH);
+                boolean there = java.getSatellitesAntennas().stream().anyMatch(m -> m.getFirstSpan().getData().getSatInSystem().equals(satellite));
+                if (!there) missing("antenna of " + satellite, found, () -> java.findSatelliteAntenna(satellite));
+            }
             // wherever Orekit gives an antenna that is valid at the date, Rust must give the same
             for (TimeSpanMap<SatelliteAntenna> map : java.getSatellitesAntennas()) {
                 SatInSystem satellite = map.getFirstSpan().getData().getSatInSystem();
@@ -785,13 +801,14 @@ public final class GnssFilesParity {
             return true;
         }
 
-        static <T> void overTime(String what, List<List<String>> entries, int from, TimeSpanMap<T> java, ToIntFunction<AbsoluteDate> find, BiConsumer<T, List<String>> compare) {
+        static <T> void overTime(String what, List<List<String>> entries, int from, TimeSpanMap<T> java, Function<AbsoluteDate, T> get, ToIntFunction<AbsoluteDate> find, BiConsumer<T, List<String>> compare) {
             boolean ordered = ordered(entries, from);
             for (int i = 0; i < 12; i++) {
                 AbsoluteDate d = i < 2 || entries.isEmpty() ? new AbsoluteDate(1975, 1, 1, GPS).shiftedBy(R.nextDouble(0, 1.6e9)) : date(entries.get(R.nextInt(entries.size())), from + (i & 2)).shiftedBy(i % 3 > 0 ? pick(new Double[] {0.0, 1.0, 0.5, -1.0, 1 - 1e-9, -1e-9}) : R.nextDouble(-1e6, 1e6));
                 if (d.isInfinite()) continue;
                 int found = find.applyAsInt(d);
                 T value = java.get(d);
+                if (value == null && found < 0) missing(what + " at " + d, found, () -> get.apply(d));
                 looked++;
                 // the last entry whose time, up to the end of its last second, has the date
                 int valid = entries.size() - 1;
@@ -853,11 +870,11 @@ public final class GnssFilesParity {
                 check(code + " start", first, epochs.isEmpty() ? null : date(epochs.getLast(), 3));
                 check(code + " end", s.getValidUntil(), epochs.isEmpty() ? null : date(epochs.getLast(), 5));
                 check(code + " axes", s.getEccRefSystem() == null ? eccentricities.isEmpty() ? null : "" : s.getEccRefSystem().getName(), eccentricities.isEmpty() ? null : eccentricities.getLast().get(1));
-                overTime(code + " eccentricity", eccentricities, 5, s.getEccentricitiesTimeSpanMap(), d -> rust.findEccentricity(index, d), (v, e) -> check(code + " eccentricity", v, e, 2));
+                overTime(code + " eccentricity", eccentricities, 5, s.getEccentricitiesTimeSpanMap(), s::getEccentricities, d -> rust.findEccentricity(index, d), (v, e) -> check(code + " eccentricity", v, e, 2));
                 List<List<List<String>>> antennas = groups(r.stream().filter(x -> x.getFirst().equals("antenna") || x.getFirst().equals("center")).toList(), "antenna");
                 List<List<String>> keys = antennas.stream().map(List::getFirst).toList();
-                overTime(code + " antenna", keys, 4, s.getAntennaKeyTimeSpanMap(), d -> rust.findStationAntenna(index, d), (v, e) -> check(code + " antenna", List.of(v.getName(), v.getRadomeCode(), v.getSerialNumber()), e.subList(1, 4)));
-                overTime(code + " phase centers", keys, 4, s.getPhaseCentersMap(), d -> rust.findStationAntenna(index, d), (v, e) -> {
+                overTime(code + " antenna", keys, 4, s.getAntennaKeyTimeSpanMap(), s::getAntennaKey, d -> rust.findStationAntenna(index, d), (v, e) -> check(code + " antenna", List.of(v.getName(), v.getRadomeCode(), v.getSerialNumber()), e.subList(1, 4)));
+                overTime(code + " phase centers", keys, 4, s.getPhaseCentersMap(), s::getPhaseCenters, d -> rust.findStationAntenna(index, d), (v, e) -> {
                     List<List<String>> own = antennas.get(keys.indexOf(e));
                     check(code + " signals", v.size(), own.size() - 1);
                     for (List<String> c : own.subList(1, own.size())) check(code + " phase center", v.get(PredefinedGnssSignal.valueOf(c.get(1))), c, 2);
@@ -1208,6 +1225,15 @@ public final class GnssFilesParity {
     static void errors(Throwable java, String file, boolean strict) {
         String difference = RustErrors.difference(java, ctx, file, strict);
         if (difference != null) fail(difference);
+    }
+
+    /** Compares what is not there, which Rust gives as -1 and Orekit as an exception. */
+    static void missing(String what, int found, Runnable orekit) {
+        try { orekit.run(); } catch (RuntimeException e) {
+            if (found >= 0) fail("only Orekit does not have the " + what); else errors(e, "x", false);
+            return;
+        }
+        if (found < 0) fail("only Rust does not have the " + what);
     }
 
     /** The name of a file in an error: one that is compressed has another name where it is uncompressed than where it is read. */

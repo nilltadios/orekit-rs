@@ -57,10 +57,11 @@ public final class GnssProcessingParity {
                 if (i % 7 == 0) for (int k = 0; k < size; k++) estimates[k] = Math.rint(2 * estimates[k]) / 2;
                 double probability = r.nextDouble();
                 IntegerLeastSquareSolution[] want = null, got;
+                RuntimeException why = null;
                 try { got = RustGnssProcessing.candidates(method, probability, count, estimates, places, covariance); } catch (IllegalStateException e) { fail("problem " + i + ", " + e.getCause()); continue; }
-                try { want = solver(method, probability).solveILS(count, estimates, places, covariance); } catch (RuntimeException e) { failed++; }
+                try { want = solver(method, probability).solveILS(count, estimates, places, covariance); } catch (RuntimeException e) { failed++; why = e; }
                 compared++;
-                if (want == null || got == null) { if (want != got) fail("problem " + i + ", " + (want == null ? "Orekit" : "Rust") + " only refuses it"); }
+                if (want == null || got == null) { if (want != got) fail("problem " + i + ", " + (want == null ? "Orekit" : "Rust") + " only refuses it"); else errors("problem " + i, why); }
                 else {
                     if (want.length == 0) empty++;
                     if (want.length != got.length) fail("problem " + i + ", " + want.length + " and " + got.length + " candidates");
@@ -91,12 +92,12 @@ public final class GnssProcessingParity {
                     List<ParameterDriver> done = new AmbiguitySolver(drivers, solver(method, probability), new SimpleRatioAmbiguityAcceptance(ratio)).fixIntegerAmbiguities(0, drivers, own);
                     expected = Arrays.toString(done.stream().mapToLong(d -> (long) d.getValue()).toArray());
                     if (!done.isEmpty()) fixed++;
-                } catch (RuntimeException e) { expected = "fails"; }
-                try { found = Arrays.toString(RustGnssProcessing.fix(method, probability, ratio, estimates, places, covariance).orElse(new long[0])); } catch (IllegalArgumentException e) { found = "fails"; }
+                } catch (RuntimeException e) { expected = "fails"; why = e; }
+                try { found = Arrays.toString(RustGnssProcessing.fix(method, probability, ratio, estimates, places, covariance).orElse(new long[0])); } catch (IllegalArgumentException e) { found = "fails"; if (expected.equals(found)) errors("problem " + i, why); }
                 compared++;
                 if (!expected.equals(found)) fail("problem " + i + " fixed at " + expected + " and " + found);
             }
-            report(context + ": " + n + " problems, " + empty + " without a candidate, " + failed + " where Orekit fails, " + fixed + " fixed");
+            report(context + ": " + n + " problems, " + empty + " without a candidate, " + failed + " where Orekit fails, " + fixed + " fixed, " + RustErrors.compared());
         }
         // Orekit may not return from these
         double[][][] bad = {{{1, 2}, {2, 1}}, {{0, 0}, {0, 1}}, {{1, 0}, {0, -1}}, {{1, Double.NaN}, {Double.NaN, 1}}, {{Double.POSITIVE_INFINITY, 0}, {0, 1}}};
@@ -105,6 +106,12 @@ public final class GnssProcessingParity {
             if (RustGnssProcessing.candidates(method, 0.1, 2, new double[] {0.2, 0.7}, new int[] {0, 1}, MatrixUtils.createRealMatrix(c)) != null) fail(method + " accepts " + Arrays.deepToString(c));
         }
         report("covariances that are not positive definite are refused");
+    }
+
+    /** Compares an exception with the error of Rust for the same. */
+    static void errors(String what, RuntimeException java) {
+        String other = RustErrors.difference(java, null, "", false);
+        if (other != null) fail(what + ", " + other);
     }
 
     /** Acceptance tests of one's own, and other parameters in the same estimation, for which Orekit fails: there the parts that work are put together. */
@@ -361,8 +368,7 @@ public final class GnssProcessingParity {
                 seen[d.getGnssNb()]++;
             } catch (RuntimeException e) {
                 failed++;
-                String other = RustErrors.difference(e, null, "", false);
-                if (other != null) { context = "place " + i; fail(other); }
+                errors("place " + i, e);
             }
             for (int k = 0; k < 6; k++) { compared++; if (!same(want[k], got[k])) { context = "place " + i; fail(Arrays.toString(want) + " and " + Arrays.toString(got)); } }
         }

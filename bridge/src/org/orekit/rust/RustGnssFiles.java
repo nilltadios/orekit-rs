@@ -59,6 +59,7 @@ public final class RustGnssFiles implements AutoCloseable {
     private static final MethodHandle VARIATIONS = Native.bind("orekit_rs_antenna_variations",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FIND = Native.bind("orekit_rs_antenna_find", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_BYTE, JAVA_INT, JAVA_LONG, JAVA_LONG));
+    private static final MethodHandle PATTERN = Native.bind("orekit_rs_antenna_pattern", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle SINEX_FIND = Native.bind("orekit_rs_sinex_find", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_LONG));
     private static final MethodHandle CHANGES = Native.bind("orekit_rs_sinex_like_orekit", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle EOP = Native.bind("orekit_rs_context_sinex",
@@ -310,6 +311,14 @@ public final class RustGnssFiles implements AutoCloseable {
                 return all;
             } catch (Throwable t) { throw new IllegalStateException(t); }
         }
+    }
+
+    /** Index among the patterns of an antenna of the one for a signal, -1 if there is none. */
+    public int findPattern(int antenna, String signal) {
+        try (Arena arena = Arena.ofConfined()) {
+            byte[] name = signal.getBytes(StandardCharsets.UTF_8);
+            return (int) PATTERN.invokeExact(handle, (long) antenna, arena.allocateFrom(JAVA_BYTE, name), (long) name.length);
+        } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     private int find(int table, int item, AbsoluteDate date) {
