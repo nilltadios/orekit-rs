@@ -3,7 +3,7 @@ use crate::errors::{Error, Orekit};
 use super::common::Site;
 use super::formula::{Adopted, After, Analytical, Formula, Point};
 use super::kept::Limited;
-use super::{Bounded, Numbers, Path, Propagator, State, World, no_start};
+use super::{Bounded, Numbers, Path, Propagator, State, World};
 use crate::attitude::Law;
 use crate::frames::Frame;
 use crate::math::Vector3;
@@ -35,7 +35,7 @@ impl<'a> Formula for Joined<'a> {
         let there = whole(self.part(date).propagate(date)?);
         Ok(if self.turned { Point { attitude: None, mass_rate: 0.0, ..there } } else { there })
     }
-    fn initial(&self) -> Option<Option<State>> { Some(lock(&self.parts[0].1).initial()) }
+    fn initial(&self) -> Option<Result<State, Error>> { Some(lock(&self.parts[0].1).initial()) }
     fn aside(&self, date: Epoch, frame: Frame, moving: bool) -> Option<Result<(Vector3, Vector3), Error>> {
         let mut part = self.part(date);
         // Orekit takes different ways for these
@@ -94,7 +94,7 @@ impl Formula for Adapted<'_> {
         for (name, values) in before.rates.iter() { if after.data.get(name).is_none() { after.rates.put(name.clone(), values); } }
         Ok(whole(after))
     }
-    fn initial(&self) -> Option<Option<State>> { Some(lock(&self.reference).initial()) }
+    fn initial(&self) -> Option<Result<State, Error>> { Some(lock(&self.reference).initial()) }
     fn reset(&mut self, state: &State, _: World) -> (Adopted, Result<(), Error>) { (Adopted::Former, lock(&self.reference).reset(state)) }
     /// The propagator keeps the numbers.
     fn reset_from(&mut self, state: &State, forward: bool, _: World) -> Result<After, Error> { lock(&self.reference).reset_from(state, forward).map(|()| After::Nothing) }
@@ -103,7 +103,7 @@ impl Formula for Adapted<'_> {
 impl<'a> Analytical<'a, Adapted<'a>> {
     pub fn adapted(reference: Box<dyn Propagator<'a> + 'a>, effects: Vec<Effect<'a>>) -> Result<Self, Error> {
         let (world, frame, law) = (reference.world(), reference.frame(), reference.law().clone());
-        let start = reference.initial().ok_or_else(no_start)?.date;
+        let start = reference.initial()?.date;
         Self::with_numbers(world, frame, Adapted { reference: Arc::new(Mutex::new(reference)), effects, start }, law, &Numbers::default())
     }
 }

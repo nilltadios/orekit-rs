@@ -340,9 +340,8 @@ public final class PropagatorParity {
         void initial() {
             order("initial state", 2, new long[0], () -> {
                 SpacecraftState s;
-                // the port has none where Orekit fails to make one
-                try { s = p.getInitialState(); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { s = null; stopped |= unseen(e); }
-                catch (NullPointerException e) { if (!stateless()) throw e; s = null; }
+                // the port has none where Orekit falls over a state that there is not
+                try { s = p.getInitialState(); } catch (NullPointerException e) { if (!stateless()) throw e; s = null; }
                 if (s == null) log.mark(0); else went(s);
             });
         }

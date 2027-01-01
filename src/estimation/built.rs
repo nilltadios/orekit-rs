@@ -252,7 +252,7 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
     pub fn new(earth: &'e Earth, mut builder: PropagatorBuilder<'a>, others: &[Guess], errors: Errors<'e>) -> Result<Self, Error> {
         let six: Vec<(usize, String)> = builder.orbital().iter().enumerate().filter(|(_, d)| d.selected).map(|(i, d)| (i, d.name.to_string())).collect();
         let own: Vec<String> = builder.others().filter(|d| d.selected).map(|d| d.name.to_string()).collect();
-        let state = builder.build(None)?.initial().ok_or_else(no_start)?;
+        let state = builder.build(None)?.initial()?;
         let point: Vec<f64> = builder.numbers().into_iter().chain(others.iter().map(|g| g.start)).collect();
         let selected = || builder.parameters().filter(|d| d.selected);
         let scales: Vec<f64> = selected().map(|d| d.scale).chain(others.iter().map(|g| g.scale)).collect();
@@ -277,7 +277,7 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
     fn build(&mut self) -> Result<Box<dyn Propagator<'a> + 'a>, Error> {
         self.builder.set_numbers(&self.builder.numbers()).and_then(|()| self.builder.make(false))
     }
-    fn initial(&mut self) -> Result<State, Error> { self.build()?.initial().ok_or_else(no_start) }
+    fn initial(&mut self) -> Result<State, Error> { self.build()?.initial() }
 
     fn ready(&mut self) -> Result<Ready<'a>, Error> { let made = self.build()?; Ready::new(&self.builder, made) }
 
@@ -388,7 +388,7 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
         self.settle(&mut point, false)?;
         (self.point, self.covariance, self.in_blocks, self.count) = (point, covariance, !left_out, self.count + 1);
         let ready = self.ready()?;
-        self.state = ready.propagator.initial().ok_or_else(no_start)?;
+        self.state = ready.propagator.initial()?;
         self.ready = Some(ready);
         // Orekit finds the derivatives here too, and with them some other values
         let corrected = self::estimates(self.earth, m, &self.numbers, |_| &self.state)?.iter().map(|e| e.0.value).collect();
@@ -407,7 +407,7 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
         for (i, point) in points.iter_mut().enumerate().rev() {
             self.settle(point, true)?;
             let mut propagator = self.build()?;
-            let first = propagator.initial().ok_or_else(no_start)?;
+            let first = propagator.initial()?;
             let there = self.reached(&mut *propagator, m.date())?;
             self.check(m, &there)?;
             self.take(&there)?;

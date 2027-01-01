@@ -10,6 +10,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.hipparchus.exception.Localizable;
 import org.hipparchus.exception.LocalizedException;
+import org.orekit.errors.OrekitMessages;
 import org.orekit.time.AbsoluteDate;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -107,7 +108,7 @@ public final class RustErrors {
     static String difference(Error want, Object java, Error got, boolean strict) {
         if (got == null) return "Rust fails without an error\n    Orekit " + (want == null ? java : want);
         boolean own = want != null && want.name.equals(OURS) || want == null && List.of("UNCHECKED", "REFUSED", "DAMAGED").contains(got.name);
-        boolean same = want != null && want.name.equals(got.name) && whole(nameless(want.text)).equals(whole(got.text));
+        boolean same = want != null && want.name.equals(got.name) && alike(want.text, got.text);
         if (!same && !own && !(strict && List.of("DAMAGED", "REFUSED").contains(got.name))) {
             String other = "other error" + "\n    Orekit " + (want == null ? java : want) + "\n    Rust   " + got;
             OTHER.merge((want == null ? java.getClass().getSimpleName() : want.name) + " / " + got.name, other, (first, next) -> first);
@@ -196,9 +197,15 @@ public final class RustErrors {
     /** What a detector or another thing of Java without a name of its own is called is not compared. */
     private static String nameless(String line) { return line.replaceAll("(?:[\\w$]+[./])+[\\w$/]+@[0-9a-f]{1,8}\\b", "an event detector"); }
 
+    /** With derivatives Orekit fails to put the values into the message of a root that is not found, and shows its pattern (NEW-15). */
+    private static boolean alike(String java, String rust) {
+        String pattern = OrekitMessages.FIND_ROOT.getSourceString().replace('\n', ' '), known = java.replace('\n', ' ');
+        return known.endsWith(pattern) ? rust.contains(" failed to find root between ") : whole(nameless(java)).equals(whole(rust));
+    }
+
     /** What is different between two lines with errors at the same place, both as {@link #line} makes them; {@code null} if nothing is. */
     static String difference(String java, String rust) {
-        boolean same = rust != null && nameless(java).equals(rust), own = rust != null && name(java).equals(OURS) || rust != null && name(java).equals("UNCHECKED") && List.of("UNCHECKED", "REFUSED", "DAMAGED").contains(name(rust));
+        boolean same = rust != null && alike(java, rust), own = rust != null && name(java).equals(OURS) || rust != null && name(java).equals("UNCHECKED") && List.of("UNCHECKED", "REFUSED", "DAMAGED").contains(name(rust));
         if (!same && !own) return "other error" + "\n    Orekit " + java + "\n    Rust   " + rust;
         COMPARED.merge(same ? name(java) : "(" + name(rust) + ")", 1, Integer::sum);
         return null;

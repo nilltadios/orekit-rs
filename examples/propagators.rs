@@ -83,7 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ];
     // what a propagation has kept is a propagator like the others
     all[4].1.go(date.shifted(7200.0), Along { keep: true, ..Along::default() })?;
-    let kept = all[4].1.ephemeris().ok_or("nothing was kept")?;
+    let kept = all[4].1.ephemeris()?;
     all[4].1.reset(&first)?;
     all.push(("steps kept of that one", kept));
     // each can go to a thread of its own

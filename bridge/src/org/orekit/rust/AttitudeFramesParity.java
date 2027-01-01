@@ -599,7 +599,7 @@ public final class AttitudeFramesParity {
             catch (RuntimeException e) {
                 if (!expected(e)) throw e;
                 String other = a.values() == null ? RustErrors.difference(RustErrors.line(e), noted.get(i)) : null;
-                texts.add(new double[] {0}, new double[] {other == null ? 0 : 1}, law.kind + ": " + other);
+                texts.add(new double[] {0}, new double[] {other == null ? 0 : 1}, law.kind + ", " + q.wanted() + " at " + q.date() + " by " + satellite.orekit + ": " + other);
             }
             String what = q.wanted().name().toLowerCase().replace('_', ' ');
             counts.computeIfAbsent(what + " of " + law.kind, k -> new Count()).add(want, a.values(), q.date() + " in " + to + " by " + satellite.orekit.getClass().getSimpleName());

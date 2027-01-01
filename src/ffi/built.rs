@@ -40,7 +40,7 @@ pub unsafe extern "C" fn orekit_rs_fit_built(ctx: &Context, tree: &Growing, ephe
                     for (i, (a, b)) in b.fit.estimates.iter().zip(&b.fit.residuals).enumerate() { write(&mut *estimates.add(i), a.iter().chain(b).copied()); }
                     let n = b.fit.parameters.len();
                     if let Err(e) = &b.fit.covariance { keep(e.clone()); }
-                    let states = b.propagators.iter().flat_map(|p| row(p.initial().as_ref()));
+                    let states = b.propagators.iter().flat_map(|p| row(p.initial().ok().as_ref()));
                     write(slice::from_raw_parts_mut(summary, 7 * b.propagators.len() + 1 + n + n * n), states.chain([b.fit.rms]).chain(b.fit.parameters).chain(b.fit.covariance.into_iter().flatten().flatten()));
                     b.fit.iterations as i32
                 }

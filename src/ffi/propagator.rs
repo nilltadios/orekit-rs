@@ -1,6 +1,6 @@
 //! Any propagator behind the interface of `propagator`, driven by a list of orders like those that Java gives to Orekit's. What comes out is one list of numbers, in the order in which
 //! it happened: states, calls of handlers, and errors as -1 where Orekit throws.
-use crate::errors::{Error, Orekit};
+use crate::errors::{Error, Orekit, Own};
 use super::errors::{forget, note};
 use super::events::{Reader, Watcher};
 use super::guidance::{law, Reading};
@@ -479,7 +479,7 @@ impl<'a> Orders<'a> {
             _ => {
                 let made = self.propagator()?;
                 let (from, to) = (self.c.date()?, self.c.date()?);
-                made.and_then(|mut p| { p.run(from, to, Along::default())?; p.ephemeris().ok_or_else(no_start) })
+                made.and_then(|mut p| { p.run(from, to, Along::default())?; p.ephemeris() })
             }
         })
     }
@@ -538,7 +538,8 @@ impl<'a> Orders<'a> {
             match order {
                 0 => { let target = self.c.date()?; let r = p.propagate(target); latest = log.result(r).or(latest); }
                 1 => { let (start, target) = (self.c.date()?, self.c.date()?); let r = p.run(start, target, Along::default()); latest = log.result(r).or(latest); }
-                2 => match p.initial() { Some(s) if s.position().x.is_nan() => log.failed(Error::refused("a position that is not a number")), Some(s) => latest = log.result(Ok(s)).or(latest), None => log.mark(0) },
+                // where there is none, Orekit gives null or falls over it
+                2 => match p.initial() { Ok(s) if s.position().x.is_nan() => log.failed(Error::refused("a position that is not a number")), Ok(s) => latest = log.result(Ok(s)).or(latest), Err(why) if why.is(Orekit::InitialStateNotSpecifiedForOrbitPropagation) || why.is(Own::Unchecked) => log.mark(0), Err(why) => log.failed(why) },
                 3 => if let Some(s) = self.state(&latest)? { let done = s.and_then(|s| p.reset(&s)); log.done(done); },
                 4 => { let (date, frame) = (self.c.date()?, self.frame()?); match p.position(date, frame) { Ok(p) => log.vectors(&[p]), Err(why) => log.failed(why) } }
                 5 => { let (date, frame) = (self.c.date()?, self.frame()?); match p.position_velocity(date, frame) { Ok((p, v)) => log.vectors(&[p, v]), Err(why) => log.failed(why) } }
@@ -546,20 +547,20 @@ impl<'a> Orders<'a> {
                 // what the last propagation leaves takes the place of the propagator
                 7 => {
                     match p.ephemeris() {
-                        Some(bounded) => {
+                        Ok(bounded) => {
                             for date in bounded.span() { log.date(date); }
                             p = bounded;
                         }
-                        None => log.failed(Error::unchecked("nothing was propagated")),
+                        Err(why) => log.failed(why),
                     }
                 }
                 // the same, but the propagator goes on
                 17 => match p.ephemeris() {
-                    Some(bounded) => {
+                    Ok(bounded) => {
                         for date in bounded.span() { log.date(date); }
                         ways.push(bounded);
                     }
-                    None => log.failed(Error::unchecked("nothing was propagated")),
+                    Err(why) => log.failed(why),
                 },
                 // all of these one after the other take its place
                 18 => match Analytical::joined(self.world, std::mem::take(&mut ways)) { Ok(all) => { log.mark(1); log.1.store(extras, Ordering::Relaxed); p = Box::new(all); } Err(why) => log.failed(why) },

@@ -43,7 +43,7 @@ impl<'a> Propagator<'a> for Impelled<'a> {
     fn frame(&self) -> Frame { self.flight.frame() }
     fn law(&self) -> &Law { self.flight.law() }
     fn set_law(&mut self, law: Law) { self.flight.set_law(law); }
-    fn initial(&self) -> Option<State> { self.flight.initial() }
+    fn initial(&self) -> Result<State, Error> { self.flight.initial() }
     fn reset(&mut self, state: &State) -> Result<(), Error> { self.flight.reset(state) }
     fn start(&self) -> Option<Epoch> { self.flight.start() }
     fn provided(&self) -> &[Provided<'a>] { self.flight.provided() }
@@ -62,5 +62,5 @@ impl<'a> Propagator<'a> for Impelled<'a> {
         self.flight.run(start, target, Along { steps, events: Some(Events { scene, detectors: &detectors, handler: &mut all }), keep })
     }
     /// Without the impulses but with what they have changed so far.
-    fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> { self.flight.ephemeris() }
+    fn ephemeris(&self) -> Result<Box<dyn Bounded<'a> + 'a>, Error> { self.flight.ephemeris() }
 }

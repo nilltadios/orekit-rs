@@ -4,6 +4,8 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import org.hipparchus.analysis.differentiation.GradientField;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.ode.nonstiff.ClassicalRungeKuttaIntegrator;
 import org.orekit.data.*;
 import org.orekit.files.ccsds.ndm.ParserBuilder;
@@ -12,14 +14,17 @@ import org.orekit.files.ilrs.*;
 import org.orekit.files.spice.binary.daf.generic.*;
 import org.orekit.frames.FramesFactory;
 import org.orekit.gnss.antenna.AntexLoader;
+import org.orekit.orbits.*;
 import org.orekit.propagation.SpacecraftState;
+import org.orekit.propagation.analytical.*;
+import org.orekit.propagation.events.*;
 import org.orekit.propagation.numerical.NumericalPropagator;
 import org.orekit.propagation.numerical.cr3bp.CR3BPMultipleShooter;
 import org.orekit.time.*;
 import org.orekit.time.clocks.ClockOffset;
 import org.orekit.utils.*;
 
-/** Messages of Orekit that say something wrong, and errors without one: NEW-3 to NEW-14 in docs/UPSTREAM-FINDINGS.md. Only Orekit is used. */
+/** Messages of Orekit that say something wrong, and errors without one: NEW-3 to NEW-15 in docs/UPSTREAM-FINDINGS.md. Only Orekit is used. */
 public final class ErrorFindings {
     interface Try { Object run() throws Exception; }
     static void show(String what, Try t) {
@@ -85,6 +90,17 @@ public final class ErrorFindings {
         AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
         show("ClockOffset with four coefficients", () -> new ClockOffset(date, new double[] {1, 2, 3, 4}));
         show("InvalidPVProvider", () -> new AggregatedPVCoordinatesProvider.InvalidPVProvider().getPVCoordinates(date, FramesFactory.getGCRF()));
+        // one evaluation is not enough to find the node
+        CartesianOrbit orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 1e6), new Vector3D(0, 5e3, 5.5e3)), FramesFactory.getGCRF(), date, Constants.EIGEN5C_EARTH_MU);
+        NodeDetector node = new NodeDetector(orbit, FramesFactory.getGCRF()).withMaxIter(1);
+        show("a node with one evaluation", () -> { KeplerianPropagator p = new KeplerianPropagator(orbit); p.addEventDetector(node); return p.propagate(date.shiftedBy(6000)); });
+        show("the same with derivatives", () -> {
+            GradientField field = GradientField.getField(1);
+            var same = new FieldCartesianOrbit<>(field, orbit);
+            var p = new FieldKeplerianPropagator<>(same);
+            p.addEventDetector(new FieldNodeDetector<>(same, FramesFactory.getGCRF()).withMaxIter(1));
+            return p.propagate(new FieldAbsoluteDate<>(field, date.shiftedBy(6000)));
+        });
         SpacecraftState state = new SpacecraftState(new AbsolutePVCoordinates(FramesFactory.getGCRF(), date, PVCoordinates.ZERO));
         show("CR3BPMultipleShooter.setEpochFreedom", () -> { new CR3BPMultipleShooter(List.of(state, state), List.of(new NumericalPropagator(new ClassicalRungeKuttaIntegrator(1))), List.of(), 1, 1).setEpochFreedom(0, true); return ""; });
     }

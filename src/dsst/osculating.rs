@@ -474,6 +474,7 @@ pub(crate) fn high_enough(osculating: &crate::orbits::Orbit) -> Result<(), Error
 pub(super) fn converted(averaged: &mut Averaged, date: Epoch, given: Orbit, mass: f64, Search { tolerance, limit }: Search) -> Result<Orbit, Error> {
     above(given.0.a, RADIUS)?;
     let longitude = given.longitude(Anomaly::True);
+    if longitude.is_nan() { return Err(smooth::no_argument(Origin::Longitude)); }
     let Equinoctial { a, ex, ey, hx, hy, .. } = given.0;
     let (for_e, for_h) = (tolerance * (1.0 + hypot(ex, ey)), tolerance * (1.0 + hypot(hx, hy)));
     let limits = [tolerance * a.abs(), for_e, for_e, for_h, for_h, tolerance * PI];

@@ -97,8 +97,8 @@ pub trait Propagator<'a>: Send {
     fn law(&self) -> &Law;
     /// Another attitude law for what follows. The initial state stays as it is.
     fn set_law(&mut self, law: Law);
-    /// The initial state, if it has one.
-    fn initial(&self) -> Option<State>;
+    /// The initial state. An error if it has none, where Orekit gives `null`, or if something in it cannot be computed.
+    fn initial(&self) -> Result<State, Error>;
     /// Starts anew from another state.
     fn reset(&mut self, state: &State) -> Result<(), Error>;
     /// Where the next propagation starts if nothing else is said: the end of the last one.
@@ -121,7 +121,7 @@ pub trait Propagator<'a>: Send {
     /// Changes the motion from the date of a state on, or before it, up to the next change, as an event does; the initial state and the start stay. Only propagators by formula can do that.
     fn reset_from(&mut self, _state: &State, _forward: bool) -> Result<(), Error> { Err(Orekit::NonResetableState.into()) }
     /// The motion between the ends of the last propagation, to be asked later; `None` if it cannot be had. It has a copy of all it needs, while Orekit's stays tied to the propagator.
-    fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>>;
+    fn ephemeris(&self) -> Result<Box<dyn Bounded<'a> + 'a>, Error>;
 
     /// How the numbers that it integrates and their rates come from one of its states, as Orekit finds them for a shorter step. None for the others.
     #[doc(hidden)]
@@ -156,6 +156,10 @@ pub trait Bounded<'a>: Propagator<'a> {
 /// Where a model gives no position.
 #[cold]
 pub(crate) fn nowhere(date: Epoch) -> Error { Error::refused(format!("there is no state with numbers at {date:?}")) }
+
+/// For what a propagation leaves behind, before there was one.
+#[cold]
+pub(crate) fn no_way() -> Error { Error::unchecked("there was no propagation yet") }
 
 /// Nothing says where to begin, which Orekit finds out without a message of its own.
 #[cold]

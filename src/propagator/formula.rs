@@ -1,5 +1,5 @@
 //! Propagators that know the state at any date from a formula or from what is stored: the counterpart of `AbstractAnalyticalPropagator`.
-use crate::errors::{Error, Orekit};
+use crate::errors::{Error, Orekit, Own};
 use crate::analytical::flight::no_matrices;
 use super::common::{attitude, Common, Site};
 use super::matrices::{open, Followed, Following, Harvester, Wanted};
@@ -95,7 +95,7 @@ pub trait Formula: Send {
     /// Starts anew from a state.
     fn reset(&mut self, _state: &State, _world: World) -> (Adopted, Result<(), Error>) { (Adopted::Former, Err(Orekit::NonResetableState.into())) }
     /// The initial state, if that is somebody else's.
-    fn initial(&self) -> Option<Option<State>> { None }
+    fn initial(&self) -> Option<Result<State, Error>> { None }
     /// A position, and a velocity if that is wanted too, if these are found without going there.
     fn aside(&self, _date: Epoch, _frame: Frame, _moving: bool) -> Option<Result<(Vector3, Vector3), Error>> { None }
     /// The satellite, if its motion can be differentiated.
@@ -146,7 +146,7 @@ impl<'a, F: Formula> Analytical<'a, F> {
 
     /// Refuses one whose first position is not a number, or whose orbit has no size.
     pub(crate) fn sure(self) -> Result<Self, Error> where F: Clone + 'a {
-        let first = usable(self.initial().ok_or_else(no_start)?)?;
+        let first = usable(self.initial()?)?;
         if first.position().norm() == 0.0 { Err(nowhere(first.date)) } else { Ok(self) }
     }
 
@@ -156,7 +156,7 @@ impl<'a, F: Formula> Analytical<'a, F> {
     /// The same with a law, and numbers that are computed, which are there already.
     pub(super) fn with(common: Common<'a>, formula: F, data: &Numbers) -> Result<Self, Error> {
         let mut new = Self { common, formula, memory: Cell::default(), last: EVER, bare: false, behind: None, original: None, changed: Vec::new(), followed: Vec::new(), former: None };
-        let mut first = match new.formula.initial() { Some(theirs) => theirs.ok_or_else(no_start)?, None => new.plain(new.formula.start())? };
+        let mut first = match new.formula.initial() { Some(theirs) => theirs?, None => new.plain(new.formula.start())? };
         for (name, values) in new.common.others(data).map(|(n, v)| (n.clone(), v.to_vec())).collect::<Vec<_>>() { first.data.put(name, values); }
         new.common.set(first);
         new.common.begin();
@@ -416,7 +416,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
         self.common.law = law;
         self.formula.turned();
     }
-    fn initial(&self) -> Option<State> { if let Some(theirs) = self.formula.initial() { theirs } else if self.formula.starts_plain() { self.plain(self.formula.start()).ok() } else if F::ANEW { self.state(self.formula.start()).ok() } else { self.common.initial().ok() } }
+    fn initial(&self) -> Result<State, Error> { if let Some(theirs) = self.formula.initial() { theirs } else if self.formula.starts_plain() { self.plain(self.formula.start()) } else if F::ANEW { self.state(self.formula.start()) } else { self.common.initial() } }
     fn start(&self) -> Option<Epoch> { self.common.start }
     fn provided(&self) -> &[Provided<'a>] { &self.common.provided }
     fn provide(&mut self, new: Provided<'a>) -> Result<(), Error> { self.common.provide(new) }
@@ -446,7 +446,10 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
         self.common.begin();
         self.last[0] = start;
         self.common.announce(target)?;
-        let first = usable(self.state(start)?)?;
+        let first = usable(self.state(start).map_err(|why| {
+            // Orekit sets out with the state of another date too, and may fail at the end
+            if why.is(Own::Endless) { self.state(target).err().filter(Error::is_orekit).unwrap_or(why) } else { why }
+        })?)?;
         let end = if along.events.is_some() { self.watched(first, target, along)? } else { match along.steps {
             None => self.arrive(target)?,
             Some(handler) => {
@@ -494,9 +497,9 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
     }
 
     /// Between the dates of the last propagation, or without limits before the first one. It gives states outside of its span too.
-    fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> {
+    fn ephemeris(&self) -> Result<Box<dyn Bounded<'a> + 'a>, Error> {
         let [a, b] = self.last;
-        Some(Box::new(View { of: Self { followed: self.followed.clone(), ..self.clone() }, own: self.common.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))
+        Ok(Box::new(View { of: Self { followed: self.followed.clone(), ..self.clone() }, own: self.common.anew(Some(usable(self.initial()?)?)), last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))
     }
 }
 
@@ -533,7 +536,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for View<'a, F> {
         self.own.law = law;
         if F::TURNS { self.of.behind.get_or_insert_with(|| self.of.common.law.clone()); }
     }
-    fn initial(&self) -> Option<State> { self.of.initial() }
+    fn initial(&self) -> Result<State, Error> { self.of.initial() }
     fn start(&self) -> Option<Epoch> { self.own.start }
     fn provided(&self) -> &[Provided<'a>] { &self.own.provided }
     fn provide(&mut self, new: Provided<'a>) -> Result<(), Error> { self.own.provide(new) }
@@ -545,10 +548,10 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for View<'a, F> {
     }
     fn reset_from(&mut self, state: &State, forward: bool) -> Result<(), Error> { self.with(|p| p.reset_from(state, forward)) }
     fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error> { self.with(|p| p.run(start, target, along)) }
-    fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> {
+    fn ephemeris(&self) -> Result<Box<dyn Bounded<'a> + 'a>, Error> {
         let [a, b] = self.last;
         let of = Analytical { followed: self.of.followed.clone(), ..self.of.clone() };
-        Some(Box::new(View { of, own: self.own.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))
+        Ok(Box::new(View { of, own: self.own.anew(Some(usable(self.initial()?)?)), last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))
     }
 }
 

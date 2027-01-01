@@ -5,7 +5,7 @@ use super::common::Common;
 use super::equations::{numbers as beside, parameters, Companion, Company, Equations};
 use super::kept::{path, Kept};
 use super::matrices::{column_by_place, matrix_by_place, By, Column, Harvester, Numerically, Wanted};
-use super::{Along, Analytical, Bounded, Path, Propagator, Provided, State, StepHandler, Watch, World};
+use super::{Along, Analytical, Bounded, Path, Propagator, Provided, State, StepHandler, Watch, World, no_way};
 use crate::attitude::{Attitude, Guidance, Law, Motion, Target, Yaw};
 use crate::ellipsoid::Ellipsoid;
 use crate::lof::Axes;
@@ -140,7 +140,7 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
     fn frame(&self) -> Frame { self.common.frame }
     fn law(&self) -> &Law { &self.common.law }
     fn set_law(&mut self, law: Law) { self.common.law = law; self.common.still.set(false); }
-    fn initial(&self) -> Option<State> { self.common.initial().ok() }
+    fn initial(&self) -> Result<State, Error> { self.common.initial() }
     fn start(&self) -> Option<Epoch> { self.common.start }
     fn provided(&self) -> &[Provided<'a>] { &self.common.provided }
     fn provide(&mut self, new: Provided<'a>) -> Result<(), Error> { if let Provided::Change(_) = new { Err(Error::refused("the states of an integration cannot be changed on the way")) } else { self.common.provide(new) } }
@@ -205,7 +205,10 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
     }
 
     /// As in Orekit, all but the way is that of the moment when this is asked: the law, what is computed, and also the numbers of the initial state, though that is another one than before the propagation (F400).
-    fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> { Some(Box::new(Analytical::kept(&self.common, self.kept.clone()?, &self.common.initial().ok()?.data).ok()?)) }
+    fn ephemeris(&self) -> Result<Box<dyn Bounded<'a> + 'a>, Error> {
+        let kept = self.kept.clone().ok_or_else(no_way)?;
+        Ok(Box::new(Analytical::kept(&self.common, kept, &self.common.initial()?.data)?))
+    }
 }
 
 /// The state that goes with what is integrated, also beside the motion.

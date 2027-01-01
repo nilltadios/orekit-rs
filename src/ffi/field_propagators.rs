@@ -341,9 +341,9 @@ enum Model<'t, 'l, T: Row> { Kepler(Box<Analytical<'t, 'l, T, Kepler<T>>>), Stor
 macro_rules! with_model { ($model:expr, $m:ident => $then:expr) => { match $model { Model::Kepler($m) => $then, Model::Stored($m) => $then, Model::KeplerPart($m) => $then, Model::StoredPart($m) => $then, Model::Numerical($m) => $then, Model::NumericalPart($m) => $then,
     Model::Hechler($m) => $then, Model::HechlerPart($m) => $then, Model::Lyddane($m) => $then, Model::LyddanePart($m) => $then, Model::Tle($m) => $then, Model::TlePart($m) => $then, Model::Intelsat($m) => $then, Model::IntelsatPart($m) => $then, Model::Navigation($m) => $then, Model::NavigationPart($m) => $then } }; }
 
-/// So often no detector is asked in one propagation, unless Orekit looks for the same events for ever.
 fn no_state() -> Error { Error::refused("this state does not exist") }
 
+/// So often no detector is asked in one propagation, unless Orekit looks for the same events for ever.
 const MOST: usize = 100_000;
 
 fn function<'d, T: Row>(what: i32, c: T, from: Epoch, asked: &'d Cell<usize>) -> impl Fn(&FieldTree<'_, T>, &FieldState<T>) -> Result<T, Error> + 'd {
@@ -510,7 +510,7 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
                 for state in &recorder.states { let _ = log.note(60.0, state); }
                 log.whole((*end).as_ref());
                 // the propagator may be left halfway
-                if end.as_ref().as_ref().is_err_and(|e| e.is(Own::Endless) || e.is(Own::Told)) { log.mark(-7.0); return log.rows.take(); }
+                if asked.get() > MOST || end.as_ref().as_ref().is_err_and(|e| e.is(Own::Endless)) { log.mark(-7.0); return log.rows.take(); }
             }
             2 => with_model!(&model, m => apart(|| log.whole(m.initial().as_ref()))),
             3 => match &model { Model::Numerical(_) => log.whole(Err(&Error::unchecked("an integrated motion has no state of its own at a date"))), Model::Kepler(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::Stored(m) => apart(|| log.whole(m.state(&date).as_ref())),

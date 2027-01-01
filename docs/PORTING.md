@@ -822,6 +822,7 @@ messages, made from the Java classes by `tools/gen_messages.sh`.
 
 - An `Error` is as large as a pointer, and what belongs to it is only put together where something failed. The text is made when it is asked for: `to_string()` is English with dates in TAI, `text(language, utc)` is Orekit's
   `getMessage(Locale)`. With leap seconds dates are in UTC, as `AbsoluteDate.toString` writes them with data; without, in TAI, as it does without data.
+- In one place the text is not Orekit's: with derivatives the error of a root that is not found (`FIND_ROOT`) shows only its pattern in Java (NEW-15), and the port fills in the dates and values.
 - The class of Java's exception is not kept, since the message says more, and neither is the exception that caused it: where Orekit passes on the text of a cause (`SIMPLE_MESSAGE`), the port has that text.
 - `errors::Own` has what is none of Orekit's: `Refused` where Orekit does something that the port does not, `Unchecked` where Java ends with an exception that says nothing of use (`NullPointerException`, an index out of
   range), `Endless` where Orekit never ends, `Damaged` for files that Orekit reads while losing or making up data, or ends with such an exception, and `Told` for what functions of the caller say.

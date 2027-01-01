@@ -2033,7 +2033,7 @@ file nor the line is named, as they are for other lines that cannot be read. The
 next calls give what was in it before. The 6 bytes `1f 9d 90 61 00 02` are the letter `a` and such a code: `gzip -d` gives the one letter, Orekit the letter, a byte 2 and then zeros, of which the first 100 were looked at, and reading on ends in an `ArrayIndexOutOfBoundsException` (index 4096).
 Other files that were cut off there end in "corrupted file" or are read with wrong contents. The port refuses them with an error of its own.
 
-**NEW-10. Messages of CCSDS that lack a key are refused without the name of the file.** Run `tools/java.sh ErrorFindings`, also for the findings up to NEW-14. `CCSDS_MISSING_KEYWORD` has two parts, the key and the file. Twelve places give the key alone: one in
+**NEW-10. Messages of CCSDS that lack a key are refused without the name of the file.** Run `tools/java.sh ErrorFindings`, also for the findings up to NEW-15. `CCSDS_MISSING_KEYWORD` has two parts, the key and the file. Twelve places give the key alone: one in
 `CartesianCovariance`, nine in `CdmRelativeMetadata`, one in `AdditionalParameters` and one in `CdmMetadata`. An OPM whose covariance has no `CZ_Z` is refused with "missing mandatory key CZ_Z in CCSDS file {1}". The port gives the same texts.
 
 **NEW-11. An OCM around a body that Orekit does not know is refused even if it has a `GM`.** With `CENTER_NAME = PHOBOS` and `GM = 42828.37` in its perturbations, the error is "the central body gravitational coefficient cannot be retrieved from the ODM", as it is without the `GM`.
@@ -2046,6 +2046,9 @@ F84 is about the same key, for orbital elements around a known body. The port gi
 **NEW-14. Some messages are given fewer parts than they have.** `FUNCTION_NOT_IMPLEMENTED` is "{0} is not implemented" and has no part in `GroundAtNightDetector`, `LocalOrbitalFrame` and three methods of `CR3BPMultipleShooter`. `CANNOT_PARSE_DATA` has none where `ClockOffset` and
 `FieldClockOffset` get more than three coefficients. `InvalidPVProvider` of `AggregatedPVCoordinatesProvider` gives `OUT_OF_RANGE_DATE` only the date, so that the limits read "[{1}, {2}]". The places for the missing parts stay in the texts. A run shows it for `ClockOffset`, `InvalidPVProvider`
 and one method of the shooter; the others were seen in the source. Where the port has these errors, they have the same texts.
+
+**NEW-15. With derivatives, the error of a root that is not found has no dates and values.** `FieldEventState` gives `FIND_ROOT` the values of the event function as field elements. The message wants a `Number` there, which `Gradient` and the other derivatives are not (`Binary64` is one), so `MessageFormat` throws. `OrekitException`
+then shows the pattern itself in every language: "{0} failed to find root between {1} (g={2,number,0.0##############E0}) and …". The same search without derivatives names the dates and the values. The port has these in its text in both cases.
 
 ## Wasted work (seen in the source, not timed separately)
 
