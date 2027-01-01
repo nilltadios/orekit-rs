@@ -901,6 +901,8 @@ Orekit ends in an exception that it does not mean (`NullPointerException`, an in
 | F491 | an engine started by filtered detectors, with derivatives | `NullPointerException` if it is new | always works | `UpstreamFindings filteredTriggers` |
 | F494 | `RESET_EVENTS` for motions by formula | never ends | the same events, and an error after 100,000 answers | `UpstreamFindings lookAgain` |
 | - | an OEM whose center is not a body with a known gravitational parameter, if none is given | an exception | read, as the positions and velocities need none | `MessageSettingsParity`, which gives one for OEM |
+| F28 | a CPF file with an empty comment, a line with `00` alone | `ArrayIndexOutOfBoundsException` | read | `EphemerisFileParity`, which counts them as "only Orekit refuses it: empty comment" |
+| - | SP3 files without any comment, with more or longer comments or more satellites than their version allows, with unknown data used, wrong bases of the accuracies, or dates that do not follow in the interval of the header | an exception | read: the port checks neither the order of the lines of the header nor these values | `Sp3Parity`, whose notes name such files |
 | F50, F274 | GPT2, GPT2w and GPT3 south of the grid and next to its first meridian | an exception | not a number | `UpstreamFindings environment` |
 | F275, F307 | NeQuick for rays above a pole, or whose lowest point is the satellite | an exception | not a number | `UpstreamFindings environment` |
 | F125, F455 | some bodies that turn freely about one axis; the rotation of the Earth at a date that is not a number | an exception; never ends | not a number | `UpstreamFindings torqueFree`, `UpstreamFindings earthAtNoDate` |

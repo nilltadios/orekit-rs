@@ -47,11 +47,13 @@ public final class Sp3Parity {
         String system = systems[r.nextInt(systems.length)], second = seconds[r.nextInt(seconds.length)];
         String[] types = {"G ", "M ", "R ", "L ", "E ", "S ", "I ", "C ", "J ", " j", "m "}, used = {"ORBIT", "u+U", "dD+", "SLR", "d"};
         int rate = 1 << r.nextInt(2, 9);
-        boolean bases = r.nextInt(8) == 0, all = r.nextInt(3) == 0;
+        boolean bases = r.nextInt(8) == 0, all = r.nextInt(3) == 0, fewComments = r.nextInt(6) == 0;
         int odd = r.nextInt(2 * (int) text.lines().filter(l -> l.startsWith("*")).count() + 1);
         StringBuilder out = new StringBuilder();
         for (String line : text.lines().toList()) {
             char kind = line.isEmpty() ? ' ' : line.charAt(0);
+            // the writer fills up to four
+            if (fewComments && line.startsWith("/*") && r.nextInt(3) > 0) continue;
             StringBuilder b = new StringBuilder(line);
             if (kind == 'P' || kind == 'V') {
                 for (int i = 4; i < b.length(); i++) if (Character.isDigit(b.charAt(i)) && r.nextInt(rate) == 0) b.setCharAt(i, (char) ('0' + r.nextInt(10)));
@@ -106,6 +108,8 @@ public final class Sp3Parity {
                 }
             } catch (IOException e) { }
             // Orekit checks more when it reads
+            // files without any comment, which only Orekit refuses ("Where the port is known to differ from Orekit" in docs/PORTING.md)
+            if (java == null && rust != null && !copy.contains("\n/*")) { withoutComments++; continue; }
             if (java == null) { if (rust != null && !rust.equals("refused") && bad++ < 3) System.out.println("     only Orekit refuses to read a copy of " + name + ": " + why); continue; }
             files++;
             lines += java.lines().count();
@@ -208,7 +212,7 @@ public final class Sp3Parity {
         return bad;
     }
 
-    static long joins;
+    static long joins, withoutComments;
 
     /** Compares interpolated positions and clocks of joined files; far below zero if some differ. */
     static long states(SplittableRandom r, SP3 a, RustSp3 b) {
@@ -330,6 +334,7 @@ public final class Sp3Parity {
                     pairs.add(new String[] {new String(bytes(folder.resolve("gbm19500_truncated.sp3")), StandardCharsets.ISO_8859_1), new String(bytes(file), StandardCharsets.ISO_8859_1)});
             }
             if (joined(ctx, r, "gbm19500_truncated.sp3 with others", pairs) != 0) failures++;
+            System.out.printf("note %,d changed copies without any comment: only Orekit rejects them%n", withoutComments);
             if (joins < 200) { System.out.println("FAIL only " + joins + " files joined"); failures++; }
             byte[] text = bytes(folder.resolve("gbm18432.sp3.Z"));
             double[] best = {1e18, 1e18, 1e18, 1e18};

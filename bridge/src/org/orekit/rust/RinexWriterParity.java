@@ -422,7 +422,7 @@ public final class RinexWriterParity {
         if (!old) for (char c : systems) {
             List<String> listed = types.get(c);
             for (int n = R.nextInt(3); n > 0; n--) {
-                int k = chance(4) ? Math.min(listed.size(), 12) : longScales && chance(4) ? listed.size() : R.nextInt(Math.min(listed.size(), 12) + 1);
+                int k = chance(4) ? Math.min(listed.size(), 12) : longScales && chance(4) ? listed.size() : longScales && listed.size() > 13 && chance(2) ? R.nextInt(13, listed.size()) : R.nextInt(Math.min(listed.size(), 12) + 1);
                 StringBuilder b = new StringBuilder(String.format("%c %4d  %2s", c, pick(List.of(1, 10, 100, 1000)), k == 0 ? "" : k));
                 // twelve in a line
                 for (int i = 0; i < k; i++) b.append(i > 0 && i % 12 == 0 ? "\n          " : "").append(' ').append(listed.get(i));
