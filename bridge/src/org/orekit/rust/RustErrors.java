@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.hipparchus.exception.Localizable;
 import org.hipparchus.exception.LocalizedException;
 import org.orekit.time.AbsoluteDate;
 

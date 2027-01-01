@@ -252,7 +252,7 @@ pub unsafe extern "C" fn orekit_rs_ionex(maps: &Ionex, radius: f64, flattening: 
     let how = match how { 0 => Interpolation::Nearest, 1 => Interpolation::Linear, 2 => Interpolation::Rotated, _ => return 1 };
     let (d, p) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(paths, n)) };
     let earth = Ellipsoid { radius, flattening };
-    fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, || None, |base, i| maps.path_delay(&earth, at_base(base, &earth, &p[i]), how, d[i], &p[i], frequency).unwrap_or_else(|e| { super::errors::keep(e); f64::NAN }));
+    fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, || None, |base, i| maps.path_delay(&earth, at_base(base, &earth, &p[i]), how, d[i], &p[i], frequency).unwrap_or_else(|e| { keep(e); f64::NAN }));
     0
 }
 
@@ -537,7 +537,7 @@ pub unsafe extern "C" fn orekit_rs_msis_density(ctx: &Context, sun: Option<&Ephe
     let mut settings = Settings::USUAL;
     settings.sun = sun;
     for &[number, value] in unsafe { slice::from_raw_parts(switches, count) } {
-        let new = match settings.with_switch(number, value) { Ok(new) => new, Err(e) => { super::errors::keep(e); return 1 } };
+        let new = match settings.with_switch(number, value) { Ok(new) => new, Err(e) => { keep(e); return 1 } };
         settings = new;
     }
     let ellipsoid = Ellipsoid { radius, flattening };
