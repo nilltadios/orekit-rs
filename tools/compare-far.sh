@@ -38,8 +38,8 @@ plan() {
 one() { # the line of the plan; JAVA_GB and JAVA_OPTS say how much memory
   local line=$1 log status start=$SECONDS state
   log=$FAR/$(tr -c 'A-Za-z0-9=.\n-' _ <<<"$line").log
-  # these write to the same folder
-  if [[ $line =~ ^Data(|Places|Set)Parity ]]; then exec 6>"$FAR/folder"; flock 6; fi
+  # these write to the same folder, so that there is never more than one of them
+  if [[ $line =~ ^Data(|Places|Set)Parity ]]; then exec 6>"$FAR/folder"; flock 6; export JAVA_OPTS=${JAVA_OPTS/-Xmx1g/-Xmx3g} JAVA_GB=5; fi  # damaged .Z files make Orekit ask for a gigabyte
   eval "tools/java.sh $line" > "$log.now" 2>&1; status=$?
   [ "$LIBRARY" = "$(sha1sum < "target/$OREKIT_RS_PROFILE/liborekit_rs.so")" ] || { echo "the library has changed under $line" >&2; return 255; }
   mv "$log.now" "$log"
@@ -47,7 +47,7 @@ one() { # the line of the plan; JAVA_GB and JAVA_OPTS say how much memory
     0) state=PASS; grep -q '^ALL .*IDENTICAL' "$log" || state=UNCLEAR ;;
     130|143) return 255 ;;  # stopped from outside: not a result
     137) state=ENDED ;;  # too much memory, or longer than JAVA_LIMIT
-    1) state=FAIL ;;
+    1) state=FAIL; if grep -q 'OutOfMemoryError' "$log" && ! grep -q '^FAIL' "$log"; then state=ENDED; fi ;;  # Java's own limit says nothing of the results
     *) state=CRASH ;;
   esac
   (flock 5; printf '%s\t%s\t%s\t%s\t%s\n' "$COMMIT" "$state" "$((SECONDS - start))" "$(basename "$log")" "$line" >> "$FAR/results.tsv") 5>"$FAR/results.lock"

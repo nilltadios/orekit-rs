@@ -918,6 +918,10 @@ codes of 10 to 15 bits, and without block mode it takes the first new code for 2
 -1, which means the end of the stream. Who takes any negative number for the end already stops at the first of these bytes. `java.util.zip` reads that way, so `GzipFilter` fails for a `.gz.Z` file with an `IOException`, "returned value out of range -1..255".
 Reading strictly, the port reads such files correctly; reading like Orekit, it fails too.
 
+**NEW-1. A `.Z` file of three bytes can use up all memory.** `UnixCompressFilter` makes a table with room for all codes of as many bits as the third byte of the file says, before it reads any code. `compress` writes at most 16 there, which takes 0.3 MB; a damaged byte can say up to 31.
+With 26 bits a file without content takes 268 MB, with 28 more than 1 GB, with 30 there is an `OutOfMemoryError` unless Java may take more than 4 GB, and with 31 a `NegativeArraySizeException`. Neither is an `OrekitException`, so that other files in the same folder are not read either.
+The port makes room only for codes that occur. Reading like Orekit, it takes up to 28 bits.
+
 **F202. Leap seconds can be lost.** `UTCTAIHistoryFilesLoader` skips lines that it does not recognize. With `37 s` instead of `37s` in the last line of
 `UTC-TAI.history`, TAI-UTC in 2024 is 36 s, without a message. `AGILeapSecondFilesLoader` does the same. Both also read some damaged lines:
 the last day in a line of `UTC-TAI.history` may be missing or be several numbers, and `20.0 46137.1` in `LeapSecond.dat` is taken for three numbers.

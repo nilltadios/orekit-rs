@@ -31,7 +31,7 @@ public final class TimeFilesParity {
     static Outcome compare(String name, List<String> stricter, Reader<byte[]> orekit, Reader<byte[]> rust) {
         byte[] want = null, got = null;
         String wrong = "";
-        try { want = orekit.read(); } catch (Exception e) { wrong = e.toString(); }
+        try { want = orekit.read(); } catch (Exception | OutOfMemoryError e) { wrong = e.toString(); }
         String message = "";
         try { got = rust.read(); } catch (IOException e) { message = e.getMessage(); } catch (Exception e) { return new Outcome("failed", 0, name + ": " + e); }
         String why = message;

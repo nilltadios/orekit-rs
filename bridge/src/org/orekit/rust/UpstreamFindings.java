@@ -2254,8 +2254,19 @@ public final class UpstreamFindings {
         }
     }
 
+    /** How much memory an empty {@code .Z} file takes, by its third and last byte. */
+    static void hugeTables() {
+        var memory = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        for (int bits : new int[] {16, 24, 26, 30, 31}) {
+            byte[] file = {0x1F, (byte) 0x9D, (byte) (0x80 | bits)};
+            long before = memory.getCurrentThreadAllocatedBytes();
+            System.out.println("NEW-1 .Z file of 3 bytes for codes of up to " + bits + " bits: " + outcome(() -> TimeFilesParity.orekitContent(file).length + " bytes of content") + ", " + (memory.getCurrentThreadAllocatedBytes() - before) / 1_000_000 + " MB taken");
+        }
+    }
+
     /** It uses up all memory, so {@link #main} runs it in a Java of its own. */
     static void damagedArrays() throws Exception {
+        hugeTables();
         Path folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
         byte[] file = Files.readAllBytes(folder.resolve("spice/binary/daf/spkw09_ex.bsp"));
         ByteBuffer numbers = ByteBuffer.wrap(file).order(file[88] == 'L' ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN);
