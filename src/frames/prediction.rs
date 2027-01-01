@@ -1,8 +1,7 @@
 //! Earth orientation beyond the end of the data, by polynomials and oscillations fitted to its last part, as Orekit's `EOPFitter`, `EOPFittedModel` and `PredictedEOPHistory`.
 use super::eop::{Eop, EopEntry, EopKind};
-use crate::errors::Error;
+use crate::errors::{Error, Hipparchus, Part};
 use crate::math::fast::{exp, rint, TWO_PI};
-use crate::math::levenberg_marquardt::Stopped;
 use crate::time::{Epoch, JULIAN_DAY, JULIAN_YEAR};
 use crate::trend::{Observed, Trend};
 
@@ -33,16 +32,21 @@ impl Fitter {
     pub fn later() -> Self { Self::usual(60.0) }
 
     /// Fits a value of the entries, which is asked for from the last entry to the first, for the last one twice.
-    fn fit(&self, entries: &[EopEntry], mut value: impl FnMut(&EopEntry) -> f64) -> Result<Trend, Stopped> {
-        let last = entries.last().ok_or(Stopped::NotFinite)?;
+    fn fit(&self, entries: &[EopEntry], mut value: impl FnMut(&EopEntry) -> f64) -> Result<Trend, Error> {
+        let last = entries.last().ok_or_else(nothing)?;
         let mut coefficients = vec![0.0; self.degree + 1 + 2 * self.rates.len()];
         coefficients[0] = value(last);
         let mut trend = Trend { degree: self.degree, rates: self.rates.clone(), reference: last.date, coefficients };
         let observed: Vec<_> = entries.iter().rev().map(|e| Observed { date: e.date, value: value(e), weight: exp(e.date.since(last.date) / self.memory) }).collect();
-        trend.fit(&observed, self.rms, usize::MAX)?;
+        // any number of steps is allowed, so only numbers that are none or infinite end the search
+        trend.fit(&observed, self.rms, usize::MAX).map_err(|_| Error::new(Hipparchus::UnableToPerformQrDecompositionOnJacobian, [observed.len(), trend.coefficients.len()].map(Part::from)))?;
         Ok(trend)
     }
 }
+
+/// The error of data without days.
+#[cold]
+fn nothing() -> Error { Error::unchecked("no Earth orientation to go on from") }
 
 /// What the parameters do after the end of the data: UT1-UTC (s) without its leaps, and the coordinates and offsets of the pole (rad).
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +54,7 @@ pub struct Prediction { pub ut1_utc: Trend, pub x: Trend, pub y: Trend, pub dx: 
 
 impl Eop {
     /// Fits all days that there are, with one of the fitters for each parameter, in the order of [`Prediction`].
-    pub fn fitted(&self, [ut1_utc, x, y, dx, dy]: &[Fitter; 5]) -> Result<Prediction, Stopped> {
+    pub fn fitted(&self, [ut1_utc, x, y, dx, dy]: &[Fitter; 5]) -> Result<Prediction, Error> {
         let entries = self.entries();
         let mut before = f64::NAN;
         let without_leaps = |e: &EopEntry| {
@@ -63,7 +67,7 @@ impl Eop {
 
     /// The same data, and after them so many seconds, rounded to whole days, of a prediction. Leap seconds that are not known yet are not in it.
     pub fn extended(&self, seconds: f64, by: &Prediction) -> Result<Self, Error> {
-        let last = *self.entries().last().ok_or_else(|| Error::unchecked("no Earth orientation to go on from"))?;
+        let last = *self.entries().last().ok_or_else(nothing)?;
         let mut entries = self.entries().to_vec();
         let all = |t: &Trend, date: Epoch| { let [value, rate, _] = t.at(date, t.degree, t.rates.len()); [value, rate] };
         for i in 0..rint(seconds / JULIAN_DAY) as i32 {

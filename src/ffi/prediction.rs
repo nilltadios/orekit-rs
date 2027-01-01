@@ -1,4 +1,5 @@
 //! Earth orientation beyond the end of the data.
+use super::errors::keep;
 use super::Context;
 use crate::frames::prediction::Fitter;
 use crate::frames::Eop;
@@ -19,10 +20,10 @@ pub unsafe extern "C" fn orekit_rs_eop_extended(ctx: &Context, from: usize, to: 
     let eop = &ctx.earth.eop;
     let part = Eop::new(eop.entries()[from..to].to_vec(), eop.conventions, tides != 0);
     let fitters = fits.each_ref().map(|f| Fitter { memory: f.memory, rms: f.rms, degree: f.degree as usize, rates: f.rates[..f.count as usize].to_vec() });
-    let Ok((all, prediction)) = part.and_then(|part| {
-        let prediction = part.fitted(&fitters).map_err(|e| format!("{e:?}"))?;
+    let (all, prediction) = match part.and_then(|part| {
+        let prediction = part.fitted(&fitters)?;
         Ok((part.extended(seconds, &prediction)?, prediction))
-    }) else { return -1 };
+    }) { Ok(both) => both, Err(e) => { keep(e); return -1; } };
     let p = &prediction;
     for (out, trend) in unsafe { &mut *coefficients }.iter_mut().zip([&p.ut1_utc, &p.x, &p.y, &p.dx, &p.dy]) { out[..trend.coefficients.len()].copy_from_slice(&trend.coefficients); }
     let first = all.entries()[0].date;

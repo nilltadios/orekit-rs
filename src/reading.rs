@@ -37,8 +37,6 @@ pub struct Reading {
     line: u32,
     /// Lines of the file before the part that is read.
     before: usize,
-    /// Whether the last problem is an error either way.
-    refused: bool,
     /// Whether the last error is one of Java, and not of Orekit: a search for files ends there, and does not go on with the next file.
     ends: bool,
     /// Whether the rest of the file is not looked at, so that it does not matter if it is damaged.
@@ -79,13 +77,6 @@ impl Reading {
 
     /// Notes a problem in the line being read.
     pub(crate) fn here(&mut self, what: impl Into<Cow<'static, str>>) -> Result<(), Noted> { self.note(self.line, what) }
-
-    /// The reason for an error either way.
-    pub(crate) fn refuse(&mut self, line: u32, what: impl Into<Cow<'static, str>>) -> Noted {
-        self.refused = true;
-        self.problems.push(Problem { line, what: what.into() });
-        Noted
-    }
 
     /// Ends the reading with an error, which [`Self::error`] gives.
     #[cold]
@@ -140,9 +131,6 @@ impl Reading {
         error.into()
     }
 
-    /// Like [`Self::note`], for readers whose errors are the numbers of lines.
-    pub(crate) fn at_line(&mut self, line: usize, what: impl Into<Cow<'static, str>>) -> Result<(), usize> { self.note(line as u32, what).map_err(|_| line) }
-
     /// A number of a line; `None` if there is none, or if it is not finite and the reading is strict.
     pub(crate) fn finite(&mut self, line: usize, number: Option<f64>) -> Option<f64> {
         let number = number?;
@@ -175,9 +163,6 @@ impl Reading {
         self.ends |= other.ends;
         self.problems.extend(other.problems.into_iter().map(|p| Problem { what: format!("{name}: {}", p.what).into(), ..p }));
     }
-
-    /// The problem that ended the reading, in brackets after a blank; empty if it is not one of those that are noted.
-    pub(crate) fn why(&self) -> String { self.problems.last().filter(|_| !self.lenient || self.refused).map_or(String::new(), |p| format!(" ({})", p.what)) }
 }
 
 /// The reading ends: at the last problem of the [`Reading`], or because Orekit refuses the file too.

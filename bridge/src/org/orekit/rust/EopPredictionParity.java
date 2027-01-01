@@ -72,11 +72,12 @@ public final class EopPredictionParity {
                 }
                 double seconds = (r.nextInt(5) == 0 ? r.nextInt(-3, 3) : r.nextInt(200)) * day * (r.nextBoolean() ? 1 : r.nextDouble());
                 EOPHistory java = null;
+                RuntimeException thrown = null;
                 EOPFittedModel model = null;
                 try {
                     model = new EOPFitter(fits.get(0).orekit(), fits.get(1).orekit(), fits.get(2).orekit(), fits.get(3).orekit(), fits.get(4).orekit()).fit(raw);
                     java = uncached(new PredictedEOPHistory(raw, seconds, model));
-                } catch (RuntimeException e) { refused++; }
+                } catch (RuntimeException e) { refused++; java = null; thrown = e; }
                 List<AbsoluteDate> dates = new ArrayList<>();
                 AbsoluteDate first = all.get(from).getDate(), last = all.get(to - 1).getDate();
                 for (int i = 0; i < 60; i++) dates.add(i < 10 ? first.shiftedBy(r.nextDouble() * last.durationFrom(first)) : last.shiftedBy((r.nextDouble() * 1.1 - 0.05) * (seconds + 3 * day)));
@@ -92,6 +93,8 @@ public final class EopPredictionParity {
                     }
                     long n = (long) EXTENDED.invokeExact(ctx.handle, (long) from, (long) to, tides ? 1 : 0, how, seconds, (long) dates.size(), RustTles.epochs(arena, dates), curves, added, values);
                     same("pass " + k + ": days", java == null ? -1 : java.getEntries().size(), n);
+                    String other = thrown != null && n < 0 ? RustErrors.difference(thrown, ctx, false) : null;
+                    if (other != null) { differ++; System.out.println(other); }
                     if (java == null || n < 0) continue;
                     double[][] want = {curve(model.getDUT1()), curve(model.getXp()), curve(model.getYp()), curve(model.getDx()), curve(model.getDy())};
                     for (int i = 0; i < 5; i++) for (int j = 0; j < want[i].length; j++) same("curve " + i, want[i][j], curves.getAtIndex(JAVA_DOUBLE, i * CURVE + j));
