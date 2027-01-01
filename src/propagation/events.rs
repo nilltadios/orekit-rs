@@ -131,6 +131,8 @@ pub(crate) trait Track {
     /// The same, or another value of which only the sign is right, if that is quicker to find. The search needs true values
     /// only around events.
     fn sign(&mut self, _event: usize, _at: &At<Self::Time, Self::State>) -> Option<<Self::Time as Clock>::Value> { None }
+    /// The true value where `sign` gave another one not long ago.
+    fn exact(&mut self, _event: usize, _t: Self::Time) -> Option<<Self::Time as Clock>::Value> { None }
     /// Longest interval to the next check of event number `event`, if it depends on the time.
     fn max_check(&mut self, _event: usize, _at: &At<Self::Time, Self::State>) -> Option<f64> { None }
     /// Whether the motion could not be computed somewhere, which ends the search.
@@ -291,10 +293,11 @@ impl<T: Clock> EventState<T> {
 
     /// The error for no root between two times, with the last one that was asked for.
     #[cold]
-    fn no_root(&self, a: (T, T::Value), b: (T, T::Value)) -> Lost<T> {
-        let seen = |(t, g): (T, T::Value)| (t, T::number(g));
-        let last = self.last.map_or((a.0, f64::NAN), |(t, g, _)| seen((t, g)));
-        Lost::new(b.0, Why::NoRoot(if self.forward { [seen(a), seen(b), last] } else { [seen(b), seen(a), last] }))
+    fn no_root(&self, i: usize, a: (T, T::Value), b: (T, T::Value), track: &mut impl Track<Time = T>) -> Lost<T> {
+        let last = self.last.map_or((a.0, f64::NAN), |(t, g, _)| (t, T::number(g)));
+        // a function that remembers can have the other sign when it is asked again
+        let [a, b] = [a, b].map(|(t, g)| (t, track.exact(i, t).map_or(T::number(g), |exact| T::number(exact).abs().copysign(T::number(g)))));
+        Lost::new(b.0, Why::NoRoot(if self.forward { [a, b, last] } else { [b, a, last] }))
     }
 
     /// Locates a crossing between `a` and `b`, of whose values only the signs count; false if the function only touches zero.
@@ -332,7 +335,7 @@ impl<T: Clock> EventState<T> {
             } else {
                 let (accuracy, calls) = (self.threshold, self.event.max_calls);
                 let found = T::bracket(at.0, b.0, |t| self.g_at(i, t, track), accuracy, calls);
-                let Some([left, right]) = found.filter(|_| !track.is_lost()) else { return Err(self.no_root(at, b)) };
+                let Some([left, right]) = found.filter(|_| !track.is_lost()) else { return Err(self.no_root(i, at, b, track)) };
                 (before, next) = if self.forward { (left, right) } else { (right, left) };
             }
             if before.0 == next.0 {

@@ -137,6 +137,7 @@ impl<const N: usize, const P: usize> Problem<N> for Variation<'_, '_, P> {
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.motion.switch(event, t, orbit(y)) }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.motion.max_check(event, t, orbit(y)) }
     fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.motion.sign(event, t, orbit(y)) }
+    fn exact(&mut self, event: usize, t: f64) -> Option<f64> { self.motion.exact(event, t) }
     fn show(&mut self, slope: impl FnOnce() -> [f64; N]) { self.motion.show(|| *orbit(&slope())) }
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.motion.respond(event, orbit(y), action) }
     fn meets(&mut self, slope: impl FnOnce() -> [f64; N]) { if !self.epoch && self.motion.has_watchers() { self.motion.slope = *orbit(&slope()); } }
@@ -372,6 +373,7 @@ impl Problem<49> for EpochVariation<'_, '_> {
     fn switch(&mut self, event: usize, t: f64, y: &[f64; 49]) -> f64 { self.motion.switch(event, t, orbit(y)) }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; 49]) -> Option<f64> { self.motion.max_check(event, t, orbit(y)) }
     fn sign(&mut self, event: usize, t: f64, y: &[f64; 49]) -> Option<f64> { self.motion.sign(event, t, orbit(y)) }
+    fn exact(&mut self, event: usize, t: f64) -> Option<f64> { self.motion.exact(event, t) }
     fn respond(&mut self, event: &Occurrence, y: &[f64; 49], action: Action) -> Action { self.motion.respond(event, orbit(y), action) }
     /// Orekit does not correct these derivatives after an event.
     fn restart(&mut self, event: &Occurrence, y: &[f64; 49]) -> (f64, [f64; 49]) {

@@ -167,6 +167,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         match event.checked_sub(self.others()) { Some(own) => self.inner.switch(own, t, y), None => self.ask(event, t, y, |w, s| w.look.value(event, s)).unwrap_or(f64::NAN) }
     }
     fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.inner.sign(event.checked_sub(self.others())?, t, y) }
+    fn exact(&mut self, event: usize, t: f64) -> Option<f64> { self.inner.exact(event.checked_sub(self.others())?, t) }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> {
         if let Some(own) = event.checked_sub(self.others()) { return self.inner.max_check(own, t, y); }
         if let Some(constant) = self.watch.as_ref()?.look.interval(event) { return Some(constant); }

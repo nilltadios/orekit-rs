@@ -93,6 +93,8 @@ pub trait Problem<const N: usize> {
     fn switch(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> f64 { f64::NAN }
     /// The same, or another value of which only the sign is right, if that is quicker to find.
     fn sign(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> Option<f64> { None }
+    /// The true value where `sign` gave another one not long ago.
+    fn exact(&mut self, _event: usize, _t: f64) -> Option<f64> { None }
     /// Longest interval to the next check of event number `event`, if it depends on the time.
     fn max_check(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> Option<f64> { None }
     /// Offers the slope of a state before `switch`, `sign`, `max_check` or `respond` is called for it.
@@ -176,6 +178,7 @@ impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
     fn at(&mut self, t: f64) -> (f64, Self::State) { let (t, y) = self.step.at(t, self.problem); (t, (y, Place::Inside)) }
     fn switch(&mut self, event: usize, at: &(f64, Self::State)) -> f64 { self.show(at); self.problem.switch(event, at.0, &at.1.0) }
     fn sign(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.show(at); self.problem.sign(event, at.0, &at.1.0) }
+    fn exact(&mut self, event: usize, t: f64) -> Option<f64> { self.problem.exact(event, t) }
     fn max_check(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.show(at); self.problem.max_check(event, at.0, &at.1.0) }
     fn respond(&mut self, event: usize, at: &(f64, Self::State), increasing: bool, action: Action) -> Action {
         while let Some(&t) = self.wanted.get(*self.told).filter(|&&t| self.problem.tells() && if self.step.h > 0.0 { t < at.0 } else { t > at.0 }) {
@@ -576,6 +579,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn events(&self) -> Vec<Event> { self.problem.events() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.problem.switch(event, t, y) }
     fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.problem.sign(event, t, y) }
+    fn exact(&mut self, event: usize, t: f64) -> Option<f64> { self.problem.exact(event, t) }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.problem.max_check(event, t, y) }
     fn show(&mut self, slope: impl FnOnce() -> [f64; N]) { self.problem.show(slope) }
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.problem.respond(event, y, action) }

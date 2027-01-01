@@ -165,6 +165,7 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
     fn events(&self) -> Vec<Event> { self.watched.iter().flat_map(|w| w.watching.events()).collect() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.ask(t, y, |w, there, a| w.switch(event, t, there, a)).unwrap_or(f64::NAN) }
     fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.ask(t, y, |w, there, a| w.sign(event, t, there, a))? }
+    fn exact(&mut self, event: usize, t: f64) -> Option<f64> { self.watched.as_mut()?.watching.exact(event, t) }
     /// Without an orbit the propagation fails, so there is nothing more to look for.
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> {
         let Some([elements, there]) = self.states(t, y) else { return Some(f64::INFINITY) };

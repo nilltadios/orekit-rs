@@ -33,6 +33,7 @@ impl Problem<7> for Varied<'_, '_> {
     fn events(&self) -> Vec<Event> { self.motion.events() }
     fn switch(&mut self, event: usize, t: f64, y: &State) -> f64 { self.motion.switch(event, t, y) }
     fn sign(&mut self, event: usize, t: f64, y: &State) -> Option<f64> { self.motion.sign(event, t, y) }
+    fn exact(&mut self, event: usize, t: f64) -> Option<f64> { self.motion.exact(event, t) }
     fn max_check(&mut self, event: usize, t: f64, y: &State) -> Option<f64> { self.motion.max_check(event, t, y) }
     fn show(&mut self, slope: impl FnOnce() -> State) { self.motion.show(slope); }
     fn respond(&mut self, event: &Occurrence, y: &State, action: Action) -> Action { self.motion.respond(event, y, action) }

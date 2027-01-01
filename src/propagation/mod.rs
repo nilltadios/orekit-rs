@@ -634,6 +634,10 @@ impl Problem<7> for Motion<'_, '_> {
         let (w, y, a) = self.seen(y)?;
         w.sign(k, t, &y, a)
     }
+    fn exact(&mut self, event: usize, t: f64) -> Option<f64> {
+        let k = self.watched(event).ok()?;
+        self.watching.as_mut()?.exact(k, t)
+    }
     fn max_check(&mut self, event: usize, t: f64, y: &State) -> Option<f64> {
         let (variables, state) = (self.variables, y);
         // Orekit asks for the attitude here too, which only shows if something remembers that

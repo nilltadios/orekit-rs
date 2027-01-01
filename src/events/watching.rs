@@ -30,6 +30,8 @@ pub struct Watching<'a> {
     /// Whether the latest event stops the propagation.
     stopping: bool,
     live: Vec<Live<'a>>,
+    /// Where each was asked only for its sign lately, for the values in an error.
+    rough_at: Vec<[Option<(f64, State, Option<f64>)>; 3]>,
     /// What the filters of each remember of values with derivatives.
     sieves: Vec<Vec<Sieve>>,
     /// Optional limit on consecutive zeros, for the same stopping rule as FreeEventParity.patient.
@@ -51,7 +53,7 @@ impl<'a> Watching<'a> {
     /// events; the results are the same without it.
     pub fn new(scene: &'a Scene<'a>, rough: Option<&'a Scene<'a>>, detectors: &'a [Detector]) -> Result<Self, Error> {
         for d in detectors { d.check(false)?; }
-        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, end: f64::INFINITY, own: Frame::Gcrf, seen: None, orbits: true, stopping: false, live: Vec::new(), sieves: Vec::new(), zeros: None,
+        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, end: f64::INFINITY, own: Frame::Gcrf, seen: None, orbits: true, stopping: false, live: Vec::new(), rough_at: Vec::new(), sieves: Vec::new(), zeros: None,
             skies: [Epoch::J2000; 3].map(|d| [Sky::new(d), Sky::new(d)]), oldest: 0, broken: Broken::new(), ignored: Broken::new(), turned: None, alone: None })
     }
 
@@ -76,6 +78,7 @@ impl<'a> Watching<'a> {
         self.end = if forward { f64::INFINITY } else { f64::NEG_INFINITY };
         self.live = self.detectors.iter().map(|d| Live::new(&d.measure, forward, None)).collect();
         self.sieves = self.detectors.iter().map(|d| Sieve::around(&d.measure, forward)).collect();
+        self.rough_at = vec![[None; 3]; self.detectors.len()];
         self.found.clear();
         self.increased.clear();
         self.broken.take();
@@ -159,8 +162,16 @@ impl<'a> Watching<'a> {
         let g = live[k].value(&View { frozen, ..view });
         if g.abs() > 0.0 && self.ignored.get().is_none() {
             if let Some((_, counts)) = &mut self.zeros { counts[k] = 0; }
+            let [_, older, old] = self.rough_at[k];
+            self.rough_at[k] = [older, old, Some((t, *y, a))];
             Some(g)
         } else { None }
+    }
+
+    /// The true value where `sign` gave another one lately.
+    pub(crate) fn exact(&mut self, k: usize, t: f64) -> Option<f64> {
+        let (t, y, a) = self.rough_at.get(k)?.iter().rev().flatten().find(|asked| asked.0 == t).copied()?;
+        Some(self.value(k, self.start.shifted(t), &y, a))
     }
 
     pub(crate) fn max_check(&mut self, k: usize, t: f64, y: &State, a: Option<f64>, variables: crate::propagation::Variables, state: &State) -> f64 {
@@ -199,7 +210,10 @@ impl<'a> Watching<'a> {
     pub(crate) fn until(&mut self, end: f64) { self.end = end; }
 
     /// After a change of the forces or the state, from where the propagation goes on at this time.
-    pub(crate) fn restart(&mut self, t: f64) { for l in &mut self.live { l.restart(self.end >= t); } }
+    pub(crate) fn restart(&mut self, t: f64) {
+        for l in &mut self.live { l.restart(self.end >= t); }
+        self.rough_at.fill([None; 3]);
+    }
 
     /// Notes where the propagation ended if an event stopped it.
     pub(crate) fn end(&mut self, t: f64) {

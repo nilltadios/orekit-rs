@@ -57,6 +57,7 @@ impl<P: Host<7>, const N: usize> Problem<N> for Loaded<'_, P, N> {
     fn events(&self) -> Vec<Event> { self.inner.events() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.inner.switch(event, t, first(y)) }
     fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.inner.sign(event, t, first(y)) }
+    fn exact(&mut self, event: usize, t: f64) -> Option<f64> { self.inner.exact(event, t) }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.inner.max_check(event, t, first(y)) }
     fn show(&mut self, slope: impl FnOnce() -> [f64; N]) { self.inner.show(|| *first(&slope())) }
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.inner.respond(event, first(y), action) }
