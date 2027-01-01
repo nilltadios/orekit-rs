@@ -1,5 +1,6 @@
 //! Mean elements on their way with a handler of steps, as Orekit shows them (`DSSTPropagator`).
 use crate::errors::Error;
+use crate::orbits::{argument::solvable, not_closed, smooth::{no_argument, Origin}};
 use super::course::Course;
 use super::osculating::{converted, high_enough, Slots, Terms, SEARCH};
 use super::{Auxiliary, Averaged, Forces, Motion, Orbit, Partials, State};
@@ -65,9 +66,11 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
             let date = from.shifted(t);
             // there must be a mean orbit too, also where a search goes far beyond a short step
             // nor can the terms be added where Kepler's equation has no solution
-            let y = if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { [f64::NAN; 7] } else { of_kind(date, y) };
+            let (open, mean) = (short && y[1] * y[1] + y[2] * y[2] >= 1.0, y);
+            let y = if open { [f64::NAN; 7] } else { of_kind(date, y) };
             let y = if y[5].is_nan() { [f64::NAN; 7] } else { y };
-            see(date, &y, slope, turned, beside)
+            see(date, &y, slope, turned, beside).map_err(|why| if open { not_closed("EquinoctialOrbit") }
+                else if short && y[0].is_nan() && !mean[5].is_nan() && !solvable(mean[1], mean[2], mean[5]) { no_argument(Origin::Longitude) } else { why })
         };
         carry(course, freight, &show, handler, watch, from, &y, end, Pace::By(steps), keep).and_then(|(done, mut course, landed)| {
             let recording = course.recording.take();

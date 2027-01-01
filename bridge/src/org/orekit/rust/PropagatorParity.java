@@ -246,8 +246,9 @@ public final class PropagatorParity {
                 if (number != 8 && number != 11 && !data) log.cut(before);
                 // handlers that heard of a beginning which the port refuses stay at work in Orekit, so that others which join them hear of it too
                 else if (log.lost >= 0) { log.cut(log.lost); stopped = true; }
-                // the port has an error of its own for a start without end
-                log.failed(endless && kind.integrates() ? new IllegalStateException(e.toString()) : e);
+                // the port has an error of its own for a start without end, but an ephemeris that was kept says so in Orekit too
+                boolean said = e instanceof OrekitIllegalArgumentException x && x.getSpecifier() == OrekitMessages.CANNOT_START_PROPAGATION_FROM_INFINITY;
+                log.failed(endless && kind.integrates() && !said ? new IllegalStateException(e.toString()) : e);
                 refused++;
                 // Orekit goes on after a state that is not a number, and the port does not
                 if (ends && NOT_NUMBERS.equals(e.getMessage())) p = null;

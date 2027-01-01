@@ -476,6 +476,8 @@ pub(super) fn converted(averaged: &mut Averaged, date: Epoch, given: Orbit, mass
     let longitude = given.longitude(Anomaly::True);
     if longitude.is_nan() { return Err(smooth::no_argument(Origin::Longitude)); }
     let Equinoctial { a, ex, ey, hx, hy, .. } = given.0;
+    // an orbit made of a position and a velocity may be open by a rounding error, which Orekit does not notice: its first terms are not numbers
+    if ex * ex + ey * ey >= 1.0 && averaged.has_terms() { return Err(smooth::no_argument(Origin::Longitude)); }
     let (for_e, for_h) = (tolerance * (1.0 + hypot(ex, ey)), tolerance * (1.0 + hypot(hx, hy)));
     let limits = [tolerance * a.abs(), for_e, for_e, for_h, for_h, tolerance * PI];
     let mut elements = [a, ex, ey, hx, hy, longitude];
