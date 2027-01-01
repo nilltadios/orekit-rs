@@ -92,3 +92,5 @@
 ["src/propagator/formula.rs", "self.own.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: if a <= b { [a, b] } else", "self.own.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: if a < b { [a, b] } else", "Where both dates are the same, either order is the same span."]
 ["src/dsst/zonal.rs", "(middle..=most.min(top - 1)).flat_map(|s|", "(middle..=most.min(top)).flat_map(|s|", "For s = top there is no n from s + 1 to top, so the longer range adds nothing."]
 ["src/dsst/field.rs", "{ 0.0 }).collect()).collect();", "{ 1.0 }).collect()).collect();", "Coefficients of a higher order than the field has are never read: all loops go over m up to the order only."]
+["src/parameters/joined.rs", "self.all[id].group.unwrap_or(0);", "self.all[id].group.unwrap_or(1);", "It is asked only for parameters in a list, which are the common ones of a group, and for the common one of another group: they always have a group."]
+["src/estimation.rs", "self.changed(&[], 0,", "self.changed(&[], 1,", "There are no timings here, so that it does not matter for which satellite they are asked."]

@@ -29,7 +29,7 @@ Needs 8 GB of memory."""
 import collections, functools, hashlib, itertools, json, os, re, shutil, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
-FOLDER, LIST, RESULTS = "target/small-errors", "tools/small-errors.jsonl", "tools/small-errors-results.txt"
+FOLDER, LIST, RESULTS = os.environ.get("FOLDER", "target/small-errors"), "tools/small-errors.jsonl", "tools/small-errors-results.txt"
 SAME = "tools/small-errors-same.jsonl"
 # the compiler needs 6 GB for a thousand
 BATCH = 1000
