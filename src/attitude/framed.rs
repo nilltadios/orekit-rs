@@ -149,8 +149,11 @@ impl Framed {
                 sky.turned(motion.shifted(elapsed), *frame, to, start.shifted(elapsed))?
             }
             Self::Local { inertial, axes, offset } => sky.local(*axes, satellite, *inertial, date, to)?.turned(*offset),
-            Self::Spinning { axis, .. } if axis.norm() == 0.0 => return Err(Hipparchus::ZeroNormForRotationAxis.into()),
-            Self::Spinning { base, start, axis, rate } => spinning(base.motion(sky, satellite, date, to)?, *axis, *rate, date.since(*start)),
+            Self::Spinning { base, start, axis, rate } => {
+                let base = base.motion(sky, satellite, date, to)?;
+                if axis.norm() == 0.0 { return Err(Hipparchus::ZeroNormForRotationAxis.into()); }
+                spinning(base, *axis, *rate, date.since(*start))
+            }
             Self::Ground(law) => law.motion(sky, satellite, date, to)?,
             Self::Celestial { frame, body, sky: phase, pointing, phasing } => {
                 let (satellite, body) = (sky.state(satellite, date, *frame)?, sky.mark(body, date, *frame)?);
@@ -190,10 +193,10 @@ impl Framed {
                 let s = sky.along(*axes, satellite, *inertial, date)?;
                 next(next(sky.axes(to, *inertial, date)?, axes.rotation(s.position, s.velocity)), *offset)
             }
-            Self::Spinning { axis, .. } if axis.norm() == 0.0 => return Err(Hipparchus::ZeroNormForRotationAxis.into()),
             Self::Spinning { base, start, axis, rate } => {
-                let turn = Rotation::from_axis_angle(*axis, rate * date.since(*start), Convention::FrameTransform);
-                next(base.rotation(sky, satellite, date, to)?, turn)
+                let base = base.rotation(sky, satellite, date, to)?;
+                if axis.norm() == 0.0 { return Err(Hipparchus::ZeroNormForRotationAxis.into()); }
+                next(base, Rotation::from_axis_angle(*axis, rate * date.since(*start), Convention::FrameTransform))
             }
             Self::Ground(law) => law.rotation(sky, satellite, date, to)?,
             Self::Celestial { frame, body, sky: phase, pointing, phasing } => {

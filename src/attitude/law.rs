@@ -4,7 +4,7 @@ use super::framed::{Framed, Moving, Sky};
 use super::{aligned, no_axes, celestial, compensated, facing, span, spinning, steered, Attitude, Direction, Motion, State, Target, TorqueFree};
 use crate::bodies::Body;
 use crate::ellipsoid::Ellipsoid;
-use crate::errors::{Error, Orekit};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::frames::{Frame, Spin, Tree};
 use crate::lof::Lof;
 use crate::math::{Convention, Rotation, Vector3};
@@ -104,7 +104,11 @@ impl Law {
                 axes.rate = axes.rate + none;
                 axes.turned(*offset)
             }
-            Self::Spinning { base, start, axis, rate } => spinning(base.motion(date, around)?, *axis, *rate, date.since(*start)),
+            Self::Spinning { base, start, axis, rate } => {
+                let base = base.motion(date, around)?;
+                if axis.norm() == 0.0 { return Err(Hipparchus::ZeroNormForRotationAxis.into()); }
+                spinning(base, *axis, *rate, date.since(*start))
+            }
             Self::Towards(target, yaw) => {
                 let (s, earth) = (around.satellite()?, around.earth());
                 let target = target.state(s, earth)?;
@@ -141,8 +145,9 @@ impl Law {
         Ok(match self {
             Self::Local(axes, offset) => { let s = along(*axes, around)?; Attitude::Local(*axes, *offset).rotation(s.position, s.velocity, || Rotation::IDENTITY) }
             Self::Spinning { base, start, axis, rate } => {
-                let turn = Rotation::from_axis_angle(*axis, rate * date.since(*start), Convention::FrameTransform);
-                base.rotation(date, around)?.compose(turn, Convention::FrameTransform)
+                let base = base.rotation(date, around)?;
+                if axis.norm() == 0.0 { return Err(Hipparchus::ZeroNormForRotationAxis.into()); }
+                base.compose(Rotation::from_axis_angle(*axis, rate * date.since(*start), Convention::FrameTransform), Convention::FrameTransform)
             }
             Self::Towards(target, _) => {
                 let (s, q) = (around.satellite()?, around.earth().rotation);
