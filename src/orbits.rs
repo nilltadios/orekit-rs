@@ -181,6 +181,8 @@ pub trait Elements: Copy {
     }
     /// The same orbit `dt` seconds later, with the kind of angle Orekit then uses.
     fn shifted(&self, mu: f64, dt: f64) -> Self;
+    /// What Orekit says if its search for the angle that belongs to a mean one has no result.
+    fn unsolved() -> Error;
     fn response(&self, mu: f64) -> Response;
     /// Partial derivatives with this kind of angle, given the position and velocity of these elements.
     fn jacobian(&self, kind: Anomaly, mu: f64, p: Vector3, v: Vector3) -> Partials;
@@ -284,6 +286,7 @@ fn axes([(sr, cr), (sp, cp), (si, ci)]: [(f64, f64); 3]) -> [Vector3; 2] {
 }
 
 impl Elements for Keplerian {
+    fn unsolved() -> Error { smooth::no_hyperbola() }
     fn converted(p: Vector3, v: Vector3, mu: f64) -> Result<(Self, [Vector3; 2]), Error> { Ok((Self::from_cartesian_orbit(p, v, mu, Anomaly::Eccentric)?, [p, v])) }
     fn new([a, e, i, perigee, node, anomaly]: [f64; 6], kind: Anomaly) -> Self { Self { a, e, i, perigee, node, anomaly, kind } }
     fn elements(&self) -> [f64; 6] { [self.a, self.e, self.i, self.perigee, self.node, self.anomaly] }

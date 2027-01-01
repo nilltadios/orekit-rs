@@ -1,4 +1,5 @@
 //! Circular elements, regular for circular orbits that are not equatorial.
+use super::smooth::{no_argument, Origin};
 use super::{argument, orbit::is_fall, mean_motion, not_closed, Anomaly, Elements, Equinoctial, Keplerian, Partials, Response};
 use crate::errors::{Error, Hipparchus};
 use crate::frames::dual::Dual;
@@ -137,6 +138,7 @@ impl From<&Circular> for Equinoctial {
 }
 
 impl Elements for Circular {
+    fn unsolved() -> Error { no_argument(Origin::Latitude) }
     fn new([a, ex, ey, i, node, latitude]: [f64; 6], kind: Anomaly) -> Self { Self { a, ex, ey, i, node, latitude, kind } }
     fn elements(&self) -> [f64; 6] { [self.a, self.ex, self.ey, self.i, self.node, self.latitude] }
     fn check(&self) -> Result<(), Error> { if self.ex * self.ex + self.ey * self.ey >= 1.0 { Err(not_closed("CircularOrbit")) } else { Ok(()) } }

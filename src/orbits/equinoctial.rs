@@ -1,4 +1,5 @@
 //! Equinoctial elements, regular for circular and equatorial orbits (except retrograde equatorial ones).
+use super::smooth::{no_argument, Origin};
 use super::{argument, orbit::is_fall, mean_motion, not_closed, Anomaly, Elements, Keplerian, Partials, Response};
 use crate::errors::{Error, Hipparchus};
 use crate::math::fast::{atan2, sin_cos, tan};
@@ -98,6 +99,7 @@ impl Equinoctial {
 }
 
 impl Elements for Equinoctial {
+    fn unsolved() -> Error { no_argument(Origin::Longitude) }
     fn new([a, ex, ey, hx, hy, longitude]: [f64; 6], kind: Anomaly) -> Self { Self { a, ex, ey, hx, hy, longitude, kind } }
     fn elements(&self) -> [f64; 6] { [self.a, self.ex, self.ey, self.hx, self.hy, self.longitude] }
     fn check(&self) -> Result<(), Error> { if self.ex * self.ex + self.ey * self.ey >= 1.0 { Err(not_closed("EquinoctialOrbit")) } else { Ok(()) } }

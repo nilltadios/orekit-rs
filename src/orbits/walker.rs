@@ -40,7 +40,10 @@ impl Walker {
     /// compute that of the first of the slots built around a reference, which is the reference itself.
     pub fn orbit<E: Elements>(&self, known: Slot, orbit: &E, mu: f64, slot: Slot) -> Result<(E, State), Error> {
         let shifted = orbit.shifted(mu, self.delay(known, slot, orbit.elements()[0], mu));
-        let [p, v] = self.turned(known, slot, shifted.position_velocity(mu));
+        let place = shifted.position_velocity(mu);
+        // a hyperbola has no period, so that its satellites are infinitely far apart
+        if place.0.x.is_nan() { return Err(E::unsolved()); }
+        let [p, v] = self.turned(known, slot, place);
         E::converted(p, v, mu)
     }
 

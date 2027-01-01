@@ -253,6 +253,10 @@ impl Source<'_> {
         }
     }
 
+    /// An error if it is a grid, a table or the weather that has no answer there.
+    #[cold]
+    pub(crate) fn exists(&self, a: &Arrival, elevation: f64) -> Result<(), Error> { self.field_delay(&a.still(), 0.0.into(), elevation.into()).map(|_| ()) }
+
     /// The delays with derivatives, next to which Orekit rounds in another way. An error south of a grid, outside a table and above 99 degrees Celsius with the steam table.
     pub fn field_delay<T: Scalar>(&self, a: &FieldArrival<T>, azimuth: T, elevation: T) -> Result<Delay<T>, Error> {
         let (zenith, factors, gradients) = match self {
@@ -289,6 +293,14 @@ impl Source<'_> {
 }
 
 impl ZenithDelay<'_> {
+    /// An error if it is a grid, a table or the weather that has no answer there.
+    #[cold]
+    pub(crate) fn exists(&self, a: &Arrival, elevation: f64) -> Result<(), Error> {
+        let a = &a.still();
+        self.hydrostatic.field_at(a)?;
+        self.factors.field_at(a, elevation.into()).map(|_| ())
+    }
+
     pub fn delay(&self, a: &Arrival, elevation: f64) -> Delay {
         let dry = self.hydrostatic.hydrostatic(a);
         let wet = self.delay - dry;

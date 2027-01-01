@@ -170,7 +170,7 @@ fn transition(orbit: &Orbit, variables: Variables, dt: f64) -> Result<Matrix6, E
         Variables::Equinoctial(_) if why.is(Orekit::HyperbolicOrbitNotHandledAs) => not_closed("FieldEquinoctialOrbit"),
         _ => why,
     };
-    let same = orbit.convert(variables).map_err(open)?;
+    let same = orbit.convert(variables)?;
     let mut values = same.values;
     if let Some(kind) = variables.angle() { values[5] = same.angle_alone(kind)?; }
     Orbit::new(variables, values, orbit.mu).map_err(open)?.transition(dt)

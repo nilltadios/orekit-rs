@@ -443,7 +443,7 @@ public final class GenerationParity {
         String failed = null;
         RustErrors.Error why = null;
         try (var arena = java.lang.foreign.Arena.ofConfined(); var models = EventParity.Models.of(t.ctx, arena, others)) {
-            got = RustGeneration.generate(new RustEvents.Scene(t.ctx, EventParity.earth, t.planets).with(models.fleet()), settings, jobs, clocks, plans, seeds);
+            got = RustGeneration.generate(new RustEvents.Scene(t.ctx, EventParity.earth, t.planets).with(models.fleet()).with(magnetic), settings, jobs, clocks, plans, seeds);
         } catch (Failed e) { failed = e.getMessage(); why = e.reason == -1 ? RustErrors.last(t.ctx, "x") : null; }
         if (want == null && got != null) throw new Unexpected(thrown);
         // where Orekit fails for another reason before it gets to the endless dates, the port refuses these
@@ -464,6 +464,9 @@ public final class GenerationParity {
         return new Result(want.size() == got.size() ? null : where + ": java has " + want.size() + ", rust " + got.size() + "; from " + from + " to " + to + "\n    last in Orekit " + want.stream().skip(FastMath.max(0, want.size() - 3)).map(x -> x.plan + " " + x.date).toList() + "\n    last in Rust " + got.stream().skip(FastMath.max(0, got.size() - 3)).map(x -> x.plan() + " " + x.date()).toList(), want.size(), null);
     }
 
+    /** Models of the magnetic field for detectors. */
+    private static List<RustMagneticField.Models> magnetic;
+
     /** One of the cases in exact numbers, which have negative ones, or a random one. */
     static Result numbered(Tools t, int i, AbsoluteDate epoch) throws Exception { return i == -2 ? takenBack(t) : i == -1 ? rounded(t) : one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); }
 
@@ -471,6 +474,7 @@ public final class GenerationParity {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 400, only = args.length > 1 ? Integer.parseInt(args[1]) : -1;
         Path data = Setup.orekitData();
         EventParity.frames();
+        magnetic = EventParity.magnetic();
         var ts = TimeScalesFactory.getTimeScales();
         TimeScale[] scales = {ts.getTAI(), ts.getTT(), ts.getTDB(), ts.getTCG(), ts.getTCB(), ts.getGPS(), ts.getBDT(), ts.getUTC(), new ExactEarth(false).ut1};
         long bad = 0;

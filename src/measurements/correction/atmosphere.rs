@@ -156,7 +156,18 @@ impl Path<'_> {
             Medium::Zenith(spans, others) => zenith(spans, others, there.date)?.0.delay(&arrival, elevation),
             Medium::Ionosphere(..) => return Err(no_medium()),
         }.slant;
+        if (dry + wet).is_nan() { self.exists(&arrival, elevation)?; }
         Ok(Some(dry + wet))
+    }
+
+    /// Why a delay is none, if its model has no answer for this station.
+    #[cold]
+    fn exists(&self, arrival: &Arrival, elevation: f64) -> Result<(), Error> {
+        match self.medium {
+            Medium::Troposphere(source) => source.exists(arrival, elevation),
+            Medium::Zenith(spans, others) => zenith(spans, others, arrival.date)?.0.exists(arrival, elevation),
+            Medium::Ionosphere(..) => Ok(()),
+        }
     }
 
     /// The same with its derivatives, and that for a number with it.
@@ -176,7 +187,7 @@ impl Path<'_> {
         if elevation.v <= 0.0 && dt == 0.0 { return Ok(None); }
         let [latitude, longitude, altitude] = geodetic::coordinates(ellipsoid, V::from(if dt == 0.0 { *origin } else { self.origin(orbit.date.date) }).0).map(|x: G| x.v);
         let arrival = self.arrival(date, Geodetic { latitude, longitude, altitude });
-        Ok(Some(match self.medium {
+        let (delay, by) = match self.medium {
             Medium::Troposphere(source) => (source.slant_with_derivatives(&arrival, if source.needs_azimuth() { azimuth(local) } else { number(0.0) }, elevation), (None, 0.0)),
             Medium::Zenith(spans, others) => {
                 let (model, found) = zenith(spans, others, date)?;
@@ -184,7 +195,9 @@ impl Path<'_> {
                 (delay, (found, by_zenith))
             }
             Medium::Ionosphere(..) => return Err(no_medium()),
-        }))
+        };
+        if delay.v.is_nan() { self.exists(&arrival, elevation.v)?; }
+        Ok(Some((delay, by)))
     }
 
     /// Where the station is on the Earth. Orekit takes the weather and the height for the later delay from where it was first.

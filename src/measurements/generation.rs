@@ -1,8 +1,8 @@
 //! Simulated measurements: what satellites on numerical orbits would be measured at, as by `Generator` with its schedulers and builders.
 use super::links::trace;
 use super::passage::passage;
-use super::{measure_link_corrected, Clock, Correction, Corrections, Kind, Link, Satellite};
-use crate::errors::Error;
+use super::{measure_link_corrected, Clock, Correction, Corrections, Kind, Link, OneWay, Satellite};
+use crate::errors::{Error, Hipparchus};
 use crate::estimation::Quantity;
 use crate::events::{Change, Detector, Scene, Watching};
 use crate::frames::Earth;
@@ -318,8 +318,12 @@ fn left<'a>(earth: &Earth, sight: &Sight, at: impl Fn(usize) -> Satellite<'a>, d
 fn value<'a>(earth: &Earth, Part { sight, corrections, noise }: &Part, at: impl Fn(usize) -> Result<Satellite<'a>, Error>, date: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Result<Vec<f64>, Error> {
     let mut values = match sight {
         Sight::One(i, quantity) => quantity.value(earth, &at(*i)?, date, Corrections { all: corrections, others: &[] })?[..quantity.width()].to_vec(),
-        // satellites that Orekit confuses can be at one place, and there is no direction to itself
-        Sight::Two([a, b], link) => vec![measure_link_corrected(*link, [&at(*a)?, &at(*b)?], date, corrections).and_then(|v| if v.is_nan() { Err(confused()) } else { Ok(v) })?],
+        // satellites that Orekit confuses can be at one place, and there is no direction to itself, which only a rate asks for
+        Sight::Two([a, b], link) => vec![measure_link_corrected(*link, [&at(*a)?, &at(*b)?], date, corrections).and_then(|v| match link {
+            _ if !v.is_nan() => Ok(v),
+            Link::OneWay(OneWay::RangeRate) => Err(Hipparchus::CannotNormalizeAZeroNormVector.into()),
+            _ => Err(confused()),
+        })?],
     };
     if let Some(Noise { errors, source }) = noise { for (v, error) in values.iter_mut().zip(errors.draw(|| random(*source))) { *v += error; } }
     Ok(values)
