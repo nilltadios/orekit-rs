@@ -1,6 +1,8 @@
 //! Lambert's problem with all settings, and how its solutions change with the boundaries.
-use crate::lambert::{jacobian, Lambert, Path, Refused, Search, Shape};
+use crate::errors::Error;
+use crate::lambert::{jacobian, Lambert, Path, Search, Shape};
 use crate::math::Vector3;
+use super::errors::keep;
 use super::slice;
 
 /// Two positions (m), the time of flight (s) and how to look for solutions.
@@ -17,17 +19,17 @@ pub struct LambertIn {
 #[repr(C)]
 pub struct LambertOut { velocities: [Vector3; 2], revolutions: i32, path: i32, shape: i32, unused: i32 }
 
-/// The solutions of one problem, of which `room` are written. Returns their number, -1 if there are none because a search fails or the positions are aligned with the
-/// centre, and -2 - n if at most n revolutions are possible and more were wanted.
+/// The solutions of one problem, of which `room` are written. Returns their number, or -1 with the error kept for
+/// `orekit_rs_last_error`.
 /// # Safety
 /// `out` must have room for `room` solutions.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_lambert_solutions(problem: &LambertIn, room: usize, out: *mut LambertOut) -> i64 {
     let &LambertIn { mu, positions, time, absolute, relative, most, posigrade, revolutions } = problem;
-    let Some(l) = Lambert::searching(Search { most, absolute, relative }, mu, posigrade != 0, positions, time) else { return -1 };
+    let failed = |why: Error| { keep(why); -1 };
+    let l = match Lambert::searching(Search { most, absolute, relative }, mu, posigrade != 0, positions, time) { Ok(l) => l, Err(why) => return failed(why) };
     match l.solutions(u32::try_from(revolutions).ok()) {
-        Err(Refused::NotConverged) => -1,
-        Err(Refused::TooManyRevolutions { most }) => -2 - most as i64,
+        Err(why) => failed(why),
         Ok(all) => {
             let shape = match l.shape() { Shape::Ellipse => 0, Shape::Parabola => 1, Shape::Hyperbola => 2 };
             for (o, t) in unsafe { slice::from_raw_parts_mut(out, room) }.iter_mut().zip(&all) {
@@ -39,10 +41,10 @@ pub unsafe extern "C" fn orekit_rs_lambert_solutions(problem: &LambertIn, room: 
     }
 }
 
-/// The derivatives of the velocities at both ends by the dates and positions there, by rows; see [`jacobian`]. Returns 1 if there are none.
+/// The derivatives of the velocities at both ends by the dates and positions there, by rows; see [`jacobian`]. Returns 1 with the error kept if there are none.
 /// # Safety
 /// `start` must point to a position and a velocity, and `out` to 48 doubles.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_lambert_jacobian(mu: f64, start: &[Vector3; 2], time: f64, out: &mut [[f64; 8]; 6]) -> i32 {
-    jacobian(mu, start[0], start[1], time).map_or(1, |j| { *out = j; 0 })
+    match jacobian(mu, start[0], start[1], time) { Ok(j) => { *out = j; 0 } Err(why) => { keep(why); 1 } }
 }

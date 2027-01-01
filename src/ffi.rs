@@ -789,10 +789,10 @@ pub unsafe extern "C" fn orekit_rs_lambert(mu: f64, posigrade: i32, revolutions:
         out.fill([f64::NAN; 6]);
         let mut found = 0;
         for (p, out) in problems.iter().zip(out.chunks_exact_mut(slots)) {
-            let Some(l) = Lambert::new(mu, posigrade != 0, Vector3::new(p[0], p[1], p[2]), Vector3::new(p[3], p[4], p[5]), p[6]) else { continue };
+            let Ok(l) = Lambert::new(mu, posigrade != 0, Vector3::new(p[0], p[1], p[2]), Vector3::new(p[3], p[4], p[5]), p[6]) else { continue };
             let more = (1..=revolutions.min(l.max_revolutions())).flat_map(|k| l.with_revolutions(k));
             for (o, t) in out.iter_mut().zip(std::iter::once(l.direct()).chain(more)) {
-                let Some(t) = t else { continue };
+                let Ok(t) = t else { continue };
                 *o = [t.start.x, t.start.y, t.start.z, t.end.x, t.end.y, t.end.z];
                 found += 1;
             }

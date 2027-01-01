@@ -1,5 +1,6 @@
 //! Lambert's problem: the two-body orbits joining two positions in a given time (Izzo's method, 2014).
 use crate::control::Lu;
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::math::fast::{acos, asinh, exp, log, pow, powi};
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::Vector3;
@@ -22,10 +23,6 @@ pub enum Path { Low, High, MinimumEnergy }
 /// What kind of orbit joins the positions without a full revolution.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape { Ellipse, Parabola, Hyperbola }
-
-/// Why there are no solutions.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Refused { TooManyRevolutions { most: u32 }, NotConverged }
 
 /// One solution: velocities at both ends, and the full revolutions in between.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,20 +64,20 @@ fn series(z: f64) -> f64 {
 
 impl Lambert {
     /// Transfer from `p1` to `p2` in `dt` seconds, which may be negative. `posigrade` orbits have a positive z component
-    /// of angular momentum. None if the positions are aligned with the centre or the setup does not converge.
-    pub fn new(mu: f64, posigrade: bool, p1: Vector3, p2: Vector3, dt: f64) -> Option<Self> { Self::searching(Search::default(), mu, posigrade, [p1, p2], dt) }
+    /// of angular momentum. An error if the positions are aligned with the centre or the setup does not converge.
+    pub fn new(mu: f64, posigrade: bool, p1: Vector3, p2: Vector3, dt: f64) -> Result<Self, Error> { Self::searching(Search::default(), mu, posigrade, [p1, p2], dt) }
 
     /// The same with other limits of the searches.
-    pub fn searching(search: Search, mu: f64, posigrade: bool, [p1, p2]: [Vector3; 2], dt: f64) -> Option<Self> {
+    pub fn searching(search: Search, mu: f64, posigrade: bool, [p1, p2]: [Vector3; 2], dt: f64) -> Result<Self, Error> {
         let r = [p1.norm(), p2.norm()];
         let distance = (p2 - p1).norm();
         let s = (r[0] + r[1] + distance) / 2.0;
         let tau = (2.0 * mu / (s * s * s)).sqrt() * dt;
         // not where it vanishes next to positions of 1e100 m
-        if tau < 0.0 { return Some(Self { backward: true, ..Self::searching(search, mu, posigrade, [p2, p1], -dt)? }); }
+        if tau < 0.0 { return Ok(Self { backward: true, ..Self::searching(search, mu, posigrade, [p2, p1], -dt)? }); }
         let radial = [p1.normalize(), p2.normalize()];
         let normal = radial[0].cross(radial[1]);
-        if normal.norm() == 0.0 { return None; }
+        if r[0] == 0.0 || r[1] == 0.0 || normal.norm() == 0.0 { return Err(Hipparchus::CannotNormalizeAZeroNormVector.into()); }
         let normal = normal.normalize();
         let mut sigma = (1.0 - crate::math::fast::min(1.0, distance / s)).sqrt();
         let mut along = if normal.z < 0.0 {
@@ -104,7 +101,7 @@ impl Lambert {
         };
         let n = l.max_revolutions;
         if n > 0 && tau < tau_min_energy + n as f64 * PI && l.shortest_time(n)? > tau { l.max_revolutions -= 1; }
-        Some(l)
+        Ok(l)
     }
 
     pub fn max_revolutions(&self) -> u32 { self.max_revolutions }
@@ -114,29 +111,31 @@ impl Lambert {
 
     /// All solutions, or those with this many full revolutions: the direct one, then the low and the high path for each number. If the search for one of them fails there
     /// are none. As in Orekit (F409) a negative time of flight gives all of them, whatever number is asked for.
-    pub fn solutions(&self, revolutions: Option<u32>) -> Result<Vec<Transfer>, Refused> {
+    pub fn solutions(&self, revolutions: Option<u32>) -> Result<Vec<Transfer>, Error> {
         let turns = match revolutions.filter(|_| !self.backward) {
-            Some(n) if n > self.max_revolutions => return Err(Refused::TooManyRevolutions { most: self.max_revolutions }),
+            Some(n) if n > self.max_revolutions => return self.not_possible(n),
             Some(n) => n..=n,
             None => 0..=self.max_revolutions,
         };
-        let found: Option<Vec<_>> = turns.flat_map(|n| if n == 0 { vec![self.direct()] } else { self.with_revolutions(n).to_vec() }).collect();
-        found.ok_or(Refused::NotConverged)
+        turns.flat_map(|n| if n == 0 { vec![self.direct()] } else { self.with_revolutions(n).into() }).collect()
     }
 
-    /// The transfer without a full revolution. None if the search does not converge.
-    pub fn direct(&self) -> Option<Transfer> { self.transfer(self.guess(), 0, self.shortest) }
+    /// The transfer without a full revolution. An error if the search does not converge.
+    pub fn direct(&self) -> Result<Transfer, Error> { self.transfer(self.guess(), 0, self.shortest) }
 
     /// The low and the high path with 1 to `max_revolutions()` revolutions.
-    pub fn with_revolutions(&self, n: u32) -> [Option<Transfer>; 2] {
-        if n == 0 || n > self.max_revolutions { return [None; 2]; }
+    pub fn with_revolutions(&self, n: u32) -> [Result<Transfer, Error>; 2] {
+        if n == 0 || n > self.max_revolutions { return [0; 2].map(|_| self.not_possible(n)); }
         let turns = n as f64 * PI;
         let bound = |ratio: f64| { let p = pow(ratio, 2.0 / 3.0); (p - 1.0) / (p + 1.0) };
         let (a, b) = (bound((turns + PI) / (8.0 * self.tau)), bound((8.0 * self.tau) / turns));
         [self.transfer(a.max(b), n, Path::Low), self.transfer(a.min(b), n, Path::High)]
     }
 
-    fn transfer(&self, guess: f64, revolutions: u32, path: Path) -> Option<Transfer> {
+    #[cold]
+    fn not_possible<T>(&self, revolutions: u32) -> Result<T, Error> { Err(Error::new(Orekit::LambertInvalidNumberOfRevolutions, [revolutions.into(), self.max_revolutions.into()])) }
+
+    fn transfer(&self, guess: f64, revolutions: u32, path: Path) -> Result<Transfer, Error> {
         let x = self.find(guess, revolutions)?;
         let (y, sigma) = (self.y(x), self.sigma);
         let (minus, plus) = (sigma * y - x, sigma * y + x);
@@ -144,7 +143,7 @@ impl Lambert {
         let v = [self.gamma * (minus - self.rho * plus), -self.gamma * (minus + self.rho * plus)];
         let velocity = |i: usize| self.radial[i].scale(v[i] / self.r[i]) + self.along[i].scale(transverse / self.r[i]);
         let (start, end) = if self.backward { (velocity(1), velocity(0)) } else { (velocity(0), velocity(1)) };
-        Some(Transfer { revolutions, path, start, end })
+        Ok(Transfer { revolutions, path, start, end })
     }
 
     fn guess(&self) -> f64 {
@@ -181,45 +180,45 @@ impl Lambert {
     }
 
     /// Householder iteration for the x whose time of flight is `tau`.
-    fn find(&self, mut x: f64, revolutions: u32) -> Option<f64> {
+    fn find(&self, mut x: f64, revolutions: u32) -> Result<f64, Error> {
         for _ in 0..self.search.most {
             let (f, derivatives) = self.time(x, self.y(x), revolutions as f64 * PI, self.tau);
             let [d1, d2, d3] = derivatives(f + self.tau);
             let next = x - f * ((d1 * d1 - (f * d2 / 2.0)) / (d1 * (d1 * d1 - f * d2) + (d3 * f * f / 6.0)));
-            if (next - x).abs() < self.search.relative * x.abs() + self.search.absolute { return Some(next); }
-            if next.is_nan() { return None; }
+            if (next - x).abs() < self.search.relative * x.abs() + self.search.absolute { return Ok(next); }
+            if next.is_nan() { break; }
             x = next;
         }
-        None
+        Err(Error::new(Orekit::LambertHouseholderDidNotConverge, [self.search.most.into()]))
     }
 
     /// Shortest time of flight with `n` revolutions, by Halley iteration on the derivative.
-    fn shortest_time(&self, n: u32) -> Option<f64> {
+    fn shortest_time(&self, n: u32) -> Result<f64, Error> {
         let turns = n as f64 * PI;
         let mut x = 0.1;
         for _ in 0..self.search.most {
             let (t, derivatives) = self.time(x, self.y(x), turns, 0.0);
             let [d1, d2, d3] = derivatives(t);
             let next = x - 2.0 * d1 * d2 / (2.0 * d2 * d2 - d1 * d3);
-            if (next - x).abs() < self.search.relative * x.abs() + self.search.absolute { return Some(self.time(next, self.y(next), turns, 0.0).0); }
-            if next.is_nan() { return None; }
+            if (next - x).abs() < self.search.relative * x.abs() + self.search.absolute { return Ok(self.time(next, self.y(next), turns, 0.0).0); }
+            if next.is_nan() { break; }
             x = next;
         }
-        None
+        Err(Error::new(Orekit::LambertHouseholderDidNotConverge, [self.search.most.into()]))
     }
 }
 
 /// How the velocities at both ends (rows 1 to 3 and 4 to 6) of a transfer change with the date and position of the start (columns 1 to 4) and of the end. The transfer is
-/// given by its start and the time of flight. `None` if the motion cannot be computed or the positions do not determine the velocities.
-pub fn jacobian(mu: f64, position: Vector3, velocity: Vector3, dt: f64) -> Option<[[f64; 8]; 6]> {
+/// given by its start and the time of flight. An error if the motion cannot be computed or the positions do not determine the velocities.
+pub fn jacobian(mu: f64, position: Vector3, velocity: Vector3, dt: f64) -> Result<[[f64; 8]; 6], Error> {
     let (p, v) = (Triple::variables(5, position), Triple::variables(1, velocity));
     let dt = Gradient::<8>::variable(4, dt) - Gradient::variable(0, 0.0);
-    let (p2, v2) = kepler_ahead_by(p, v, Gradient::from(mu), |n| n * dt).ok()?;
+    let (p2, v2) = kepler_ahead_by(p, v, Gradient::from(mu), |n| n * dt)?;
     let unit = |k: usize| from_fn(|i| if i == k { 1.0 } else { 0.0 });
     let known = [unit(0), p.0[0].d, p.0[1].d, p.0[2].d, unit(4), p2.0[0].d, p2.0[1].d, p2.0[2].d];
-    let inverse = Lu::new(known, SINGULAR)?.solve(from_fn(unit));
+    let inverse = Lu::new(known, SINGULAR).ok_or(Hipparchus::SingularMatrix)?.solve(from_fn(unit));
     let wanted = [v.0[0].d, v.0[1].d, v.0[2].d, v2.0[0].d, v2.0[1].d, v2.0[2].d];
-    Some(wanted.map(|row| from_fn(|j| (0..8).fold(0.0, |sum, k| sum + row[k] * inverse[k][j]))))
+    Ok(wanted.map(|row| from_fn(|j| (0..8).fold(0.0, |sum, k| sum + row[k] * inverse[k][j]))))
 }
 
 /// Hipparchus' limit for a decomposition.

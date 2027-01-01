@@ -281,7 +281,7 @@ pub(crate) fn kepler_ahead<T: Real + Smooth>(p: Triple<T>, v: Triple<T>, mu: T, 
 pub(crate) fn kepler_ahead_by<T: Real + Smooth>(p: Triple<T>, v: Triple<T>, mu: T, ahead: impl Fn(T) -> T) -> Result<(Triple<T>, Triple<T>), Error> {
     let r = p.norm();
     let a = r / (-(r * v.norm_sq() / mu)).plus(2.0);
-    let open = a.value() < 0.0;
+    let open = !(a.value() >= 0.0);
     let size = if open { -a } else { a };
     let sigma = p.dot(v) / mu.sqrt();
     let c0 = (-(r / a)).plus(1.0);

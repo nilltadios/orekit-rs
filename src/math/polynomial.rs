@@ -90,8 +90,11 @@ impl Div for Complex {
     }
 }
 
+/// So many steps for all roots together are the most that Orekit takes.
+pub(crate) const MOST_STEPS: u32 = 100_000;
+
 /// All roots of a polynomial, whose coefficients start with the constant one, each searched from `initial`. `accuracy` is that of the
-/// roots, relative and absolute, and of the value. `None` after 100,000 steps.
+/// roots, relative and absolute, and of the value. `None` after [`MOST_STEPS`].
 pub fn roots<const N: usize>(coefficients: [f64; N], initial: f64, accuracy: f64) -> Option<Vec<Complex>> {
     let mut c = coefficients.map(Complex::real);
     let mut steps = 0;
@@ -137,7 +140,7 @@ fn root(c: &[Complex], initial: Complex, accuracy: f64, steps: &mut u32) -> Opti
             z = z - n / denominator;
         }
         *steps += 1;
-        if *steps > 100_000 { return None; }
+        if *steps > MOST_STEPS { return None; }
     }
 }
 

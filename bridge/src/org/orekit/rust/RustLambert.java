@@ -35,14 +35,13 @@ public final class RustLambert {
     public record Solution(int revolutions, LambertPathType path, LambertOrbitType orbit, Vector3D[] velocities) { }
 
     /** All solutions of one problem in the order of Orekit; none, and the reason why. @param most the highest number of revolutions if more were wanted, else -1 */
-    public record Solutions(List<Solution> found, int most) { }
 
     /**
      * LambertSolver.solve with any settings.
      * @param positions at the start and at the end (m)
      * @param revolutions the wanted number, or -1 for all
      */
-    public static Solutions solve(double mu, HouseholderParameters search, boolean posigrade, Vector3D[] positions, double time, int revolutions) {
+    public static List<Solution> solve(double mu, HouseholderParameters search, boolean posigrade, Vector3D[] positions, double time, int revolutions) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment in = arena.allocate(96, 8);
             Vector3D p = positions[0], q = positions[1];
@@ -61,7 +60,7 @@ public final class RustLambert {
                     all.add(new Solution(o.get(JAVA_INT, 48), new LambertPathType[] {LambertPathType.LOW_PATH, LambertPathType.HIGH_PATH, LambertPathType.MIN_ENERGY_PATH}[o.get(JAVA_INT, 52)],
                         LambertOrbitType.values()[o.get(JAVA_INT, 56)], new Vector3D[] {new Vector3D(v[0], v[1], v[2]), new Vector3D(v[3], v[4], v[5])}));
                 }
-                return new Solutions(n < 0 ? null : all, n < -1 ? (int) (-2 - n) : -1);
+                return n < 0 ? null : all;
             }
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }

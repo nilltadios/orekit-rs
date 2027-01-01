@@ -27,10 +27,11 @@ public final class LambertParity {
     }
 
     static final class Count {
-        long problems, solutions, few, lost, jacobians, noJacobian, values, bad;
+        long problems, solutions, lost, jacobians, noJacobian, values, bad;
         final Map<Object, Long> kinds = new TreeMap<>(Comparator.comparing(Object::toString));
         String first;
         void differ(String text) { if (bad++ == 0) first = text; }
+        void error(String about, RuntimeException java) { String difference = RustErrors.difference(java, null, "", false); if (difference != null) differ(about + ": " + difference); }
     }
 
     static boolean same(double[] a, double[] b) { return IntStream.range(0, a.length).allMatch(i -> MathParity.same(a[i], b[i])); }
@@ -57,26 +58,26 @@ public final class LambertParity {
             var conditions = new LambertBoundaryConditions(t, ends[0], t.shiftedBy(time), ends[1], null);
             var solver = new LambertSolver(mu, search);
             List<LambertSolution> want = null;
-            int most = -1;
+            RuntimeException thrown = null;
             try { want = turns < 0 ? solver.solve(posigrade, conditions) : solver.solve(posigrade, turns, conditions); }
-            catch (OrekitException e) { if (e.getSpecifier() == org.orekit.errors.OrekitMessages.LAMBERT_INVALID_NUMBER_OF_REVOLUTIONS) most = (int) e.getParts()[1]; }
-            catch (MathRuntimeException e) { }
+            catch (OrekitException | MathRuntimeException e) { thrown = e; }
             var got = RustLambert.solve(mu, search, posigrade, ends, time, turns);
             String about = "case " + i + ", " + time + " s, " + turns + " revolutions";
             synchronized (c) {
                 c.problems++;
-                if (want == null) { if (most >= 0) c.few++; else c.lost++; }
-                if ((want == null) != (got.found() == null) || most != got.most() || want != null && want.size() != got.found().size()) { c.differ(about + ": " + want + " and " + got); return; }
+                if (want == null) c.lost++;
+                if ((want == null) != (got == null) || want != null && want.size() != got.size()) { c.differ(about + ": " + want + " and " + got); return; }
+                if (want == null) { c.error(about, thrown); return; }
             }
-            if (want == null) return;
             for (int j = 0; j < want.size(); j++) {
                 LambertSolution a = want.get(j);
-                var b = got.found().get(j);
+                var b = got.get(j);
                 var v = a.getBoundaryVelocities();
                 boolean fine = a.getNRev() == b.revolutions() && a.getPathType() == b.path() && a.getOrbitType() == b.orbit() && a.getPosigrade() == posigrade
                     && same(v.getInitialVelocity().toArray(), b.velocities()[0].toArray()) && same(v.getTerminalVelocity().toArray(), b.velocities()[1].toArray());
                 double[] x = null;
-                try { x = Arrays.stream(solver.computeJacobian(conditions, v).getData()).flatMapToDouble(Arrays::stream).toArray(); } catch (OrekitException | MathRuntimeException e) { }
+                thrown = null;
+                try { x = Arrays.stream(solver.computeJacobian(conditions, v).getData()).flatMapToDouble(Arrays::stream).toArray(); } catch (OrekitException | MathRuntimeException e) { thrown = e; }
                 double[] y = RustLambert.jacobian(mu, ends[0], v.getInitialVelocity(), t.shiftedBy(time).durationFrom(t));
                 synchronized (c) {
                     c.solutions++; c.values += 6;
@@ -84,12 +85,14 @@ public final class LambertParity {
                     if (!fine) c.differ(about + ": " + a + " and " + b);
                     if (x == null) c.noJacobian++; else { c.jacobians++; c.values += 48; }
                     if ((x == null) != (y == null) || x != null && !same(x, y)) c.differ(about + ": derivatives " + Arrays.toString(x) + " and " + Arrays.toString(y));
+                    else if (x == null) c.error(about + ", derivatives", thrown);
                 }
             }
         });
-        System.out.printf("%s any settings: %,d problems, %,d solutions, none for %,d since they allow fewer revolutions and for %,d since a search fails; %,d matrices of derivatives, %,d refused; %,d values; %,d differ%n%s",
-            c.bad == 0 ? "PASS" : "FAIL", c.problems, c.solutions, c.few, c.lost, c.jacobians, c.noJacobian, c.values, c.bad, c.bad == 0 ? "" : "  first: " + c.first + "\n");
+        System.out.printf("%s any settings: %,d problems, %,d solutions, none for %,d; %,d matrices of derivatives, %,d refused; %,d values; %,d differ%n%s",
+            c.bad == 0 ? "PASS" : "FAIL", c.problems, c.solutions, c.lost, c.jacobians, c.noJacobian, c.values, c.bad, c.bad == 0 ? "" : "  first: " + c.first + "\n");
         System.out.println("INFO " + c.kinds);
+        System.out.println("     " + RustErrors.compared());
         return c.bad;
     }
 

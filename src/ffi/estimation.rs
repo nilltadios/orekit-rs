@@ -3,6 +3,7 @@ use super::maneuvers::{collect, Maneuver};
 use super::measurements::{some, Around, Effects, Measurement};
 use super::fields::{for_kind, Numbers, Results, Row};
 use super::frames::text;
+use super::errors::keep;
 use super::{dsst, forces, partials, Context, Job, Settings, Shared};
 use crate::dsst::Kind as Elements;
 use crate::ellipsoid::Ellipsoid;
@@ -405,7 +406,7 @@ pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settin
 pub struct Three { dates: [Epoch; 3], seen: [[f64; 3]; 3], observers: [[f64; 3]; 3], method: i32, posigrade: i32, revolutions: i32, unused: i32 }
 
 /// Position and velocity at the second date, for method 5 at the first one, for each of `n` triples, then three distances and the number of iterations of method 4; not
-/// numbers where there is no orbit.
+/// numbers where there is no orbit. Keeps the last error.
 /// # Safety
 /// `items` and `out` must point to `n` items each.
 #[unsafe(no_mangle)]
@@ -415,24 +416,24 @@ pub unsafe extern "C" fn orekit_rs_initial_orbits(mu: f64, n: usize, items: *con
         let (dates, seen, observers) = (item.dates, vectors(item.seen), vectors(item.observers));
         let mut more = [f64::NAN; 4];
         let orbit = match item.method {
-            0 => gibbs(mu, dates, seen),
-            1 => herrick_gibbs(mu, dates, seen),
+            0 => gibbs(mu, dates, seen).map(Some),
+            1 => herrick_gibbs(mu, dates, seen).map(Some),
             2 => laplace(mu, dates, seen, observers),
             3 => gauss(mu, dates, seen, observers),
-            5 => lambert(mu, [dates[0], dates[1]], [seen[0], seen[1]], item.posigrade != 0, item.revolutions.max(0) as u32),
+            5 => lambert(mu, [dates[0], dates[1]], [seen[0], seen[1]], item.posigrade != 0, item.revolutions.max(0) as u32).map(Some),
             _ => gooding(mu, dates, seen, observers, item.revolutions.max(0) as u32, item.posigrade != 0, &RangeGuess::USUAL).map(|f| {
                 let [a, b, c] = f.ranges;
                 more = [a, b, c, f.iterations as f64];
-                (f.position, f.velocity)
+                Some((f.position, f.velocity))
             }),
         };
-        let numbers = orbit.into_iter().flat_map(|(p, v)| [p.x, p.y, p.z, v.x, v.y, v.z]);
+        let numbers = orbit.unwrap_or_else(|why| { keep(why); None }).into_iter().flat_map(|(p, v)| [p.x, p.y, p.z, v.x, v.y, v.z]);
         write(&mut out[..6], numbers);
         out[6..].copy_from_slice(&more);
     }
 }
 
-/// Velocities by Herrick and Gibbs with derivatives, for `n` triples of dates, what these are shifted by, and positions; not numbers where there is no orbit.
+/// Velocities by Herrick and Gibbs with derivatives, for `n` triples of dates, what these are shifted by, and positions; not numbers where there is no orbit. Keeps the last error.
 /// # Safety
 /// `dates` must point to three items for each, `x` to 12 numbers with derivatives, and `out` to 3.
 #[unsafe(no_mangle)]
@@ -442,7 +443,7 @@ pub unsafe extern "C" fn orekit_rs_field_herrick_gibbs(mu: f64, kind: i32, n: us
         for ((dates, x), out) in dates.iter().zip(x.chunks_exact(12 * T::SIZE)).zip(unsafe { slice::from_raw_parts_mut(out, n * 3 * T::SIZE) }.chunks_exact_mut(3 * T::SIZE)) {
             let (mut x, mut r) = (Numbers(x), Results(out));
             let dates = dates.map(|d| FieldEpoch::from(d).shifted_by(x.next::<T>()));
-            match field_herrick_gibbs(mu, dates, [x.vector(), x.vector(), x.vector()]) { Some((_, v)) => r.vector(v), None => r.nothing::<T>(3) }
+            match field_herrick_gibbs(mu, dates, [x.vector(), x.vector(), x.vector()]) { Ok((_, v)) => r.vector(v), Err(why) => { keep(why); r.nothing::<T>(3) } }
             r.end();
         }
     }
