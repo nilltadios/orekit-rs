@@ -108,7 +108,7 @@ With `-Dorekit.odd=true` some comparisons fail for reasons that were looked at a
 | the same | `PropagatorEventParity 300 13` | 2,047 calls |
 | propagations that fail in both | `AttitudeFlightsParity`, laws of one's own after each other | 97 of 200; 58 to 90 of 200 for the other sets there, and 41 to 72 of 125 without a central body |
 | objects in different inertial frames | `CollisionParity` | 187 of 2,039 messages; 334 more are refused by both, and 7 cannot be read |
-| "Orekit breaks off with ..." | `DataPlacesParity` | 68 of 5,000 places, 11 of 10,000 with damaged files. Rust was not run there before; now it is, and must come to an end |
+| "Orekit breaks off with ..." | `DataPlacesParity` | 68 of 5,000 places, 4 of 10,000 with damaged files. Rust was not run there before; now it is, and must come to an end |
 | states that are not numbers | `CovarianceParity` | 57 of 1,200 cases are refused by Orekit with two bodies, 47 of 748 with Brouwer-Lyddane, 10 of 586 with Eckstein-Hechler, 21 of 1,200 with two-line elements, 84 of 244 with navigation messages. 40 states are not numbers |
 
 None of these rules hid a difference in a case that was looked at. The largest blind spot is that a failure on both sides counts as the same whatever its reason.
