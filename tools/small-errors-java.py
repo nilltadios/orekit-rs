@@ -11,7 +11,11 @@ import collections, importlib.util, json, os, re, shutil, subprocess, sys, time,
 from concurrent.futures import ThreadPoolExecutor
 spec = importlib.util.spec_from_file_location("small_errors", os.path.join(os.path.dirname(os.path.abspath(__file__)), "small-errors.py"))
 S = importlib.util.module_from_spec(spec); spec.loader.exec_module(S)
-LARGE, NOTES, BINARY, MISSED = "target/small-errors/large", "target/small-errors/shown.json", "target/small-errors/replay", ("missed", "reach", "crash", "endless")
+LARGE, NOTES, MISSED = "target/small-errors/large", "target/small-errors/shown.json", ("missed", "reach", "crash", "endless")
+
+def built():
+    """What tools/small-errors.py build has made: the program that plays tapes, the library for Java, and the numbers of the errors in both."""
+    return json.load(open("target/small-errors/built.json"))
 
 def notes(): return json.load(open(NOTES)) if os.path.exists(NOTES) else {}
 def note(all_):
@@ -42,8 +46,8 @@ def cases():
 
 def seek(data, seeds, names):
     """Without seeds the cases of tools/check-small-errors.sh, which are known to show the errors with Java."""
-    all_, found, shown, built = S.errors(), S.results(), notes(), set(json.load(open("target/small-errors/built.json")))
-    left = {n for n in built if found.get(S.sign(all_[n]), ("",))[0] in MISSED and S.sign(all_[n]) not in shown}
+    all_, found, shown, parts = S.errors(), S.results(), notes(), built()
+    left = {n for _, _, some in parts for n in some if found.get(S.sign(all_[n]), ("",))[0] in MISSED and S.sign(all_[n]) not in shown}
     plan = {l.split()[0][:-6]: l.split()[1:] for l in open("tests/tapes/list.txt") if l.strip() and l[0] != "#"}
     names = names or sorted({all_[n][0] for n in left} & set(plan))
     os.makedirs(LARGE + "/pieces", exist_ok=True); shutil.copy("tests/tapes/unchecked.txt", LARGE)
@@ -55,20 +59,22 @@ def seek(data, seeds, names):
         for (c, arguments), _ in some.most_common(): jobs.append((c, f"{c}Parity-c{zlib.crc32(repr(arguments).encode()):08x}", list(arguments), os.environ.get("QUOTA", "8000000"), None))
     def one(job):
         c, tape, arguments, quota, seed = job
-        if not any(all_[n][0] == c for n in left): return tape, {}
+        if not any(all_[n][0] in (c, "New") for n in left): return tape, {}
         start = time.time()
         if not record(c, tape, arguments, quota, data, seed): return tape, {}
-        status, usual, out = S.play(BINARY, tape, "reach", 1200, LARGE)
-        if status != "missed": print(f"  {tape} does not play: {status} {out[-300:]}", flush=True); return tape, {}
-        reached = {int(n) for n in re.search(rb"REACHED ?(.*)", out)[1].split()} & left
-        # those of other comparisons are tried too where that is quick
-        reached = sorted(n for n in reached if all_[n][0] == c or usual < 5)
-        new = {}
-        for n in reached:
-            status, _, text = S.play(BINARY, tape, n, max(30, 10 * usual), LARGE)
-            chain = re.search(rb"CHOSEN((?: [0-9a-f]{16})+)", text)
-            if status == "tape" and chain: new[n] = chain[1].decode().split()
-        print(f"{tape} {' '.join(arguments)}: {len(reached)} reached, {len(new)} shown, plays {usual:.0f} s, {time.time() - start:.0f} s", flush=True)
+        new, tried, usual = {}, 0, 0
+        for binary, _, some in parts:
+            status, usual, out = S.play(os.path.abspath(binary), tape, "reach", 1200, LARGE)
+            if status != "missed": print(f"  {tape} does not play: {status} {out[-300:]}", flush=True); return tape, {}
+            reached = {int(n) for n in re.search(rb"REACHED ?(.*)", out)[1].split()} & left & set(some)
+            # those of other comparisons are tried too where that is quick
+            for n in sorted(n for n in reached if all_[n][0] == c or usual < 5):
+                if n not in left: continue
+                tried += 1
+                status, _, text = S.play(os.path.abspath(binary), tape, n, max(30, 10 * usual), LARGE)
+                chain = re.search(rb"CHOSEN((?: [0-9a-f]{16})+)", text)
+                if status == "tape" and chain: new[n] = chain[1].decode().split()
+        print(f"{tape} {' '.join(arguments)}: {tried} reached, {len(new)} shown, plays {usual:.0f} s, {time.time() - start:.0f} s", flush=True)
         if not new: os.remove(f"{LARGE}/{tape}.tape.gz")
         return tape, new
     with ThreadPoolExecutor(int(os.environ.get("WORKERS", 3))) as pool:
@@ -80,13 +86,14 @@ def seek(data, seeds, names):
 
 def java(numbers):
     """Each run alone in its own process with the library that has all errors, one switched on."""
-    all_, found, shown, built, known = S.errors(), S.results(), notes(), json.load(open("target/small-errors/built.json")), cases()
+    all_, found, shown, known = S.errors(), S.results(), notes(), cases()
+    library = {n: file for _, file, some in built() for n in some}
     path = "target/small-errors/java.json"
     done = json.load(open(path)) if os.path.exists(path) else {}
-    wanted = [n for n in (numbers or built) if S.sign(all_[n]) not in shown and S.sign(all_[n]) not in done and found[S.sign(all_[n])][0] in MISSED]
+    wanted = [n for n in (numbers or sorted(library)) if S.sign(all_[n]) not in shown and S.sign(all_[n]) not in done and found[S.sign(all_[n])][0] in MISSED]
     usual = {}
-    def run(c, arguments, options, number, limit):
-        env = dict(os.environ, OREKIT_RS_LOCKED="1", OREKIT_RS_FILE=os.path.abspath("target/small-errors/bridge.so"), OREKIT_RS_PROFILE="quick", JAVA_OPTS=(options or "-Xmx2g") + " -Dspeed=false", JAVA_LIMIT=str(int(limit)), CHANGED=str(number))
+    def run(c, arguments, options, number, limit, file):
+        env = dict(os.environ, OREKIT_RS_LOCKED="1", OREKIT_RS_FILE=os.path.abspath(file), OREKIT_RS_PROFILE="quick", JAVA_OPTS=(options or "-Xmx2g") + " -Dspeed=false", JAVA_LIMIT=str(int(limit)), CHANGED=str(number))
         p = subprocess.Popen(["tools/java.sh", c + "Parity", *arguments], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         last = ""
         for l in p.stdout:
@@ -96,13 +103,13 @@ def java(numbers):
         return {0: "both", 137: "endless", 134: "crash"}.get(p.returncode, "java" if re.search("DIFFER$|FAILED$", last) else "crash"), last[:200]
     def one(n):
         e = all_[n]; arguments, options = known.get(S.sign(e), ([], ""))
-        key = (e[0], *arguments, options)
+        key = (e[0], *arguments, options, library[n])
         start = time.time()
         if key not in usual:
-            usual[key] = (*run(e[0], arguments, options, 4294967295, 3000), time.time() - start)
+            usual[key] = (*run(e[0], arguments, options, 4294967295, 3000, library[n]), time.time() - start)
         status, line, seconds = usual[key]
         if status != "both": return n, "unusable", f"fails without an error: {line}"
-        return n, *run(e[0], arguments, options, n, max(300, 5 * seconds))
+        return n, *run(e[0], arguments, options, n, max(300, 5 * seconds), library[n])
     with ThreadPoolExecutor(int(os.environ.get("WORKERS", 3))) as pool:
         for n, result, line in pool.map(one, wanted):
             done[S.sign(all_[n])] = [result, line]; json.dump(done, open(path, "w"), indent=0)

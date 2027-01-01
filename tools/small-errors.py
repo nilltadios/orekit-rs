@@ -374,11 +374,16 @@ def main():
         if wanted: attempt(wanted)
         what = "count"
     if what == "build":
-        some = [n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] in args]
-        for name, how in (("replay", ("--test", "replay")), ("bridge.so", ("--lib", "--features", "bridge"))):
-            file, some, single = build(f"{FOLDER}/library", some, *how)
-            shutil.copy(file, f"{FOLDER}/{name}"); print(f"{FOLDER}/{name}", len(some), "errors; single:", *sorted(single), flush=True)
-        json.dump(some, open(f"{FOLDER}/built.json", "w"))
+        some, parts = [n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] in args], []
+        count = -(-len(some) // 800)
+        os.makedirs(f"{FOLDER}/built", exist_ok=True)
+        for k in range(count):
+            files, both = [], set(some)
+            for name, how in (("replay", ("--test", "replay")), ("bridge.so", ("--lib", "--features", "bridge"))):
+                file, fitting, single = build(f"{FOLDER}/library", some[k::count], *how)
+                files.append(f"{FOLDER}/built/{k}-{name}"); shutil.copy(file, files[-1]); print(files[-1], len(fitting), "errors; single:", *sorted(single), flush=True); both &= set(fitting)
+            parts.append([*files, sorted(both)])
+            json.dump(parts, open(f"{FOLDER}/built.json", "w"))
     if what == "list":
         for n, e in enumerate(all_):
             if found.get(sign(e), ("none",))[0] == args[0]: print(n, e[0], e[1], repr(e[2]), "->", repr(e[3]))
