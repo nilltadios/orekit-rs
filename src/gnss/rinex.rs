@@ -10,6 +10,7 @@ use super::{limited, limited_elements, Broadcast, Calendar, GnssDate, Lines, Mes
 use crate::math::fast::rint;
 use crate::reading::Reading;
 use crate::time::{DateTime, Epoch, Scale, TimeOffset, Utc};
+use std::borrow::Cow;
 
 const VERSIONS: [f64; 12] = [2.0, 2.01, 2.10, 2.11, 3.01, 3.02, 3.03, 3.04, 3.05, 4.00, 4.01, 4.02];
 /// NavIC user range accuracy (m) by index.
@@ -109,6 +110,27 @@ pub(super) fn number(s: &str) -> Option<f64> {
     let digits = s.strip_suffix(['d', 'f', 'F']).unwrap_or(s);
     if digits.bytes().any(|b| b.is_ascii_alphabetic() && !matches!(b, b'e' | b'E')) { return None; }
     digits.parse().ok()
+}
+
+/// A number as Java's `Scanner` reads it with the signs of the USA: without a letter for its type at the end, but perhaps with commas between groups of three digits.
+pub(super) fn scanned(s: &str) -> Option<f64> {
+    if s.ends_with(['d', 'f', 'F']) { return None; }
+    match plain_groups(s)? { Cow::Borrowed(s) => number(s), Cow::Owned(s) => number(&s) }
+}
+
+/// The same for whole numbers.
+pub(super) fn scanned_integer(s: &str) -> Option<i32> { plain_groups(s)?.parse().ok() }
+
+/// Without the commas between groups, which must be where they belong.
+fn plain_groups(s: &str) -> Option<Cow<'_, str>> {
+    if !s.contains(',') { return Some(s.into()); }
+    let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
+    let whole = &digits[..digits.find(['.', 'e', 'E']).unwrap_or(digits.len())];
+    let mut groups = whole.split(',');
+    let first = groups.next()?;
+    let counts = |g: &str| g.bytes().all(|b| b.is_ascii_digit());
+    if !(1..=3).contains(&first.len()) || first.starts_with('0') || !counts(first) || !groups.all(|g| g.len() == 3 && counts(g)) || digits[whole.len()..].contains(',') { return None; }
+    Some(s.replace(',', "").into())
 }
 
 pub(super) fn integer(line: &str, start: usize, width: usize) -> Option<i32> {
@@ -550,6 +572,16 @@ fn message(system: System, name: &str) -> Option<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_like_a_scanner() {
+        // what java.util.Scanner says of each
+        for (s, x) in [("0.0d", None), ("0.0f", None), ("0.0F", None), ("0.0D", None), ("1e+5", Some(1e5)), ("1e", None), (".5", Some(0.5)), ("5.", Some(5.0)), (".", None), ("+5", Some(5.0)), ("1,000.5", Some(1000.5)),
+            ("-1,000,000.25", Some(-1000000.25)), ("1,000e1", Some(1e4)), ("10,00", None), ("1000,000", None), ("01,000", None), ("0,000", None), (",5", None), ("1,", None), ("1.5,000", None), ("-Infinity", Some(f64::NEG_INFINITY)), ("0x1p3", None)] {
+            assert_eq!(scanned(s), x, "{s}");
+        }
+        for (s, x) in [("2,016", Some(2016)), ("+5", Some(5)), ("00005", Some(5)), ("-5", Some(-5)), ("1e5", None), ("5.", None), ("2147483648", None)] { assert_eq!(scanned_integer(s), x, "{s}"); }
+    }
 
     /// From Orekit's test file Example_GPS_Rinex304.n.
     const FILE: &str = "     3.04           N: GNSS NAV DATA    G: GPS              RINEX VERSION / TYPE
