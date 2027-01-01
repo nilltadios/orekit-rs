@@ -125,7 +125,9 @@ fn table(text: &str, pattern: &[Part], how: &mut Reading) -> Result<Utc, String>
         let date = Date::new(year, month, day).ok_or_else(|| how.end(n, wrong()))?;
         let [julian, reference] = [v[3], v[5]].map(|x| x.parse::<f64>().unwrap_or(f64::NAN));
         if (julian.ceil() as i32).checked_sub(2_400_001) != Some(date.mjd()) { return Err(error()); }
-        let (Some(offset), Some(drift)) = (TimeOffset::parse_any(v[4]), TimeOffset::parse_any(v[6])) else { return Err(error()) };
+        // no words
+        let number = |x: &str| TimeOffset::parse_any(x).filter(|t| !t.is_nan() && x.is_ascii());
+        let (Some(offset), Some(drift)) = (number(v[4]), number(v[6])) else { return Err(error()) };
         if offset.seconds.unsigned_abs() > 1 << 32 || !drift.is_finite() || reference.abs() > 1e8 { how.must(n, wrong())?; }
         add(&mut models, n, date, |date| (date, fast::rint(reference) as i32, offset, drift.attos / DRIFT))?;
     }

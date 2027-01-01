@@ -207,6 +207,8 @@ public final class MeanEstimationParity {
         List<ObservedMeasurement<?>> all = new ArrayList<>(c.plans.stream().<ObservedMeasurement<?>>map(c.java).toList()), given = List.copyOf(all);
         var seen = new ParameterDriversList();
         for (String name : c.names) for (var m : given) for (var d : m.getParametersDrivers()) if (d.getName().equals(name)) seen.add(d);
+        // what does not change with time needs no date, and gets that of the filter
+        for (var d : seen.getDrivers()) if (d.getName().startsWith("bias")) d.setReferenceDate(null);
         double[][] after = new double[all.size()][];
         KalmanObserver observer = new KalmanObserver() {
             @Override public void evaluationPerformed(KalmanEstimation e) {

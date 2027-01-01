@@ -87,6 +87,16 @@ public final class AlmanacParity {
         AbsoluteDate date = new AbsoluteDate(2024, 1, 1, TimeScalesFactory.getUTC());
         for (double x : RustInterpolation.array(RustAlmanacs.glonass(ctx, List.of(new GLONASSAlmanac(1, 0, 1, 1, 2024, 20000, 1, 0, 0, 0.96, 0, 0, 0, 0, 0)), List.of(date), false)[0][0]))
             fixed.compare("almanac without a semi-major axis", new double[] {Double.NaN}, new double[] {x});
+        // a value that is not a number: Orekit looks for ever if it is the perigee, and does not begin if it is one of the others that count
+        for (int i = 0; i < 6; i++) {
+            double[] v = {1, 0.01, 0.5, 0.01, 100, 0.001};
+            v[i] = Double.NaN;
+            var a = new GLONASSAlmanac(1, 0, 1, 1, 2024, 20000, v[0], v[1], v[2], v[3], v[4], v[5], 0, 0, 0);
+            double[] want = null;
+            if (i != 2) try { want = RustInterpolation.array(new GLONASSAnalyticalPropagatorBuilder(a).ecef(itrf).eci(GCRF).build().propagateInEcef(date)); } catch (RuntimeException e) { }
+            double[] got = RustInterpolation.array(RustAlmanacs.glonass(ctx, List.of(a), List.of(date), false)[0][0]);
+            fixed.compare("almanac whose value " + i + " is not a number", want == null ? new double[] {Double.NaN} : want, want == null ? new double[] {got[3]} : got);
+        }
         fixed.report("GLONASS almanacs, Earth-fixed");
         inertial.report("GLONASS almanacs in GCRF");
     }

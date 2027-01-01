@@ -114,6 +114,10 @@ public final class CalendarParity {
             long factor = below(6) == 0 ? below(3) - 1 : r.nextLong() >>> below(2) >> below(63);
             ask("order", () -> { AbsoluteDate x = new AbsoluteDate(a), y = new AbsoluteDate(b); return all(a.compareTo(b), x.isBefore(y), x.isAfter(y), a.equals(b)); }, a, b);
             ask("product", () -> all(a.multiply(factor)), a, factor);
+            // more terms than Orekit adds without a carry
+            TimeOffset[] many = new TimeOffset[below(25)];
+            for (int k = 0; k < many.length; k++) many[k] = below(60) == 0 ? any() : time(1 << below(20));
+            ask("sum", () -> all(new TimeOffset(many)), (Object[]) many);
             TimeOffset[] t = new TimeOffset[5];
             long[] f = new long[5];
             // mostly small enough for the whole sum
@@ -188,6 +192,7 @@ public final class CalendarParity {
             // a sign, a point or an exponent on its own is zero
             String bare = new String[] {"", "-", "+"}[below(3)] + (below(2) == 0 ? "" : ".") + (below(2) == 0 ? "" : "e" + new String[] {"", "-", "+", "5", "-40"}[below(5)]);
             ask("decimal", () -> all(TimeOffset.parse(bare)), bare);
+            if (i < 8) { String none = List.of("NaN", "nan", "+∞", "-∞", "∞", "+NaN", "Infinity", "-NAN").get(i); ask("decimal", () -> all(TimeOffset.parse(none)), none); }
         }
     }
 

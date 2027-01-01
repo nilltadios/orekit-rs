@@ -132,8 +132,14 @@ impl TimeOffset {
     pub fn parse(s: &str) -> Option<Self> { Self::parse_any(s.trim()).filter(|t| t.is_finite() && s.contains(|c: char| c.is_ascii_digit())) }
 
     /// The same for numbers that may be too large for a duration: like Orekit, which has an infinite one for some and digits that are not those of the number for others. A sign,
-    /// a point or an exponent on its own is zero.
+    /// a point or an exponent on its own is zero. What is infinite or no number has the text that Orekit writes for it.
     pub(crate) fn parse_any(s: &str) -> Option<Self> {
+        match s {
+            "-∞" => return Some(Self::NEG_INFINITY),
+            "+∞" => return Some(Self::POS_INFINITY),
+            _ if s.eq_ignore_ascii_case("NaN") => return Some(Self::NAN),
+            _ => {}
+        }
         let (negative, body) = match s.as_bytes().first()? { b'-' => (true, &s[1..]), b'+' => (false, &s[1..]), _ => (false, s) };
         let (mantissa, power) = body.split_once(['e', 'E']).unwrap_or((body, ""));
         let (whole, part) = mantissa.split_once('.').unwrap_or((mantissa, ""));

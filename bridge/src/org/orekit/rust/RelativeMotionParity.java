@@ -206,9 +206,11 @@ public final class RelativeMotionParity {
                 double rate = target.getKeplerianMeanMotion(), high = c.uniform(-1000, 1000), low = high * switch (c.random.nextInt(8)) {
                     case 0 -> 1 - FastMath.pow(10, c.uniform(-14, -1)); case 1 -> -FastMath.pow(10, c.uniform(-2, 6)); case 2 -> 0; case 3 -> c.uniform(0.9, 1.1); default -> c.uniform(-5, 1); };
                 int count = c.random.nextInt(odd ? 0 : 1, 5), iterations = c.random.nextInt(5) == 0 ? c.random.nextInt(1, 6) : 1000;
-                double end = odd && c.random.nextBoolean() ? 0 : high, tolerance = c.random.nextBoolean() ? 1e-12 : 1e-5;
-                java = () -> new TearDropMotion(rate, low, end, count, date).withTolerance(tolerance).withMaxIterations(iterations);
-                rust = () -> RustRelativeMotion.drops(rate, low, end, count, date, tolerance, iterations);
+                // the product of two distances that are as small as this is zero, so that the first can be longer than the second
+                double tiny = odd && c.random.nextInt(3) == 0 ? c.random.nextInt(4) == 0 ? Double.NaN : 1e-170 : 1, near = low * tiny;
+                double end = odd && c.random.nextBoolean() ? 0 : high * (tiny < 1 ? c.uniform(1e-173, 1e-170) : 1), tolerance = c.random.nextBoolean() ? 1e-12 : 1e-5;
+                java = () -> new TearDropMotion(rate, near, end, count, date).withTolerance(tolerance).withMaxIterations(iterations);
+                rust = () -> RustRelativeMotion.drops(rate, near, end, count, date, tolerance, iterations);
             }
             default -> {
                 List<TimeStampedPVCoordinates> places = new ArrayList<>();

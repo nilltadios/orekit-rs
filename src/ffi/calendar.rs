@@ -47,6 +47,10 @@ fn answer(ctx: &Context, name: &str, q: &[&str], out: &mut Lines) -> Option<()> 
             if a.cmp(&b) != order && (a.is_finite() || b.seconds != a.seconds) { out.text("another order"); }
         }
         "product" => if let Some(t) = offset(0)?.times(long(2)?) { out.date(Epoch(t)); },
+        "sum" => {
+            let all: Option<Vec<_>> = (0..q.len() / 2).map(|i| offset(2 * i)).collect();
+            out.date(Epoch(all?.into_iter().fold(TimeOffset::ZERO, |sum, t| sum + t)));
+        }
         "products" => {
             let all: Option<Vec<_>> = (0..q.len() / 3).map(|i| Some((long(3 * i)?, offset(3 * i + 1)?))).collect();
             if let Some(t) = TimeOffset::sum_of(&all?) { out.date(Epoch(t)); }
