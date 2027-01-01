@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Shows whether the recorded comparisons (tests/replay, tests/tapes) notice small errors in the library: tools/small-errors.py try [--again RESULT] [--most N] [Comparison or file ...]
+
+tools/small-errors.jsonl has the errors, one on a line: the comparison that should notice it, the file, the text that is replaced, which occurs once in it, and the new text. One after the other
+would take days of compiling, so a copy of the library in target/small-errors gets a copy of the body of a function for each error in it, and the variable CHANGED of the environment says which
+one runs; the library itself is never changed. First all tapes are played once to see which of them reach which error. Then each error is tried with the tapes that reach it, those of its own
+comparison first, until one differs. Errors that have a result for these sources are not tried again.
+
+  tools/small-errors.py try             tries what has no result yet; with --again crash, for example, those with that result too
+  tools/small-errors.py count [files]   the results for each comparison, or for each file of the library
+  tools/small-errors.py list RESULT     the errors with that result, with their numbers
+  tools/small-errors.py build RESULT .. builds the tests and the library for Java with all errors that have one of these results in them, for tools/small-errors-java.py
+
+tools/small-errors-results.txt has the results: commit, comparison, result, then the errors by the first eight digits of their SHA-256. The results are
+  tape     a recorded answer differs, or a result is missing: noticed
+  crash    the library stops with a panic before any answer differs; does not count as noticed
+  endless  it runs ten times as long as usual before any answer differs; does not count as noticed
+  missed   all recorded answers that reach it stay the same
+  reach    no recorded question reaches it
+  single   it cannot be switched on like this, because it is outside of functions or does not compile as a copy
+  java     the recorded answers miss it, but the comparison with Java notices it
+  both     the comparison with Java misses it too
+Needs 8 GB of memory."""
+import collections, hashlib, json, os, re, shutil, subprocess, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
+
+FOLDER, LIST, RESULTS = "target/small-errors", "tools/small-errors.jsonl", "tools/small-errors-results.txt"
+BATCH = 1200
+RANK = ["tape", "java", "both", "crash", "endless", "missed", "reach", "single"]
+
+def errors(): return [json.loads(l) for l in open(LIST)]
+def sign(e): return hashlib.sha256(json.dumps(e[:4]).encode()).hexdigest()[:8]
+
+def results():
+    """Result and commit of each error that has one; later lines count more than earlier ones."""
+    found = {}
+    if os.path.exists(RESULTS):
+        for l in open(RESULTS):
+            if l[0] == "#": continue
+            commit, _, result, *ids = l.split()
+            for i in ids: found[i] = (result, commit)
+    return found
+
+def keep(found):
+    """Writes all results, sorted, so that few lines change."""
+    of, lines = {sign(e): e[0] for e in errors()}, collections.defaultdict(list)
+    for i, (result, commit) in found.items():
+        if i in of: lines[of[i], RANK.index(result), commit].append(i)
+    with open(RESULTS + ".new", "w") as f:
+        f.write("# Results of tools/small-errors.py: commit, comparison, result, errors. See there.\n")
+        for (c, r, commit), ids in sorted(lines.items()): f.write(f"{commit} {c} {RANK[r]} {' '.join(sorted(ids))}\n")
+    os.replace(RESULTS + ".new", RESULTS)
+
+def blank(text):
+    """The text with comments, strings and characters blanked out, so that brackets can be counted."""
+    pattern = r'//[^\n]*|/\*.*?\*/|b?r(#*)".*?"\1|b?"(?:\\.|[^"\\])*"|b?\'(?:\\[^\n]{1,8}?|[^\\\'\n])\''
+    return re.sub(pattern, lambda m: re.sub(r"[^\n]", " ", m[0]), text, flags=re.S)
+
+def functions(text):
+    """Start and end of the bodies of all functions, with the braces; whether the compiler evaluates them; and their names."""
+    plain, found = blank(text), []
+    for m in re.finditer(r"\bfn\s+(\w+)", plain):
+        before = plain[max(0, plain.rfind("\n", 0, m.start())):m.start()]
+        depth, i = 0, m.end()
+        while i < len(plain):
+            c = plain[i]
+            if c in "([": depth += 1
+            elif c in ")]": depth -= 1
+            elif c == ";" and depth == 0: i = -1; break
+            elif c == "{" and depth == 0: break
+            i += 1
+        if i < 0 or i >= len(plain): continue
+        start, depth = i, 0
+        while True:
+            if plain[i] == "{": depth += 1
+            if plain[i] == "}": depth -= 1
+            i += 1
+            if depth == 0: break
+        found.append((start, i, bool(re.search(r"\bconst\b", before)), m[1]))
+    return found
+
+def changed(text, list_):
+    """The text with a copy of a body for each (number, old, new); and the numbers that do not fit."""
+    all_, by, left = functions(text), {}, []
+    for number, old, new in list_:
+        at = text.find(old)
+        inside = [f for f in all_ if at >= 0 and text.count(old) == 1 and f[0] < at and at + len(old) < f[1]]
+        if not inside: left.append(number); continue
+        f = max(inside, key=lambda f: f[0])
+        if f[2]: left.append(number); continue
+        by.setdefault(f, []).append((number, at, old, new))
+    def body(start, end):
+        """A piece of the original, with what its functions get."""
+        out, at = "", start
+        for f in sorted(by):
+            if f[0] < at or f[1] > end or f[0] < start: continue
+            if (f[0], f[1]) == (start - 1, end + 1): continue
+            out += text[at:f[0] + 1] + copies(f) + body(f[0] + 1, f[1] - 1); at = f[1] - 1
+        return out + text[at:end]
+    def copies(f):
+        return "".join(f" if crate::changed::on({n}) {{ return {{{text[f[0] + 1:at]}{new}{text[at + len(old):f[1] - 1]}\n}}; }} " for n, at, old, new in by[f])
+    return body(0, len(text)), left
+
+MODULE = """//! Which deliberate error is on: CHANGED=n; with CHANGED=reach none, but those that would have run are told.
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+const NONE: u32 = u32::MAX;
+const REACH: u32 = u32::MAX - 1;
+const ASK: u32 = u32::MAX - 2;
+static NOW: AtomicU32 = AtomicU32::new(ASK);
+static SEEN: [AtomicBool; 1 << 16] = [const { AtomicBool::new(false) }; 1 << 16];
+#[inline]
+pub fn on(n: u32) -> bool { let now = NOW.load(Relaxed); now == n || now != NONE && now >= ASK && other(n) }
+#[cold]
+fn other(n: u32) -> bool {
+    if NOW.load(Relaxed) == ASK { NOW.store(match std::env::var("CHANGED").as_deref() { Ok("reach") => REACH, Ok(n) => n.parse().unwrap(), Err(_) => NONE }, Relaxed); }
+    if NOW.load(Relaxed) == REACH { SEEN[n as usize].store(true, Relaxed); }
+    NOW.load(Relaxed) == n
+}
+pub fn tell() { println!("REACHED {}", (0..SEEN.len()).filter(|n| SEEN[*n].load(Relaxed)).map(|n| n.to_string()).collect::<Vec<_>>().join(" ")); }
+"""
+
+def put(path, *pairs):
+    text = open(path).read()
+    for old, new in pairs:
+        assert text.count(old) == 1, f"{path}: {old!r}"
+        text = text.replace(old, new)
+    open(path, "w").write(text)
+
+def make(folder, numbers):
+    """A copy of the library with these errors; gives the numbers of those that are outside of functions."""
+    all_, files, none = errors(), {}, []
+    os.makedirs(folder, exist_ok=True)
+    for part in ("src", "tests"):
+        shutil.rmtree(f"{folder}/{part}", ignore_errors=True)
+        shutil.copytree(part, f"{folder}/{part}", ignore=shutil.ignore_patterns("tapes"))
+    for f in ("Cargo.toml", "Cargo.lock"): shutil.copy(f, folder)
+    for n in numbers: files.setdefault(all_[n][1], []).append((n, all_[n][2], all_[n][3]))
+    for path, list_ in files.items():
+        text, left = changed(open(path).read(), list_)
+        none += left
+        open(f"{folder}/{path}", "w").write(text)
+    open(f"{folder}/src/changed.rs", "w").write(MODULE)
+    lib = re.sub(r"^//!.*\n", "", open("src/lib.rs").read(), flags=re.M)
+    assert "pub mod clocks;" in lib
+    open(f"{folder}/src/lib.rs", "w").write("#![allow(warnings)]\n" + lib.replace("pub mod clocks;", "pub mod changed;\npub mod clocks;", 1))
+    put(f"{folder}/tests/replay/main.rs", ("mod casters;\n", ""), ("    assert_eq!(bad, 0);", "    orekit_rs::changed::tell();\n    assert_eq!(bad, 0);"))
+    # the first difference is enough, and nothing comes after it that could crash
+    put(f"{folder}/tests/replay/tape.rs",
+        ("    fn differs(&mut self, what: String) {", "    fn differs(&mut self, what: String) {\n        if std::env::var_os(\"CHANGED\").is_some() && self.fingerprints.is_empty() { let _ = std::fs::remove_dir_all(&self.files); eprintln!(\"DIFFERS {what}\"); std::process::exit(9); }"),
+        ("    if played.is_err() { panic!", "    player.surprises();\n    if played.is_err() { panic!"))
+    return none
+
+def cargo(folder, *command):
+    # one build at a time in all copies of this repository, as with tools/cargo.sh
+    return subprocess.run(["bash", "-c", f'. "{os.getcwd()}/tools/lock.sh"; lock build all; capped cargo "$@"', "-", *command, f"-j{os.cpu_count()}", "--message-format=json"], cwd=folder,
+        env=dict(os.environ, CARGO_TARGET_DIR=os.path.abspath(f"{FOLDER}/target")), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.splitlines()
+
+def not_compiling(folder, *what):
+    bad, others = set(), []
+    for l in cargo(folder, "check", *what):
+        m = json.loads(l).get("message")
+        if not isinstance(m, dict) or m.get("level") != "error" or not m["spans"]: continue
+        span = next((s for s in m["spans"] if s["is_primary"]), m["spans"][0])
+        found = re.findall(r"crate::changed::on\((\d+)\)", open(f"{folder}/{span['file_name']}", "rb").read()[:span["byte_start"]].decode())
+        if found: bad.add(int(found[-1]))
+        else: others.append(m["rendered"])
+    if others and not bad: sys.exit("\n".join(others[:5]))
+    return bad
+
+def build(folder, numbers, *what):
+    """Builds the copy with all of these errors that can be switched on; gives the file, the numbers in it and the others."""
+    some, single = list(numbers), set()
+    while True:
+        bad = set(make(folder, some))
+        if not bad: bad = not_compiling(folder, *what)
+        if not bad: break
+        single |= bad; some = [n for n in some if n not in bad]
+    kind = '"replay"' if "--test" in what else '"orekit_rs"'
+    for l in cargo(folder, "test" if "--test" in what else "build", *what, "--profile", "quick", *(["--no-run"] if "--test" in what else [])):
+        if kind not in l: continue
+        m = json.loads(l)
+        if m.get("executable"): return m["executable"], some, single
+        for f in m.get("filenames") or []:
+            if f.endswith((".so", ".dylib")) and "--test" not in what: return f, some, single
+    sys.exit("does not build")
+
+def play(binary, tape, number, limit, folder="tests/tapes"):
+    """What a tape shows with this error, and how long it took."""
+    env = dict(os.environ, TAPES=os.path.abspath(folder), TAPE=tape, RUST_MIN_STACK="16777216", CHANGED=str(number))
+    start = time.time()
+    # an error may also make it run for ever, or take all memory
+    try: p = subprocess.run(["bash", "-c", 'ulimit -v 12000000; ulimit -c 0; exec nice -n 5 "$0" others --exact --nocapture', binary], env=env, capture_output=True, timeout=limit)
+    except subprocess.TimeoutExpired: return "endless", time.time() - start, b""
+    return {0: "missed", 9: "tape"}.get(p.returncode, "crash"), time.time() - start, p.stdout if p.returncode == 0 else p.stderr
+
+def attempt(wanted):
+    """Tries these errors, batch after batch; while one batch is played the next is built."""
+    commit = subprocess.run(["git", "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True).stdout.strip()
+    all_, found, tapes = errors(), results(), sorted(f[:-8] for f in os.listdir("tests/tapes") if f.endswith(".tape.gz"))
+    batches = [wanted[k:k + BATCH] for k in range(0, len(wanted), BATCH)]
+    def built(k):
+        file, some, single = build(f"{FOLDER}/library", batches[k], "--test", "replay")
+        to = f"{FOLDER}/replay-{k}"; shutil.copy(file, to)
+        return os.path.abspath(to), some, single
+    workers = int(os.environ.get("WORKERS", os.cpu_count()))
+    with ThreadPoolExecutor(1) as builder, ThreadPoolExecutor(workers) as pool:
+        coming = [builder.submit(built, k) for k in range(len(batches))]
+        for k, b in enumerate(coming):
+            binary, some, single = b.result()
+            start = time.time()
+            usual, reach = {}, collections.defaultdict(list)
+            for tape, (status, seconds, out) in zip(tapes, pool.map(lambda t: play(binary, t, "reach", 900), tapes)):
+                if status != "missed": sys.exit(f"{tape} fails without an error: {status} {out[-2000:].decode(errors='replace')}")
+                usual[tape] = seconds
+                for n in re.search(rb"REACHED ?(.*)", out)[1].split(): reach[int(n)].append(tape)
+            print(f"batch {k + 1} of {len(batches)}: {len(some)} errors, {len(single)} single, {sum(n not in reach for n in some)} not reached, all tapes take {sum(usual.values()):.0f} s, {time.time() - start:.0f} s here", flush=True)
+            def one(n):
+                own, worst, seen = all_[n][0] + "Parity", "missed" if n in reach else "reach", []
+                # an error that stops one comparison stops most others too: twelve tapes are enough to see whether an answer differs somewhere
+                for t in sorted(reach[n], key=lambda t: (t.split("-")[0] != own, usual[t])):
+                    if len(seen) >= 12: break
+                    status, _, text = play(binary, t, n, max(20, 10 * usual[t]))
+                    if status == "tape": return n, "tape", t, text
+                    if status != "missed": seen.append(status); worst = status if worst != "crash" else worst
+                return n, worst, "", b""
+            count = collections.Counter()
+            with open(f"{FOLDER}/log.txt", "a") as log:
+                for n, result, tape, text in pool.map(one, some):
+                    found[sign(all_[n])] = (result, commit); count[result] += 1
+                    print(n, sign(all_[n]), all_[n][0], result, tape, text[:200].decode(errors="replace").split("\n")[0], file=log, flush=True)
+                    if sum(count.values()) % 100 == 0: keep(found)
+            for n in single: found[sign(all_[n])] = ("single", commit)
+            keep(found); os.remove(binary)
+            print(f"  {dict(count)}, {time.time() - start:.0f} s", flush=True)
+
+def main():
+    args = sys.argv[1:] or ["count"]
+    what, args, all_, found = args[0], args[1:], errors(), results()
+    if what == "try":
+        again, most = set(), None
+        while args[:1] and args[0][:2] == "--":
+            if args[0] == "--again": again.add(args[1])
+            if args[0] == "--most": most = int(args[1])
+            args = args[2:]
+        wanted = [n for n, e in enumerate(all_) if (not args or e[0] in args or e[1] in args) and (sign(e) not in found or found[sign(e)][0] in again)][:most]
+        os.makedirs(FOLDER, exist_ok=True)
+        if wanted: attempt(wanted)
+        what = "count"
+    if what == "build":
+        some = [n for n, e in enumerate(all_) if found.get(sign(e), ("none",))[0] in args]
+        for name, how in (("replay", ("--test", "replay")), ("bridge.so", ("--lib", "--features", "bridge"))):
+            file, some, single = build(f"{FOLDER}/library", some, *how)
+            shutil.copy(file, f"{FOLDER}/{name}"); print(f"{FOLDER}/{name}", len(some), "errors; single:", *sorted(single), flush=True)
+        json.dump(some, open(f"{FOLDER}/built.json", "w"))
+    if what == "list":
+        for n, e in enumerate(all_):
+            if found.get(sign(e), ("none",))[0] == args[0]: print(n, e[0], e[1], repr(e[2]), "->", repr(e[3]))
+    if what == "count":
+        by, all_results = collections.defaultdict(collections.Counter), collections.Counter()
+        for e in all_: r = found.get(sign(e), ("none",))[0]; by[e[1 if args == ["files"] else 0]][r] += 1; all_results[r] += 1
+        for c, r in sorted(by.items()): print(f"{c}: {sum(r.values())} errors, " + ", ".join(f"{r[x]} {x}" for x in RANK + ["none"] if r[x]))
+        print("all:", sum(all_results.values()), dict(all_results))
+
+if __name__ == "__main__": main()

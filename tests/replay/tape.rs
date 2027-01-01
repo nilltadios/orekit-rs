@@ -245,6 +245,9 @@ impl<'a> Player<'a> {
         if checksum(words, &got[got.len() & !7..]) != wanted && !self.unchecked.contains_key(place) { self.differs(format!("{}: not the checksum of what Orekit gives, in {} bytes", what(), got.len())); }
     }
 
+    /// The functions of the user end. What they were asked and not asked with Java is a difference.
+    fn surprises(&mut self) { for f in std::mem::take(&mut self.functions) { if let Some(why) = f.surprise() { self.differs(why); } } }
+
     fn tell(&self, word: &str) { eprintln!("{word}{}", self.fingerprints.iter().map(|f| format!(" {f:016x}")).collect::<String>()); }
 
     fn call(&mut self) {
@@ -335,7 +338,7 @@ impl<'a> Player<'a> {
                     self.places.clear();
                     self.handles.clear();
                     self.numbers.clear();
-                    self.functions.clear();
+                    self.surprises();
                     self.names.clear();
                     self.counts.clear();
                 }
@@ -427,7 +430,7 @@ pub fn play(folder: &Path, name: &str) {
     let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| player.play()));
     if Path::new(&player.files).exists() { std::fs::remove_dir_all(&player.files).unwrap(); }
     if played.is_err() { panic!("{name} stops\n{}", player.wrong.join("\n")); }
-    for f in &player.functions { if let Some(why) = f.surprise() { player.differences += 1; player.wrong.push(why); } }
+    player.surprises();
     assert!(player.differences == 0, "{name}: {} differences\n{}", player.differences, player.wrong.join("\n"));
 }
 

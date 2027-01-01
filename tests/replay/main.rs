@@ -71,7 +71,7 @@ fn all_tapes_have_a_test() {
     assert_eq!(names, ALL.iter().map(|n| n.to_string()).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>());
 }
 
-/// Tapes of another folder, for trying them: `TAPES=folder` plays all that are there, with `TAPE=name` only one.
+/// Tapes of another folder, for trying them: `TAPES=folder` plays all that are there, with `TAPE=name` only that one.
 #[test]
 fn others() {
     let Some(folder) = std::env::var_os("TAPES").map(std::path::PathBuf::from) else { return };
