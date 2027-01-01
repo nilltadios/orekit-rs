@@ -320,18 +320,23 @@ fn value<'a>(earth: &Earth, Part { sight, corrections, noise }: &Part, at: impl 
         Sight::One(i, quantity) => quantity.value(earth, &at(*i)?, date, Corrections { all: corrections, others: &[] })?[..quantity.width()].to_vec(),
         // satellites that Orekit confuses can be at one place, and there is no direction to itself, which only a rate asks for
         Sight::Two([a, b], link) => vec![measure_link_corrected(*link, [&at(*a)?, &at(*b)?], date, corrections).and_then(|v| match link {
-            _ if !v.is_nan() => Ok(v),
-            Link::OneWay(OneWay::RangeRate) => Err(Hipparchus::CannotNormalizeAZeroNormVector.into()),
-            _ => Err(confused()),
+            Link::OneWay(OneWay::RangeRate) if v.is_nan() => Err(Hipparchus::CannotNormalizeAZeroNormVector.into()),
+            _ => Ok(v),
         })?],
     };
     if let Some(Noise { errors, source }) = noise { for (v, error) in values.iter_mut().zip(errors.draw(|| random(*source))) { *v += error; } }
     Ok(values)
 }
 
+/// Refuses what is no number because satellites are confused. Orekit first goes on to the other parts, which can fail.
+fn clear(parts: &[Part], values: Vec<Vec<f64>>) -> Result<Vec<f64>, Error> {
+    let lost = parts.iter().zip(&values).any(|(p, v)| matches!(p.sight, Sight::Two(..)) && v[0].is_nan());
+    if lost { Err(confused()) } else { Ok(values.concat()) }
+}
+
 /// The values by which Orekit orders measurements of the same date, and those that it gives.
 fn values<'a>(earth: &Earth, parts: &[Part], involved: &[usize], at: impl Fn(usize) -> Satellite<'a>, date: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Result<(Vec<f64>, Vec<f64>), Error> {
-    if let [part] = parts { return value(earth, part, |i| Ok(at(i)), date, random).map(|v| (v.clone(), v)); }
+    if let [part] = parts { return clear(parts, vec![value(earth, part, |i| Ok(at(i)), date, random)?]).map(|v| (v.clone(), v)); }
     // Orekit measures each part, and then all of them again with the states that this leaves; but it assigns these wrongly: that of satellite j of a part goes
     // to the place in the part of satellite j of the whole
     let (mut assigned, mut again, mut before) = (vec![None; involved.len()], parts.to_vec(), Vec::new());
@@ -340,11 +345,12 @@ fn values<'a>(earth: &Earth, parts: &[Part], involved: &[usize], at: impl Fn(usi
         if let Sight::One(_, Quantity::FromStation(Kind::AzimuthElevation { near } | Kind::RaDec { near, .. }, _)) = &mut second.sight { *near = first[0]; }
         let own = p.sight.satellites();
         for (s, all) in left(earth, &p.sight, &at, date)?.into_iter().zip(involved) { assigned[own.iter().position(|i| i == all).unwrap_or(0)] = Some(s); }
-        before.extend(first);
+        before.push(first);
     }
     // the clocks stay with their satellites
     let given = |i| involved.iter().position(|&k| k == i).and_then(|k| assigned[k]).map(|s| Satellite { clock: at(i).clock, ..s }).ok_or_else(confused);
-    Ok((before, again.iter().map(|p| value(earth, p, given, date, random)).collect::<Result<Vec<_>, _>>()?.concat()))
+    let after = again.iter().map(|p| value(earth, p, given, date, random)).collect::<Result<Vec<_>, _>>()?;
+    Ok((clear(parts, before)?, clear(parts, after)?))
 }
 
 #[cfg(test)]
