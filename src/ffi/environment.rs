@@ -249,7 +249,7 @@ fn at_base<'a>(last: &'a mut Option<(Geodetic, ToEarth)>, earth: &Ellipsoid, pat
 }
 
 /// Delays (m) from maps, using the nearest map (0), linear interpolation (1) or maps turned with the Sun (2); NaN
-/// outside the dates of the maps. Paths as for [`orekit_rs_klobuchar_path`].
+/// outside the dates of the maps, with an error if there is a single thread. Paths as for [`orekit_rs_klobuchar_path`].
 /// # Safety
 /// Each pointer must point to `n` items: a date, 9 doubles and a double.
 #[unsafe(no_mangle)]
@@ -257,7 +257,7 @@ pub unsafe extern "C" fn orekit_rs_ionex(maps: &Ionex, radius: f64, flattening: 
     let how = match how { 0 => Interpolation::Nearest, 1 => Interpolation::Linear, 2 => Interpolation::Rotated, _ => return 1 };
     let (d, p) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(paths, n)) };
     let earth = Ellipsoid { radius, flattening };
-    fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, || None, |base, i| maps.path_delay(&earth, at_base(base, &earth, &p[i]), how, d[i], &p[i], frequency).unwrap_or(f64::NAN));
+    fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, || None, |base, i| maps.path_delay(&earth, at_base(base, &earth, &p[i]), how, d[i], &p[i], frequency).unwrap_or_else(|e| { errors::keep(e); f64::NAN }));
     0
 }
 

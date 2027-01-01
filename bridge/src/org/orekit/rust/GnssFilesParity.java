@@ -720,7 +720,7 @@ public final class GnssFilesParity {
                 ReceiverAntenna a = again.next();
                 for (int k = 0; k < 3; k++) {
                     PredefinedGnssSignal signal = pick(PredefinedGnssSignal.values());
-                    int index = i, found = rust.findPattern(index, signal.toString());
+                    int found = rust.findPattern(i, signal.toString());
                     if (a.getType() != null) missing("signal " + signal, found, () -> a.getPattern(signal));
                 }
             }

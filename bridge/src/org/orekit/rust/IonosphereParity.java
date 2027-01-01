@@ -148,8 +148,18 @@ public final class IonosphereParity {
         return s.toString();
     }
 
-    static boolean refused(RustContext context, Path... files) {
-        try (var m = new RustIonosphere.Maps(context, files)) { return false; } catch (IOException e) { return true; }
+    /** Whether Rust refuses files as Orekit does, and with the same error, if it does. */
+    static boolean refused(EnvironmentCheck c, RustContext context, RuntimeException java, Path... files) {
+        try (var m = new RustIonosphere.Maps(context, files)) { return false; } catch (IOException e) {
+            if (java != null) same(c, context, java, e, files);
+            return true;
+        }
+    }
+
+    /** Compares the errors of files of which one, whose number is at the start of the message, is refused by both. */
+    static void same(EnvironmentCheck c, RustContext context, RuntimeException java, IOException rust, Path... files) {
+        String other = RustErrors.difference(java, context, files[Integer.parseInt(rust.getMessage().split(" ")[1]) - 1].getFileName().toString(), true);
+        if (other != null) c.expect("has the same error, not " + other, false);
     }
 
     /** Longitude in the evening where the first estimate of the critical frequency of the F1 layer has a wanted value. */
@@ -244,7 +254,8 @@ public final class IonosphereParity {
                 var how = RustIonosphere.Interpolation.values()[round % 3];
                 double frequency = c.random.nextBoolean() ? 1176.45e6 : c.uniform(1e8, 1e10);
                 GlobalIonosphereMapModel java = null;
-                try { java = new GlobalIonosphereMapModel(earth, utc, GlobalIonosphereMapModel.TimeInterpolator.valueOf(how.name()), Arrays.stream(files).map(f -> new DataSource(f.toFile())).toArray(DataSource[]::new)); } catch (RuntimeException e) { }
+                RuntimeException why = null;
+                try { java = new GlobalIonosphereMapModel(earth, utc, GlobalIonosphereMapModel.TimeInterpolator.valueOf(how.name()), Arrays.stream(files).map(f -> new DataSource(f.toFile())).toArray(DataSource[]::new)); } catch (RuntimeException e) { why = e; }
                 try (var maps = new RustIonosphere.Maps(context, files)) {
                     outcomes.merge((java == null ? "only Orekit refuses" : "read by both") + (odd == 2 ? ", change 2" : ""), 1, Integer::sum);
                     if (java == null) continue;
@@ -253,11 +264,20 @@ public final class IonosphereParity {
                     maps.delay(AE, F, how, frequency, rows, RustTles.epochs(c.arena, times), paths, out, 1);
                     for (int i = 0; i < rows; i++) {
                         double v = Double.NaN;
-                        try { v = signals[i].delay(java, times.get(i), frequency); } catch (OrekitException e) { }
+                        try { v = signals[i].delay(java, times.get(i), frequency); } catch (OrekitException e) {
+                            try (Arena arena = Arena.ofConfined()) {
+                                maps.delay(AE, F, how, frequency, 1, RustTles.epochs(arena, times.subList(i, i + 1)), paths.asSlice(72L * i), arena.allocate(8), 1);
+                            }
+                            String other = RustErrors.difference(e, context, String.join(", ", Arrays.stream(files).map(f -> f.getFileName().toString()).toList()), false);
+                            if (other != null) c.expect("has the same error, not " + other, false);
+                        }
                         expected.add(new double[] {v});
                         found.add(new double[] {out.getAtIndex(ValueLayout.JAVA_DOUBLE, i)});
                     }
-                } catch (IOException e) { outcomes.merge(java == null ? "refused by both" : "only Rust refuses change " + odd, 1, Integer::sum); }
+                } catch (IOException e) {
+                    outcomes.merge(java == null ? "refused by both" : "only Rust refuses change " + odd, 1, Integer::sum);
+                    if (why != null) same(c, context, why, e, files);
+                }
             }
             System.out.println("     made-up maps: " + outcomes);
             c.compare("made-up maps", found.size(), c.rows(found.size(), found::get), expected::get);
@@ -268,11 +288,12 @@ public final class IonosphereParity {
             Files.delete(folder);
             try (var files = Files.list(ionex)) {
                 for (Path f : files.sorted().toList()) {
-                    boolean java;
-                    try { new GlobalIonosphereMapModel(earth, utc, GlobalIonosphereMapModel.TimeInterpolator.SIMPLE_LINEAR, new DataSource(f.toFile())); java = false; } catch (RuntimeException e) { java = true; }
-                    c.expect((java ? "refuses " : "reads ") + f.getFileName() + " like Orekit", refused(context, f) == java);
+                    RuntimeException java = null;
+                    try { new GlobalIonosphereMapModel(earth, utc, GlobalIonosphereMapModel.TimeInterpolator.SIMPLE_LINEAR, new DataSource(f.toFile())); } catch (RuntimeException e) { java = e; }
+                    c.expect((java != null ? "refuses " : "reads ") + f.getFileName() + " like Orekit", refused(c, context, java, f) == (java != null));
                 }
             }
+            System.out.println("     " + RustErrors.compared());
 
             // with the argument "maps" without NeQuick, which takes longest
             if (args.length > 0 && args[0].equals("maps")) { c.finish(); return; }
