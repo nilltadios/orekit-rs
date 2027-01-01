@@ -3,7 +3,7 @@
 
 For each kind of result (function and place, see Tape.java) one result somewhere in the run of the quickest comparison that has it gets a wrong last bit. If the comparison does not
 notice, all results of the kind do; then other comparisons are tried. What none of them notices belongs into tests/tapes/unchecked.txt, and the tests leave it out. Writes what it
-has found to target/tape/checked.txt."""
+has found to target/tape/checked.txt. PLACES=<file> looks only at those in the file."""
 import os, random, re, signal, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -59,5 +59,7 @@ with open("target/tape/checked.txt", "a") as log, ThreadPoolExecutor(JOBS) as po
     for name, few, seconds, found in pool.map(kinds, arguments or list(plan)):
         if seconds is None: print(name, "fails without an error", found, flush=True); continue
         for k, n in found.items(): places.setdefault(k, []).append((seconds, name, few, n))
+    # only these, if there is a list of places
+    if os.environ.get("PLACES"): wanted = set(open(os.environ["PLACES"]).read().split()); places = {k: v for k, v in places.items() if k in wanted}
     print(len(places), "places", flush=True)
     for text in pool.map(one, sorted(places)): log.write(text); log.flush(); print(text, end="", flush=True)
