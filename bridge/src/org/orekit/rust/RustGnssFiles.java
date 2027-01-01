@@ -68,6 +68,7 @@ public final class RustGnssFiles implements AutoCloseable {
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG));
 
     private static final MethodHandle SET_VERSION = Native.bind("orekit_rs_gnss_file_set_version", FunctionDescriptor.ofVoid(ADDRESS, JAVA_DOUBLE));
+    private static final MethodHandle SET_RECEIVER = Native.bind("orekit_rs_gnss_file_set_receiver", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle WRITE = Native.bind("orekit_rs_gnss_file_write",
         FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle FREE_TEXT = Native.bind("orekit_rs_text_free", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG));
@@ -319,6 +320,14 @@ public final class RustGnssFiles implements AutoCloseable {
     /** Sets the format version in which {@link #write} writes a RINEX file. */
     public void setVersion(double version) {
         try { SET_VERSION.invokeExact(handle, version); } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Sets the receiver that is named in a navigation file of version 4. */
+    public void setReceiver(String number, String type, String version) {
+        try (Arena arena = Arena.ofConfined()) {
+            byte[] text = String.join("\t", number, type, version).getBytes(StandardCharsets.UTF_8);
+            SET_RECEIVER.invokeExact(handle, arena.allocateFrom(JAVA_BYTE, text), (long) text.length);
+        } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     /**

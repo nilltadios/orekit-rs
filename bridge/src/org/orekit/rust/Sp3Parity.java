@@ -99,6 +99,11 @@ public final class Sp3Parity {
             try (RustSp3 file = new RustSp3(ctx, bytes)) {
                 rust = written(file);
                 if (exact != null && !dates(exact, file, r)) rust = "other dates";
+                // SBAS has no name in these files, so that UTC is written for it
+                if (exact != null && exact.getHeader().getTimeSystem() == org.orekit.gnss.PredefinedTimeSystem.UTC) {
+                    exact.getHeader().setTimeSystem(org.orekit.gnss.PredefinedTimeSystem.SBAS);
+                    java = written(exact);
+                }
             } catch (IOException e) { }
             // Orekit checks more when it reads
             if (java == null) { if (rust != null && !rust.equals("refused") && bad++ < 3) System.out.println("     only Orekit refuses to read a copy of " + name + ": " + why); continue; }
@@ -119,7 +124,7 @@ public final class Sp3Parity {
         for (int i = 0; i < renamed.length; i++) renamed[i] = satellites.get(r.nextInt(satellites.size()));
         String lost = r.nextInt(6) == 0 ? satellites.get(r.nextInt(satellites.size())) : null;
         String header = r.nextInt(15) == 0 ? List.of("ORBIT", "FIT", "IGS", "G  cc", "cc GPS").get(r.nextInt(5)) : null;
-        boolean bases = r.nextInt(4) == 0;
+        boolean bases = r.nextInt(4) == 0, comments = r.nextInt(6) > 0;
         for (int i = 0; i < head.size(); i++) {
             String line = head.get(i);
             if (i == 0) {
@@ -135,7 +140,7 @@ public final class Sp3Parity {
             if (header != null && (i == 0 || line.startsWith("%c"))) line = line.replace(header, Map.of("ORBIT", "dd+U ", "FIT", r.nextBoolean() ? "BHN" : "EXT", "IGS", "TST", "G  cc", "M  cc", "cc GPS", "cc GAL").get(header));
             if (other != null && line.startsWith("+ ")) for (int j = 9; j + 3 <= line.length(); j += 3) for (int k = 0; k < renamed.length; k++)
                 if (line.substring(j, j + 3).equals(renamed[k])) line = line.substring(0, j) + other.substring(0, 2) + k + line.substring(j + 3);
-            out.add(line);
+            if (comments || !line.startsWith("/*")) out.add(line);
         }
         for (List<String> rows : dates.subList(from, to)) {
             boolean gap = r.nextInt(12) == 0;
