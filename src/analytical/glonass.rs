@@ -266,3 +266,19 @@ fn minus_e_sin(x: Second, e: Second) -> Second {
     }
     sum
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_small_difference_from_a_sine() {
+        for (x, e) in [(0.5f64, 0.3f64), (1e-3, 0.999), (-0.2, 0.9)] {
+            let found = minus_e_sin(Second::constant(x), Second::constant(e)).v;
+            // x - sin(x) as a series
+            let less = x.powi(3) / 6.0 - x.powi(5) / 120.0 + x.powi(7) / 5040.0 - x.powi(9) / 362880.0;
+            let sure = (1.0 - e) * x.sin() + less;
+            assert!((found / sure - 1.0).abs() < 1e-9, "{x} {e}: {found} {sure}");
+        }
+    }
+}

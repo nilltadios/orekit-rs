@@ -393,4 +393,10 @@ mod tests {
         words.advance(text.len() - 1);
         assert_eq!((words.line, words.rest), (5, "e"));
     }
+
+    #[test]
+    fn a_line_after_comments() {
+        let mut words = Words { rest: "  / one\n\r /two\n 12.5 /", line: 1, slashes: false, number: 0.0, last: 1, ended: false };
+        assert!(words.next_line() == Some(Word::Number) && words.number == 12.5);
+    }
 }

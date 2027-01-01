@@ -493,3 +493,13 @@ impl<'u> Parser<'u> for Reader<'u> {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launches_by_their_year() {
+        assert_eq!(["1998-067A", "98-067A", "01998-067A", "1998-067ABCD"].map(launch), [Some((1998, 67, "A")), None, None, None]);
+    }
+}

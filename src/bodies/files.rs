@@ -507,4 +507,10 @@ mod tests {
             assert_eq!(all.iter().map(|t| t.starts.len()).sum::<usize>(), n, "{gap}");
         }
     }
+
+    #[test]
+    fn barycentric_time_of_java() {
+        let date = Scale::Tai.to_epoch(&crate::time::DateTime::new(2015, 3, 4, 5, 6, 7.25).unwrap());
+        assert_eq!(tcb(date) - date.0, TimeOffset { seconds: 50, attos: 861_758_136_503_837_478 });
+    }
 }

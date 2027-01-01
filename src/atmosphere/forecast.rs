@@ -180,4 +180,10 @@ mod tests {
         // from its first moment on a month is the first of the two, except for the last one
         assert_eq!([day(1), day(2).shifted(-1.0), day(2), day(3)].map(|d| all.around(d).unwrap().map(|m| m.file.month)), [[1, 2], [1, 2], [2, 3], [2, 3]]);
     }
+
+    #[test]
+    fn a_line_of_a_forecast() {
+        assert_eq!(read("2019.0417  FEB  1.5 -2.5 3.0 4.0 5.0 6.0"), Some((2019, 2, [1.5, -2.5, 3.0, 4.0, 5.0, 6.0])));
+        assert_eq!(read("2019.0417  FEB  1.5 -2.5 3.0 4.0 5.0"), None);
+    }
 }

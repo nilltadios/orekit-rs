@@ -328,4 +328,15 @@ mod tests {
         assert_eq!(gunzip(&[&header[..], &sum, &SMALL[10..]].concat()).unwrap(), b"abcabcabcabc\n");
         assert!(gunzip(&[&header[..], &[sum[0] ^ 1, sum[1]], &SMALL[10..]].concat()).is_err());
     }
+
+    /// Sixteen letters that are equally frequent, by zlib: lengths of codes that are the same as the one before.
+    #[test]
+    fn lengths_that_repeat() {
+        let packed = "05c1b50100300800b05bf1e2fc3f35219609b40797db5a2efda8526103dd788e5dec60ea65106eab2d0ed40bea743e51e3a947de90b18a27d138ce762940b54fc7557a2d9183ea1eb04f27bd3310adc0e5e83760942a78b5fe28\
+            b77a4419cce350163cfba155108f9e005a166b8fef3d8a0f";
+        let text = b"cdenjbghapkomfliemhclkfaojbigdnpdiegpanlhkjcbomfgobnalhjcmkidpefgdnlhcimakjofbpejmbnidgpkeaclohfnifemogkbdjclphadinmkchpgaefljbodjmhnagckfebploihckolmnefdagijpbeoaikmhbgljcdnfpeabgkldfmniophcj";
+        let data: Vec<u8> = (0..packed.len() / 2).map(|i| u8::from_str_radix(&packed[2 * i..2 * i + 2], 16).unwrap()).collect();
+        let file = [&SMALL[..10], &data, &checksum(text).to_le_bytes(), &(text.len() as u32).to_le_bytes()].concat();
+        assert_eq!(gunzip(&file), Ok(text.to_vec()));
+    }
 }

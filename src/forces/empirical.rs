@@ -97,3 +97,18 @@ impl Empirical {
         direction.scale(size.at(s.date, takes, |k| self.parameters[k].driver.value()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_sizes_change() {
+        let size = |prefix: &str| Size::polynomial(prefix, Epoch::J2000, &[1.0]);
+        let one = || Direction::Inertial(Vector3::PLUS_I);
+        assert!(!Empirical::always(one(), size("a")).changes());
+        let mut two = Size::followed(size("a"));
+        two.after(size("b"), Epoch::J2000, crate::time::Scale::Tai);
+        assert!(Empirical::following(one(), two).changes());
+    }
+}

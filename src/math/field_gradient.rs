@@ -197,4 +197,12 @@ mod tests {
         let one = FieldGradient::<f64, 2> { v: 1.0, d: [1.0; 2] };
         assert_eq!([number(1e-9, 1e-9), number(1e-9, 1e-3), number(1e-3, 1e-9)].map(|x| x.is_small(one, 1e-6)), [true, false, false]);
     }
+
+    #[test]
+    fn numbers_by_their_place_in_a_gradient() {
+        let mut x = FieldGradient::<f64, 4> { v: 1.0, d: [2.0, 3.0, 4.0, 5.0] };
+        assert_eq!([0, 1, 2].map(|i| x.nth(i)), [1.0, 2.0, 3.0]);
+        x.set_nth(1, 7.0);
+        assert_eq!((x.v, x.d), (1.0, [7.0, 3.0, 4.0, 5.0]));
+    }
 }

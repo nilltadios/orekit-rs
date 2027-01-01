@@ -176,3 +176,23 @@ fn varying_pole_1996(t: Dual, a: &[Dual; 14]) -> [Dual; 3] {
      Dual::polynomial(&Y_1996, t) + y + t2 * (cos1 * s(-0.00231) + cos_fd * s(-0.00014)),
      sin1 * s(-0.00264) + sin2 * s(-0.00006) + ((t * s(-0.07259) + sin1 * s(0.00074) + sin_fd * s(0.00006)) * t + Dual::constant(s(0.00385))) * t]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The plain values and those with a rate are computed apart.
+    #[test]
+    fn the_pole_with_and_without_rate() {
+        for conventions in [Conventions::Iers1996, Conventions::Iers2003, Conventions::Iers2010] {
+            let date = Epoch::J2000.shifted(6.1e8);
+            let t = Arguments::of(conventions.arguments(), date).tc;
+            let [plain, later] = [0.0, 100.0].map(|dt| conventions.pole(date.shifted(dt)));
+            let varying = conventions.varying_pole(Dual { v: t, d: 1.0 / JULIAN_CENTURY });
+            for k in 0..3 {
+                assert!((varying[k].v - plain[k]).abs() < 1e-15, "{conventions:?} {k}: {} {}", varying[k].v, plain[k]);
+                assert!((varying[k].d - (later[k] - plain[k]) / 100.0).abs() < 1e-15, "{conventions:?} {k}");
+            }
+        }
+    }
+}
