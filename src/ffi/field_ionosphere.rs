@@ -23,7 +23,7 @@ pub struct Fixed { position: Vector3, base: Geodetic, frequencies: [f64; 2] }
 
 /// How many numbers [`orekit_rs_field_ionosphere`] takes (`what` 0) and gives (1) for each item.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_ionosphere_count(what: i32) -> usize { [GIVEN, RESULTS][what as usize] }
+pub extern "C" fn orekit_rs_field_ionosphere_count(what: i32) -> usize { [GIVEN, RESULTS].get(what as usize).copied().unwrap_or(0) }
 
 /// Delays for `n` signals, each by a source of its own. At the first place Klobuchar's model tells a delay, a layer how much longer the way through it is, and NeQuick the content up to the second place; others tell
 /// nothing, and only NeQuick has densities. NeQuick is not asked for the second frequency. Returns 1 if a source cannot be used.

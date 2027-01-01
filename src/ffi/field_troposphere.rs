@@ -16,7 +16,7 @@ const RESULTS: usize = 5 + 3;
 
 /// How many numbers [`orekit_rs_field_troposphere`] takes (`what` 0) and gives (1) for each item.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_troposphere_count(what: i32) -> usize { [GIVEN, RESULTS][what as usize] }
+pub extern "C" fn orekit_rs_field_troposphere_count(what: i32) -> usize { [GIVEN, RESULTS].get(what as usize).copied().unwrap_or(0) }
 
 /// Delays for `n` lines of sight, each by a model of its own. Where `spans` is not 0, the model only tells the hydrostatic part of a delay at zenith that is given: the first one, or the second and third from the two
 /// dates `since` on. Returns 1 if something is unknown.

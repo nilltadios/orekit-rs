@@ -7,6 +7,7 @@ import java.util.stream.*;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.Field;
 import org.hipparchus.geometry.euclidean.threed.*;
+import org.hipparchus.util.FastMath;
 import org.hipparchus.util.MathArrays;
 import org.orekit.control.indirect.adjoint.*;
 import org.orekit.control.indirect.adjoint.cost.*;
@@ -26,6 +27,7 @@ import static java.lang.foreign.ValueLayout.*;
  */
 public final class FieldControlParity {
     private static final MethodHandle CONTROL = Native.bind("orekit_rs_field_control", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle PULL = Native.bind("orekit_rs_own_pull", FunctionDescriptor.ofVoid(JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final int GIVEN = 18, RESULTS = 15;
     private static final double MU = Constants.EIGEN5C_EARTH_MU;
     private static final String NAME = "adjoint";
@@ -47,8 +49,49 @@ public final class FieldControlParity {
                 case 1 -> new CartesianAdjointSingleBodyTerm(gm, new Origin(frame.orekit()));
                 case 2 -> new CartesianAdjointThirdBodyTerm(gm, new Origin(frame.orekit()));
                 case 3 -> new CartesianAdjointJ2Term(gm, radius, j2, frame.orekit());
-                default -> new CartesianAdjointInertialTerm(frame.orekit());
+                case 4 -> new CartesianAdjointInertialTerm(frame.orekit());
+                default -> new Dragged(gm, radius);
             };
+        }
+    }
+
+    /** An acceleration as a user may write one: an attraction that swings with the date, and a resistance that is less farther out. */
+    private static final class Dragged extends AbstractCartesianAdjointEquationTerm {
+        private final double gm, radius;
+        Dragged(double gm, double radius) { this.gm = gm; this.radius = radius; }
+        @Override protected Vector3D getAcceleration(AbsoluteDate date, double[] y, Frame frame) {
+            Vector3D p = new Vector3D(y[0], y[1], y[2]), v = new Vector3D(y[3], y[4], y[5]);
+            double r = p.getNorm(), swing = FastMath.cos(date.durationFrom(AbsoluteDate.J2000_EPOCH) * 1e-4) * 0.1 + 1;
+            return p.scalarMultiply(1 / (r * r * r) * -gm * swing).add(v.scalarMultiply(FastMath.exp(r / -radius) * v.getNorm() * -1e-9));
+        }
+        @Override protected <T extends CalculusFieldElement<T>> FieldVector3D<T> getFieldAcceleration(FieldAbsoluteDate<T> date, T[] y, Frame frame) {
+            FieldVector3D<T> p = new FieldVector3D<>(y[0], y[1], y[2]), v = new FieldVector3D<>(y[3], y[4], y[5]);
+            T r = p.getNorm(), swing = date.durationFrom(AbsoluteDate.J2000_EPOCH).multiply(1e-4).cos().multiply(0.1).add(1);
+            return p.scalarMultiply(r.multiply(r).multiply(r).reciprocal().multiply(-gm).multiply(swing)).add(v.scalarMultiply(r.divide(-radius).exp().multiply(v.getNorm()).multiply(-1e-9)));
+        }
+    }
+
+    /** The part of such an acceleration in the equations without derivatives. */
+    private void own(int n, AbsoluteDate start) throws Throwable {
+        double radius = 1e7;
+        List<double[]> orekit = new ArrayList<>();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment when = arena.allocate(JAVA_DOUBLE, 2L * n), x = arena.allocate(JAVA_DOUBLE, 12L * n), out = arena.allocate(JAVA_DOUBLE, 7L * n);
+            for (int i = 0; i < n; i++) {
+                AbsoluteDate date = start.shiftedBy(c.uniform(-3e8, 3e8));
+                PVCoordinates pv = LofParity.state(r, i, true);
+                double[] y = {pv.getPosition().getX(), pv.getPosition().getY(), pv.getPosition().getZ(), pv.getVelocity().getX(), pv.getVelocity().getY(), pv.getVelocity().getZ()};
+                double[] adjoint = IntStream.range(0, 6).mapToDouble(k -> r.nextInt(12) == 0 ? -0.0 : c.uniform(-1, 1)).toArray();
+                FieldCoordinateCases.write(when, 2L * i, date);
+                MemorySegment.copy(y, 0, x, JAVA_DOUBLE, 96L * i, 6);
+                MemorySegment.copy(adjoint, 0, x, JAVA_DOUBLE, 96L * i + 48, 6);
+                var term = new Dragged(MU, radius);
+                double[] all = Arrays.copyOf(term.getRatesContribution(date, y, adjoint, FramesFactory.getGCRF()), 7);
+                all[6] = term.getHamiltonianContribution(date, y, adjoint, FramesFactory.getGCRF());
+                orekit.add(all);
+            }
+            PULL.invokeExact(MU, radius, (long) n, when, x, out);
+            c.compare("an acceleration of one's own, plain numbers", n, out, orekit::get);
         }
     }
 
@@ -160,17 +203,17 @@ public final class FieldControlParity {
             bodies.getFirst().orekit().setPeerCaching(oblate.orekit(), 10);
             tree.peer(bodies.getFirst().rust(), oblate.rust(), 10);
             int compared = 0, found = 0;
-            for (FieldKind<?> kind : FieldOrbitParity.kinds()) for (int cost = 0; cost < costs.size(); cost++) for (int forces = 0; forces < 6; forces++) {
+            for (FieldKind<?> kind : FieldOrbitParity.kinds()) for (int cost = 0; cost < costs.size(); cost++) for (int forces = 0; forces < 7; forces++) {
                 int which = forces, price = cost;
                 List<Pull> pulls = IntStream.range(0, which == 5 ? 5 : 1).mapToObj(k -> {
-                    int sort = which == 5 ? p.r.nextInt(5) : which;
+                    int sort = which == 5 ? p.r.nextInt(6) : which == 6 ? 5 : which;
                     Pair at = sort == 4 ? inertial.get(p.r.nextInt(inertial.size())) : sort == 3 ? which == 3 && price % 2 == 0 ? oblate : earth.get(p.r.nextInt(earth.size())) : bodies.get(p.r.nextInt(bodies.size()));
                     return new Pull(sort, at, MU * Math.pow(10, p.c.uniform(-3, 0)), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, 1.0826e-3);
                 }).toList();
                 Pair frame = which == 3 && price % 2 == 0 ? bodies.getFirst() : p.r.nextInt(3) == 0 ? gcrf : p.r.nextBoolean() ? bodies.get(p.r.nextInt(bodies.size())) : earth.get(p.r.nextInt(earth.size()));
                 List<double[]> all = IntStream.range(0, n).mapToObj(i -> p.item(kind, price, i)).toList();
                 List<AbsoluteDate> dates = IntStream.range(0, n).mapToObj(i -> start.shiftedBy(p.c.uniform(0, 3e8))).toList();
-                String name = costs.get(cost) + ", " + List.of("attraction of the origin", "of a body alone", "of a body", "of an oblate body", "frame that turns", "five forces").get(which) + ", " + kind.name;
+                String name = costs.get(cost) + ", " + List.of("attraction of the origin", "of a body alone", "of a body", "of an oblate body", "frame that turns", "five forces", "an acceleration of one's own").get(which) + ", " + kind.name;
                 if (!name.contains(only)) continue;
                 double[][] rust = rust(kind, tree, cost, frame.rust(), pulls, all, dates), orekit = IntStream.range(0, n).mapToObj(i -> orekit(kind, price, frame.orekit(), pulls, all.get(i), dates.get(i))).toArray(double[][]::new);
                 p.c.compare(name, n, p.c.rows(n, i -> rust[i]), i -> orekit[i]);
@@ -179,6 +222,7 @@ public final class FieldControlParity {
             }
             // there are none if the body is in the middle of the frame
             p.c.expect("%d of %d with results".formatted(found, compared), found >= 0.9 * compared);
+            p.own(50 * n, start);
         }
         p.c.finish();
     }

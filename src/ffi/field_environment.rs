@@ -38,7 +38,7 @@ fn in_tree<C: Chain>(from: bool, to: bool, down: C) -> C { between(from, to, |fr
 
 /// How many numbers [`orekit_rs_field_environment`] takes (`what` 0) and gives (1) for each item.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_environment_count(what: i32) -> usize { [GIVEN, RESULTS][what as usize] }
+pub extern "C" fn orekit_rs_field_environment_count(what: i32) -> usize { [GIVEN, RESULTS].get(what as usize).copied().unwrap_or(0) }
 
 /// Air density and points over the geoid for `n` items. JB2008 and DTM2000 at the place take the same indices as the model. Returns 1 for an unknown model.
 /// # Safety

@@ -77,8 +77,7 @@ F274 and F275 are about models of the Earth's environment: the port gives NaN th
 F277 is about gravity files: the port copies it.
 F278 to F282 are about stations on an Earth whose prime meridian and pole are looked for: the port copies F279 and F281, gives derivatives where F278 ends in an exception, and avoids F280 and F282.
 F283 to F289 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F289, and refuses what F284 is about.
-F290 is about steps of an integration that are much too long: the port goes on where Hipparchus stops, except in steps with air, sunlight or other less common forces that come within 6,600 km of the center of the Earth, where it stops too.
-It also stops as Hipparchus does if a law of the propagator turns the satellite, if engines burn while elements are integrated, or if numbers are integrated or given beside the motion.
+F290 is about steps of an integration that are much too long: the port stops where Hipparchus does, for every force, law and number beside the motion. Only in a step that is taken and within which nothing is asked for does it not look at the three slopes for interpolation.
 F291 to F293 are about frames of the user: the port copies F291, interpolates the frames of F292, and copies F293.
 F294 to F298 are about dates with derivatives: the port copies F294, F295 and F297, has no date where F296 ends in an exception, and minus infinity for F298.
 F299 to F303 are about messages of navigation satellites as parameters: the port copies F299 (but gives the derivatives for all), F300 and F303, has no impulses (F301) there, and refuses the parameters of F302.
@@ -1257,7 +1256,7 @@ So it is with the date in the middle. `KalmanEstimator` joins only the parameter
 "NaN appears during integration", although the error found from the other stages is finite and larger than 1. For y' = -y^3 from 1 this happens with 143 of 1000 first steps between 1 and 1000 s. In orbit
 determination, it ended an extended Kalman filter whose satellite had come down to the ground: a step of 12 s with an error of 2948 led one of these stages 1650 km below the ground, where NRLMSISE-00 gives an infinite density.
 The stages before and the interpolation inside a step have weights of 0 too. With an equation that a user adds to a propagation (`AdditionalDerivativesProvider`), they give NaN once its rate is infinite, also where all slopes with other weights are finite;
-the integration goes on, since such numbers do not count for the error. The port copies this for mean elements, where it takes equations of the user.
+the integration goes on, since such numbers do not count for the error. The port copies this, in rejected steps and for the slope at the end of a step that is taken.
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 
@@ -1933,6 +1932,10 @@ its own filter made. With a filter that gives every COMMENT twice, a comment of 
 
 **F479. Exponents above 32 bits can give small numbers.** `TimeOffset.parse` adds up the digits of an exponent in an `int` and takes only a negative sum for an overflow, but up to ten digits can wrap around to a positive one:
 "1e4294967297" is 10 s, not infinite. The port copies this.
+
+**NEW-1. `TimeOffset.compareTo` contradicts itself for infinite times.** Run `tools/java.sh UpstreamFindings infiniteOrder`. An infinite time holds `Long.MAX_VALUE` or `Long.MIN_VALUE` as its seconds, and where it is the instance, only the
+seconds are compared: positive infinity equals the times with the last second that there is. The same times as the instance are less than infinity. So `AbsoluteDate.FUTURE_INFINITY.isAfter(last)` is false and `last.isBefore(FUTURE_INFINITY)` is true.
+Only dates some 292 billion years away are concerned. `TimeOffset::compare_to` copies this; the order of dates in the port is the same from both sides.
 
 **F480. `SequentialBatchLSEstimator` does not go by an orbit that is known.** `SequentialGaussNewtonOptimizer.withAPrioriData` of Hipparchus takes a state and its covariance, but uses only the number of elements of the state. Its equations say
 that each step is zero within the covariance, not that the orbit is the known one. So a known orbit slows the search down and changes nothing else. With an orbit that is 100 m off and known to 1 m, and 20 perfect positions with a standard deviation

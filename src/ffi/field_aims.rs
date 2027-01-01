@@ -19,7 +19,7 @@ const CHOICES: usize = 6;
 
 /// How many numbers [`orekit_rs_field_aims`] takes (0) and gives (1) for each item, and how many choices it takes (2).
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_aim_count(what: i32) -> usize { [GIVEN, RESULTS, CHOICES][what as usize] }
+pub extern "C" fn orekit_rs_field_aim_count(what: i32) -> usize { [GIVEN, RESULTS, CHOICES].get(what as usize).copied().unwrap_or(0) }
 
 fn aims<T: Row>(x: &mut Numbers, date: [i64; 2], [set, angle, rated, aim, cost, forward]: [i32; CHOICES], r: &mut Results) {
     let (values, rates): ([T; 6], [T; 6]) = (x.some(), x.some());
@@ -27,13 +27,14 @@ fn aims<T: Row>(x: &mut Numbers, date: [i64; 2], [set, angle, rated, aim, cost, 
     let rotation = FieldRotation(x.some());
     let vector = x.vector::<T>();
     let (date, forward) = (epoch(date), forward != 0);
-    let elements = FieldElements { variables: Variables::from_ids(set, angle).expect("kind of elements"), values };
+    let (Some(variables), Some(&cost)) = (Variables::from_ids(set, angle), Cost::ALL.get(cost as usize)) else { return r.unknown() };
+    let elements = FieldElements { variables, values };
     let at = FieldEpoch::from(date).shifted_by(shift);
     let Some(orbit) = (if rated != 0 { FieldOrbit::with_rates(elements, rates, at, mu) } else { FieldOrbit::new(elements, at, mu) }) else { return r.nothing::<T>(RESULTS) };
     let [most, wanted, _] = vector.0;
     let aim = match aim { 0 => FieldAim::Fixed(vector), 1 => FieldAim::SemiMajorAxis { most, wanted }, _ => FieldAim::Circular { most } };
     match aim.at(&orbit, forward) { Some(v) => r.vector(v), None => r.nothing::<T>(3) }
-    let after = FieldImpulse { aim, isp, cost: Cost::ALL[cost as usize] }.applied(&orbit, mass, rotation, forward);
+    let after = FieldImpulse { aim, isp, cost }.applied(&orbit, mass, rotation, forward);
     match after { Some((_, mass)) => r.put(mass), None => r.nothing::<T>(1) }
     describe(after.map(|(orbit, _)| orbit), date, r);
 }

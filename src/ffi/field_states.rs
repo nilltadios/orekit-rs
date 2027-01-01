@@ -20,7 +20,7 @@ const CHOICES: usize = 6;
 
 /// How many numbers [`orekit_rs_field_tree_states`] takes (0) and gives (1) for each item, and how many choices it takes (2).
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_state_count(what: i32) -> usize { [GIVEN, RESULTS, CHOICES][what as usize] }
+pub extern "C" fn orekit_rs_field_state_count(what: i32) -> usize { [GIVEN, RESULTS, CHOICES].get(what as usize).copied().unwrap_or(0) }
 
 fn states<T: Row>(tree: &FieldTree<'_, T>, x: &mut Numbers, dates: [Epoch; 2], [place_in, orbit_in, to]: [Frame; 3], [way, set, angle]: [i32; 3], r: &mut Results) {
     let place = x.place();
@@ -36,7 +36,7 @@ fn states<T: Row>(tree: &FieldTree<'_, T>, x: &mut Numbers, dates: [Epoch; 2], [
     stamped(tree.place(&absolute, to), r);
     stamped(tree.place_at(&absolute, &other, to), r);
     vector(tree.position_at(&absolute, &other, to), r);
-    let variables = Variables::from_ids(set, angle).expect("kind of elements");
+    let Some(variables) = Variables::from_ids(set, angle) else { return r.unknown() };
     let elements = FieldElements { variables, values };
     let made = match way { 0 => FieldOrbit::new(elements, at, mu), 1 => FieldOrbit::with_rates(elements, rates, at, mu), _ => FieldOrbit::from_place(variables, place, at, mu) };
     let Some(orbit) = made else { return r.nothing::<T>(RESULTS - 41) };

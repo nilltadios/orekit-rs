@@ -321,8 +321,8 @@ From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `Rust
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDensityGradient`, `RustClock`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages`, `RustGpsSubFrames` and `RustUtilities` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`. The usual 1 MB of stack of a thread of Java is
-enough, also for propagations with derivatives; do not give threads less. Only long chains of frames that hang on each other need more (`-Xss4m`): 250 to 530
-frames by the way in which they hang, and by estimate 60 where a propagator also has matrices of partial derivatives. The library runs out of stack there, and the process ends.
+enough, also for propagations with derivatives; do not give threads less. Where more than 50 frames ask each other for
+their changes, the library continues on a thread with enough stack; for dates with derivatives it gives an error there (`FrameError::LongChain`), unless `FieldTree::allow_chains` says that the thread has room.
 
 For direct checks even where a detector has no zero, run
 `JAVA_OPTS="-Xmx2g -Dsamples=true" tools/java.sh EventParity 20000 "extreme separation,radio,polygon,planet,adaptive,handlers"`.
