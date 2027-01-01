@@ -3,6 +3,7 @@
 
   tools/small-errors-java.py seek <data> <seeds> [Comparison ...]   records large tapes with other random numbers (seeds as 1-3, or cases for those of tools/check-small-errors.sh), plays the errors
                                              that are still missed with each, and notes the calls that show them
+  tools/small-errors-java.py record <data> <seeds> [Comparison ...]   only records them
   tools/small-errors-java.py java [N ...]    runs the comparison with Java with each missed error that has no note, with the cases of tools/check-small-errors.sh
   tools/small-errors-java.py cut             cuts the noted calls out of the large tapes: new tapes in target/small-errors/new
 
@@ -22,13 +23,14 @@ def note(all_):
     with open(NOTES + ".new", "w") as f: json.dump(all_, f, indent=0)
     os.replace(NOTES + ".new", NOTES)
 
-def record(c, tape, arguments, quota, data, seed=None):
+def record(c, tape, arguments, quota, data, seed):
     """A large tape with fingerprints; whether the comparison finds all bits equal to Orekit's."""
     if os.path.exists(f"{LARGE}/{tape}.tape.gz"): return True
     env = dict(os.environ, FINGERPRINTS="1", TAPE=tape, TAPE_TO=LARGE, TAPE_DATA=data, JAVA_OPTS="-Xmx3g" + (f" -Dorekit.seed={seed}" if seed else ""))
     if quota != "-": env["QUOTA"] = quota
     try: p = subprocess.run(["tools/record.sh", c + "Parity", *arguments], env=env, capture_output=True, text=True, errors="replace", timeout=int(os.environ.get("LIMIT", 1200)))
     except subprocess.TimeoutExpired: print(f"  {tape}: takes too long", flush=True); return False
+    if p.returncode and "TAPE: too long" in p.stdout + p.stderr and quota != "-" and int(quota) > 500000: return record(c, tape, arguments, str(int(quota) // 4), data, seed)
     if p.returncode:
         lines = [l for l in (p.stdout + p.stderr).splitlines() if not l.startswith(("TAPE: looks", "PASS"))]
         print(f"  {tape} {' '.join(arguments)}: no tape", *lines[-6:], sep="\n    ", flush=True)
@@ -44,11 +46,12 @@ def cases():
         found[S.sign(e)] = ([*(text.split(" ", 1) if text else []), *([only] if only else [])], e[4].split("|", 1)[1])
     return found
 
-def seek(data, seeds, names):
-    """Without seeds the cases of tools/check-small-errors.sh, which are known to show the errors with Java."""
-    all_, found, shown, parts = S.errors(), S.results(), notes(), built()
-    left = {n for _, _, some in parts for n in some if found.get(S.sign(all_[n]), ("",))[0] in MISSED and S.sign(all_[n]) not in shown}
-    plan = {l.split()[0][:-6]: l.split()[1:] for l in open("tests/tapes/list.txt") if l.strip() and l[0] != "#"}
+# these write into a folder that the recording of every comparison empties
+ALONE = ("Data", "DataSet", "DamagedFiles")
+
+def planned(seeds, names, left):
+    """The large tapes: comparison, name, arguments, quota, seed. Without seeds the cases of tools/check-small-errors.sh, which are known to show the errors with Java, those for many errors first."""
+    all_, plan = S.errors(), {l.split()[0][:-6]: l.split()[1:] for l in open("tests/tapes/list.txt") if l.strip() and l[0] != "#"}
     names = names or sorted({all_[n][0] for n in left} & set(plan))
     os.makedirs(LARGE + "/pieces", exist_ok=True); shutil.copy("tests/tapes/unchecked.txt", LARGE)
     jobs = [(c, f"{c}Parity-s{s}", plan[c][1:], plan[c][0], s) for s in seeds for c in names]
@@ -56,7 +59,29 @@ def seek(data, seeds, names):
         known, some = cases(), collections.Counter()
         for n in sorted(left):
             if all_[n][0] in names and S.sign(all_[n]) in known: some[all_[n][0], tuple(known[S.sign(all_[n])][0])] += 1
-        for (c, arguments), _ in some.most_common(): jobs.append((c, f"{c}Parity-c{zlib.crc32(repr(arguments).encode()):08x}", list(arguments), os.environ.get("QUOTA", "8000000"), None))
+        for (c, arguments), _ in some.most_common(): jobs.append((c, f"{c}Parity-c{zlib.crc32(repr(arguments).encode()):08x}", list(arguments), os.environ.get("QUOTA", "4000000"), None))
+    return jobs
+
+def many(what, jobs):
+    """Several at once, and then one after the other those that need it."""
+    with ThreadPoolExecutor(int(os.environ.get("WORKERS", 3))) as pool: yield from pool.map(what, [j for j in jobs if j[0] not in ALONE])
+    yield from map(what, [j for j in jobs if j[0] in ALONE])
+
+def prepare(data, seeds, names):
+    """Only records the large tapes."""
+    all_, found, shown = S.errors(), S.results(), notes()
+    left = {n for n, e in enumerate(all_) if found.get(S.sign(e), ("",))[0] in MISSED and S.sign(e) not in shown}
+    def one(job):
+        start = time.time(); good = record(*job[:4], data, job[4])
+        return job, good, time.time() - start
+    for job, good, seconds in many(one, planned(seeds, names, left)):
+        print(job[1], *job[2], "recorded" if good else "no tape", f"{os.path.getsize(f'{LARGE}/{job[1]}.tape.gz') / 1e6:.1f} MB" if good else "", f"{seconds:.0f} s", flush=True)
+
+def seek(data, seeds, names):
+    """Plays the errors that are still missed with large tapes."""
+    all_, found, shown, parts = S.errors(), S.results(), notes(), built()
+    left = {n for _, _, some in parts for n in some if found.get(S.sign(all_[n]), ("",))[0] in MISSED and S.sign(all_[n]) not in shown}
+    jobs = planned(seeds, names, left)
     def one(job):
         c, tape, arguments, quota, seed = job
         if not any(all_[n][0] in (c, "New") for n in left): return tape, {}
@@ -77,11 +102,10 @@ def seek(data, seeds, names):
         print(f"{tape} {' '.join(arguments)}: {tried} reached, {len(new)} shown, plays {usual:.0f} s, {time.time() - start:.0f} s", flush=True)
         if not new: os.remove(f"{LARGE}/{tape}.tape.gz")
         return tape, new
-    with ThreadPoolExecutor(int(os.environ.get("WORKERS", 3))) as pool:
-        for tape, new in pool.map(one, jobs):
-            for n, chain in new.items():
-                if n in left: left.discard(n); shown[S.sign(all_[n])] = [tape, *chain]
-            note(shown)
+    for tape, new in many(one, jobs):
+        for n, chain in new.items():
+            if n in left: left.discard(n); shown[S.sign(all_[n])] = [tape, *chain]
+        note(shown)
     print(len(shown), "shown,", len(left), "left")
 
 def java(numbers):
@@ -132,6 +156,6 @@ def cut():
 if __name__ == "__main__":
     what, args = sys.argv[1], sys.argv[2:]
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    if what == "seek": a, b = ("1-0" if args[1] == "cases" else args[1]).split("-"); seek(os.path.abspath(args[0]), range(int(a), int(b) + 1), args[2:])
+    if what in ("seek", "record"): a, b = ("1-0" if args[1] == "cases" else args[1]).split("-"); {"seek": seek, "record": prepare}[what](os.path.abspath(args[0]), range(int(a), int(b) + 1), args[2:])
     if what == "java": java([int(n) for n in args])
     if what == "cut": cut()
