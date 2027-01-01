@@ -176,8 +176,8 @@ impl Days {
 
     pub(crate) fn finish(self, how: &Reading) -> Result<SpaceWeather, Error> {
         let Self { days, span, last_observed, last_predicted } = self;
-        if !how.is_strict() && (last_observed.is_none() || last_predicted.is_none()) { return Err(Error::unchecked("no line at which the daily or the monthly predictions begin, without which Orekit has no indices")); }
         let span = span.filter(|_| days.len() > 1).ok_or_else(|| too_few(days.len(), 2))?;
+        if !how.is_strict() && (last_observed.is_none() || last_predicted.is_none()) { return Err(Error::unchecked("no line at which the daily or the monthly predictions begin, without which Orekit has no indices")); }
         Ok(SpaceWeather { days, span, last_observed: last_observed.unwrap_or(span[1]), last_predicted: last_predicted.unwrap_or(span[1]) })
     }
 }

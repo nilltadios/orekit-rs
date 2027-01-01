@@ -288,7 +288,7 @@ fn date(clock: &Clock, words: &[&str], how: &mut Reading) -> Option<Epoch> {
     // without a number for the seconds it is no date at all, but the rest must fit; Orekit cannot convert it from the time of GLONASS
     if second.is_nan() {
         how.part(clock.epoch((calendar, 0.0)))?;
-        return if clock.name.as_deref() == Some("GLO") { how.fail_unchecked("a date of GLONASS without a number for its seconds") } else { Some(Epoch(TimeOffset::NAN)) };
+        return if clock.name.as_deref() == Some("GLO") { how.fail(Error::new(Orekit::OutOfRangeSecondsNumberDetail, [second.into(), 0.into(), 86401.into()])) } else { Some(Epoch(TimeOffset::NAN)) };
     }
     how.part(clock.epoch((calendar, second)))
 }

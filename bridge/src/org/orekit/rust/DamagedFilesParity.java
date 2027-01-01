@@ -595,7 +595,7 @@ public final class DamagedFilesParity {
             (none, how) -> RustData.find(places, ending, every, how).replaceAll("(?ms)^error.*", "error"));
     }
 
-    static int orbex(String name, String text) { return text(name, text, StandardCharsets.UTF_8, OrbexParity::orekit, (file, how) -> RustOrbex.text(GnssFilesParity.ctx, file, how)); }
+    static int orbex(String name, String text) { return text(name, text, StandardCharsets.UTF_8, "file", OrbexParity::orekit, (file, how) -> RustOrbex.text(GnssFilesParity.ctx, file, how)); }
 
     /** Compares a reader whose whole result is given as text on both sides. */
     static int text(String name, String text, java.nio.charset.Charset code, Function<byte[], String> orekit, Text rust) { return text(name, text, code, "x", orekit, rust); }

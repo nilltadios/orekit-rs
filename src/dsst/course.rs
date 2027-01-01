@@ -28,8 +28,6 @@ pub(super) struct Course<'c, 'e, 'a, const N: usize> { motion: &'c mut Motion<'a
     latest: Option<(f64, [State; 2])>,
     /// Whether there was no orbit somewhere, or no mass.
     lost: bool,
-    /// Why that was.
-    why: Option<Error>,
     /// Whether short-period terms are missing for a new state.
     lacks_terms: bool,
     /// The states of the kind that is wanted, made at the dates that are wanted: an event that changes the state changes the terms too, also for the step before it, which Orekit has shown by then.
@@ -45,7 +43,7 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
             w.watching.begin(motion.averaged.mu(), motion.start, end >= 0.0);
             w.watching.until(end);
         }
-        Self { motion, watched, equations, latest: None, lost: false, why: None, lacks_terms: false, shown: None, recording: None, flow: None }
+        Self { motion, watched, equations, latest: None, lost: false, lacks_terms: false, shown: None, recording: None, flow: None }
     }
 
     /// Leaves the states at the wanted dates there, one after the other.
@@ -54,7 +52,7 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
     pub fn finish(self, done: Result<Outcome<N>, Failure>) -> Result<Outcome<N>, Failure> {
         // what was lost first is the reason, whatever the integrator says of the numbers after it
         if let Some(why) = self.watched.as_ref().and_then(|w| w.watching.why()) { return Err(why.clone().into()); }
-        if let (true, Some(why)) = (self.lost, self.why) { return Err(why.into()); }
+        if let (true, Some(why)) = (self.lost || done.is_err(), self.motion.why.take()) { return Err(why.into()); }
         let done = done?;
         if self.lost { return Err(Failure::Singular); }
         if let Some(w) = self.watched { w.watching.end(done.t); }
@@ -63,7 +61,7 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
 
     /// The propagation fails, for the first of such reasons.
     #[cold]
-    fn lose(&mut self, why: Error) { self.lost = true; self.why.get_or_insert(why); }
+    fn lose(&mut self, why: Error) { self.lost = true; self.motion.why.get_or_insert(why); }
 
     /// Elements of the kind that is wanted, and position and velocity, each with the mass.
     fn states(&mut self, t: f64, y: &[f64; N]) -> Option<[State; 2]> {
@@ -144,6 +142,7 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
         };
         let date = self.motion.start.shifted(t);
         let rates = self.motion.averaged.rates(date, &first(y));
+        self.motion.look(date, &first(y), &rates);
         let mut slope = equations(date, y);
         for (s, r) in slope.iter_mut().zip(rates) { *s += r; }
         slope
@@ -157,7 +156,7 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
         self.latest = None;
         if self.motion.short.is_none() { return; }
         let points = points_of(step, self.motion.averaged.forces.grid, self);
-        if !self.motion.renew(&points) { self.lose(no_force()); }
+        if let Err(why) = self.motion.renew(&points) { self.lose(why); }
     }
     fn events(&self) -> Vec<Event> { self.watched.iter().flat_map(|w| w.watching.events()).collect() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.ask(t, y, |w, there, a| w.switch(event, t, there, a)).unwrap_or(f64::NAN) }

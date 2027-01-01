@@ -199,9 +199,9 @@ impl<'a> Hatanaka<'a> {
         std::str::from_utf8(trimmed(&rest[..end])).map(Some).map_err(|e| Error::refused(e.to_string()))
     }
 
-    /// Uncompresses what Orekit has uncompressed already where the last line that was given is read: all of the header, and all observations of an epoch. An error there comes before one in that line.
+    /// Uncompresses what Orekit has uncompressed already where the last line that was given is read: all of the header, and all observations of an epoch if the line is one of them. An error there comes before one in that line.
     pub fn finish_section(&mut self, how: &mut Reading) -> Result<(), Error> {
-        while self.in_header && !self.lines.0.is_empty() || self.given < self.current.len() { self.uncompress(how)?; }
+        while self.in_header && !self.lines.0.is_empty() || self.given > 0 && self.given < self.current.len() { self.uncompress(how)?; }
         if self.in_header { self.uncompress(how)?; }
         Ok(())
     }

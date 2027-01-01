@@ -245,7 +245,7 @@ final class DamagedEnvironment {
             var loader = new KlobucharIonoCoefficientsLoader(".*");
             try { loader.loadData(new ByteArrayInputStream(bytes), "x"); } catch (IOException | java.text.ParseException e) { throw new IllegalStateException(e); }
             return bits(loader.getAlpha()) + "|" + bits(loader.getBeta());
-        }, (bytes, how) -> bits(RustIonosphere.klobuchar(bytes, "file", how)));
+        }, (bytes, how) -> bits(RustIonosphere.klobuchar(bytes, "x", how)));
     }
 
     static String maps() { return IonosphereParity.madeUpMaps(C, new AbsoluteDate(2019, 1, 15, utc).shiftedBy(3600 * C.random.nextInt(0, 6)), 0, utc); }
@@ -299,7 +299,7 @@ final class DamagedEnvironment {
             @Override public int read(byte[] b, int from, int n) { int k = super.read(b, from, n); if (k < 0 && ++ends > 100_000) throw new Endless("Orekit never ends"); return k; }
         }
         Rust<Year> rust = (bytes, questions, how) -> {
-            try (Arena arena = Arena.ofConfined(); var models = new RustMagneticField.Models(bytes, "file", how)) {
+            try (Arena arena = Arena.ofConfined(); var models = new RustMagneticField.Models(bytes, "x", how)) {
                 List<double[]> all = new ArrayList<>();
                 MemorySegment out = arena.allocate(56, 8);
                 for (Year q : questions) {
@@ -432,7 +432,7 @@ final class DamagedEnvironment {
                 return r;
             };
         }, (bytes, questions, how) -> {
-            try (Arena arena = Arena.ofConfined(); var weather = new RustWeather(context, bytes, "file", how)) {
+            try (Arena arena = Arena.ofConfined(); var weather = new RustWeather(context, bytes, "x", how)) {
                 int n = questions.size();
                 MemorySegment epochs = RustTles.epochs(arena, questions), four = arena.allocate(32L * n + 8, 8), density = arena.allocate(8L * n + 8, 8), at = arena.allocate(24L * n + 8, 8);
                 for (int i = 0; i < n; i++) MemorySegment.copy(PLACE.toArray(), 0, at, JAVA_DOUBLE, 24L * i, 3);
@@ -520,7 +520,7 @@ final class DamagedEnvironment {
             }
             return s.toString();
         }, (bytes, how) -> {
-            try (Arena arena = Arena.ofConfined(); var rust = new RustDisplacement.Ocean(bytes, "file", how)) {
+            try (Arena arena = Arena.ofConfined(); var rust = new RustDisplacement.Ocean(bytes, "x", how)) {
                 int n = rust.size();
                 MemorySegment where = arena.allocate(24L * n + 8, 8), which = arena.allocate(4L * n + 8, 8), out = arena.allocate(24L * n + 8, 8);
                 for (int i = 0; i < n; i++) { MemorySegment.copy(place.toArray(), 0, where, JAVA_DOUBLE, 24L * i, 3); which.setAtIndex(ValueLayout.JAVA_INT, i, i); }

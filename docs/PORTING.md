@@ -886,7 +886,6 @@ compared with Java. `tools/coverage.py` reads this section, so its counts are th
 | annotation | declaration | DefaultDataContext 6, Nullable 5 |
 | bodies | access | Ellipse 1, FieldEllipse 1, FieldGeodeticPoint 11, FieldTimeStampedGeodeticPoint 33, JPLEphemeridesLoader 1, OneAxisEllipsoid 1, PredefinedIAUPoles 2, SexagesimalAngle 11, TimeStampedGeodeticPoint 40 |
 | bodies | declaration | CelestialBodies 16, CelestialBody 7, CelestialBodyLoader 3 |
-| bodies | failure | JPLEphemeridesLoader 5 |
 | bodies | hands on | BodyShape 21, FieldGeodeticPoint 2, JPLLibration 8, Loxodrome 4, PredefinedIAUPoles 4 |
 | bodies | loading | LazyLoadedCelestialBodies 40 |
 | bodies | rare case | CR3BPSystem 2, JPLEphemeridesLoader 2 |
@@ -898,7 +897,6 @@ compared with Java. `tools/coverage.py` reads this section, so its counts are th
 | control/heuristics | failure | MeanSmaChangeImpulseProvider 2 |
 | control/heuristics | hands on | CircularizingImpulseProvider 3, MeanSmaChangeImpulseProvider 3, OsculatingSmaChangeImpulseProvider 3 |
 | control/heuristics/lambert | access | LambertDifferentialCorrector 6, LambertSolution 22 |
-| control/heuristics/lambert | failure | LambertSolver 4 |
 | control/heuristics/lambert | hands on | FieldLambertBoundaryVelocities 3 |
 | control/heuristics/lambert | rare case | LambertSolver 7 |
 | control/heuristics/lambert | text and equality | FieldLambertBoundaryVelocities 3, LambertBoundaryConditions 8, LambertBoundaryVelocities 3, LambertSolution 2 |
@@ -907,7 +905,6 @@ compared with Java. `tools/coverage.py` reads this section, so its counts are th
 | control/indirect/adjoint | hands on | FieldCartesianAdjointDerivativesProvider 6 |
 | control/indirect/adjoint | never used by Orekit | AbstractCartesianAdjointEquationTerm 40 |
 | control/indirect/adjoint/cost | access | BoundedCartesianEnergy 2, CartesianCost 4, CartesianFlightDurationCost 3, CartesianFuelCost 4, FieldAbstractCartesianCost 3, FieldBoundedCartesianEnergy 2, FieldCartesianCost 10, FieldCartesianFlightDurationCost 2, FieldCartesianFuelCost 2 |
-| control/indirect/adjoint/cost | failure | FieldPenalizedCartesianFuelCost 2, PenalizedCartesianFuelCost 2 |
 | control/indirect/adjoint/cost | hands on | BoundedCartesianEnergy 5, CartesianCost 25, CartesianFuelCost 5, FieldBoundedCartesianEnergy 4, FieldCartesianFlightDurationCost 5, FieldCartesianFuelCost 4, FieldLogarithmicBarrierCartesianFuel 4, FieldQuadraticPenaltyCartesianFuel 6, FieldUnboundedCartesianEnergy 4, FieldUnboundedCartesianEnergyNeglectingMass 3, QuadraticPenaltyCartesianFuel 6, UnboundedCartesianEnergy 4 |
 | control/indirect/shooting | access | NewtonFixedBoundaryCartesianSingleShooting 1, ShootingBoundaryOutput 3 |
 | control/indirect/shooting/propagation | usual data | ShootingPropagationSettings 8 |
@@ -915,23 +912,21 @@ compared with Java. `tools/coverage.py` reads this section, so its counts are th
 | control/relative/forced | rare case | TearDropMotion 2 |
 | data | access | AbstractListCrawler 2, DataContext 9, DataProvidersManager 8, NetworkCrawler 10 |
 | data | declaration | DataFilter 3, DataLoader 5 |
-| data | failure | DirectoryCrawler 3, FundamentalNutationArguments 5, PoissonSeriesParser 8 |
 | data | hands on | PoissonSeries 11 |
 | data | loading | AbstractSelfFeedingLoader 21, ClasspathCrawler 62, DataProvidersManager 15, DataSource 88, ExceptionalDataContext 24, NetworkCrawler 22, SimpleTimeStampedTableParser 7, ZipJarCrawler 61 |
 | data | never used by Orekit | GeneralTerm 20, LuniSolarTerm 9, NoFarPlanetsTerm 16, PlanetaryTerm 14 |
 | data | rare case | PoissonSeriesParser 3, SeriesTerm 6 |
 | data | usual data | DefaultDataContextHolder 11, FundamentalNutationArguments 10 |
-| errors | failure | FrameAncestorException 7, LocalizedException 5, OrekitException 76, OrekitIOException 35, OrekitIllegalArgumentException 35, OrekitIllegalStateException 35, OrekitInternalError 34, OrekitMessages 397, OrekitParseException 36, TimeStampedCacheException 37, UnsupportedParameterException 22 |
+| errors | declaration | LocalizedException 5 |
 | estimation/iod | access | ConstantRangeGuess 17 |
 | estimation/iod | declaration | IodGoodingRangeGuess 9 |
-| estimation/iod | failure | IodGibbs 1, IodHerrickGibbs 3 |
 | estimation/iod | hands on | IodGooding 8 |
 | estimation/iod | rare case | IodLambert 2 |
 | estimation/leastsquares | access | BatchLSEstimator 27 |
 | estimation/leastsquares | declaration | BatchLSObserver 9, ModelObserver 4 |
 | estimation/leastsquares | never used by Orekit | RMSConvergenceChecker 3 |
 | estimation/measurements | access | AbstractRangeRelatedMeasurement 6, AngularRaDec 5, BistaticRangeRelatedMeasurement 10, DualReceiverMeasurement 10, EarthBasedStation 13, EstimatedEarthFrameProvider 2, EstimatedMeasurementBase 9, EstimationsProvider 9, FDOA 1, MultiplexedMeasurement 4, ObservedMeasurement 5, PVMeasurement 2, PositionMeasurement 3, TurnAroundRange 8 |
-| estimation/measurements | failure | EarthBasedStation 2, EstimatedEarthFrameProvider 9, EstimatedMeasurement 5, MeasurementQuality 6 |
+| estimation/measurements | failure | EarthBasedStation 2, MeasurementQuality 6 |
 | estimation/measurements | hands on | AbstractMeasurement 24, EarthBasedStation 8, MeasurementQuality 6, ObserverSatellite 20, PVMeasurement 71, PseudoMeasurement 6 |
 | estimation/measurements | rare case | AbstractParticipant 5, EarthBasedStationTransformProvider 2, EstimatedMeasurement 9, EstimatedMeasurementBase 2 |
 | estimation/measurements | text and equality | ComparableMeasurement 6, ObservableSatellite 2 |
@@ -945,28 +940,27 @@ compared with Java. `tools/coverage.py` reads this section, so its counts are th
 | estimation/measurements/gnss | failure | AbstractDualFrequencyCombination 6, AbstractSingleFrequencyCombination 6 |
 | estimation/measurements/gnss | rare case | AmbiguitySolver 3, IntegerLeastSquareComparator 5, LambdaMethod 1 |
 | estimation/measurements/gnss | text and equality | AmbiguityCache 2 |
-| estimation/measurements/model | failure | RaDecModel 2, TopocentricAzElModel 2 |
 | estimation/measurements/model | hands on | OneLeggedRangeRateModel 4, RaDecModel 3, TopocentricAzElModel 3, TwoLeggedRangeRateModel 5 |
 | estimation/measurements/model | usual data | TopocentricAzElModel 3 |
 | estimation/measurements/modifiers | access | AberrationModifier 2, AbstractRelativisticClockModifier 2, AbstractRelativisticJ2ClockModifier 2, AbstractShapiroBaseModifier 2, AngularIonosphericDelayModifier 2, AngularRadioRefractionModifier 2, BaseOneWayGNSSRangeIonosphericDelayModifier 2, BaseRangeIonosphericDelayModifier 2, BaseRangeRateIonosphericDelayModifier 2, BaseRangeRateTroposphericDelayModifier 2, BaseRangeTroposphericDelayModifier 2, Bias 2, DynamicOutlierFilter 2, MeasurementNoise 2, OnBoardAntennaTurnAroundRangeModifier 1, OutlierFilter 2, ParallacticRefractionModifier 5, PhaseCentersGroundReceiverBaseModifier 1, PhaseCentersInterSatellitesBaseModifier 1, PhaseCentersOneWayGNSSBaseModifier 2, PhaseIonosphericDelayModifier 2, PhaseTroposphericDelayModifier 2, TDOAIonosphericDelayModifier 2, TDOATroposphericDelayModifier 2, TurnAroundRangeIonosphericDelayModifier 1, TurnAroundRangeTroposphericDelayModifier 1 |
 | estimation/measurements/modifiers | declaration | ParametricModelEffect 4, ParametricModelEffectGradient 4 |
-| estimation/measurements/modifiers | failure | AberrationModifier 2, BaseRangeRateTroposphericDelayModifier 3, BaseRangeTroposphericDelayModifier 4, DynamicOutlierFilter 4, ParallacticRefractionModifier 2, PhaseTroposphericDelayModifier 3, TDOATroposphericDelayModifier 3, TurnAroundRangeTroposphericDelayModifier 3 |
+| estimation/measurements/modifiers | failure | BaseRangeRateTroposphericDelayModifier 3, BaseRangeTroposphericDelayModifier 4, ParallacticRefractionModifier 2, PhaseTroposphericDelayModifier 3, TDOATroposphericDelayModifier 3, TurnAroundRangeTroposphericDelayModifier 3 |
 | estimation/measurements/modifiers | hands on | AbstractShapiroBaseModifier 7, OnBoardAntennaInterSatellitesPhaseModifier 5, OnBoardAntennaInterSatellitesRangeModifier 5, OnBoardAntennaOneWayGNSSPhaseModifier 6, OnBoardAntennaOneWayGNSSRangeModifier 6, ParallacticRefractionModifier 3 |
 | estimation/measurements/modifiers | usual data | AberrationModifier 6 |
 | estimation/sequential | access | AbstractKalmanEstimationCommon 3, KalmanEstimatorBuilder 4, PhysicalEstimatedState 2, SemiAnalyticalKalmanEstimator 9, SemiAnalyticalKalmanEstimatorBuilder 4, SemiAnalyticalKalmanModel 28, SemiAnalyticalUnscentedKalmanEstimator 9, SemiAnalyticalUnscentedKalmanEstimatorBuilder 4, SemiAnalyticalUnscentedKalmanModel 25, UnivariateProcessNoise 9, UnscentedKalmanEstimatorBuilder 4 |
 | estimation/sequential | declaration | CovarianceMatrixProvider 4, KalmanEstimation 17, SemiAnalyticalProcess 8 |
-| estimation/sequential | failure | AbstractKalmanEstimationCommon 19, KalmanEstimatorBuilder 2, KalmanEstimatorUtil 8, PhysicalEstimatedState 7, SemiAnalyticalKalmanEstimatorBuilder 2, SemiAnalyticalKalmanModel 3, SemiAnalyticalUnscentedKalmanEstimatorBuilder 4, SemiAnalyticalUnscentedKalmanModel 4, UnscentedKalmanEstimatorBuilder 4 |
+| estimation/sequential | failure | KalmanEstimatorBuilder 2, KalmanEstimatorUtil 8, PhysicalEstimatedState 7, SemiAnalyticalKalmanEstimatorBuilder 2, SemiAnalyticalKalmanModel 3, SemiAnalyticalUnscentedKalmanEstimatorBuilder 4, SemiAnalyticalUnscentedKalmanModel 4, UnscentedKalmanEstimatorBuilder 4 |
 | estimation/sequential | hands on | AbstractKalmanEstimator 5, ConstantProcessNoise 5, KalmanEstimator 12, MeasurementDecorator 3, SemiAnalyticalKalmanEstimator 6, UnivariateProcessNoise 4, UnscentedKalmanEstimator 12 |
 | estimation/sequential | rare case | KalmanEstimatorUtil 19, SemiAnalyticalKalmanModel 2, SemiAnalyticalUnscentedKalmanModel 5 |
 | files/ccsds/definitions | access | CelestialBodyFrame 63, CenterName 5, OdMethodFacade 2, OnOff 2, PocMethodType 45 |
 | files/ccsds/definitions | declaration | CcsdsFrameMapper 7 |
-| files/ccsds/definitions | failure | FrameFacade 4, OdMethodFacade 2 |
+| files/ccsds/definitions | failure | OdMethodFacade 2 |
 | files/ccsds/definitions | hands on | BodyFacade 5 |
 | files/ccsds/definitions | rare case | OdMethodFacade 2 |
 | files/ccsds/definitions | text and equality | OrekitCcsdsFrameMapper 4 |
 | files/ccsds/definitions | usual data | BodyFacade 3, CenterName 1 |
 | files/ccsds/ndm | access | AbstractBuilder 15, NdmConstituent 12, ParserBuilder 26 |
-| files/ccsds/ndm | failure | NdmConstituent 13, NdmWriter 3 |
+| files/ccsds/ndm | failure | NdmWriter 3 |
 | files/ccsds/ndm/adm | access | AttitudeEndpoints 7, SpinFinder 2 |
 | files/ccsds/ndm/adm | hands on | AdmMetadata 9, AttitudeType 2 |
 | files/ccsds/ndm/adm | rare case | AttitudeEndpoints 2, PrecessionFinder 4 |
@@ -976,7 +970,6 @@ compared with Java. `tools/coverage.py` reads this section, so its counts are th
 | files/ccsds/ndm/adm/acm | rare case | Acm 14, AcmWriter 4 |
 | files/ccsds/ndm/adm/acm | state of a parser | AttitudeManeuverKey 7 |
 | files/ccsds/ndm/adm/aem | access | AemSatelliteEphemeris 9, AttitudeEntry 2 |
-| files/ccsds/ndm/adm/aem | failure | AemWriter 1, AttitudeWriter 5, StreamingAemWriter 10 |
 | files/ccsds/ndm/adm/aem | hands on | AemParser 2 |
 | files/ccsds/ndm/adm/aem | rare case | AttitudeWriter 3 |
 | files/ccsds/ndm/adm/aem | state of a parser | AemMetadataKey 3 |
@@ -985,20 +978,16 @@ compared with Java. `tools/coverage.py` reads this section, so its counts are th
 | files/ccsds/ndm/adm/apm | rare case | ApmData 2 |
 | files/ccsds/ndm/adm/apm | state of a parser | SpinStabilizedKey 1 |
 | files/ccsds/ndm/cdm | access | AdditionalCovarianceMetadata 26, AdditionalParameters 16, CdmData 16, CdmMessageWriter 7, CdmMetadata 10, CdmParser 2, CdmRelativeMetadata 41, ODParameters 2, XYZCovariance 2 |
-| files/ccsds/ndm/cdm | failure | CdmRelativeMetadata 2, SigmaEigenvectorsCovariance 4, XYZCovariance 3 |
 | files/ccsds/ndm/cdm | hands on | AdditionalCovarianceMetadata 5, Cdm 3, CdmData 6, XYZCovariance 40 |
 | files/ccsds/ndm/cdm | rare case | CdmMessageWriter 2, CdmParser 5, CdmWriter 3 |
 | files/ccsds/ndm/cdm | state of a parser | CdmParser 3 |
 | files/ccsds/ndm/cdm | text and equality | Maneuvrable 2 |
 | files/ccsds/ndm/odm | access | OdmParser 2 |
-| files/ccsds/ndm/odm | failure | OdmParser 2 |
 | files/ccsds/ndm/odm | rare case | OdmParser 5 |
 | files/ccsds/ndm/odm/ocm | access | ManeuverFieldType 1, OcmParser 2, OcmSatelliteEphemeris 9, OrbitCovariance 2, OrbitCovarianceHistoryMetadata 2, OrbitPhysicalProperties 2 |
-| files/ccsds/ndm/odm/ocm | failure | EphemerisOcmWriter 1, ManeuverFieldType 8, StreamingOcmWriter 10 |
 | files/ccsds/ndm/odm/ocm | hands on | OcmParser 2, StreamingOcmWriter 3 |
 | files/ccsds/ndm/odm/ocm | rare case | EphemerisOcmWriter 5, OcmParser 12, OcmWriter 3 |
 | files/ccsds/ndm/odm/oem | access | OemData 2, OemSatelliteEphemeris 6 |
-| files/ccsds/ndm/odm/oem | failure | EphemerisOemWriter 1, OemWriter 1, StreamingOemWriter 10 |
 | files/ccsds/ndm/odm/oem | rare case | EphemerisOemWriter 2, Oem 2, OemWriter 2 |
 | files/ccsds/ndm/odm/oem | state of a parser | OemParser 2 |
 | files/ccsds/ndm/odm/omm | access | OmmParser 2 |
@@ -1015,74 +1004,64 @@ compared with Java. `tools/coverage.py` reads this section, so its counts are th
 | files/ccsds/ndm/tdm | rare case | TdmWriter 3 |
 | files/ccsds/section | access | CommentsContainer 4, Segment 4 |
 | files/ccsds/section | declaration | Data 2 |
-| files/ccsds/section | failure | Metadata 4 |
 | files/ccsds/section | state of a parser | KvnStructureKey 3, XmlStructureKey 2 |
 | files/ccsds/utils/generation | access | AbstractGenerator 3, AbstractMessageWriter 7, Generator 16 |
 | files/ccsds/utils/generation | rare case | AbstractGenerator 2, AbstractMessageWriter 2, KvnGenerator 9 |
 | files/ccsds/utils/lexical | declaration | LexicalAnalyzer 3, MessageParser 9, XmlTokenBuilder 5 |
-| files/ccsds/utils/lexical | failure | KvnLexicalAnalyzer 5, ParseToken 11, XmlLexicalAnalyzer 5 |
 | files/ccsds/utils/lexical | hands on | ParseToken 2 |
 | files/ccsds/utils/lexical | loading | LexicalAnalyzerSelector 39 |
 | files/ccsds/utils/lexical | rare case | XmlLexicalAnalyzer 3 |
 | files/ccsds/utils/lexical | state of a parser | ParseToken 36 |
 | files/ccsds/utils/parsing | access | AbstractMessageParser 2 |
 | files/ccsds/utils/parsing | declaration | ProcessingState 3 |
-| files/ccsds/utils/parsing | failure | AbstractMessageParser 6 |
 | files/ccsds/utils/parsing | hands on | AbstractConstituentParser 8 |
 | files/general | access | OrekitAttitudeEphemerisFile 7, OrekitEphemerisFile 10 |
 | files/general | declaration | AttitudeEphemerisFileParser 3, EphemerisFileParser 3 |
-| files/general | failure | EphemerisSegmentPropagator 5, OrekitAttitudeEphemerisFile 3 |
 | files/general | loading | AttitudeEphemerisFileWriter 11, EphemerisFileWriter 12 |
 | files/iirv | access | IIRVBuilder 132, IIRVEphemerisFile 13, IIRVMessage 1, IIRVSegment 2, IIRVVector 24, StreamingIIRVFileWriter 2 |
-| files/iirv | failure | IIRVBuilder 2, IIRVEphemerisFile 2, IIRVFileWriter 3, IIRVParser 9, IIRVVector 26 |
+| files/iirv | failure | IIRVEphemerisFile 2 |
 | files/iirv | hands on | IIRVBuilder 2, IIRVEphemerisFile 3, IIRVMessage 57, IIRVParser 4, IIRVVector 5 |
 | files/iirv | rare case | IIRVFileWriter 2, IIRVVector 4 |
 | files/iirv | text and equality | IIRVVector 20 |
 | files/iirv/terms | access | CoordinateSystemTerm 2 |
-| files/iirv/terms | failure | CheckSumTerm 7, IIRVTermUtils 2, SequenceNumberTerm 2 |
 | files/iirv/terms | hands on | CoordinateSystemTerm 4, DataSourceTerm 4, DayOfYearTerm 4, MessageClassTerm 4, PositionVectorComponentTerm 4, SupportIdCodeTerm 5, VectorEpochTerm 9, VectorTypeTerm 3, VehicleIdCodeTerm 4 |
 | files/iirv/terms | rare case | IIRVTermUtils 2 |
-| files/iirv/terms/base | failure | DoubleValuedIIRVTerm 4, IIRVVectorTerm 2, LongValuedIIRVTerm 6 |
+| files/iirv/terms/base | failure | DoubleValuedIIRVTerm 4, LongValuedIIRVTerm 6 |
 | files/iirv/terms/base | rare case | DoubleValuedIIRVTerm 2 |
 | files/iirv/terms/base | text and equality | IIRVVectorTerm 5 |
 | files/ilrs | access | CPF 17, CRD 4, CRDConfiguration 22, CRDHeader 32, CRDParser 1 |
-| files/ilrs | failure | CPFParser 5, CPFWriter 1, CRDParser 3 |
 | files/ilrs | hands on | CPF 3, CPFParser 2, CPFWriter 3, CRD 14, CRDParser 2, StreamingCpfWriter 25 |
 | files/ilrs | rare case | CPFParser 2, CPFWriter 2, CRD 7, CRDParser 2 |
 | files/ilrs | text and equality | CRDConfiguration 13 |
 | files/ilrs | usual data | CRDParser 3 |
 | files/rinex | rare case | HatanakaCompressFilter 2 |
 | files/rinex/clock | access | ReferenceClock 5, RinexClock 1, RinexClockHeader 8 |
-| files/rinex/clock | failure | RinexClockParser 3 |
 | files/rinex/clock | state of a parser | RinexClockParser 2 |
 | files/rinex/navigation | access | RinexNavigation 19 |
 | files/rinex/navigation | failure | TypeSvMessage 4 |
 | files/rinex/navigation | rare case | RinexNavigationWriter 6 |
 | files/rinex/navigation | usual data | RinexNavigationWriter 1 |
-| files/rinex/navigation/parsers | failure | ParseInfo 4, RecordLineParser 17 |
+| files/rinex/navigation/parsers | failure | RecordLineParser 17 |
 | files/rinex/navigation/writers/ephemeris | rare case | AbstractNavigationMessageWriter 2 |
-| files/rinex/observation | failure | RinexObservationParser 3 |
 | files/rinex/observation | rare case | RinexObservationWriter 4 |
 | files/rinex/section | access | RinexBaseHeader 2 |
 | files/rinex/utils | failure | BaseRinexWriter 7 |
 | files/rinex/utils | rare case | BaseRinexWriter 2 |
 | files/sinex | access | DifferentialSignalBias 9, ObservableSpecificSignalBias 9, SatelliteDifferentialSignalBias 2, SatelliteObservableSpecificSignalBias 2, Station 17, StationDifferentialSignalBias 2, StationObservableSpecificSignalBias 2 |
-| files/sinex | failure | AbstractSinexParser 3, Station 6 |
 | files/sinex | hands on | DifferentialSignalBias 2, ObservableSpecificSignalBias 2 |
 | files/sinex | text and equality | AntennaKey 2 |
 | files/sp3 | access | SP3 10 |
-| files/sp3 | failure | SP3Parser 7 |
 | files/sp3 | hands on | SP3Parser 1 |
 | files/sp3 | rare case | SP3Writer 4 |
 | files/spice/binary/daf/generic | access | DAFSummaryRecord 2 |
-| files/spice/binary/daf/generic | failure | DAFFileRecord 3, DAFParser 3, DAFWriter 5 |
+| files/spice/binary/daf/generic | failure | DAFWriter 5 |
 | files/spice/binary/daf/generic | hands on | DAFWriter 3 |
 | files/spice/binary/daf/generic | rare case | DAFWriter 6 |
 | files/stk | access | STKEphemerisFile 7, STKEphemerisFileParser 2 |
 | files/stk | failure | STKEphemerisFileParser 6 |
 | frames | access | AbstractFrames 83, CachedTransformProvider 3, FieldCachedTransformProvider 8, FieldKinematicTransform 2, HelmertTransformation 3, ITRFVersion 4, LOFType 60, LazyLoadedEop 3, LocalMagneticFieldFrame 5, OrphanFrame 5, TopocentricTransformProvider 2, TransformProviderUtils 4 |
 | frames | declaration | EOPBasedTransformProvider 4, ItrfVersionProvider 3 |
-| frames | failure | BulletinAFilesLoader 2, EOPEntry 2, EOPHistory 30, EopC04FilesLoader 2, Frame 2, ITRFVersion 2, ITRFVersionLoader 2, LocalOrbitalFrame 3 |
+| frames | failure | EOPHistory 30, Frame 2, LocalOrbitalFrame 3 |
 | frames | hands on | AbstractFrames 1, EopHistoryLoader 42, FieldStaticTransform 3, FieldTransform 27, HelmertTransformation 12, ITRFVersionLoader 3, LOF 28, LOFType 29, LocalMagneticFieldFrame 5, LocalOrbitalFrame 7, OrphanFrame 4, StaticTransform 3, TIRFProvider 8, TopocentricFrame 35, Transform 29, TransformProviderUtils 7, UpdatableFrame 3 |
 | frames | kept for speed | EOPHistory 26 |
 | frames | loading | LazyLoadedEop 7, LazyLoadedFrames 12 |
@@ -1096,11 +1075,10 @@ compared with Java. `tools/coverage.py` reads this section, so its counts are th
 | geometry/fov | hands on | SmoothFieldOfView 2 |
 | gnss | access | DOP 5, DOPComputer 3, PredefinedGnssSignal 1, RadioWave 9 |
 | gnss | declaration | GnssSignal 6, ObservationType 6, TimeSystem 6 |
-| gnss | failure | IGSUtils 2, PredefinedTimeSystem 2 |
+| gnss | failure | IGSUtils 2 |
 | gnss | loading | SEMParser 20, YUMAParser 24 |
 | gnss | text and equality | SatInSystem 4 |
 | gnss/antenna | access | FrequencyPattern 2, SatelliteAntenna 3 |
-| gnss/antenna | failure | Antenna 2 |
 | gnss/antenna | hands on | Antenna 3 |
 | gnss/antenna | loading | AntexLoader 20 |
 | gnss/attitude | access | AbstractGNSSAttitudeProvider 9 |
@@ -1114,11 +1092,10 @@ compared with Java. `tools/coverage.py` reads this section, so its counts are th
 | gnss/metric/messages/ssr/subtype | usual data | SsrIm201 10 |
 | gnss/metric/ntrip | access | CasterRecord 3, DataStreamRecord 2, GnssData 17, NetworkRecord 3, NtripClient 3 |
 | gnss/metric/ntrip | declaration | MessageObserver 3 |
-| gnss/metric/ntrip | failure | NtripClient 5, StreamMonitor 5 |
 | gnss/metric/ntrip | rare case | NtripClient 2, StreamMonitor 3 |
 | gnss/metric/ntrip | text and equality | NavigationSystem 2 |
 | gnss/metric/parser | declaration | MessageType 4 |
-| gnss/metric/parser | failure | AbstractEncodedMessage 2, DataField 20, EncodedMessage 5, RtcmDataField 3 |
+| gnss/metric/parser | failure | DataField 20, EncodedMessage 5 |
 | gnss/metric/parser | loading | HexadecimalSequenceEncodedMessage 22, InputStreamEncodedMessage 14 |
 | gnss/metric/parser | never used by Orekit | DataType 33 |
 | gnss/metric/parser | rare case | IgsSsrMessageType 1 |
@@ -1134,39 +1111,33 @@ compared with Java. `tools/coverage.py` reads this section, so its counts are th
 | models/earth | usual data | GeoMagneticFieldFactory 4 |
 | models/earth/atmosphere | access | HarrisPriester 9, NRLMSISE00 2 |
 | models/earth/atmosphere | declaration | DTM2000InputParameters 8, JB2006InputParameters 11, JB2008InputParameters 13, NRLMSISE00InputParameters 7 |
-| models/earth/atmosphere | failure | AbstractJacchiaBowmanModel 3, DTM2000 9, NRLMSISE00 3 |
 | models/earth/atmosphere | hands on | HarrisPriester 4, JB2008 10 |
 | models/earth/atmosphere | rare case | HarrisPriester 2, NRLMSISE00 47 |
 | models/earth/atmosphere/data | access | AbstractSolarActivityData 2, CommonLineReader 4, CssiSpaceWeatherDataLoader 14, DtcDataLoader 3, MarshallSolarActivityFutureEstimation 2 |
-| models/earth/atmosphere/data | failure | AbstractSolarActivityData 3 |
 | models/earth/atmosphere/data | hands on | JB2008SpaceEnvironmentData 15 |
 | models/earth/atmosphere/data | rare case | AbstractSolarActivityData 2, MarshallSolarActivityFutureEstimation 2 |
 | models/earth/atmosphere/data | text and equality | CssiSpaceWeatherDataLoader 70, MarshallSolarActivityFutureEstimationLoader 25 |
 | models/earth/atmosphere/data | usual data | CssiSpaceWeatherData 4, MarshallSolarActivityFutureEstimation 12, MarshallSolarActivityFutureEstimationLoader 3 |
 | models/earth/displacement | access | Tide 6 |
 | models/earth/displacement | declaration | StationDisplacement 3 |
-| models/earth/displacement | failure | OceanLoadingCoefficientsBlqParser 6 |
 | models/earth/displacement | loading | OceanLoadingCoefficientsBLQFactory 46 |
 | models/earth/displacement | text and equality | Tide 2 |
 | models/earth/ionosphere | hands on | SingleLayerModelMappingFunction 4 |
 | models/earth/ionosphere | loading | GlobalIonosphereMapModel 37, KlobucharIonoCoefficientsLoader 32 |
 | models/earth/ionosphere/nequick | access | NeQuickGalileo 2, NeQuickItu 2, NeQuickModel 2 |
-| models/earth/ionosphere/nequick | failure | CCIRLoader 9, ModipGrid 4, NeQuickGalileo 3 |
+| models/earth/ionosphere/nequick | failure | CCIRLoader 9, ModipGrid 4 |
 | models/earth/ionosphere/nequick | hands on | FieldNeQuickParameters 3 |
 | models/earth/ionosphere/nequick | rare case | FieldRay 2, ModipGrid 1 |
 | models/earth/ionosphere/nequick | usual data | NeQuickGalileo 3 |
-| models/earth/tessellation | failure | EllipsoidTessellator 7, Mesh 2 |
 | models/earth/tessellation | hands on | EllipsoidTessellator 13 |
 | models/earth/tessellation | never used by Orekit | Mesh 32 |
 | models/earth/tessellation | rare case | EllipsoidTessellator 2, Mesh 6 |
 | models/earth/troposphere | access | CanonicalSaastamoinenModel 5 |
 | models/earth/troposphere | loading | ViennaModelCoefficientsLoader 55 |
 | models/earth/troposphere | usual data | EstimatedModel 13, FixedTroposphericDelay 24, GlobalMappingFunctionModel 10, MendesPavlisModel 14, ModifiedSaastamoinenModel 60, NiellMappingFunctionModel 3, TimeSpanEstimatedModel 4 |
-| models/earth/troposphere/iturp834 | failure | AbstractGrid 7, ITURP834MappingFunction 7 |
 | models/earth/weather | loading | GptNParser 2 |
 | models/earth/weather | usual data | GlobalPressureTemperature 18 |
 | propagation/analytical/gnss | access | ClockCorrectionsProvider 2, FieldClockCorrectionsProvider 2, FieldGnssPropagator 4, GLONASSAnalyticalPropagator 7, GLONASSAnalyticalPropagatorBuilder 4, GNSSPropagator 1, SBASPropagator 9 |
-| propagation/analytical/gnss | failure | GLONASSAnalyticalPropagator 1, SBASPropagator 2 |
 | propagation/analytical/gnss | hands on | FieldGnssPropagator 7, GNSSExtendedPositionProvider 13, GNSSPropagator 9 |
 | propagation/analytical/gnss | rare case | GLONASSAnalyticalPropagator 1 |
 | propagation/analytical/gnss/data | access | BeidouAlmanacFactory 4, BeidouCivilianNavigationMessageFactory 8, BeidouCivilianType 2, CivilianNavigationMessageFactory 5, GNSSOrbitalElementsFactory 2, GalileoAlmanacFactory 15, QZSSAlmanacFactory 8, SBASNavigationMessage 3 |
@@ -1180,14 +1151,12 @@ compared with Java. `tools/coverage.py` reads this section, so its counts are th
 | ssa/metrics | hands on | FieldProbabilityOfCollision 5, ProbabilityOfCollision 4 |
 | time | access | ClockTimeScale 3, FieldAbsoluteDate 19, FieldTimeStampedPair 7, GMSTScale 2, PreloadedTimeScales 27, SatelliteClockScale 2, TimeOffset 2, UT1Scale 2, UTCScale 3 |
 | time | declaration | DatesSelector 3, TimeInterpolator 8, TimeScalarFunction 4, TimeVectorFunction 4, UTCTAIOffsetsLoader 6 |
-| time | failure | DateComponents 5, TimeOffset 8 |
 | time | hands on | AbsoluteDate 74, AbstractFieldTimeInterpolator 5, AbstractTimeInterpolator 2, AbstractTimeScales 7, DateTimeComponents 28, FieldAbsoluteDate 154, FieldTimeInterpolator 22, FieldTimeStampedPair 5, GNSSDate 11, TimeComponents 63, TimeInterval 3, TimeOffset 18, TimeStampedDoubleAndDerivativeHermiteInterpolator 6, TimeStampedDoubleHermiteInterpolator 6, TimeStampedField 4, TimeUtils 4 |
 | time | loading | LazyLoadedTimeScales 7 |
 | time | rare case | GMSTScale 2, TimeOffset 8 |
 | time | text and equality | ConstantOffsetTimeScale 3, DateComponents 4, GLONASSScale 3, GMSTScale 2, SatelliteClockScale 3, TCBScale 3, TCGScale 3, TDBScale 2, TimeOffset 24, TimeStampedDouble 3, TimeStampedDoubleAndDerivative 8, UT1Scale 3, UTCScale 2 |
 | time | usual data | AGILeapSecondFilesLoader 4, GLONASSDate 7, TAIUTCDatFilesLoader 4, TimeScalesFactory 82, UTCTAIBulletinAFilesLoader 4, UTCTAIHistoryFilesLoader 3 |
 | time/clocks | access | AggregatedFieldClockModel 2, PolynomialClockModel 18, SampledFieldClockModel 3 |
-| time/clocks | failure | AggregatedFieldClockModel 4, ClockOffset 2, PolynomialClockModel 3 |
 | time/clocks | hands on | AggregatedClockModel 14, ClockModel 2, ClocksDifference 3, ClocksSum 3, FieldClockModel 9, FieldClockOffset 4, PerfectClockModel 6, PolynomialClockModel 3 |
 | time/clocks | rare case | ClockOffset 6, PolynomialClockModel 2 |
 

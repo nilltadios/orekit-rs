@@ -1,4 +1,5 @@
 //! Gravity fields, whose coefficients may change with time.
+use crate::errors::Error;
 use crate::propagation::GravityFile;
 use crate::time::Epoch;
 use std::borrow::Cow;
@@ -40,6 +41,10 @@ impl<'a> Field<'a> {
         }
         &self.now
     }
+
+    /// Why the file has nothing for a date.
+    #[cold]
+    pub fn fault(&self, date: Epoch) -> Option<Error> { self.now.varying.as_ref()?.varying_at(date, |_, _| false, |_, _, _| ()).err() }
 }
 
 impl Deref for Field<'_> { type Target = Harmonics; fn deref(&self) -> &Harmonics { &self.now } }

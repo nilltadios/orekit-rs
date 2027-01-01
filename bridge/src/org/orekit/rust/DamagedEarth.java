@@ -121,7 +121,7 @@ final class DamagedEarth {
         return (name, text) -> {
             List<AbsoluteDate> dates = IntStream.range(0, 20).mapToObj(i -> new AbsoluteDate(new TimeOffset(R.nextLong(-1_300_000_000L, 1_000_000_000L), R.nextLong(1_000_000_000_000_000_000L)))).toList();
             List<byte[]> files = format == LeapFormat.BULLETIN_A ? Arrays.stream(text.split("\0", -1)).map(t -> t.getBytes(StandardCharsets.UTF_8)).toList() : List.of(text.getBytes(StandardCharsets.UTF_8));
-            return text(name, text, StandardCharsets.UTF_8, all -> new String(TimeFilesParity.orekitLeaps(format, files, dates), StandardCharsets.UTF_8), (all, how) -> RustDates.leaps(format, all, dates, how));
+            return text(name, text, StandardCharsets.UTF_8, TimeFilesParity.nameOf(format), all -> new String(TimeFilesParity.orekitLeaps(format, files, dates), StandardCharsets.UTF_8), (all, how) -> RustDates.leaps(format, all, dates, how));
         };
     }
 

@@ -34,7 +34,9 @@ pub struct SatelliteAntenna { pub satellite: SatId, pub code: i32, pub cospar: S
 pub enum Owner { Satellite(SatelliteAntenna), /** With its serial number. */ Receiver(String) }
 
 #[derive(Clone, Debug)]
-pub struct Antenna { pub kind: String, pub sinex_code: String, pub owner: Owner, pub patterns: Vec<Pattern> }
+pub struct Antenna { pub kind: String, pub sinex_code: String, pub owner: Owner, pub patterns: Vec<Pattern>,
+    /// Whether the file says how many patterns there are. Orekit has no list of them if it does not.
+    counted: bool }
 
 /// Phase center for one signal.
 #[derive(Clone, Debug)]
@@ -56,6 +58,7 @@ pub struct AntennaFile { pub antennas: Vec<Antenna> }
 impl Antenna {
     /// The phase center for a signal, such as `G01`.
     pub fn pattern(&self, signal: &str) -> Result<&Pattern, Error> {
+        if !self.counted { return Err(Error::unchecked("an antenna without frequencies")); }
         self.patterns.iter().find(|p| p.signal == signal).ok_or_else(|| Error::new(Orekit::UnsupportedFrequencyForAntenna, [signal.into(), self.kind.as_str().into()]))
     }
 }
@@ -346,7 +349,7 @@ impl Reader<'_> {
             let Some((satellite, code, cospar)) = d.satellite.clone() else { return self.how.fail_unchecked("the antenna of a satellite without the satellite") };
             Owner::Satellite(SatelliteAntenna { satellite, code, cospar, from: d.times[0], until: d.times[1] })
         } else { Owner::Receiver(d.serial.clone()) };
-        let antenna = Antenna { kind: d.kind.clone().unwrap_or_default(), sinex_code: d.sinex_code.clone(), owner, patterns: Vec::new() };
+        let antenna = Antenna { kind: d.kind.clone().unwrap_or_default(), sinex_code: d.sinex_code.clone(), owner, patterns: Vec::new(), counted: d.pool.is_some() };
         let pool = d.pool;
         if let Owner::Satellite(new) = &antenna.owner {
             let mut others = self.antennas.iter().enumerate().filter(|(_, (a, _))| matches!(&a.owner, Owner::Satellite(s) if s.satellite == new.satellite));

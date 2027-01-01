@@ -61,9 +61,9 @@ impl Ionex {
         let mut reader = Reader { header: None, exponent: -1, radius: f64::NAN, height: f64::NAN, count: 1, slanted: false, grid: [None, None], ends: [None; 2], map: None, values: Vec::new(), most: text.len(),
             maps: Vec::new(), grids: Vec::new() };
         let mut read = Ok(());
-        for (i, line) in Lines(&plain(text)).enumerate() {
+        for (i, (line, whole)) in Lines(&plain(text)).zip(Lines(text)).enumerate() {
             how.at(i + 1);
-            read = reader.line(line, utc, how).ok_or_else(|| how.error(i + 1, line));
+            read = reader.line(line, utc, how).ok_or_else(|| how.error(i + 1, whole));
             if read.is_err() { break; }
         }
         // for the files after this one, even if it is an error

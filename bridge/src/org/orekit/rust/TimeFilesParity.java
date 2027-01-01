@@ -132,8 +132,11 @@ public final class TimeFilesParity {
         return manager;
     }
 
+    /** What the files of a format are called where Orekit looks for them. */
+    static String nameOf(LeapFormat format) { return switch (format) { case HISTORY -> "UTC-TAI.history"; case AGI -> "LeapSecond.dat"; case BULLETIN_A -> "bulletina.txt"; case TAI_UTC -> "tai-utc.dat"; }; }
+
     static byte[] orekitLeaps(LeapFormat format, List<byte[]> files, List<AbsoluteDate> dates) {
-        RustErrors.file(switch (format) { case HISTORY -> "UTC-TAI.history"; case AGI -> "LeapSecond.dat"; case BULLETIN_A -> "bulletina.txt"; case TAI_UTC -> "tai-utc.dat"; });
+        RustErrors.file(nameOf(format));
         UTCTAIOffsetsLoader loader = switch (format) {
             case HISTORY -> new UTCTAIHistoryFilesLoader(manager(files, "UTC-TAI.history"));
             case AGI -> new AGILeapSecondFilesLoader("^LeapSecond\\.dat$", manager(files, "LeapSecond.dat"));

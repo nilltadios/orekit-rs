@@ -13,7 +13,7 @@ use crate::math::gradient::Triple;
 use crate::math::scalar::{Derivative1, Scalar};
 use crate::math::Vector3;
 use crate::orbits::field::FieldOrbit;
-use crate::orbits::smooth::{argument, Origin};
+use crate::orbits::smooth::{argument, no_argument, Origin};
 use crate::orbits::Anomaly;
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch, Scale};
@@ -162,6 +162,8 @@ impl Mean {
             }
             Theory::Dsst(field) => {
                 let osculating = equinoctial_from_state(now, mu)?;
+                // an eccentricity that is rounded to 1: Orekit goes on and finds no angle
+                if osculating[1].value().powi(2) + osculating[2].value().powi(2) >= 1.0 { return Err(no_argument(Origin::Longitude)); }
                 let harmonics = zonal(&field);
                 let forces = dsst::Forces { mu: field.mu, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: None, seen: None, grid: Default::default(), bodies: None, sunlight: None, drag: None, central: Default::default() };
                 let [a, ex, ey, hx, hy, l] = osculating.map(T::value);

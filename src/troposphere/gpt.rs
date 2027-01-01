@@ -113,7 +113,9 @@ impl Gpt {
         let columns = Columns::new(lines.next().ok_or_else(irregular)?, version, how)?;
         let mut read = Vec::new();
         for (i, line) in lines.enumerate().filter(|(_, l)| !l.is_empty()) { read.push(columns.node(line, i + 2, how)?); }
+        let infinite = read.iter().any(|n| n.latitude.is_infinite() || n.longitude.is_infinite());
         let grid = Self::arrange(read, version).ok_or_else(irregular)?;
+        if infinite { return Err(Error::refused("a place at infinity")); }
         if grid.latitudes.n < 2 { return Err(Error::refused("a grid with a single latitude, for which Orekit has no answers")); }
         if grid.longitudes.n < 2 { how.lost(0, "a grid with a single longitude")?; }
         Ok(grid)
@@ -338,7 +340,6 @@ impl Columns {
         let mut models = [[f64::NAN; 5]; LABELS.len()];
         for (m, &i) in models.iter_mut().zip(&self.models) { for (k, m) in m.iter_mut().enumerate() { *m = at(i + k)?; } }
         let node = Node { latitude, longitude, undulation: at(self.undulation)?, height: at(self.height)?, models };
-        if node.latitude.is_infinite() || node.longitude.is_infinite() { return Err(how.stop(Error::refused("a place at infinity"))); }
         if v.iter().any(Option::is_none) { how.lost(n, "a number that is not one, in a column that is not used")?; }
         how.finite(n, v.iter().flatten().copied().find(|x| !x.is_finite()).or(Some(0.0))).ok_or_else(|| how.error(n, line))?;
         Ok(node)

@@ -364,6 +364,9 @@ impl<'a> Terms<'a> {
 }
 
 impl<'a> ShortPeriods<'a> {
+    /// Whether some of them are no numbers.
+    pub(super) fn is_lost(&self) -> bool { self.terms.iter().any(|(_, dates)| dates.iter().any(|terms| terms.iter().any(|t| t[0].is_nan()))) }
+
     /// Osculating elements for mean ones.
     pub(super) fn add_to(&self, date: Epoch, orbit: &Orbit, mass: f64) -> State { self.sum(date, orbit, orbit.state(mass)) }
 

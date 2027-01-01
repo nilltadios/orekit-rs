@@ -91,7 +91,7 @@ public final class RustEarthModels {
             try { handle = (MemorySegment) FORECAST_NEW.invokeExact(strength.ordinal()); } catch (Throwable t) { throw wrap(t); }
             try (Arena arena = Arena.ofConfined()) {
                 for (byte[] f : files) {
-                    if ((int) FORECAST_ADD.invokeExact(context.handle, handle, arena.allocateFrom(JAVA_BYTE, f), (long) f.length) != 0) throw RustErrors.refusal(context, "");
+                    if ((int) FORECAST_ADD.invokeExact(context.handle, handle, arena.allocateFrom(JAVA_BYTE, f), (long) f.length) != 0) throw RustErrors.refusal(context, "x");
                 }
             } catch (IOException e) { close(); throw e; } catch (Throwable t) { throw wrap(t); }
         }

@@ -212,6 +212,19 @@ impl<'a> Averaged<'a> {
         for s in &mut self.surface { s.set(parameter, value); }
     }
 
+    /// Why there are no rates at a state, for the first force that has none; `None` if it is not known.
+    #[cold]
+    fn fault(&mut self, date: Epoch, state: &State) -> Option<Error> {
+        let x = Auxiliary::of(state);
+        if let Err(why) = x.closed() { return Some(why); }
+        if !argument::solvable(state[1], state[2], state[5]) { return Some(no_argument(Origin::Longitude)); }
+        for field in [self.zonal.as_mut().map(|z| &mut z.field), self.tesseral.as_mut().map(|t| &mut t.field), self.j2_squared.as_mut()].into_iter().flatten() {
+            if let Some(why) = field.fault(date) { return Some(why); }
+        }
+        if let Some((ephemeris, _)) = self.forces.bodies && let Some(why) = self.bodies.iter().find_map(|(body, ..)| ephemeris.fault(*body, Moment::new(date))) { return Some(why); }
+        self.surface.iter_mut().find_map(|s| s.fault(&Place { x: &x, longitude: state[5], date, mass: state[6], parameters: &[] }))
+    }
+
     /// Whether a gravity field had no coefficients for the latest date.
     fn outside(&self) -> bool { [self.zonal.as_ref().map(|z| &z.field), self.tesseral.as_ref().map(|t| &t.field), self.j2_squared.as_ref()].into_iter().flatten().any(|f| f.outside) }
 
@@ -335,6 +348,8 @@ struct Motion<'a, 's> {
     averaged: Averaged<'a>, start: Epoch, short: Option<Rc<RefCell<Terms<'a>>>>, parameters: &'s [Parameter],
     /// What the points of a step had in common.
     seen: Points,
+    /// Why it cannot go on, for the first of such reasons.
+    why: Option<Error>,
 }
 
 /// The least and the greatest time at points of a step, and rate of both components of the eccentricity there.
@@ -357,7 +372,9 @@ impl<const N: usize> Problem<N> for Motion<'_, '_> {
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
         let (date, state) = (self.start.shifted(t), first(y));
         let mut slope = [0.0; N];
-        slope[..6].copy_from_slice(&self.averaged.rates(date, &state));
+        let rates = self.averaged.rates(date, &state);
+        self.look(date, &state, &rates);
+        slope[..6].copy_from_slice(&rates);
         self.seen.add([t, slope[1], slope[2]]);
         if let Some(change) = matrix(y) {
             let partials = self.averaged.partials(date, &state, self.parameters);
@@ -379,7 +396,7 @@ impl<const N: usize> Problem<N> for Motion<'_, '_> {
         if self.short.is_none() { return; }
         let points = points_of(step, self.averaged.forces.grid, self);
         // without them the next slope is no number either
-        self.renew(&points);
+        if let Err(why) = self.renew(&points) { self.why.get_or_insert(why); }
     }
 }
 
@@ -394,16 +411,29 @@ fn points_of<const N: usize>(step: &mut Step<N>, grid: Grid, problem: &mut impl 
 }
 
 impl Motion<'_, '_> {
-    /// Makes the short-period terms of a step from its [`points_of`]. False if Orekit finds none, since there is no ellipse somewhere or Kepler's equation has no solution there (see [`Averaged::rates`]).
-    fn renew(&mut self, points: &[(f64, State)]) -> bool {
-        let Some(short) = &self.short else { return true };
+    /// What the integrator says, unless something is known to be the reason.
+    fn reason(&mut self, said: Failure) -> Failure { self.why.take().map_or(said, Failure::Because) }
+
+    /// Looks for the reason of rates that are no numbers.
+    fn look(&mut self, date: Epoch, state: &State, rates: &Elements) {
+        if self.why.is_none() && rates.iter().any(|r| r.is_nan()) { self.why = self.averaged.fault(date, state); }
+    }
+
+    /// Makes the short-period terms of a step from its [`points_of`]. An error if Orekit finds none, since there is no ellipse somewhere or Kepler's equation has no solution there (see [`Averaged::rates`]).
+    fn renew(&mut self, points: &[(f64, State)]) -> Result<(), Error> {
+        let Some(short) = &self.short else { return Ok(()) };
         let Averaged { zonal, tesseral, bodies, surface, .. } = &self.averaged;
         let any = zonal.is_some() || tesseral.is_some() || !bodies.is_empty() || !surface.is_empty();
-        if points.iter().any(|(_, y)| y[1] * y[1] + y[2] * y[2] >= 1.0 || any && !argument::solvable(y[1], y[2], y[5])) { return false; }
+        for (_, y) in points {
+            if y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(crate::orbits::not_closed("EquinoctialOrbit")); }
+            if any && !argument::solvable(y[1], y[2], y[5]) { return Err(no_argument(Origin::Longitude)); }
+        }
         let points: Vec<_> = points.iter().map(|(t, y)| (self.start.shifted(*t), Orbit::mean(y), y[6])).collect();
         let terms = self.averaged.short_periods(&points);
+        let lost = terms.is_lost();
         short.borrow_mut().put([points[0].0, points[points.len() - 1].0], terms);
-        true
+        if lost && let Some(why) = points.iter().find_map(|(date, orbit, mass)| self.averaged.fault(*date, &orbit.state(*mass))) { return Err(why); }
+        Ok(())
     }
 }
 
@@ -489,7 +519,7 @@ impl<'a, const N: usize> Mean<'a, N> {
         // changes start from none
         let mut all = std::array::from_fn(|i| if (7..FIXED).contains(&i) && (i - 7) % 7 == 0 { 1.0 } else { 0.0 });
         all[..7].copy_from_slice(&first.state(mass));
-        Ok(Self { motion: Motion { averaged, start: date, short: None, parameters, seen: Points::NONE }, state: all })
+        Ok(Self { motion: Motion { averaged, start: date, short: None, parameters, seen: Points::NONE, why: None }, state: all })
     }
 
     pub fn state(&self) -> &[f64; N] { &self.state }
@@ -524,7 +554,8 @@ impl<'a, const N: usize> Mean<'a, N> {
     /// Goes to another date.
     pub fn advance(&mut self, date: Epoch, steps: &Steps<7>) -> Result<(), Failure> {
         let duration = date.since(self.motion.start);
-        self.state = integrate(&mut self.motion, &self.state, duration, &wide(steps), &[], |_, _, _| ())?.y;
+        let done = integrate(&mut self.motion, &self.state, duration, &wide(steps), &[], |_, _, _| ());
+        self.state = done.map_err(|e| self.motion.reason(e))?.y;
         self.motion.start = date;
         Ok(())
     }
@@ -533,8 +564,8 @@ impl<'a, const N: usize> Mean<'a, N> {
     pub fn walk(self, end: Epoch, steps: &Steps<7>, see: impl FnMut(&mut Seen<'_, 'a, N>) -> bool) -> Result<(), Failure> {
         let Motion { averaged, start, parameters, .. } = self.motion;
         let averaged = averaged.again(start, &first(&self.state), false)?;
-        let mut walk = Walk { motion: Motion { averaged, start, short: None, parameters, seen: Points::NONE }, see, begun: false, stopped: false };
-        match integrate(&mut walk, &self.state, end.since(start), &wide(steps), &[], |_, _, _| ()) { Err(e) if !walk.stopped => Err(e), _ => Ok(()) }
+        let mut walk = Walk { motion: Motion { averaged, start, short: None, parameters, seen: Points::NONE, why: None }, see, begun: false, stopped: false };
+        match integrate(&mut walk, &self.state, end.since(start), &wide(steps), &[], |_, _, _| ()) { Err(e) if !walk.stopped => Err(walk.motion.reason(e)), _ => Ok(()) }
     }
 }
 

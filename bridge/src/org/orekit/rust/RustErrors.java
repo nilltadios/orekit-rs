@@ -82,6 +82,8 @@ public final class RustErrors {
         };
         // Java checks an entry of a ZIP archive when it has read all of it, which may be before or after Orekit finds an error in its text
         if (!(message instanceof Enum<?>) && java instanceof org.orekit.errors.OrekitException && String.valueOf(java.getMessage()).startsWith("invalid entry ")) return new Error(OURS, java.getMessage());
+        // one that Orekit wraps without a message of its own
+        if (!(message instanceof Enum<?>) && java.getCause() instanceof org.orekit.errors.LocalizedException) return of(java.getCause());
         // what the XML parser of Java says is none of Orekit's messages
         if (!(message instanceof Enum<?> m) || java.getCause() instanceof org.xml.sax.SAXException) return null;
         return new Error(List.of("INTERNAL_ERROR", "SIMPLE_MESSAGE").contains(m.name()) && java.getStackTrace()[0].getClassName().startsWith("org.orekit.rust.") ? OURS : m.name(), java.getMessage());
@@ -185,7 +187,7 @@ public final class RustErrors {
     private static String name(String line) { return line.split("!")[1]; }
 
     /** What a detector or another thing of Java without a name of its own is called is not compared. */
-    private static String nameless(String line) { return line.replaceAll("[\\w.$/]+@[0-9a-f]+", "an event detector"); }
+    private static String nameless(String line) { return line.replaceAll("(?:[\\w$]+[./])+[\\w$/]+@[0-9a-f]{1,8}\\b", "an event detector"); }
 
     /** What is different between two lines with errors at the same place, both as {@link #line} makes them; {@code null} if nothing is. */
     static String difference(String java, String rust) {

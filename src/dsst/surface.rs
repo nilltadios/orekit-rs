@@ -7,9 +7,11 @@ use super::term::Term;
 use super::zonal::rho_sigma;
 use super::{Auxiliary, Source};
 use crate::bodies::{Body, Moment};
+use crate::errors::Error;
 use crate::math::fast::normalize_angle;
 use crate::math::gradient::Triple;
-use crate::propagation::{Forces, Parameter, Work};
+use crate::orbits::Anomaly;
+use crate::propagation::{Forces, Parameter, Variables, Work};
 use crate::time::Epoch;
 use std::array::from_fn;
 use std::cmp::Ordering;
@@ -76,6 +78,25 @@ impl<'a> Surface<'a> {
         let limits = reach.limits(at.x, T::true_longitude(at.longitude, at.x.k, at.x.h));
         let mut push = Push::new(&self.force, self.strength, &mut self.work, at.date, at.mass, at.parameters);
         reach.rates(at.x, at.given(), mu, limits, &mut self.rule, &mut |elements, mu| T::acceleration(&mut push, elements, mu))
+    }
+
+    /// Why the force has no value at a place of this orbit, for the first where that is so.
+    #[cold]
+    pub(super) fn fault(&mut self, at: &Place<f64>) -> Option<Error> {
+        if let Some((_, ephemeris, _)) = &self.force.sunlight && let Some(why) = ephemeris.fault(Body::Sun, Moment::new(at.date)) { return Some(why); }
+        let (reach, mu) = (self.reach(at), self.force.mu);
+        let limits = reach.limits(at.x, f64::true_longitude(at.longitude, at.x.k, at.x.h));
+        let (mut push, mut lost) = (Push::new(&self.force, self.strength, &mut self.work, at.date, at.mass, &[]), None);
+        reach.rates(at.x, at.given(), mu, limits, &mut self.rule, &mut |elements, mu| {
+            let acceleration = f64::acceleration(&mut push, elements, mu);
+            if acceleration.0[0].is_nan() { lost.get_or_insert(elements); }
+            acceleration
+        });
+        let [a, k, h, q, p, l] = lost?;
+        match Variables::Equinoctial(Anomaly::Mean).to_cartesian(&[a, k, h, q, p, l, at.mass], mu) {
+            Ok(there) => self.force.fault(at.date, &there, &mut self.work),
+            Err(why) => Some(why),
+        }
     }
 
     pub(super) fn short_period<T: Pushed>(&mut self, at: &Place<T>, longitude: T) -> Vec<[T; 6]> {

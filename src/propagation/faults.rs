@@ -13,7 +13,7 @@ fn inside() -> Error { Orekit::PointInsideEllipsoid.into() }
 impl Forces<'_> {
     /// The error of the first force for which Orekit has no answer at a state, in the order of the forces; `None` if it goes on there.
     #[cold]
-    pub(super) fn fault(&self, date: Epoch, y: &State, work: &mut Work) -> Option<Error> {
+    pub(crate) fn fault(&self, date: Epoch, y: &State, work: &mut Work) -> Option<Error> {
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
         if p.x.is_nan() || v.x.is_nan() { return None; }
         let moment = Moment::new(date);
