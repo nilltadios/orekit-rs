@@ -301,6 +301,19 @@ mod tests {
         for i in 10..file.len() { let mut copy = file.clone(); copy[i] ^= 0x10; assert!(gunzip(&copy).is_err(), "byte {i}"); }
     }
 
+    /// Forty pairs of numbers and 300 times `-`, with codes of its own, by zlib.
+    const OWN_CODES: &str = "1f8b0800000000000003ed8fd18d0330084357f10295020102f2fe7bd54917b8018e1f2b013fccc2a2c118680efcd00a15f4843777c19d314867c5edb62165580b5be2862389c0191907b5\
+        6953d7ea229c23ce4378bfdef680b9b0861a8628518cb0272d4a327d10ce3c75179528cdd2c38647ad966850cbfbda9c73a3044748916df92fcbd2c2d03196cf6a378e49146e8ab695f57e\
+        87a297c65297e8c6cf7ffdb9befd6ad84839020000";
+
+    #[test]
+    fn all_bytes_are_right() {
+        let file: Vec<u8> = (0..OWN_CODES.len() / 2).map(|i| u8::from_str_radix(&OWN_CODES[2 * i..2 * i + 2], 16).unwrap()).collect();
+        let text = (0..40).map(|k| format!("{} {};", k * k, k * k * k % 97)).collect::<String>() + &"-".repeat(300);
+        assert_eq!(gunzip(&file).map(String::from_utf8), Ok(Ok(text)));
+        assert_eq!(gunzip(&SMALL), Ok(b"abcabcabcabc\n".to_vec()));
+    }
+
     #[test]
     fn codes_must_fit() {
         for (lengths, fits) in [(&[1, 1][..], true), (&[1, 0], true), (&[2, 2, 2], false), (&[1, 1, 1], false), (&[0, 0], true)] { assert_eq!(Codes::new(lengths).is_ok(), fits, "{lengths:?}"); }

@@ -2,15 +2,17 @@
 //! Orekit or Hipparchus 5.0 gives; the other functions are held against some that are compared.
 use crate::bodies::poles::Series;
 use crate::clocks::Offset;
-use crate::ellipsoid::Geodetic;
+use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::events::FieldOfView;
 use crate::forces::Spans;
 use crate::frames::prediction::{Fitter, MOON, SUN};
+use crate::frames::{Conventions, Earth, EarthFrame, Eop, Tree};
 use crate::lof::{Axes, Lof};
 use crate::math::field_gradient::FieldGradient;
 use crate::math::scalar::Scalar;
 use crate::math::{Rotation, Vector3};
 use crate::measurements::*;
+use crate::orbits::{Anomaly, Variables};
 use crate::tessellation::Tile;
 use crate::three_body::{Near, Orbit, Richardson, System, MOON_DISTANCE};
 use crate::time::{Epoch, FieldEpoch, FieldSpans, TimeOffset, Utc};
@@ -200,4 +202,69 @@ fn mistakes_are_told_with_their_place() {
     let wrong = lines[1].replace("98.7490", "9x.7490");
     let wrong = format!("{}{}", &wrong[..68], sum(&wrong));
     assert_eq!(Tle::parse(lines[0], &wrong, &utc()).unwrap_err(), "TLE line 2: bad field at column 9");
+}
+
+#[test]
+fn every_derivative_of_a_measurement_by_its_own() {
+    let earth = Earth { utc: utc(), eop: Eop::uncorrected(Conventions::Iers2010) };
+    let observer = Observer::new(Ellipsoid::WGS84, 0.3, 0.2, 100.0);
+    let satellite = Satellite { date: Epoch::J2000, position: Vector3::new(7e6, 1e6, 2e6), velocity: Vector3::new(-1e3, 5e3, 5.5e3), acceleration: Vector3::new(-7.0, -1.0, -2.0), mu: 3.986004415e14, clock: Clock::PERFECT, elements: None };
+    let rows = |chosen| measure_with_parameters(Kind::Range { two_way: true }, &earth, &observer, &satellite, Epoch::J2000, chosen).unwrap()[0];
+    let (none, all) = (rows(0), rows((1 << PARAMETERS) - 1));
+    assert!(none[..7] == all[..7] && none[7..].iter().all(|&d| d == 0.0));
+    for k in 0..PARAMETERS { for (i, &d) in rows(1 << k)[7..].iter().enumerate() { assert_eq!(d, if i == k { all[7 + k] } else { 0.0 }, "{i} of {k}"); } }
+    // those of the shift of the Earth are among them
+    assert!(all[7 + 16..].iter().any(|&d| d != 0.0));
+}
+
+#[test]
+fn usual_settings_are_orekits() {
+    let zonal = crate::analytical::Zonal { radius: 6378137.0, mu: 3.986004415e14, c: [0.0; 5] };
+    // FixedPointConverter.DEFAULT_THRESHOLD, DEFAULT_MAX_ITERATIONS and DEFAULT_DAMPING
+    let mean = crate::control::Mean::new(crate::control::Theory::EcksteinHechler(zonal));
+    assert_eq!((mean.search.tolerance, mean.search.limit, mean.damping), (1.0e-12, 100, 1.0));
+    let earth = Earth { utc: utc(), eop: Eop::uncorrected(Conventions::Iers2010) };
+    let mut tree = Tree::new(&earth.utc);
+    let world = crate::propagator::World { ground: tree.earth(&earth, EarthFrame::Itrf), tree: &tree, earth: &earth, ephemeris: None };
+    let message = crate::gnss::StateMessage { prn: 1, channel: 0, date: Epoch::J2000, time: 0.0, state: [[0.0; 3]; 3], clock: [0.0; 2], health: 0.0 };
+    let almanac = crate::gnss::glonass::Almanac::new(crate::time::Date::new(2007, 9, 6).unwrap(), 33892.0, [0.0; 6], &earth.utc).unwrap();
+    // Propagator.DEFAULT_MASS
+    let masses = [crate::builders::SbasBuilder::new(world, Tree::EME2000, message).mass, crate::builders::GlonassBuilder::new(world, Tree::EME2000, almanac).mass,
+        crate::builders::IntegratedGlonassBuilder::new(world, Tree::EME2000, world.ground, message, crate::gnss::glonass::Settings { step: 60.0, moon: 0.0, sun: 0.0 }, false).mass];
+    assert_eq!(masses, [1000.0; 3]);
+}
+
+#[test]
+fn small_questions() {
+    use crate::analytical::Rejected;
+    use crate::propagator::Error;
+    assert!(matches!(Error::from(Rejected::Fixed), Error::Fixed));
+    assert!(matches!(Error::from(Rejected::TooEccentric), Error::Rejected(Rejected::TooEccentric)));
+    let matrix = |x: f64| crate::relative::field::FieldQr::new([[2.0, 0.0], [0.0, x]]).is_non_singular();
+    assert!(matrix(0.5) && !matrix(0.0));
+    let (mu, values) = (3.986004415e14, [7.0e6, 0.01, 1.7, 0.1, 0.2, 0.3]);
+    let orbit = crate::orbits::Orbit::unseen(Variables::Keplerian(Anomaly::Mean), values, mu);
+    assert_eq!(orbit.rates, [0.0, 0.0, 0.0, 0.0, 0.0, crate::orbits::mean_motion(values[0], mu)]);
+    use crate::math::gradient::Real;
+    assert_eq!(crate::math::plain::Plain(4.0).under(3.0).0, 0.75);
+    let mut x = FieldGradient { v: 1.0, d: [2.0, 3.0] };
+    for i in 0..3 { x.set_nth(i, 5.0 + i as f64); }
+    assert_eq!((x.v, x.d), (5.0, [6.0, 7.0]));
+}
+
+#[test]
+fn passes_rise_and_fall() {
+    use crate::passes::{Plane, Search, Target, Watch};
+    let earth = Earth { utc: utc(), eop: Eop::uncorrected(Conventions::Iers2010) };
+    let (start, mu) = (Epoch::J2000, 3.986004415e14);
+    let orbits = [(start, crate::orbits::Keplerian::new([7.0e6, 0.0, 1.0, 0.0, 0.0, -0.5], Anomaly::Mean))];
+    let n = crate::orbits::mean_motion(7.0e6, mu);
+    let watches = [Watch { target: Target::Node(Plane::Gcrf), max_check: 60.0, threshold: 1e-9, max_calls: 100 }];
+    let search = Search { fleet: crate::events::Fleet::Kepler { orbits: &orbits, mu }, watches: &watches, earth: &earth, grids: None, ellipsoid: Ellipsoid::WGS84, ephemeris: None, from: start, to: start.shifted(8.0 / n), together: false };
+    let (found, failed) = search.run(1);
+    assert!(failed.is_empty() && found.len() == 3, "{found:?}");
+    for (k, f) in found.iter().enumerate() {
+        assert_eq!(f.increasing, k % 2 == 0);
+        assert!((f.date.since(start) - (0.5 + k as f64 * std::f64::consts::PI) / n).abs() < 1e-6, "{k}");
+    }
 }

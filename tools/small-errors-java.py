@@ -88,7 +88,9 @@ def seek(data, seeds, names):
     """Plays the errors that are still missed with large tapes."""
     all_, found, shown, parts = S.errors(), S.results(), notes(), built()
     left = {n for _, _, some in parts for n in some if found.get(S.sign(all_[n]), ("",))[0] in MISSED and S.sign(all_[n]) not in shown}
-    jobs = planned(seeds, names, left)
+    jobs, known = planned(seeds, names, left), cases()
+    sought = set(open(f"{LARGE}/sought.txt").read().split()) if os.path.exists(f"{LARGE}/sought.txt") else ()
+    jobs = [j for j in jobs if j[1] not in sought]
     if os.environ.get("ONLY_RECORDED"): jobs = [j for j in jobs if os.path.exists(f"{LARGE}/{j[1]}.tape.gz")]
     def one(job):
         c, tape, arguments, quota, seed = job
@@ -100,15 +102,19 @@ def seek(data, seeds, names):
             status, usual, out = S.play(os.path.abspath(binary), tape, "reach", 1200, LARGE)
             if status != "missed": print(f"  {tape} does not play: {status} {out[-300:]}", flush=True); return tape, {}
             reached = {int(n) for n in re.search(rb"REACHED ?(.*)", out)[1].split()} & left & set(some)
-            # those of other comparisons are tried too where that is quick
-            for n in sorted(n for n in reached if all_[n][0] == c or usual < 5):
+            # those that Java noticed in another way are tried too where that is quick
+            case = None if seed else (tuple(a for a in arguments if a[:2] != "-D"), tuple(a for a in arguments if a[:2] == "-D"))
+            own = lambda n: all_[n][0] == c and (case is None or S.sign(all_[n]) not in known or case == (tuple(known[S.sign(all_[n])][0]), tuple(re.findall(r"-D\S+", known[S.sign(all_[n])][1]))))
+            for n in sorted(n for n in reached if own(n) or usual < 3):
                 if n not in left: continue
                 tried += 1
                 status, _, text = S.play(os.path.abspath(binary), tape, n, max(30, 10 * usual), LARGE)
                 chain = re.search(rb"CHOSEN((?: [0-9a-f]{16})+)", text)
                 if status == "tape" and chain: new[n] = chain[1].decode().split()
         print(f"{tape} {' '.join(arguments)}: {tried} reached, {len(new)} shown, plays {usual:.0f} s, {time.time() - start:.0f} s", flush=True)
-        if not new:
+        # what has been looked at is not looked at again; tapes that show something stay for `cut`
+        with open(f"{LARGE}/sought.txt", "a") as f: f.write(tape + "\n")
+        if not new and not any(v[0] == tape for v in list(shown.values())):
             with open(f"{LARGE}/nothing.txt", "a") as f: f.write(tape + "\n")
             os.remove(f"{LARGE}/{tape}.tape.gz")
         return tape, new
