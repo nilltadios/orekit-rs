@@ -150,6 +150,14 @@ fn stations_and_biases_over_time() {
     assert!((bias(1).unwrap() - 2.99792458).abs() < 1e-12 && bias(2).is_none());
 }
 
+#[test]
+fn a_field_that_is_too_long() {
+    let mut writer = super::writer::Writer::new(100, 60, &[]);
+    writer.left("abc", 10);
+    writer.left("defghij", 14);
+    assert_eq!(writer.finish().unwrap_err(), "\"defghij\" does not fit in 4 characters of line 1");
+}
+
 /// Cuts a file and replaces its characters. Every result is fine, but there must be one.
 fn damage(text: &str, mut read: impl FnMut(&str)) {
     for i in 0..text.len() {

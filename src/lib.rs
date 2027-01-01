@@ -64,5 +64,7 @@ pub mod time;
 pub mod tle;
 pub mod trend;
 pub mod troposphere;
+#[cfg(test)]
+mod unasked;
 pub mod units;
 pub mod waypoints;
