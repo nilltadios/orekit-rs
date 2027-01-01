@@ -72,16 +72,19 @@ impl SmallImpulse {
     pub fn apply(&self, date: Epoch, y: &State) -> Result<State, Error> {
         if date <= self.date { return Ok(*y); }
         let mut y = self.variables.to_cartesian(&self.changed(date, y)?, self.mu)?;
-        // the search for the argument ends without a result in Orekit, unlike that for the anomaly of a Kepler orbit
-        if y[0].is_nan() {
-            match self.variables {
-                Variables::Circular(_) => return Err(no_argument(Origin::Latitude)),
-                Variables::Equinoctial(_) => return Err(no_argument(Origin::Longitude)),
-                _ => {}
-            }
-        }
+        if y[0].is_nan() { self.has_argument()?; }
         y[6] *= self.mass_ratio;
         Ok(y)
+    }
+
+    /// For elements that are no numbers: the search for the argument ends without a result in Orekit, unlike that for the anomaly of a Kepler orbit.
+    #[cold]
+    fn has_argument(&self) -> Result<(), Error> {
+        match self.variables {
+            Variables::Circular(_) => Err(no_argument(Origin::Latitude)),
+            Variables::Equinoctial(_) => Err(no_argument(Origin::Longitude)),
+            _ => Ok(()),
+        }
     }
 
     /// Derivatives of position and velocity by the components of the change of velocity and by the date of the impulse, given the state
@@ -93,7 +96,9 @@ impl SmallImpulse {
         let mut by: Rows<4> = from_fn(|i| { let [a, b, c] = self.by_velocity[i]; [a, b, c, self.along(&self.rate[i])] });
         for j in 0..3 { by[5][j] += self.drift * dt * first[j]; }
         by[5][3] += self.drift * (by[0][3] * dt - self.along(&first));
-        let to_cartesian = inverse(&self.variables.jacobian(&self.changed(date, y)?, self.mu)?, 0.0).ok_or(Hipparchus::SingularMatrix)?;
+        let changed = self.changed(date, y)?;
+        if [1, 2, 5].iter().any(|&i| changed[i].is_nan()) { self.has_argument()?; }
+        let to_cartesian = inverse(&self.variables.jacobian(&changed, self.mu)?, 0.0).ok_or(Hipparchus::SingularMatrix)?;
         // Orekit multiplies by the derivatives of the kind of orbit that it was given, which are those of a state here
         Ok(product(&IDENTITY, &product(&to_cartesian, &by)))
     }

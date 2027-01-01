@@ -523,7 +523,7 @@ public final class ForceParity {
             Vector3D dv = direction(r);
             RuntimeException none = null;
             boolean refused = false;
-            try { new SmallManeuverAnalyticalModel(s, set, dv, 300); } catch (OrekitException | OrekitIllegalArgumentException e) { none = e; }
+            try { new SmallManeuverAnalyticalModel(s, set, dv, 300); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { none = e; }
             try { RustForces.small(set, DATE, p, Constants.EIGEN5C_EARTH_MU, s.getAttitude().getRotation(), dv, 300, List.of(), new double[0][]); } catch (IllegalArgumentException e) { refused = true; }
             String difference = (none != null) != refused ? "only one side refuses it" : refused ? RustErrors.difference(none, ctx, true) : null;
             if (difference != null) { bad[0]++; System.out.println("  small impulse on a hyperbola in " + set + " elements: " + difference); }
