@@ -9,8 +9,8 @@
 
 ONLY_RECORDED=1 tools/small-errors-java.py seek .. leaves out what is not recorded yet.
 <data> is a folder of tools/make_test_data.py. Notes are in target/small-errors/shown.json: for each error the large tape and the fingerprints of the calls."""
-import collections, importlib.util, json, os, re, shutil, subprocess, sys, time, zlib
-from concurrent.futures import ThreadPoolExecutor
+import collections, importlib.util, json, os, re, shutil, signal, subprocess, sys, time, zlib
+from concurrent.futures import ThreadPoolExecutor, as_completed
 spec = importlib.util.spec_from_file_location("small_errors", os.path.join(os.path.dirname(os.path.abspath(__file__)), "small-errors.py"))
 S = importlib.util.module_from_spec(spec); spec.loader.exec_module(S)
 LARGE, NOTES, MISSED = "target/small-errors/large", "target/small-errors/shown.json", ("missed", "reach", "crash", "endless")
@@ -31,11 +31,12 @@ def record(c, tape, arguments, quota, data, seed):
     options, arguments = [a for a in arguments if a.startswith("-D")], [a for a in arguments if not a.startswith("-D")]
     env = dict(os.environ, FINGERPRINTS="1", TAPE=tape, TAPE_TO=LARGE, TAPE_DATA=data, JAVA_OPTS="-Xmx3g" + (f" -Dorekit.seed={seed}" if seed else "") + "".join(" " + o for o in options))
     if quota != "-": env["QUOTA"] = quota
-    try: p = subprocess.run(["tools/record.sh", c + "Parity", *arguments], env=env, capture_output=True, text=True, errors="replace", timeout=int(os.environ.get("LIMIT", 1200)))
-    except subprocess.TimeoutExpired: print(f"  {tape}: takes too long", flush=True); return False
-    if p.returncode and "TAPE: too long" in p.stdout + p.stderr and quota != "-" and int(quota) > 500000: return record(c, tape, arguments, str(int(quota) // 4), data, seed)
+    p = subprocess.Popen(["tools/record.sh", c + "Parity", *arguments], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)
+    try: out, err = p.communicate(timeout=int(os.environ.get("LIMIT", 1200)))
+    except subprocess.TimeoutExpired: os.killpg(p.pid, signal.SIGKILL); p.wait(); print(f"  {tape}: takes too long", flush=True); return False
+    if p.returncode and "TAPE: too long" in out + err and quota != "-" and int(quota) > 500000: return record(c, tape, arguments, str(int(quota) // 4), data, seed)
     if p.returncode:
-        lines = [l for l in (p.stdout + p.stderr).splitlines() if not l.startswith(("TAPE: looks", "PASS"))]
+        lines = [l for l in (out + err).splitlines() if not l.startswith(("TAPE: looks", "PASS"))]
         print(f"  {tape} {' '.join(arguments)}: no tape", *lines[-6:], sep="\n    ", flush=True)
     return not p.returncode
 
@@ -70,7 +71,7 @@ def planned(seeds, names, left):
 
 def many(what, jobs):
     """Several at once, and then one after the other those that need it."""
-    with ThreadPoolExecutor(int(os.environ.get("WORKERS", 3))) as pool: yield from pool.map(what, [j for j in jobs if j[0] not in ALONE])
+    with ThreadPoolExecutor(int(os.environ.get("WORKERS", 3))) as pool: yield from (f.result() for f in as_completed([pool.submit(what, j) for j in jobs if j[0] not in ALONE]))
     yield from map(what, [j for j in jobs if j[0] in ALONE])
 
 def prepare(data, seeds, names):
