@@ -77,7 +77,7 @@ F274 and F275 are about models of the Earth's environment: the port gives NaN th
 F277 is about gravity files: the port copies it.
 F278 to F282 are about stations on an Earth whose prime meridian and pole are looked for: the port copies F279 and F281, gives derivatives where F278 ends in an exception, and avoids F280 and F282.
 F283 to F289 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F289, and refuses what F284 is about.
-F290 is about steps of an integration that are much too long: the port stops where Hipparchus does, for every force, law and number beside the motion. Only in a step that is taken and within which nothing is asked for does it not look at the three slopes for interpolation.
+F290 is about steps of an integration that are much too long: the port stops where Hipparchus does, for every force, law and number beside the motion. Only in a step that is taken and within which nothing is asked for does it not look at the three slopes for interpolation. For this it computes four more slopes for each step that it shortens, which took 4 % of the time of some propagations of mean elements.
 F291 to F293 are about frames of the user: the port copies F291, interpolates the frames of F292, and copies F293.
 F294 to F298 are about dates with derivatives: the port copies F294, F295 and F297, has no date where F296 ends in an exception, and minus infinity for F298.
 F299 to F303 are about messages of navigation satellites as parameters: the port copies F299 (but gives the derivatives for all), F300 and F303, has no impulses (F301) there, and refuses the parameters of F302.
