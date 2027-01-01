@@ -5,16 +5,15 @@ use crate::events::{Beyond, FieldOfView};
 use crate::frames::StaticTransform;
 use crate::math::sphere::{Region, Unresolved};
 use crate::math::{Rotation, Vector3};
+use super::errors::{keep as kept, made as give};
 use super::slice;
-
-fn give(field: Result<FieldOfView, Unresolved>) -> *mut FieldOfView { field.map_or(std::ptr::null_mut(), |z| Box::into_raw(Box::new(z))) }
 
 /// From a region with a tolerance. Null if it makes no sense.
 /// # Safety
 /// `region` must point to `n` doubles.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_field_of_view_new(tolerance: f64, n: usize, region: *const f64, margin: f64) -> *mut FieldOfView {
-    give(Region::from_numbers(unsafe { slice::from_raw_parts(region, n) }, tolerance).ok_or(Unresolved).and_then(|r| FieldOfView::new(&r, margin)))
+    give(Region::from_numbers(unsafe { slice::from_raw_parts(region, n) }, tolerance).ok_or_else(|| Unresolved.into()).and_then(|r| FieldOfView::new(&r, margin)))
 }
 
 /// A regular polygon with `n` sides around `axes[0]`, with a vertex, or the middle of a side if the cone with this radius touches the sides, towards `axes[1]`. Null if there is none.
@@ -47,19 +46,16 @@ pub unsafe extern "C" fn orekit_rs_field_of_view_look(field: &FieldOfView, m: us
 }
 
 /// Lines on a body around what is seen of it, with the arguments of `orekit_rs_footprint`: how many there are, the number of points of each, and latitude, longitude and altitude of all points.
-/// Null from inside the body, with a length of 0, or if the boundary cannot be resolved, with -1.
+/// Null with an error, as from inside the body.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_field_of_view_footprint(field: &FieldOfView, translation: &Vector3, rotation: &[f64; 4], body: &Ellipsoid, step: f64, distance: f64, length: &mut i64) -> *mut Numbers {
     let [q0, q1, q2, q3] = *rotation;
     let to_body = StaticTransform { translation: *translation, rotation: Rotation { q0, q1, q2, q3 } };
     let lines = field.footprint(&to_body, body, step, if distance.is_nan() { Beyond::Limb } else { Beyond::Space(distance) });
-    let failed = lines.is_err();
-    let result = keep(lines.ok().flatten().map(|lines| {
+    keep(lines.map_err(kept).ok().map(|lines| {
         let lengths = lines.iter().map(|l| l.len() as f64);
         std::iter::once(lines.len() as f64).chain(lengths).chain(lines.iter().flatten().flat_map(|g| [g.latitude, g.longitude, g.altitude])).collect()
-    }), length);
-    if failed { *length = -1; }
-    result
+    }), length)
 }
 
 /// # Safety

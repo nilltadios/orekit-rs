@@ -17,7 +17,7 @@ pub(crate) use {solar::Indexed, weather::Days};
 
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
-use crate::errors::{Error, Orekit};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::frames::{Chain, Earth, Spin, StaticTransform, Transform};
 use crate::math::{fast, Vector3};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
@@ -52,7 +52,19 @@ fn outside(date: Epoch, [first, last]: [Epoch; 2]) -> Error {
     Error::new(message, [date.into(), first.into(), last.into(), by.into()])
 }
 
+/// The error for a place below the lowest one of a model (m).
+#[cold]
+fn too_low(altitude: f64, lowest: f64) -> Error { Error::new(Orekit::AltitudeBelowAllowedThreshold, [altitude.into(), lowest.into()]) }
+
+/// The error of a model whose activity has none for a date: outside of all its dates it does not ask for it.
+#[cold]
+fn unknown(error: Error, [first, last]: [Epoch; 2], date: Epoch) -> Error {
+    if date < first || date > last { Error::new(Orekit::NoSolarActivityAtDate, [date.into(), first.into(), last.into()]) } else { error }
+}
+
 impl Activities<'_> {
+    /// The first and the last date.
+    fn dates(self) -> [Epoch; 2] { match self { Self::Measured(w) => w.dates(), Self::Predicted(f) => f.dates().unwrap_or([Epoch::FUTURE_INFINITY, Epoch::PAST_INFINITY]) } }
     fn at(self, utc: &Utc, date: Epoch) -> Result<Activity, Error> { match self { Self::Measured(w) => w.at(date), Self::Predicted(f) => f.at(utc, date) } }
     /// The magnetic indices of the last days. Predictions have only that of the day.
     fn history(self, utc: &Utc, date: Epoch) -> Result<[f64; 7], Error> { match self { Self::Measured(w) => w.history(date, utc), Self::Predicted(f) => f.at(utc, date).map(|a| [a.ap; 7]) } }
@@ -73,12 +85,42 @@ impl Atmosphere<'_> {
     /// Whether Orekit has no answer at all where there is no density. At a position that is no number only one model does not, unless the activity of the Sun is unknown.
     pub(crate) fn refuses(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> bool {
         let anywhere = Vector3::new(7.0e6, 0.0, 0.0);
-        p.x.is_nan() && matches!(self, Self::Nrlmsise00(_) | Self::Nrlmsise00By(..)) || self.density(earth, ellipsoid, date, if p.x.is_nan() { anywhere } else { p }, spin, seasons).is_nan()
+        p.x.is_nan() && matches!(self, Self::Nrlmsise00(_) | Self::Nrlmsise00By(..)) || self.density_or_nan(earth, ellipsoid, date, if p.x.is_nan() { anywhere } else { p }, spin, seasons).is_nan()
     }
 
-    /// Density (kg/m^3) at an Earth-fixed position; NaN below 100 km for Harris-Priester, 90 km for Jacchia-Bowman and 120 km for
-    /// DTM2000, and outside the dates of a table of activity. `spin` is the change from GCRF to Earth-fixed.
-    pub fn density(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> f64 {
+    /// Density (kg/m^3) at an Earth-fixed position; an error below 100 km for Harris-Priester, 90 km for Jacchia-Bowman and 120 km for
+    /// DTM2000, and outside the dates of a table of activity or of the ephemeris. `spin` is the change from GCRF to Earth-fixed.
+    pub fn density(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> Result<f64, Error> {
+        let density = self.density_or_nan(earth, ellipsoid, date, p, spin, seasons);
+        if density.is_nan() { self.fault(earth, ellipsoid, date, p).map_or(Ok(density), Err) } else { Ok(density) }
+    }
+
+    /// Why there is no density, or none for a position that is no number, with which most models go on.
+    #[cold]
+    fn fault(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3) -> Option<Error> {
+        let sun = |ephemeris: &Ephemeris| ephemeris.fault(Body::Sun, Moment::new(date));
+        let low = |altitude: f64, lowest: f64| (altitude < lowest).then(|| too_low(altitude, lowest));
+        let altitude = || ellipsoid.geodetic(p).altitude;
+        match self {
+            Self::HarrisPriester { ephemeris, .. } => sun(ephemeris).or_else(|| low(harris_priester::altitude(ellipsoid, p), tables::ALT_RHO[0][0]))
+                .or_else(|| (!p.x.is_nan()).then(|| Hipparchus::CannotNormalizeAZeroNormVector.into())),
+            Self::JacchiaBowman { ephemeris, activity, .. } => match activity { Known::Table(t) => t.at(date).err().map(|e| unknown(e, t.dates(), date)), Known::Always(_) => None }
+                .or_else(|| sun(ephemeris)).or_else(|| low(altitude(), 90000.0)),
+            Self::Dtm2000 { ephemeris, activity } => match activity { Known::Table(t) => t.for_dtm2000(&earth.utc, date).err().map(|e| unknown(e, t.dates(), date)), Known::Always(_) => None }
+                .or_else(|| sun(ephemeris)).or_else(|| low(altitude(), 120000.0)),
+            Self::Exponential { .. } => None,
+            Self::Nrlmsise00(activities) | Self::Nrlmsise00By(activities, _) => {
+                let settings = if let Self::Nrlmsise00By(_, settings) = self { Some(settings) } else { None };
+                activities.at(&earth.utc, date).err().map(|e| unknown(e, activities.dates(), date))
+                    .or_else(|| sun(settings?.sun?))
+                    .or_else(|| activities.history(&earth.utc, date).err().filter(|_| settings.is_some_and(|s| s.by_history())))
+                    .or_else(|| Some(Orekit::InfiniteNrlmsise00Density.into()))
+            }
+        }
+    }
+
+    /// The same with a number that is none in place of an error, for the forces.
+    pub(crate) fn density_or_nan(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> f64 {
         self.density_with(earth, ellipsoid, date, p, |ephemeris| spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(date))), seasons)
     }
 
@@ -182,9 +224,9 @@ impl Drag<'_> {
         self.push(self.density(date, fixed, spin, seasons), fixed, v, mass, spin)
     }
 
-    /// Density at an Earth-fixed position.
+    /// Density at an Earth-fixed position, NaN where there is none.
     pub fn density(&self, date: Epoch, fixed: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> f64 {
-        self.atmosphere.density(self.earth, &self.ellipsoid, date, fixed, spin, seasons)
+        self.atmosphere.density_or_nan(self.earth, &self.ellipsoid, date, fixed, spin, seasons)
     }
 
     pub(crate) fn refuses(&self, date: Epoch, fixed: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> bool {

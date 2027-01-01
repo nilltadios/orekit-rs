@@ -1,15 +1,16 @@
 //! Regions on the sphere, tiles that cover them, and Walker constellations. Regions are passed as the numbers of [`Region::numbers`];
 //! results of unknown length are kept here until they are taken.
-use super::Context;
+use super::{errors, Context};
 use super::events::Reader;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::errors::Error;
 use crate::events::Beyond;
 use crate::frames::StaticTransform;
-use crate::math::sphere::{Place, Point, Region};
+use crate::math::sphere::{Place, Point, Region, Unresolved};
 use crate::math::{Rotation, Vector3};
 use crate::orbits::walker::{Pattern, Slot, State, Walker};
 use crate::orbits::{Anomaly, Circular, Elements, Equinoctial, Keplerian};
-use crate::tessellation::{Aiming, Error, Size, Tessellator, Tile};
+use crate::tessellation::{Aiming, Size, Tessellator, Tile};
 use crate::time::Epoch;
 use super::slice;
 
@@ -73,7 +74,7 @@ pub unsafe extern "C" fn orekit_rs_sphere_look(tolerance: f64, n: usize, region:
 /// `region` must point to `n` doubles.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_sphere_cap(tolerance: f64, n: usize, region: *const f64, out: &mut [f64; 27]) -> i32 {
-    let Some(cap) = Region::from_numbers(unsafe { slice::from_raw_parts(region, n) }, tolerance).and_then(|r| r.cap().ok()) else { return 1 };
+    let cap = match Region::from_numbers(unsafe { slice::from_raw_parts(region, n) }, tolerance).ok_or(Unresolved).and_then(|r| r.cap()) { Ok(cap) => cap, Err(e) => { errors::keep(e); return 1 } };
     let point = |p: &Point| [p.theta, p.phi, p.vector.x, p.vector.y, p.vector.z];
     let numbers = point(&cap.center).into_iter().chain([cap.radius, cap.support.len() as f64]).chain(cap.support.iter().flat_map(point));
     for (out, x) in out.iter_mut().zip(numbers) { *out = x; }
@@ -106,7 +107,7 @@ pub unsafe extern "C" fn orekit_rs_footprint(n: usize, code: *const i64, transla
     let to_body = StaticTransform { translation: *translation, rotation: Rotation { q0, q1, q2, q3 } };
     let kind = if distance.is_nan() { Beyond::Limb } else { Beyond::Space(distance) };
     let field = Reader::new(unsafe { slice::from_raw_parts(code, n) }, *body).field();
-    let points = field.and_then(|f| f.footprint(&to_body, body, step, kind));
+    let points = field.and_then(|f| f.footprint(&to_body, body, step, kind).map_err(errors::keep).ok());
     keep(points.map(|p| p.iter().flat_map(|g| [g.latitude, g.longitude, g.altitude]).collect()), length)
 }
 
@@ -123,8 +124,7 @@ pub extern "C" fn orekit_rs_aiming_diverted(dipole: &Point) -> *mut Aiming { Box
 /// `zone` must point to `n` doubles.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_aiming_around(tolerance: f64, n: usize, zone: *const f64) -> *mut Aiming {
-    let aiming = Region::from_numbers(unsafe { slice::from_raw_parts(zone, n) }, tolerance).and_then(|zone| Aiming::around(&zone).ok());
-    aiming.map_or(std::ptr::null_mut(), |a| Box::into_raw(Box::new(a)))
+    errors::made(Region::from_numbers(unsafe { slice::from_raw_parts(zone, n) }, tolerance).ok_or_else(|| Unresolved.into()).and_then(|zone| Aiming::around(&zone)))
 }
 
 /// Tiles in directions of the caller: `direction` gets the position on the ground, latitude, longitude and altitude, writes a unit vector along the tile and returns 0,
@@ -143,8 +143,8 @@ pub unsafe extern "C" fn orekit_rs_aiming_own(n: usize, singular: *const Geodeti
 /// Tiles along the track of a satellite with Keplerian elements in GCRF. Null if there is none.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_aiming_track(ctx: &Context, body: &Ellipsoid, date: &Epoch, elements: &[f64; 6], kind: i32, mu: f64, ascending: i32) -> *mut Aiming {
-    let aiming = Anomaly::from_id(kind).and_then(|kind| Aiming::along_track(&ctx.earth, *body, *date, Keplerian::new(*elements, kind), mu, ascending != 0));
-    aiming.map_or(std::ptr::null_mut(), |a| Box::into_raw(Box::new(a)))
+    let aiming = Anomaly::from_id(kind).map(|kind| Aiming::along_track(&ctx.earth, *body, *date, Keplerian::new(*elements, kind), mu, ascending != 0));
+    aiming.map_or(std::ptr::null_mut(), errors::made)
 }
 
 /// Directions at `n` points on the ground (latitude, longitude, altitude).
@@ -161,7 +161,7 @@ pub unsafe extern "C" fn orekit_rs_aiming_directions(aiming: &Aiming, body: &Ell
 pub unsafe extern "C" fn orekit_rs_aiming_free(aiming: *mut Aiming) { if !aiming.is_null() { drop(unsafe { Box::from_raw(aiming) }); } }
 
 /// Covers a zone with tiles or, if `sampled`, with points. The result has the length of each list, then latitude, longitude and altitude of every corner
-/// or point. Without a result `length` is -1 if there is no direction somewhere, -2 if the zone has too many parts and -3 if it cannot be resolved.
+/// or point. Null with an error.
 /// # Safety
 /// `zone` must point to `n` doubles.
 #[unsafe(no_mangle)]
@@ -169,7 +169,7 @@ pub unsafe extern "C" fn orekit_rs_aiming_free(aiming: *mut Aiming) { if !aiming
 pub unsafe extern "C" fn orekit_rs_tessellate(aiming: &Aiming, body: &Ellipsoid, quantization: i32, tolerance: f64, n: usize, zone: *const f64, size: &Size, overlap: &Size,
         truncate: i32, sampled: i32, lists: &mut i64, length: &mut i64) -> *mut Numbers {
     let tessellator = Tessellator { body: *body, aiming, quantization };
-    let corners = Region::from_numbers(unsafe { slice::from_raw_parts(zone, n) }, tolerance).ok_or(Error::Unresolved).and_then(|zone| {
+    let corners = Region::from_numbers(unsafe { slice::from_raw_parts(zone, n) }, tolerance).ok_or_else(|| Error::from(Unresolved)).and_then(|zone| {
         if sampled != 0 { return tessellator.sample(&zone, *size); }
         let tiles = tessellator.tiles(&zone, *size, *overlap, [truncate & 1 != 0, truncate & 2 != 0])?;
         Ok(tiles.into_iter().map(|list| list.into_iter().flat_map(|t| t.corners).collect()).collect())
@@ -180,7 +180,7 @@ pub unsafe extern "C" fn orekit_rs_tessellate(aiming: &Aiming, body: &Ellipsoid,
             let numbers = all.iter().map(|l| l.len() as f64).chain(all.iter().flatten().flat_map(|g| [g.latitude, g.longitude, g.altitude]));
             keep(Some(numbers.collect()), length)
         }
-        Err(e) => { *length = match e { Error::Singular => -1, Error::TooMany => -2, Error::Unresolved => -3 }; std::ptr::null_mut() }
+        Err(e) => { errors::keep(e); std::ptr::null_mut() }
     }
 }
 

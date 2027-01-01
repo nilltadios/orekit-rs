@@ -3,6 +3,7 @@ use super::mapping::FieldShape;
 use super::{at_most, bilinear, field_bilinear, field_linear, interval, linear, Delay, Humidity, Weather};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Geodetic;
+use crate::errors::Error;
 use crate::math::fast::{cos, max, min, sin, sin_cos, tan, to_radians};
 use crate::math::gradient::Real;
 use crate::math::scalar::Scalar;
@@ -51,9 +52,9 @@ impl Model {
 
 /// With derivatives, next to which Orekit rounds in another way. Those of the elevation may be others than those of the place: `lift` turns numbers of the place into such ones.
 impl Model {
-    /// The weather that the model uses, from that at any altitude. None where Orekit fails.
-    pub(super) fn field_weather<T: Scalar>(&self, point: &FieldGeodetic<T>, w: Weather<T>) -> Option<Weather<T>> {
-        if *self == Self::ModifiedSaastamoinen { w.field_at_altitude(held(point.altitude, 5000.0), Humidity::Wang1988) } else { Some(w) }
+    /// The weather that the model uses, from that at any altitude.
+    pub(super) fn field_weather<T: Scalar>(&self, point: &FieldGeodetic<T>, w: Weather<T>) -> Result<Weather<T>, Error> {
+        if *self == Self::ModifiedSaastamoinen { w.field_at_altitude(held(point.altitude, 5000.0), Humidity::Wang1988) } else { Ok(w) }
     }
 
     /// Hydrostatic and wet delays at zenith, with weather from [`Self::field_weather`].

@@ -3,6 +3,7 @@ use super::ellipse::BodyView;
 use super::polygon::Corners;
 use super::Beyond;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::errors::{Error, Hipparchus, Part};
 use crate::frames::StaticTransform;
 use crate::math::fast::{acos, cos, sin_cos, TWO_PI};
 use crate::math::sphere::{Boundary, Cap, Edge, Place, Point, Region, Unresolved, SMALLEST_TOLERANCE};
@@ -21,11 +22,12 @@ impl PartialEq for FieldOfView {
 }
 
 /// What is up to an angle away from the plane through the center and an axis.
-fn wedge(center: Vector3, axis: Vector3, half: f64, tolerance: f64) -> Result<Region, Unresolved> {
-    if half > FRAC_PI_2 || axis.norm() == 0.0 { return Err(Unresolved); }
+fn wedge(center: Vector3, axis: Vector3, half: f64, tolerance: f64) -> Result<Region, Error> {
+    if half > FRAC_PI_2 { return Err(Error::new(Hipparchus::OutOfRangeSimple, [half, 0.0, FRAC_PI_2].map(Part::from))); }
+    if axis.norm() == 0.0 { return Err(Hipparchus::ZeroNormForRotationAxis.into()); }
     let turn = Rotation::from_axis_angle(axis, half, Convention::VectorOperator);
     let normal = axis.cross(center);
-    Region::hemisphere(turn.apply_inverse(normal), tolerance)?.intersection(&Region::hemisphere(turn.apply(-normal), tolerance)?)
+    Ok(Region::hemisphere(turn.apply_inverse(normal), tolerance)?.intersection(&Region::hemisphere(turn.apply(-normal), tolerance)?)?)
 }
 
 /// Points on each edge of a closed line at equal distances of at most `step` (rad), from its start on.
@@ -38,26 +40,27 @@ fn points(line: &[Edge], step: f64) -> Vec<Vector3> {
 }
 
 impl FieldOfView {
-    pub fn new(region: &Region, margin: f64) -> Result<Self, Unresolved> { Self::with_cap(region, region.cap()?, margin) }
+    pub fn new(region: &Region, margin: f64) -> Result<Self, Error> { Self::with_cap(region, region.cap()?, margin) }
 
-    pub(crate) fn with_cap(region: &Region, cap: Cap, margin: f64) -> Result<Self, Unresolved> {
+    pub(crate) fn with_cap(region: &Region, cap: Cap, margin: f64) -> Result<Self, Error> {
         let boundary = region.boundary()?;
         Ok(Self { lines: boundary.loops(), boundary, cap, margin })
     }
 
     /// A regular polygon as for [`super::Polygon::regular`], but of any size.
-    pub fn regular(center: Vector3, meridian: Vector3, radius: f64, n: usize, inside: bool, margin: f64) -> Result<Self, Unresolved> {
-        if !(3..=1000).contains(&n) || center.cross(meridian).norm() == 0.0 { return Err(Unresolved); }
+    pub fn regular(center: Vector3, meridian: Vector3, radius: f64, n: usize, inside: bool, margin: f64) -> Result<Self, Error> {
+        if !(3..=1000).contains(&n) { return Err(Error::refused("a regular polygon with less than 3 or more than 1000 sides")); }
+        if center.cross(meridian).norm() == 0.0 { return Err(Hipparchus::ZeroNormForRotationAxis.into()); }
         let Corners { vertices, vertex, cone } = Corners::regular(center, meridian, radius, n, inside);
         let tolerance = 1.0e-12 * cone;
-        if !(tolerance >= SMALLEST_TOLERANCE) { return Err(Unresolved); }
+        if !(tolerance >= SMALLEST_TOLERANCE) { return Err(Unresolved.into()); }
         let vertices: Vec<Point> = vertices.into_iter().map(|vector| Point { vector, ..Point::along(vector) }).collect();
         let region = Region::polygon(&vertices, tolerance)?;
         Self::with_cap(&region, Cap { center: Point::along(center), radius: center.angle(vertex), support: Vec::new() }, margin)
     }
 
     /// The directions up to an angle, at most 90 degrees, on both sides of the plane through `center` and the first axis, and up to another angle from that through the second one.
-    pub fn double_dihedra(center: Vector3, [axis1, axis2]: [Vector3; 2], [half1, half2]: [f64; 2], margin: f64) -> Result<Self, Unresolved> {
+    pub fn double_dihedra(center: Vector3, [axis1, axis2]: [Vector3; 2], [half1, half2]: [f64; 2], margin: f64) -> Result<Self, Error> {
         let tolerance = SMALLEST_TOLERANCE.max(1.0e-12 * half1.max(half2));
         Self::new(&wedge(center, axis1, half1, tolerance)?.intersection(&wedge(center, axis2, half2, tolerance)?)?, margin)
     }
@@ -79,17 +82,17 @@ impl FieldOfView {
     /// Points on a body around what is seen of it from the origin of the field of view, one closed line for each part of the boundary, also those around holes: clockwise in the directions
     /// of the outside, at most `step` (rad) from each other. Lines of which no point meets the body are left out with [`Beyond::Limb`]; if none does and the center of the body is in the field
     /// of view, there is one line on the limb. As in Orekit (F254 in docs/UPSTREAM-FINDINGS.md), its points are spread evenly only if the axes are those of the body, and it is empty for
-    /// steps larger than the body. The margin does not count. `None` from inside the body.
-    pub fn footprint(&self, to_body: &StaticTransform, body: &Ellipsoid, step: f64, kind: Beyond) -> Result<Option<Vec<Vec<Geodetic>>>, Unresolved> {
-        let Some(view) = BodyView::new(to_body, body, kind) else { return Ok(None) };
+    /// steps larger than the body. The margin does not count.
+    pub fn footprint(&self, to_body: &StaticTransform, body: &Ellipsoid, step: f64, kind: Beyond) -> Result<Vec<Vec<Geodetic>>, Error> {
+        let view = BodyView::new(to_body, body, kind)?;
         let mut lines = Vec::new();
         for line in self.lines.as_ref().map_err(|e| *e)? {
             let mut met = false;
-            let line = points(line, step).into_iter().rev().map(|d| view.ground(d, &mut met)).collect::<Option<Vec<_>>>().ok_or(Unresolved)?;
+            let line = points(line, step).into_iter().rev().map(|d| view.ground(d, &mut met)).collect::<Result<Vec<_>, _>>()?;
             if met || matches!(kind, Beyond::Space(_)) { lines.push(line); }
         }
         let center = view.center();
-        if matches!(kind, Beyond::Space(_)) || !lines.is_empty() || self.region().place(&Point::along(center))? == Place::Outside { return Ok(Some(lines)); }
+        if matches!(kind, Beyond::Space(_)) || !lines.is_empty() || self.region().place(&Point::along(center))? == Place::Outside { return Ok(lines); }
         let x = center.orthogonal();
         let y = center.cross(x).normalize();
         let r = view.from.norm();
@@ -98,9 +101,9 @@ impl FieldOfView {
         let delta = TWO_PI / f64::from(n);
         let line = (0..n).map(|i| {
             let (s, c) = sin_cos(f64::from(i) * delta);
-            Some(body.geodetic(view.limb.limb(view.from, Vector3::combine([r * c, r * s], [x, y]))?))
-        }).collect::<Option<_>>().ok_or(Unresolved)?;
-        Ok(Some(vec![line]))
+            Ok::<_, Error>(body.geodetic(view.limb.limb(view.from, Vector3::combine([r * c, r * s], [x, y]))?))
+        }).collect::<Result<_, _>>()?;
+        Ok(vec![line])
     }
 }
 
@@ -114,7 +117,7 @@ mod tests {
         let ring = FieldOfView::new(&square(0.3).difference(&square(0.1)).unwrap(), 0.0).unwrap();
         assert!(ring.offset(Vector3::PLUS_K, 0.0) > 0.0 && ring.offset(Vector3::new(0.15, 0.0, 1.0), 0.0) < 0.0);
         let down = StaticTransform { translation: Vector3::new(0.0, 0.0, -7_078_137.0), rotation: Rotation::aligning([Vector3::PLUS_K, Vector3::PLUS_I], [-Vector3::PLUS_I, Vector3::PLUS_K]) };
-        let lines = ring.footprint(&down, &Ellipsoid::WGS84, 0.05, Beyond::Limb).unwrap().unwrap();
+        let lines = ring.footprint(&down, &Ellipsoid::WGS84, 0.05, Beyond::Limb).unwrap();
         let mut largest: Vec<f64> = lines.iter().map(|l| l.iter().map(|g| g.latitude).fold(0.0, f64::max) * 6_378_137.0).collect();
         largest.sort_by(f64::total_cmp);
         assert_eq!(largest.len(), 2);

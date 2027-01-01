@@ -27,7 +27,7 @@ public final class RustFieldOfView implements AutoCloseable {
     private interface Maker { MemorySegment make(Arena arena) throws Throwable; }
     private RustFieldOfView(Maker maker) {
         try (Arena arena = Arena.ofConfined()) { handle = maker.make(arena); } catch (Throwable t) { throw new IllegalStateException(t); }
-        if (handle.address() == 0) throw new RustTessellation.Refused(3);
+        if (handle.address() == 0) throw new RustTessellation.Refused();
     }
 
     private static MemorySegment vectors(Arena arena, Vector3D... v) { return arena.allocateFrom(JAVA_DOUBLE, Arrays.stream(v).flatMapToDouble(u -> Arrays.stream(u.toArray())).toArray()); }
@@ -69,11 +69,10 @@ public final class RustFieldOfView implements AutoCloseable {
         } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
-    /** As {@code getFootprint}: lines around what is seen, none if nothing is seen; null from inside the body.
+    /** As {@code getFootprint}: lines around what is seen, none if nothing is seen; an exception from inside the body.
      * @param maxDistance of points where the body is missed, with extendedFootprint */
     public List<List<GeodeticPoint>> footprint(StaticTransform fovToBody, OneAxisEllipsoid body, double angularStep, boolean extendedFootprint, double maxDistance) {
         double[] p = footprintNumbers(fovToBody, body, angularStep, extendedFootprint, maxDistance);
-        if (p == null) return null;
         List<List<GeodeticPoint>> lines = new ArrayList<>();
         for (int i = 0, k = 1 + (int) p[0]; i < (int) p[0]; i++) {
             List<GeodeticPoint> line = new ArrayList<>();
@@ -90,8 +89,8 @@ public final class RustFieldOfView implements AutoCloseable {
             MemorySegment n = arena.allocate(8, 8);
             var out = (MemorySegment) FOOTPRINT.invokeExact(handle, vectors(arena, fovToBody.getTranslation()), arena.allocateFrom(JAVA_DOUBLE, r.getQ0(), r.getQ1(), r.getQ2(), r.getQ3()),
                 arena.allocateFrom(JAVA_DOUBLE, body.getEquatorialRadius(), body.getFlattening()), angularStep, extendedFootprint ? maxDistance : Double.NaN, n);
-            if (n.get(JAVA_LONG, 0) < 0) throw new RustTessellation.Refused(3);
-            return out.address() == 0 ? null : RustTessellation.take(out, n.get(JAVA_LONG, 0));
+            if (out.address() == 0) throw new RustTessellation.Refused();
+            return RustTessellation.take(out, n.get(JAVA_LONG, 0));
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 

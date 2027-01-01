@@ -58,7 +58,7 @@ impl<'a> Source<'a> {
 
     /// Delay (m) of a signal of some frequency (Hz) between two points on or above the Earth. None outside the dates of maps, or if there is no lowest point on the way.
     pub fn delay(&self, earth: &Ellipsoid, date: Epoch, ends: [Vector3; 2], frequency: f64) -> Option<f64> {
-        let base = earth.lowest_between(ends[0], ends[1])?;
+        let base = earth.lowest_between(ends[0], ends[1]).ok()?;
         let to_earth = ToEarth::new(earth, &base);
         // there and back, as Orekit has it
         let back = to_earth.0.inverse();
@@ -87,7 +87,7 @@ impl<T: Scalar> Source<'_, T> {
     /// Delay (m) of a signal of some frequency (Hz) between two points on or above the Earth, given in its frame. The second one has no derivatives, as in Orekit. `None` outside the
     /// dates of maps, if there is no lowest point on the way, or where NeQuick gives nothing.
     pub fn field_delay(&self, earth: &Ellipsoid, date: &FieldEpoch<T>, moving: Triple<T>, fixed: Vector3, frequency: f64) -> Option<T> {
-        let base = earth.lowest_between(moving.plain(), fixed)?;
+        let base = earth.lowest_between(moving.plain(), fixed).ok()?;
         let back = to_earth(earth, &base, date)?.inverse();
         self.field_path_delay(earth, date, &base, [back.position(moving), back.position_fixed(fixed)], frequency)
     }
@@ -164,7 +164,7 @@ impl Ionex {
         let (file, before) = self.find(date.date)?;
         let from = Triple::fixed(from);
         let line = FieldLine::through(from, Triple::sum_of([1.0, 1.0e6], [from, sight])).ok()?;
-        let Some(crossing) = earth.field_at_altitude(&line, T::from(file.height), from, None) else { return Some(T::ZERO) };
+        let Ok(crossing) = earth.field_at_altitude(&line, T::from(file.height), from, None) else { return Some(T::ZERO) };
         let content = file.field_content(before, how, date, crossing.delta(), crossing.alpha());
         let content = if file.slanted { content } else { content * field_slant(elevation, file.radius, file.height) };
         Some(content * (40.3e16 / (frequency * frequency)))

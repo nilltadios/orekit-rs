@@ -24,11 +24,11 @@ impl Love {
     }
 
     /// From rows for the degrees from 0 up, each with the orders from 0 to the degree. Orekit takes 2 to 5 of them; those for the degrees 0 and 1 have no effect.
-    pub fn new(rows: &[&[[f64; 3]]]) -> Option<Self> {
-        if !(2..=5).contains(&rows.len()) || rows.iter().enumerate().any(|(n, row)| row.len() != n + 1) { return None; }
+    pub fn new(rows: &[&[[f64; 3]]]) -> Result<Self, Error> {
+        if !(2..=5).contains(&rows.len()) || rows.iter().enumerate().any(|(n, row)| row.len() != n + 1) { return Err(Error::unchecked("Love numbers for other degrees and orders than the tides have")); }
         let mut love = Self { size: rows.len(), numbers: [[[0.0; 3]; 5]; 5] };
         for (to, row) in love.numbers.iter_mut().zip(rows) { to[..row.len()].copy_from_slice(row); }
-        Some(love)
+        Ok(love)
     }
 }
 
@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn love_numbers_need_a_triangle_of_two_to_five_degrees() {
         let rows: [&[[f64; 3]]; 6] = [&[[0.0; 3]; 1], &[[0.0; 3]; 2], &[[0.0; 3]; 3], &[[0.0; 3]; 4], &[[0.0; 3]; 5], &[[0.0; 3]; 6]];
-        for n in 0..=6 { assert_eq!(Love::new(&rows[..n]).is_some(), (2..=5).contains(&n)); }
-        assert!(Love::new(&[rows[0], rows[2]]).is_none());
+        for n in 0..=6 { assert_eq!(Love::new(&rows[..n]).is_ok(), (2..=5).contains(&n)); }
+        assert!(Love::new(&[rows[0], rows[2]]).is_err());
     }
 }

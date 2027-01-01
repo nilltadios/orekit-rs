@@ -41,7 +41,7 @@ impl Air<'_> {
             let Triple([x, y, z]) = fixed;
             let here = fixed.plain();
             let turn = tree.plain().transform::<FullTransform>(Tree::GCRF, self.ground, at.date).turn;
-            let density = |p: Vector3| self.atmosphere.density(self.earth, &self.ellipsoid, at.date, p, &Spin { rotation: turn.rotation, rate: turn.rate }, &mut self.seasons.borrow_mut());
+            let density = |p: Vector3| self.atmosphere.density_or_nan(self.earth, &self.ellipsoid, at.date, p, &Spin { rotation: turn.rotation, rate: turn.rate }, &mut self.seasons.borrow_mut());
             let value = density(here);
             if value.is_nan() { return Err(nothing(at.date)); }
             let slopes = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K].map(|axis| (density(here + axis) - value) / 1.0);
@@ -50,7 +50,7 @@ impl Air<'_> {
             for k in 1..4 { rho.set_nth(k, slopes[0] * x.nth(k) + slopes[1] * y.nth(k) + slopes[2] * z.nth(k)); }
             return Ok(rho);
         }
-        let rho = self.atmosphere.field_density(self.earth, &self.ellipsoid, &when, fixed, &to_earth, &mut self.seasons.borrow_mut()).ok_or_else(|| nothing(at.date))?;
+        let rho = self.atmosphere.field_density(self.earth, &self.ellipsoid, &when, fixed, &to_earth, &mut self.seasons.borrow_mut())?;
         Ok(if by_state { rho } else { rho.addendum() + rho.value() })
     }
 }

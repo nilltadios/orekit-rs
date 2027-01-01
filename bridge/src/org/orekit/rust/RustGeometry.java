@@ -37,7 +37,7 @@ public final class RustGeometry {
         try (Arena arena = Arena.ofConfined()) {
             double[] tree = RustTessellation.numbers(zone);
             MemorySegment out = arena.allocate(27 * 8, 8);
-            if ((int) CAP.invokeExact(zone.getTolerance(), (long) tree.length, arena.allocateFrom(JAVA_DOUBLE, tree), out) != 0) throw new RustTessellation.Refused(3);
+            if ((int) CAP.invokeExact(zone.getTolerance(), (long) tree.length, arena.allocateFrom(JAVA_DOUBLE, tree), out) != 0) throw new RustTessellation.Refused();
             double[] d = out.toArray(JAVA_DOUBLE);
             return Arrays.copyOf(d, 7 + 5 * (int) d[6]);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
@@ -61,11 +61,11 @@ public final class RustGeometry {
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
-    /** As {@code getFootprint} of round and elliptical fields of view: points around it, none if nothing is seen; null for polygons and from inside the body.
+    /** As {@code getFootprint} of round and elliptical fields of view: points around it, none if nothing is seen; an exception for polygons and from inside the body.
      * @param maxDistance of points where the body is missed, with extendedFootprint */
     public static List<GeodeticPoint> footprint(RustEvents.Field field, StaticTransform fovToBody, OneAxisEllipsoid body, double angularStep, boolean extendedFootprint, double maxDistance) {
         double[] p = footprintNumbers(field, fovToBody, body, angularStep, extendedFootprint, maxDistance);
-        return p == null ? null : IntStream.range(0, p.length / 3).mapToObj(i -> RustTessellation.ground(p[3 * i], p[3 * i + 1], p[3 * i + 2])).toList();
+        return IntStream.range(0, p.length / 3).mapToObj(i -> RustTessellation.ground(p[3 * i], p[3 * i + 1], p[3 * i + 2])).toList();
     }
     /** Latitudes, longitudes and altitudes. */
     static double[] footprintNumbers(RustEvents.Field field, StaticTransform fovToBody, OneAxisEllipsoid body, double angularStep, boolean extendedFootprint, double maxDistance) {
@@ -76,9 +76,9 @@ public final class RustGeometry {
             var out = (MemorySegment) FOOTPRINT.invokeExact((long) field.code().length, arena.allocateFrom(JAVA_LONG, field.code()), arena.allocateFrom(JAVA_DOUBLE, t.getX(), t.getY(), t.getZ()),
                 arena.allocateFrom(JAVA_DOUBLE, r.getQ0(), r.getQ1(), r.getQ2(), r.getQ3()), arena.allocateFrom(JAVA_DOUBLE, body.getEquatorialRadius(), body.getFlattening()),
                 angularStep, extendedFootprint ? maxDistance : Double.NaN, n);
-            if (out.address() == 0) return null;
+            if (out.address() == 0) throw new RustTessellation.Refused();
             return RustTessellation.take(out, n.get(JAVA_LONG, 0));
-        } catch (Throwable t) { throw new IllegalStateException(t); }
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     /** Gravity at latitudes and the coefficients C(2n, 0) for n from 1: {@code getNormalGravity} and {@code getC2n0}. */

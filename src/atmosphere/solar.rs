@@ -116,6 +116,9 @@ impl Indexed {
 }
 
 impl SolarIndices {
+    /// The first and the last date.
+    pub fn dates(&self) -> [Epoch; 2] { self.span }
+
     pub fn parse(solfsmy: &str, dtcfile: &str, utc: &Utc) -> Result<Self, Error> { Self::read(solfsmy, dtcfile, utc, &mut Reading::strict()) }
 
     /// Reads the two files strictly or like Orekit, which takes any day and numbers that are not finite, and does not look at the values of a second line for a date.

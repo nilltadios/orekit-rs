@@ -1,9 +1,10 @@
 //! A mesh on the ground whose nodes are numbered along and across the track. Every node is placed from a neighbor, so the order in
 //! which they are made matters.
-use super::{on_ground, java_map, Aiming, Error, Size, MAX_COUNT, MAX_NODES};
+use super::{java_map, on_ground, on_sphere, too_many, Aiming, Size, MAX_COUNT, MAX_NODES};
 use crate::ellipsoid::{Ellipsoid, Triaxial};
-use crate::math::fast::sin_cos;
-use crate::math::sphere::{Place, Point, Region, Unresolved};
+use crate::errors::{Error, Orekit};
+use crate::math::fast::{sin_cos, to_degrees};
+use crate::math::sphere::{Place, Point, Region};
 use crate::math::Vector3;
 use std::collections::{HashMap, VecDeque};
 
@@ -23,7 +24,9 @@ const TURNS: [[i32; 2]; 4] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 
 impl<'a> Mesh<'a> {
     pub fn new(body: Ellipsoid, zone: &'a Region, aiming: &'a Aiming, step: Size, start: Point) -> Result<Self, Error> {
-        for p in aiming.singular_points() { if zone.place(&p)? != Place::Outside { return Err(Error::Singular); } }
+        for g in aiming.singular_points() {
+            if zone.place(&on_sphere(&g))? != Place::Outside { return Err(Error::new(Orekit::CannotComputeAimingAtSingularPoint, [g.latitude, g.longitude].map(|a| to_degrees(a).into()))); }
+        }
         let mut mesh = Self { body, zone, aiming, step, nodes: Vec::new(), numbers: HashMap::new(), limits: [[0; 2]; 2], coverage: None };
         let n = mesh.store(start, [0, 0])?;
         // even if a very thin zone seems not to contain it
@@ -52,11 +55,11 @@ impl<'a> Mesh<'a> {
 
     fn store(&mut self, point: Point, index: [i32; 2]) -> Result<usize, Error> {
         // Orekit takes nodes further apart than this for the same
-        if self.nodes.len() >= MAX_NODES || i16::try_from(index[1]).is_err() { return Err(Error::TooMany); }
+        if self.nodes.len() >= MAX_NODES || i16::try_from(index[1]).is_err() { return Err(Error::refused("a mesh of more than four million nodes")); }
         let ground = on_ground(&point);
         let position = self.body.position(&ground);
         let along = self.aiming.direction(position, &ground);
-        if along.x.is_nan() && matches!(self.aiming, Aiming::Own(_)) { return Err(Error::Singular); }
+        if along.x.is_nan() && matches!(self.aiming, Aiming::Own(_)) { return Err(Error::told("no direction of the tiles at a place")); }
         let inside = self.zone.place(&point)? != Place::Outside;
         self.nodes.push(Node { point, position, along, across: position.cross(along).normalize(), inside, index, enabled: false });
         self.numbers.insert(index, self.nodes.len() - 1);
@@ -103,10 +106,10 @@ impl<'a> Mesh<'a> {
     }
 
     /// The point at some distance on the ground, along a circle with the curvature there.
-    fn moved(&self, n: usize, motion: Vector3) -> Result<Point, Unresolved> {
+    fn moved(&self, n: usize, motion: Vector3) -> Result<Point, Error> {
         let Node { point, position, .. } = self.nodes[n];
         if motion.norm() < f64::EPSILON / 2.0 * position.norm() { return Ok(point); }
-        let section = Triaxial::from(self.body).plane_section(position, position.cross(motion)).ok_or(Unresolved)?;
+        let section = Triaxial::from(self.body).plane_section(position, position.cross(motion))?.ok_or_else(|| Error::unchecked("a step of a mesh that leaves the ground"))?;
         let center = section.to_space(section.center_of_curvature(section.to_plane(position)));
         let radius = position - center;
         let angle = motion.norm() / radius.norm();
@@ -116,7 +119,7 @@ impl<'a> Mesh<'a> {
     }
 
     /// The point at some distances from a node in the directions of another one.
-    pub fn moved_by(&self, n: usize, directions: usize, along: f64, across: f64) -> Result<Point, Unresolved> {
+    pub fn moved_by(&self, n: usize, directions: usize, along: f64, across: f64) -> Result<Point, Error> {
         let Node { along: l, across: c, .. } = self.nodes[directions];
         self.moved(n, Vector3::combine([along, across], [l, c]))
     }
@@ -147,7 +150,7 @@ impl<'a> Mesh<'a> {
             }
             if !expanding { return Ok(()); }
         }
-        Err(Error::TooMany)
+        Err(too_many())
     }
 
     /// The enabled nodes around the mesh, counterclockwise from the first row; `simplified` leaves out those on straight lines.
@@ -184,7 +187,7 @@ impl<'a> Mesh<'a> {
     }
 
     /// The part of the sphere inside the boundary.
-    pub fn coverage(&mut self) -> Result<&Region, Unresolved> {
+    pub fn coverage(&mut self) -> Result<&Region, Error> {
         let coverage = match self.coverage.take() {
             Some(c) => c,
             None => Region::polygon(&self.boundary(true).into_iter().map(|n| self.nodes[n].point).collect::<Vec<_>>(), self.zone.tolerance())?,

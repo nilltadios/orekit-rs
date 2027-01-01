@@ -2,6 +2,7 @@
 //! pole, the node and the prime meridian are functions of the date, written once for all types of numbers, so that they also have derivatives.
 use super::{BodyAxes, BodyFrame, Center, Ephemeris, Moment};
 use crate::coordinates::{FieldRotation, FieldTurn, Triple};
+use crate::errors::{Error, Hipparchus};
 use crate::frames::dual::Dual;
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
 use crate::math::second::Second;
@@ -89,21 +90,21 @@ impl Turns {
     /// Angle of the prime meridian from the node (rad).
     pub fn meridian<T: Scalar>(&self, date: &FieldEpoch<T>) -> T { self.of().angle(date) }
 
-    /// The rotation from ICRF to axes with z along the pole and x towards the node. None if these have the same direction.
-    pub fn equator<T: Scalar>(&self, date: &FieldEpoch<T>) -> Option<FieldRotation<T>> {
-        FieldRotation::aligning(self.vectors(date), [Vector3::PLUS_K, Vector3::PLUS_I].map(Triple::fixed)).ok()
+    /// The rotation from ICRF to axes with z along the pole and x towards the node. An error if one of these is zero.
+    pub fn equator<T: Scalar>(&self, date: &FieldEpoch<T>) -> Result<FieldRotation<T>, Error> {
+        Ok(FieldRotation::aligning(self.vectors(date), [Vector3::PLUS_K, Vector3::PLUS_I].map(Triple::fixed))?)
     }
 
     /// The same with its angular velocity, for a `FieldKinematicTransform`.
-    pub fn moving_equator<T: Scalar>(&self, date: &FieldEpoch<T>) -> Option<FieldTurn<T>> {
+    pub fn moving_equator<T: Scalar>(&self, date: &FieldEpoch<T>) -> Result<FieldTurn<T>, Error> {
         let turn = FieldTurn::from(self.equator(&by_time(date, Derivative1::variable))?);
-        Some(FieldTurn::uniform(self.equator(date)?, whole(turn.rate)))
+        Ok(FieldTurn::uniform(self.equator(date)?, whole(turn.rate)))
     }
 
     /// The same with the angular acceleration too, for a `FieldTransform`. Orekit has it follow the change of the origin, after which zeros can have other signs.
-    pub fn full_equator<T: Scalar>(&self, date: &FieldEpoch<T>) -> Option<FieldTurn<T>> {
+    pub fn full_equator<T: Scalar>(&self, date: &FieldEpoch<T>) -> Result<FieldTurn<T>, Error> {
         let turn = FieldTurn::from(self.equator(&by_time(date, Derivative2::variable))?);
-        Some(FieldTurn { rotation: self.equator(date)?, rate: whole(turn.rate), acceleration: whole(turn.acceleration) })
+        Ok(FieldTurn { rotation: self.equator(date)?, rate: whole(turn.rate), acceleration: whole(turn.acceleration) })
     }
 
     /// The turn from the axes along the equator to those that turn with the body, by the prime meridian now and ten seconds later.
@@ -129,7 +130,7 @@ impl Ephemeris {
     /// Whether the change from the frame above can be none for no other reason than that the formula of the user gives no numbers: Orekit throws no exception then.
     pub(crate) fn is_by_formula(&self, BodyFrame { center, axes }: BodyFrame, at: Moment) -> bool {
         let Some(turns) = self.formula_of(center) else { return false };
-        let unturned = || turns.equator(&FieldEpoch::<f64>::from(at.date)).is_some_and(|q| q.0.iter().any(|q| q.is_nan()));
+        let unturned = || turns.equator(&FieldEpoch::<f64>::from(at.date)).is_ok_and(|q| q.0.iter().any(|q| q.is_nan()));
         match axes {
             BodyAxes::Fixed => true,
             BodyAxes::Equator => unturned(),

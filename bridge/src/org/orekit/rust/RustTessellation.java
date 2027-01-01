@@ -18,10 +18,9 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustTessellation {
     /** The order matches the Rust side. */
     public enum Operation { UNION, INTERSECTION, DIFFERENCE, COMPLEMENT }
-    /** Thrown where Orekit throws: 1 for a zone with a point where tiles have no direction, 2 for one with too many parts, 3 for one that cannot be resolved. */
+    /** Thrown where Orekit throws, with the text of the error, which {@link RustErrors#last} still gives. */
     public static final class Refused extends RuntimeException {
-        public final int status;
-        Refused(int status) { super(List.of("no direction at a point of the zone", "too many parts", "the zone cannot be resolved").get(status - 1)); this.status = status; }
+        Refused() { super(RustErrors.refusal(null, "x").getMessage()); }
     }
 
     private static final MethodHandle TAKE = Native.bind("orekit_rs_numbers_take", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
@@ -95,7 +94,7 @@ public final class RustTessellation {
             MemorySegment handle;
             try (Arena arena = Arena.ofConfined()) { handle = (MemorySegment) AROUND.invokeExact(zone.getTolerance(), (long) tree.length, arena.allocateFrom(JAVA_DOUBLE, tree)); }
             catch (Throwable t) { throw new IllegalStateException(t); }
-            if (handle.address() == 0) throw new Refused(3);
+            if (handle.address() == 0) throw new Refused();
             return new Aiming(handle);
         }
 
@@ -118,7 +117,7 @@ public final class RustTessellation {
                     orbit.getRightAscensionOfAscendingNode(), orbit.getAnomaly(type));
                 MemorySegment shape = arena.allocate(16, 8).copyFrom(shape(ellipsoid));
                 MemorySegment handle = (MemorySegment) TRACK.invokeExact(context.handle, shape, date, elements, RustElements.id(type), orbit.getMu(), ascending ? 1 : 0);
-                if (handle.address() == 0) throw new IllegalArgumentException("no complete half track");
+                if (handle.address() == 0) throw new Refused();
                 return new Aiming(handle);
             } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
         }
@@ -157,8 +156,8 @@ public final class RustTessellation {
             var out = (MemorySegment) TESSELLATE.invokeExact(aiming.handle, body, quantization, zone.getTolerance(), (long) tree.length, arena.allocateFrom(JAVA_DOUBLE, tree),
                 arena.allocateFrom(JAVA_DOUBLE, width, length), arena.allocateFrom(JAVA_DOUBLE, widthOverlap, lengthOverlap), truncate, sampled ? 1 : 0, counts, counts.asSlice(8));
             if (aiming.asked != null) aiming.asked.check();
+            if (out.address() == 0) throw new Refused();
             long n = counts.get(JAVA_LONG, 8);
-            if (n < 0) throw new Refused((int) -n);
             lists = (int) counts.get(JAVA_LONG, 0);
             found = take(out, n);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }

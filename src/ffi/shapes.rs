@@ -50,10 +50,10 @@ fn operation(op: i32) -> Option<Operation> {
         // semi axes, point and normal of a plane: center, axes and semi axes of the section
         1 => (9, 11, |r| {
             let (e, [p, n]) = (r.triaxial(), r.vectors());
-            if let Some(s) = e.plane_section(p, n) { r.put_vectors(&[s.center, s.u, s.v]); r.put(&[s.a, s.b]); }
+            if let Ok(Some(s)) = e.plane_section(p, n) { r.put_vectors(&[s.center, s.u, s.v]); r.put(&[s.a, s.b]); }
         }),
         // semi axes, observer, outside: point on the limb
-        2 => (9, 3, |r| { let (e, [p, q]) = (r.triaxial(), r.vectors()); if let Some(p) = e.limb(p, q) { r.put_vectors(&[p]); } }),
+        2 => (9, 3, |r| { let (e, [p, q]) = (r.triaxial(), r.vectors()); if let Ok(p) = e.limb(p, q) { r.put_vectors(&[p]); } }),
         // ellipse, angle, point in its plane: point at the angle, closest point and center of curvature there
         3 => (14, 7, |r| {
             let (e, [theta], p) = (r.ellipse(), r.numbers(), r.numbers());
@@ -73,11 +73,11 @@ fn operation(op: i32) -> Option<Operation> {
         // ellipsoid, change of frame, state: state of the closest point
         7 => (30, 9, |r| { let (e, t, s) = (r.ellipsoid(), r.full(), r.vectors()); r.put_vectors(&e.project_moving(s, &t)); }),
         // ellipsoid, two points: lowest point between them
-        8 => (8, 3, |r| { let (e, [p, q]) = (r.ellipsoid(), r.vectors()); if let Some(g) = e.lowest_between(p, q) { r.put_point(g); } }),
+        8 => (8, 3, |r| { let (e, [p, q]) = (r.ellipsoid(), r.vectors()); if let Ok(g) = e.lowest_between(p, q) { r.put_point(g); } }),
         // ellipsoid, change of frame, line, close point, altitude: point of the line
         9 => (31, 3, |r| {
             let (e, t, line, close, [h]) = (r.ellipsoid(), r.change(), r.line(), r.vector(), r.numbers());
-            if let Some(p) = e.at_altitude(&line, h, close, &t) { r.put_vectors(&[p]); }
+            if let Ok(p) = e.at_altitude(&line, h, close, &t) { r.put_vectors(&[p]); }
         }),
         // ellipsoid, point, azimuth, altitude, distance: point there, and the isometric latitude of the first
         10 => (8, 4, |r| {

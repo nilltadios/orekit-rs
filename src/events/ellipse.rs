@@ -1,6 +1,7 @@
 //! Elliptical fields of view, and the ground that round and elliptical ones cover.
 use super::Field;
 use crate::ellipsoid::{Ellipsoid, Geodetic, Triaxial};
+use crate::errors::{Error, Orekit};
 use crate::frames::{Chain, StaticTransform};
 use crate::math::fast::{acos, atan2, cos, sin_cos, tan, TWO_PI};
 use crate::math::line::Line;
@@ -144,15 +145,15 @@ impl Field {
 
     /// Points on a body around what is seen of it from the origin of the field of view, one for each `step` (rad) around its center. The margin does not
     /// count. `None` for polygons and from inside the body, an empty list if nothing is seen.
-    pub fn footprint(&self, to_body: &StaticTransform, body: &Ellipsoid, step: f64, kind: Beyond) -> Option<Vec<Geodetic>> {
-        let boundary = self.boundary()?;
+    pub fn footprint(&self, to_body: &StaticTransform, body: &Ellipsoid, step: f64, kind: Beyond) -> Result<Vec<Geodetic>, Error> {
+        let boundary = self.boundary().ok_or_else(|| Error::refused("a field of view with corners here: FieldOfView has its lines"))?;
         let view = BodyView::new(to_body, body, kind)?;
         let n = (TWO_PI / step).ceil() as i32;
         let step = TWO_PI / f64::from(n);
         let mut met = false;
-        let points = (0..n).map(|i| view.ground(boundary(f64::from(-i) * step), &mut met)).collect::<Option<Vec<_>>>()?;
+        let points = (0..n).map(|i| view.ground(boundary(f64::from(-i) * step), &mut met)).collect::<Result<Vec<_>, _>>()?;
         let seen = met || matches!(kind, Beyond::Space(_)) || self.offset(view.center(), 0.0) < 0.0;
-        Some(if seen { points } else { Vec::new() })
+        Ok(if seen { points } else { Vec::new() })
     }
 }
 
@@ -161,18 +162,18 @@ pub(super) struct BodyView<'a> { to_body: &'a StaticTransform, body: &'a Ellipso
     pub from: Vector3, kind: Beyond }
 
 impl<'a> BodyView<'a> {
-    /// `None` from inside the body.
-    pub fn new(to_body: &'a StaticTransform, body: &'a Ellipsoid, kind: Beyond) -> Option<Self> {
+    /// An error from inside the body.
+    pub fn new(to_body: &'a StaticTransform, body: &'a Ellipsoid, kind: Beyond) -> Result<Self, Error> {
         let from = to_body.position(Vector3::ZERO);
         let limb = Triaxial::from(*body);
-        (!limb.is_inside(from)).then_some(Self { to_body, body, limb, from, kind })
+        if limb.is_inside(from) { Err(Orekit::PointInsideEllipsoid.into()) } else { Ok(Self { to_body, body, limb, from, kind }) }
     }
 
     /// The center of the body in the axes of the field of view.
     pub fn center(&self) -> Vector3 { self.to_body.inverse().position(Vector3::ZERO) }
 
     /// What is seen in a direction; `met` becomes true if that is the body itself.
-    pub fn ground(&self, direction: Vector3, met: &mut bool) -> Option<Geodetic> {
+    pub fn ground(&self, direction: Vector3, met: &mut bool) -> Result<Geodetic, Error> {
         let Self { to_body, body, from, .. } = *self;
         let away = direction.scale(from.norm());
         let towards = to_body.position(away);
@@ -180,8 +181,8 @@ impl<'a> BodyView<'a> {
         let line = Line::through(from, towards);
         let hit = body.crossing(line.origin, line.direction, from).map(|p| body.on_surface(p));
         let behind = |g: &Geodetic| (towards - from).dot(body.position(g) - from) < 0.0;
-        if let Some(g) = hit.filter(|g| !behind(g)) { *met = true; return Some(g); }
-        Some(body.geodetic(match self.kind {
+        if let Some(g) = hit.filter(|g| !behind(g)) { *met = true; return Ok(g); }
+        Ok(body.geodetic(match self.kind {
             Beyond::Limb => self.limb.limb(from, towards)?,
             Beyond::Space(distance) => to_body.position(away.scale(1.0 / away.norm()).scale(distance)),
         }))

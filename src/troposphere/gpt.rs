@@ -177,19 +177,19 @@ impl Gpt {
         }
     }
 
-    /// The grid around a place at a date with derivatives. None south of the first line of the grid, where Orekit fails.
-    pub(super) fn nearby<T: Scalar>(&self, utc: &Utc, date: &FieldEpoch<T>, point: &FieldGeodetic<T>) -> Option<Nearby<'_, T>> {
+    /// The grid around a place at a date with derivatives. An error south of the first line of the grid.
+    pub(super) fn nearby<T: Scalar>(&self, utc: &Utc, date: &FieldEpoch<T>, point: &FieldGeodetic<T>) -> Result<Nearby<'_, T>, Error> {
         let longitude = field_normalize_angle(point.longitude, T::from(self.nodes[0].longitude + PI));
-        let cell = self.cell(point.latitude.value(), longitude.value())?;
+        let cell = self.cell(point.latitude.value(), longitude.value()).ok_or_else(|| Error::unchecked("a place south of the grid"))?;
         let angle = (date.shift + self.since_start(utc, date.date)) * (2.0 * PI / JULIAN_YEAR);
         let turns = [angle, angle * 2.0].map(|a| a.sin_cos());
-        Some(Nearby { cell, count: self.version.count(), turns, point: FieldGeodetic { longitude, ..*point } })
+        Ok(Nearby { cell, count: self.version.count(), turns, point: FieldGeodetic { longitude, ..*point } })
     }
 
-    /// See [`Self::at`]; Orekit rounds in another way next to numbers with derivatives. None south of the first line of the grid.
-    pub fn field_at<T: Scalar>(&self, utc: &Utc, date: &FieldEpoch<T>, point: &FieldGeodetic<T>) -> Option<Climate<T>> {
+    /// See [`Self::at`]; Orekit rounds in another way next to numbers with derivatives. An error south of the first line of the grid.
+    pub fn field_at<T: Scalar>(&self, utc: &Utc, date: &FieldEpoch<T>, point: &FieldGeodetic<T>) -> Result<Climate<T>, Error> {
         let near = self.nearby(utc, date, point)?;
-        Some(Climate { weather: near.weather(), a: near.coefficients(), gradients: near.gradients().unwrap_or([T::from(f64::NAN); 4]) })
+        Ok(Climate { weather: near.weather(), a: near.coefficients(), gradients: near.gradients().unwrap_or([T::from(f64::NAN); 4]) })
     }
 }
 

@@ -1,5 +1,6 @@
 //! Ellipsoids with three different axes, their plane sections and their limb.
 use super::{Ellipse, Ellipsoid};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::math::vector::linear_combination;
 use crate::math::Vector3;
 
@@ -19,8 +20,9 @@ impl Triaxial {
     /// Whether a point is inside or on the surface.
     pub fn is_inside(&self, p: Vector3) -> bool { let [x, y, z] = self.scaled(p); x * x + y * y + z * z <= 1.0 }
 
-    /// Section with the plane through `point`, `None` if they do not meet. The point and the normal are not numbers for a zero normal.
-    pub fn plane_section(&self, point: Vector3, normal: Vector3) -> Option<Ellipse> {
+    /// Section with the plane through `point`, `None` if they do not meet. An error for a normal of zero.
+    pub fn plane_section(&self, point: Vector3, normal: Vector3) -> Result<Option<Ellipse>, Error> {
+        if normal.norm() == 0.0 { return Err(Hipparchus::ZeroNorm.into()); }
         // the points p + t u + n v of the plane that lie on the ellipsoid solve
         // alpha t^2 + beta n^2 + 2 gamma t n + 2 delta t + 2 epsilon n + zeta = 0
         let u = normal.orthogonal();
@@ -49,17 +51,17 @@ impl Triaxial {
         let second = alpha * sin2 + beta * cos2 - cross;
         let constant = (alpha * t + 2.0 * (gamma * n + delta)) * t + (beta * n + 2.0 * epsilon) * n + zeta;
         let (l, m) = ((-constant / first).sqrt(), (-constant / second).sqrt());
-        if (l + m).is_nan() { return None; }
+        if (l + m).is_nan() { return Ok(None); }
         let axis = |a: f64, b: f64| Vector3::combine([a, b], [u, v]);
         let center = Vector3::combine([1.0, t, n], [point, u, v]);
-        Some(if l > m { Ellipse { center, u: axis(cos, sin), v: axis(-sin, cos), a: l, b: m } }
-            else { Ellipse { center, u: axis(sin, -cos), v: axis(cos, sin), a: m, b: l } })
+        Ok(Some(if l > m { Ellipse { center, u: axis(cos, sin), v: axis(-sin, cos), a: l, b: m } }
+            else { Ellipse { center, u: axis(sin, -cos), v: axis(cos, sin), a: m, b: l } }))
     }
 
-    /// The point of the limb seen by `observer` that lies towards `outside`. `None` for an observer inside.
-    pub fn limb(&self, observer: Vector3, outside: Vector3) -> Option<Vector3> {
-        if self.is_inside(observer) { return None; }
-        let section = self.plane_section(Vector3::ZERO, observer.cross(outside))?;
+    /// The point of the limb seen by `observer` that lies towards `outside`. An error for an observer inside.
+    pub fn limb(&self, observer: Vector3, outside: Vector3) -> Result<Vector3, Error> {
+        if self.is_inside(observer) { return Err(Orekit::PointInsideEllipsoid.into()); }
+        let section = self.plane_section(Vector3::ZERO, observer.cross(outside))?.ok_or_else(|| Error::unchecked("a limb seen from a place that is no number"))?;
         // both tangents from the observer, on the unit circle
         let [x, y] = section.to_plane(observer);
         let (x, y) = (x / section.a, y / section.b);
@@ -75,6 +77,6 @@ impl Triaxial {
             [[gamma / s, (x * y - signed) / s], [s / alpha, (y + x * signed) / alpha]]
         };
         let [p, q] = tangents.map(|[x, y]| section.to_space([section.a * x, section.b * y]));
-        Some(if p.distance(outside) <= q.distance(outside) { p } else { q })
+        Ok(if p.distance(outside) <= q.distance(outside) { p } else { q })
     }
 }

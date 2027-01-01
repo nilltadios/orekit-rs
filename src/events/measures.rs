@@ -218,7 +218,7 @@ impl Measure {
                 (p - s.here()).dot(v - s.at.v)
             }
             Self::DirectView(object, limit) =>
-                s.scene.ellipsoid.lowest_between(s.position(Frame::Itrf), s.object(object, Frame::Itrf)).map_or_else(|| s.fail(), |g| g.altitude) - limit,
+                s.scene.ellipsoid.lowest_between(s.position(Frame::Itrf), s.object(object, Frame::Itrf)).map_or_else(|_| s.fail(), |g| g.altitude) - limit,
             Self::InView { object, radius, wholly, field } => {
                 let sight = s.attitude().apply(s.object(object, Frame::Own) - s.here());
                 let radius = asin(radius / sight.norm());

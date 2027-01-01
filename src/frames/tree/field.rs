@@ -254,7 +254,7 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
             Way::Fixed(change) => boxed(|| L::cut(FieldTransform::fixed(change))),
             Way::Earth(data, frame) => boxed(|| at.earth(self.tree.data(*data), |i| i.to(*frame))),
             Way::Teme => boxed(|| at.earth(&self.tree.bare[0], |i| L::cut(FieldTurn::still(i.teme()).into()))),
-            Way::Body(ephemeris, body) => return self.body(ephemeris, *body, frame, || at.moment.get_or_init(|| FieldMoment::new(at.date))),
+            Way::Body(ephemeris, body) => return self.body(ephemeris, *body, || at.moment.get_or_init(|| FieldMoment::new(at.date))),
             Way::Given(provider) => return self.provided(&**provider, frame, &at.date),
         })
     }
@@ -263,8 +263,8 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
     #[inline(never)]
     fn asked<L: FieldLevel<T>>(&self, provider: &dyn FieldProvider<T>, date: &FieldEpoch<T>) -> Result<Box<L>, Error> { L::given(provider, self, date).map(Box::new) }
 
-    fn body<'m, L: FieldLevel<T>>(&self, ephemeris: &Ephemeris, body: BodyFrame, frame: Frame, m: impl FnOnce() -> &'m FieldMoment<T>) -> Result<Box<L>, Error> where T: 'm {
-        L::body(ephemeris, body, m()).ok_or_else(|| self.undefined(frame))
+    fn body<'m, L: FieldLevel<T>>(&self, ephemeris: &Ephemeris, body: BodyFrame, m: impl FnOnce() -> &'m FieldMoment<T>) -> Result<Box<L>, Error> where T: 'm {
+        L::body(ephemeris, body, m())
     }
 
     /// An orbit that frames follow, made for these numbers once.

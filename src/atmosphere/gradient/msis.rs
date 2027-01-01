@@ -2,6 +2,7 @@
 use crate::atmosphere::msis::{faded, narrow, wide, Seasons, Settings, AMU, DAY, DEG, FLUX_REF, HOUR, MASS as MASSES, MIN_TEMP, R_GAS, SEC, ZLB, ZMIX, ZN1, ZN2, ZN3};
 use crate::atmosphere::tables::*;
 use crate::atmosphere::Activity;
+use crate::errors::{Error, Orekit};
 use crate::math::fast::{cos, exp};
 use crate::math::scalar::Scalar;
 use std::array::from_fn;
@@ -427,14 +428,14 @@ fn mass<T: Scalar>(d: [T; 7]) -> T {
     parts[1..].iter().fold(parts[0], |sum, &p| sum + p) * AMU
 }
 
-/// Total mass density (kg/m^3); none where the reference gives up.
-pub(super) fn density<T: Scalar>(at: &Place<T>, activity: &Activity, seasons: &mut Seasons) -> Option<T> {
+/// Total mass density (kg/m^3); an error where the reference gives up.
+pub(super) fn density<T: Scalar>(at: &Place<T>, activity: &Activity, seasons: &mut Seasons) -> Result<T, Error> {
     seasons.update(at.day_of_year);
-    Some(Model::<T, true>::new(at, activity, &Settings::USUAL, &[0.0; 7], seasons).total()).filter(|d| !d.value().is_nan())
+    Some(Model::<T, true>::new(at, activity, &Settings::USUAL, &[0.0; 7], seasons).total()).filter(|d| !d.value().is_nan()).ok_or_else(|| Orekit::InfiniteNrlmsise00Density.into())
 }
 
 /// The same with other settings and the indices of the last days.
-pub(super) fn density_by<T: Scalar>(at: &Place<T>, activity: &Activity, settings: &Settings, history: &[f64; 7], seasons: &mut Seasons) -> Option<T> {
+pub(super) fn density_by<T: Scalar>(at: &Place<T>, activity: &Activity, settings: &Settings, history: &[f64; 7], seasons: &mut Seasons) -> Result<T, Error> {
     seasons.update(at.day_of_year);
-    Some(Model::<T, false>::new(at, activity, settings, history, seasons).total()).filter(|d| !d.value().is_nan())
+    Some(Model::<T, false>::new(at, activity, settings, history, seasons).total()).filter(|d| !d.value().is_nan()).ok_or_else(|| Orekit::InfiniteNrlmsise00Density.into())
 }

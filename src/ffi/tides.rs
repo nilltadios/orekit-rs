@@ -48,7 +48,7 @@ unsafe fn solid(o: &TideOptions) -> Option<SolidTides> {
     if degrees == 0 { return Some(SolidTides::iers(o.ae, o.mu, o.zero_tide != 0, o.solid_pole != 0, Conventions::from_year(o.solid_year)?, bodies)); }
     let mut all = unsafe { slice::from_raw_parts(o.love, degrees * (degrees + 1) / 2) };
     let rows: Vec<&[[f64; 3]]> = (1..=degrees).map(|n| { let (row, rest) = all.split_at(n); all = rest; row }).collect();
-    Some(SolidTides::with_love_numbers(o.ae, o.mu, Love::new(&rows)?, bodies))
+    Some(SolidTides::with_love_numbers(o.ae, o.mu, Love::new(&rows).ok()?, bodies))
 }
 
 /// Prepares tides. `ocean` is the text of an ocean tide file, or empty for no ocean tides; `amplitudes` is the table of

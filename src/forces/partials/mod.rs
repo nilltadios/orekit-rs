@@ -128,7 +128,7 @@ impl Force<'_> {
                     let place = Triple::<Gradient<3>>::variables(0, x.at.p).0;
                     air::widened(atmosphere.density_with_derivatives_in_gcrf(ground.earth, ellipsoid, x.at.date.into(), place, &ground.spin, seasons))
                 } else {
-                    air::density(|p| atmosphere.density(ground.earth, ellipsoid, x.at.date, p, &ground.spin, seasons), fixed, &ground.spin)
+                    air::density(|p| atmosphere.density_or_nan(ground.earth, ellipsoid, x.at.date, p, &ground.spin, seasons), fixed, &ground.spin)
                 };
                 let Some(shape) = hull.at(x.at.date) else { return Some(Triple([Gradient::constant(f64::NAN); 3])) };
                 let part = |k: usize| x.parameter(hull.parameters[k].parameter, hull.value(k));

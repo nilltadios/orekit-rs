@@ -1,5 +1,6 @@
 //! Pressure, temperature and humidity.
 use super::interval;
+use crate::errors::Error;
 use crate::math::fast::{exp, max, pow};
 use crate::math::scalar::Scalar;
 use std::sync::LazyLock;
@@ -75,13 +76,13 @@ impl<T: Scalar> Weather<T> {
     /// Weather without derivatives.
     pub fn fixed(w: &Weather) -> Self { w.map(T::from) }
 
-    /// See [`Weather::at_altitude`]. None where [`Humidity::field_vapor`] gives nothing.
-    pub fn field_at_altitude(&self, h: T, humidity: Humidity) -> Option<Self> {
+    /// See [`Weather::at_altitude`]. An error where [`Humidity::field_vapor`] gives one.
+    pub fn field_at_altitude(&self, h: T, humidity: Humidity) -> Result<Self, Error> {
         let rh = self.vapor / humidity.field_vapor(self.pressure, self.temperature, T::ONE)?;
         let dh = h - self.altitude;
         let t = self.temperature - dh * 6.5e-3;
         let p = self.pressure * (-(dh * 2.26e-5) + 1.0).pow(5.225);
-        Some(Self { altitude: h, pressure: p, temperature: t, vapor: humidity.field_vapor(p, t, rh * (dh * -6.396e-4).exp())?, ..*self })
+        Ok(Self { altitude: h, pressure: p, temperature: t, vapor: humidity.field_vapor(p, t, rh * (dh * -6.396e-4).exp())?, ..*self })
     }
 
     /// See [`Weather::zenith_delay`].
@@ -107,9 +108,9 @@ impl Humidity {
 }
 
 impl Humidity {
-    /// See [`Self::vapor`]. None above 99 degrees Celsius with the steam table.
-    pub fn field_vapor<T: Scalar>(self, p: T, t: T, rh: T) -> Option<T> {
-        Some(match self {
+    /// See [`Self::vapor`]. An error above 99 degrees Celsius with the steam table.
+    pub fn field_vapor<T: Scalar>(self, p: T, t: T, rh: T) -> Result<T, Error> {
+        Ok(match self {
             Self::Cipm2007 => {
                 let saturated = (t * (t * 1.2378847e-5 + -1.9121316e-2) + 33.93711047 + t.inverse() * -6343.1645).exp();
                 rh * cipm_enhancement(p, t) * saturated
@@ -117,7 +118,7 @@ impl Humidity {
             Self::Wang1988 => rh * ((T::from(-0.000256908) * t + 0.213166) * t + -37.2465).exp() * 100.0,
             Self::NbsNrc => {
                 let t = t.at_least(STEAM_START);
-                if t.value() > STEAM_END { return None; }
+                if t.value() > STEAM_END { return Err(Error::unchecked("a temperature above those of the steam table")); }
                 steam(t) * rh
             }
         })

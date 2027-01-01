@@ -1,11 +1,13 @@
 //! DTM2000 with derivatives; see the version without.
 use crate::atmosphere::dtm2000::{Indices, Row, Season, COUPLED, GASES};
+use crate::atmosphere::too_low;
 use crate::ellipsoid::field::FieldGeodetic;
+use crate::errors::Error;
 use crate::math::scalar::Scalar;
 
-/// Density at a latitude, longitude and altitude with a local hour angle (0 at midnight); none below 120 km.
-pub(super) fn density<T: Scalar>(season: &Season, &FieldGeodetic { latitude, longitude, altitude }: &FieldGeodetic<T>, hour_angle: T, indices: &Indices) -> Option<T> {
-    if !(altitude.value() >= 120000.0) { return None; }
+/// Density at a latitude, longitude and altitude with a local hour angle (0 at midnight); an error below 120 km.
+pub(super) fn density<T: Scalar>(season: &Season, &FieldGeodetic { latitude, longitude, altitude }: &FieldGeodetic<T>, hour_angle: T, indices: &Indices) -> Result<T, Error> {
+    if altitude.value() < 120000.0 { return Err(too_low(altitude.value(), 120000.0)); }
     const RADIUS: f64 = 6356.77;
     const BASE: f64 = 120.0;
     let km = altitude / 1000.0;
@@ -25,7 +27,7 @@ pub(super) fn density<T: Scalar>(season: &Season, &FieldGeodetic { latitude, lon
         let gas = g[i + 1].exp() * first[i + 1];
         rho = rho + gas * (cooling * (gamma + (1.0 + diffusion)) - height * gamma).exp() * molecule;
     }
-    Some(rho * 1000.0)
+    Ok(rho * 1000.0)
 }
 
 /// Sums for each row of the table.

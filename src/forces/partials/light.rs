@@ -138,9 +138,9 @@ impl Light<'_> {
             let (satellite, sun) = match hiding.place {
                 Place::Moon => {
                     let date = FieldEpoch { date: s.date, shift: Gradient::variable(3, 0.0) };
-                    let turned = self.ephemeris.field_transform::<_, FieldStaticTransform<_>>(BodyFrame::GCRF, TURNING_MOON, &date)?;
+                    let turned = self.ephemeris.field_transform::<_, FieldStaticTransform<_>>(BodyFrame::GCRF, TURNING_MOON, &date).ok()?;
                     let satellite = turned.position(FieldTriple(Triple::moving(s.p, AXES, s.v).0));
-                    (Triple(satellite.0), Triple(self.ephemeris.field_position_in(Center::Sun, TURNING_MOON, &date)?.0))
+                    (Triple(satellite.0), Triple(self.ephemeris.field_position_in(Center::Sun, TURNING_MOON, &date).ok()?.0))
                 }
                 Place::Earth => {
                     (Triple::moving(s.p, AXES, s.v).seen_in(spin), Triple::moving(sun + origin, [Vector3::ZERO; 3], moving + turning).seen_in(spin))

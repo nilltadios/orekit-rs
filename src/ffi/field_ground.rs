@@ -41,7 +41,7 @@ fn axes<T: Row>(x: &mut Numbers, [from, to]: [Lof; 2], r: &mut Results) {
     let place: FieldPlace<T> = x.place();
     for rotation in [from.field_rotation(&place), from.field_rotation_to(to, &place)] { match rotation { Ok(q) => r.all(q.0), Err(_) => r.nothing::<T>(4) } }
     change(from.field_transform(&place).ok(), r);
-    change(from.field_transform(&place).map(|t| t.inverse()).ok(), r);
+    change(from.field_transform(&place).ok().map(|t| t.inverse()), r);
     change(from.field_transform_to(to, &place).ok(), r);
 }
 
@@ -89,8 +89,8 @@ fn shapes<T: Row>(shape: &Ellipsoid, x: &mut Numbers, own: bool, to_body: Option
     for v in [first.zenith(), first.north(), first.east()] { r.vector(v); }
     r.put(shape.field_azimuth(&first, &second));
     r.put(shape.field_isometric_latitude(first.latitude));
-    point(shape.field_lowest_between(p, q), r);
-    vector(line.as_ref().and_then(|line| shape.field_at_altitude(line, altitude, p, to_body)), r);
+    point(shape.field_lowest_between(p, q).ok(), r);
+    vector(line.as_ref().and_then(|line| shape.field_at_altitude(line, altitude, p, to_body).ok()), r);
     let turned = to_body.map_or(p, |t| t.position(p));
     r.put(turned.0[1].atan2(turned.0[0]));
     // the ground below a satellite that moves, whose derivatives are those by time
@@ -100,9 +100,9 @@ fn shapes<T: Row>(shape: &Ellipsoid, x: &mut Numbers, own: bool, to_body: Option
     for d in [latitude, longitude, altitude] { for n in [d.v, d.d, d.dd] { r.put(T::from(n)); } }
     let solid = Triaxial::from(*shape);
     r.put(T::from(f64::from(u8::from(solid.field_is_inside(p)))));
-    match solid.field_plane_section(p, q) { Some(e) => section(&e, &place, angle, r), None => r.nothing::<T>(SECTION) }
-    vector(solid.field_limb(p, q), r);
-    match shape.field_station(&first).ok() { Some(s) => { r.vector(s.translation); r.all(s.rotation.0); } None => r.nothing::<T>(7) }
+    match solid.field_plane_section(p, q) { Ok(Some(e)) => section(&e, &place, angle, r), _ => r.nothing::<T>(SECTION) }
+    vector(solid.field_limb(p, q).ok(), r);
+    match shape.field_station(&first) { Some(s) => { r.vector(s.translation); r.all(s.rotation.0); } None => r.nothing::<T>(7) }
 }
 
 /// What there is about ellipsoids for `n` items, each with one of the shapes, seen from GCRF in a frame of the tree; frame 0 stands for that of the ellipsoid itself.

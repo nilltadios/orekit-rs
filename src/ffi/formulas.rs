@@ -99,11 +99,11 @@ pub unsafe extern "C" fn orekit_rs_field_formula(kind: i32, ephemeris: &Ephemeri
             let mut r = Results(out);
             for v in turns.vectors(&date) { r.vector(v); }
             r.put(turns.meridian(&date));
-            match turns.equator(&date) { Some(q) => r.all(q.0), None => r.nothing::<T>(4) }
-            match turns.moving_equator(&date) { Some(FieldTurn { rotation, rate, .. }) => { r.all(rotation.0); r.vector(rate); } None => r.nothing::<T>(7) }
+            match turns.equator(&date) { Ok(q) => r.all(q.0), Err(_) => r.nothing::<T>(4) }
+            match turns.moving_equator(&date) { Ok(FieldTurn { rotation, rate, .. }) => { r.all(rotation.0); r.vector(rate); } Err(_) => r.nothing::<T>(7) }
             match turns.full_equator(&date) {
-                Some(turn) => { r.turn(turn); r.turn(turn.after(FieldTurn::still(FieldRotation::IDENTITY))); }
-                None => r.nothing::<T>(20),
+                Ok(turn) => { r.turn(turn); r.turn(turn.after(FieldTurn::still(FieldRotation::IDENTITY))); }
+                Err(_) => r.nothing::<T>(20),
             }
             r.turn(turns.fixed(&date));
             r.end();

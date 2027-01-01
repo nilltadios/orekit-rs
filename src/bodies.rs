@@ -19,7 +19,7 @@ use crate::frames::dual::Dual;
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::lof::Number;
 use crate::math::Vector3;
-use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_DAY};
+use crate::time::{beyond, Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_DAY};
 
 /// Bodies in file order, except that `EarthMoon` stands for the Earth-Moon barycenter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -318,6 +318,27 @@ impl Ephemeris {
     fn other<'a>(&'a self, track: &'a Track, body: Body, at: Moment) -> &'a Track {
         let mut all = std::iter::once(track).chain(self.others.iter().filter(|o| o.0 == body).map(|o| &o.1));
         all.find(|t| t.offset(at).is_some()).unwrap_or(track)
+    }
+
+    /// Orekit's error for the place of a body, seen from the Earth, at a date that the ephemeris does not have: where that is a number with a plain date, this is an error.
+    pub fn check(&self, body: Body, date: Epoch) -> Result<(), Error> {
+        let needed = if body == Body::Moon { &[Body::Moon][..] } else { &[body, Body::Moon, Body::EarthMoon] };
+        needed.iter().find_map(|&b| self.fault(b, Moment::new(date))).map_or(Ok(()), Err)
+    }
+
+    /// Why there is nothing of a body at a date, if there is not. Orekit reads what it finds up to fifty days around a date and then goes on from there: so it finds the end of the files, or nothing at all
+    /// farther away.
+    #[cold]
+    pub(crate) fn fault(&self, body: Body, at: Moment) -> Option<Error> {
+        const NEAR: f64 = 50.0 * 86400.0;
+        let tracks = || std::iter::once(&self.tracks[body as usize]).chain(self.others.iter().filter(|o| o.0 == body).map(|o| &o.1)).filter(|t| !t.starts.is_empty());
+        if tracks().any(|t| t.offset(at).is_some()) { return None; }
+        let Some(first) = tracks().map(|t| t.starts[0].0).reduce(|a, b| if b < a { b } else { a }) else { return Some(Error::refused("a body that was not read from the ephemeris")) };
+        let (last, end) = tracks().map(|t| { let start = t.starts[t.starts.len() - 1].0; (start, start.shifted(t.duration)) }).reduce(|a, b| if b.0 > a.0 { b } else { a })?;
+        let date = at.date;
+        Some(if first.since(date) > NEAR || date.since(end) > NEAR { Error::new(Orekit::NoDataGenerated, [date.into()]) }
+            else if date < first || date > last { beyond(date, first, last) }
+            else { Error::refused("a date between the files of an ephemeris") })
     }
 
     /// Coordinates as stored in the file: the Moon from the Earth, the others from the solar system barycenter. The first `N` of

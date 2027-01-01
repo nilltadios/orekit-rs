@@ -12,6 +12,7 @@ pub use boundary::{Boundary, Edge};
 pub use cap::Cap;
 pub use tree::Region;
 
+use crate::errors::Error;
 use crate::math::fast::{atan2, normalize_angle, sin_cos, TWO_PI};
 use crate::math::Vector3;
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -19,6 +20,8 @@ use std::f64::consts::{FRAC_PI_2, PI};
 /// Where Hipparchus gives up: vertices that do not define a circle, a boundary that does not close, or cells too thin for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unresolved;
+
+impl From<Unresolved> for Error { fn from(_: Unresolved) -> Self { Self::unchecked("a region of the sphere that cannot be resolved with its tolerance") } }
 
 /// Smallest thickness of a boundary that Hipparchus accepts (rad).
 pub(crate) const SMALLEST_TOLERANCE: f64 = TWO_PI.next_up() - TWO_PI;

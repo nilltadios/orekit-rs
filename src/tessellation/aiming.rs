@@ -1,12 +1,13 @@
 //! Directions of the tiles.
 use super::{on_ground, on_sphere};
-use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::attitude::Attitude;
+use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::errors::Error;
 use crate::events::{Change, Detector, Fleet, Interval, Measure, Scene, Search};
 use crate::frames::{Earth, FullTransform};
 use crate::math::fast::sin_cos;
 use crate::math::hermite::Hermite;
-use crate::math::sphere::{Point, Region, Unresolved};
+use crate::math::sphere::{Point, Region};
 use crate::math::{Rotation, Vector3};
 use crate::orbits::{Elements, Keplerian};
 use crate::time::Epoch;
@@ -48,7 +49,7 @@ impl Aiming {
     pub fn azimuth(azimuth: f64) -> Self { let (s, c) = sin_cos(azimuth); Self::Azimuth([c, s]) }
 
     /// Around a zone, with the dipole opposite to the center of the smallest cap around it.
-    pub fn around(zone: &Region) -> Result<Self, Unresolved> { Ok(Self::diverted(zone.cap()?.center.opposite())) }
+    pub fn around(zone: &Region) -> Result<Self, Error> { Ok(Self::diverted(zone.cap()?.center.opposite())) }
 
     /// By a function that gives a unit vector along the tile. A zone must not contain any of the `singular` points.
     pub fn own(singular: Vec<Geodetic>, direction: impl Fn(Vector3, &Geodetic) -> Option<Vector3> + Send + Sync + 'static) -> Self {
@@ -58,14 +59,14 @@ impl Aiming {
     /// `dipole` should be far from the zone, as in [`Self::around`].
     pub fn diverted(dipole: Point) -> Self { Self::Diverted { dipole, moment: dipole.vector.orthogonal() } }
 
-    /// Along the first complete half of the track after the date of an orbit, `ascending` or not. `None` if there is none within three periods.
-    pub fn along_track(earth: &Earth, body: Ellipsoid, date: Epoch, orbit: Keplerian, mu: f64, ascending: bool) -> Option<Self> {
-        HalfTrack::find(earth, body, date, orbit, mu, ascending).map(Self::Track)
+    /// Along the first complete half of the track after the date of an orbit, `ascending` or not. An error if there is none within three periods.
+    pub fn along_track(earth: &Earth, body: Ellipsoid, date: Epoch, orbit: Keplerian, mu: f64, ascending: bool) -> Result<Self, Error> {
+        HalfTrack::find(earth, body, date, orbit, mu, ascending).map(Self::Track).ok_or_else(|| Error::unchecked("an orbit without a whole half of a track in three periods"))
     }
 
     /// Points where there is no direction.
-    pub(super) fn singular_points(&self) -> Vec<Point> {
-        match self { Self::Diverted { dipole, .. } => vec![on_sphere(&on_ground(dipole))], Self::Own(own) => own.singular.iter().map(on_sphere).collect(), _ => POLES.iter().map(on_sphere).collect() }
+    pub(super) fn singular_points(&self) -> Vec<Geodetic> {
+        match self { Self::Diverted { dipole, .. } => vec![on_ground(dipole)], Self::Own(own) => own.singular.clone(), _ => POLES.to_vec() }
     }
 
     /// The unit vector along the tile at a point on the ground; not numbers where a function gives none.
@@ -129,7 +130,8 @@ impl HalfTrack {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tessellation::{zone, Error, Size, Tessellator};
+    use crate::errors::{Orekit, Own};
+    use crate::tessellation::{zone, Size, Tessellator};
 
     #[test]
     fn own_directions_make_tiles_as_built_in_ones() {
@@ -139,8 +141,8 @@ mod tests {
         let north = tiles(Aiming::own(POLES.to_vec(), |_, g| Some(g.north()))).unwrap();
         assert!(!north.is_empty());
         assert_eq!(format!("{north:?}"), format!("{:?}", tiles(Aiming::own(Vec::new(), |_, g| Some(Vector3::combine([1.0, 0.0], [g.north(), g.east()])))).unwrap()));
-        assert!(matches!(tiles(Aiming::own(Vec::new(), |_, _| None)), Err(Error::Singular)));
-        assert!(matches!(tiles(Aiming::own(vec![at((0.55, 0.05))], |_, g| Some(g.north()))), Err(Error::Singular)));
+        assert!(tiles(Aiming::own(Vec::new(), |_, _| None)).unwrap_err().is(Own::Told));
+        assert!(tiles(Aiming::own(vec![at((0.55, 0.05))], |_, g| Some(g.north()))).unwrap_err().is(Orekit::CannotComputeAimingAtSingularPoint));
         assert!(tiles(Aiming::around(&zone).unwrap()).is_ok());
     }
 }

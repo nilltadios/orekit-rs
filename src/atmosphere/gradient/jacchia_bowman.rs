@@ -1,12 +1,14 @@
 //! JB2006 and JB2008 with derivatives; see the version without.
 use crate::atmosphere::jacchia_bowman::{Indices, Version, day_of_year, AVOGADRO, GAS, LN_10, MASS};
+use crate::atmosphere::too_low;
+use crate::errors::Error;
 use crate::math::gradient::Real;
 use crate::math::scalar::Scalar;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// Density with the Sun over `sun` (longitude, latitude), at a latitude, longitude and altitude; none below 90 km.
-pub(super) fn density<T: Scalar>(version: Version, mjd: T, [sun_lon, sun_lat]: [T; 2], [lat, lon, altitude]: [T; 3], i: &Indices) -> Option<T> {
-    if !(altitude.value() >= 90000.0) { return None; }
+pub(super) fn density<T: Scalar>(version: Version, mjd: T, [sun_lon, sun_lat]: [T; 2], [lat, lon, altitude]: [T; 3], i: &Indices) -> Result<T, Error> {
+    if altitude.value() < 90000.0 { return Err(too_low(altitude.value(), 90000.0)); }
     let km = altitude / 1000.0;
     let eta = Real::abs(lat - sun_lat) * 0.5;
     let theta = Real::abs(lat + sun_lat) * 0.5;
@@ -46,7 +48,7 @@ pub(super) fn density<T: Scalar>(version: Version, mjd: T, [sun_lon, sun_lat]: [
     let change = (seasonal_latitude(km, mjd, lat) + season) * LN_10;
     let mut total = T::ZERO;
     for (ln, mass) in ln.into_iter().zip(MASS) { total = total + (ln + change).exp() * mass; }
-    Some(total / AVOGADRO * high_correction(km, i.f10b))
+    Ok(total / AVOGADRO * high_correction(km, i.f10b))
 }
 
 impl Version {

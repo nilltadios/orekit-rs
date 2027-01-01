@@ -7,8 +7,9 @@ pub use aiming::{Aiming, HalfTrack};
 use mesh::Mesh;
 
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::errors::{Error, Hipparchus, Part};
 use crate::math::fast::sin;
-use crate::math::sphere::{Point, Region, Unresolved};
+use crate::math::sphere::{Point, Region};
 use crate::math::Vector3;
 use std::f64::consts::PI;
 
@@ -16,17 +17,6 @@ use std::f64::consts::PI;
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct Tile { pub corners: [Geodetic; 4] }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Error {
-    /// The tiles have no direction at a point of the zone, like a pole.
-    Singular,
-    /// More than 1000 separate meshes or steps of one of them, or a mesh of more than 4 million nodes. Close to a pole a mesh can grow without an end
-    /// in sight, which Orekit does not limit (F178 in docs/UPSTREAM-FINDINGS.md).
-    TooMany,
-    /// The zone cannot be resolved with its tolerance.
-    Unresolved,
-}
 
 /// Sizes along and across the track (m).
 #[derive(Clone, Copy, Debug)]
@@ -43,17 +33,20 @@ pub struct Tessellator<'a> {
 }
 
 const MAX_COUNT: usize = 1000;
+/// Close to a pole a mesh can grow without an end in sight, which Orekit does not limit (F178 in docs/UPSTREAM-FINDINGS.md).
 const MAX_NODES: usize = 1 << 22;
 
-impl From<Unresolved> for Error { fn from(_: Unresolved) -> Self { Self::Unresolved } }
+/// The error for more than 1000 separate meshes, or steps of one of them.
+#[cold]
+fn too_many() -> Error { Error::new(Hipparchus::MaxCountExceeded, [Part::from(MAX_COUNT as i64)]) }
 
 /// The point of the unit sphere with the same latitude and longitude.
 pub fn on_sphere(g: &Geodetic) -> Point { Point::new(g.longitude, 0.5 * PI - g.latitude) }
 fn on_ground(p: &Point) -> Geodetic { Geodetic::normalized(0.5 * PI - p.phi, p.theta, 0.0) }
 
 /// A zone from its corners, counterclockwise.
-pub fn zone(corners: &[Geodetic], tolerance: f64) -> Result<Region, Unresolved> {
-    Region::polygon(&corners.iter().map(on_sphere).collect::<Vec<_>>(), tolerance)
+pub fn zone(corners: &[Geodetic], tolerance: f64) -> Result<Region, Error> {
+    Ok(Region::polygon(&corners.iter().map(on_sphere).collect::<Vec<_>>(), tolerance)?)
 }
 
 impl Tile {
@@ -111,7 +104,7 @@ impl Tessellator<'_> {
             remaining = remaining.difference(mesh.coverage()?)?;
             done.push((mesh, extracted));
         }
-        if remaining.inside_point()?.is_none() { Ok(done.into_iter().map(|d| d.1).collect()) } else { Err(Error::TooMany) }
+        if remaining.inside_point()?.is_none() { Ok(done.into_iter().map(|d| d.1).collect()) } else { Err(too_many()) }
     }
 
     /// First and last steps of the tiles between two steps.
@@ -128,11 +121,12 @@ impl Tessellator<'_> {
         for across in self.ranges(first, last, truncate_width) {
             let [low, high] = mesh.along_between(across);
             for along in self.ranges(low, high, truncate_length) {
-                let nodes = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(l, c)| mesh.add(along[l], across[c]));
+                let mut nodes = [0; 4];
+                for (node, [l, c]) in nodes.iter_mut().zip([[0, 0], [1, 0], [1, 1], [0, 1]]) { *node = mesh.add(along[l], across[c])?; }
                 // Orekit moves the last corner along the directions of the third (F177 in docs/UPSTREAM-FINDINGS.md)
                 let [mut a, mut b, mut c, mut d] = [mesh.start_point(); 4];
                 for (corner, node, directions, l, w) in [(&mut a, 0, 0, -0.5, -0.5), (&mut b, 1, 1, 0.5, -0.5), (&mut c, 2, 2, 0.5, 0.5), (&mut d, 3, 2, -0.5, 0.5)] {
-                    *corner = mesh.moved_by(nodes[node]?, nodes[directions]?, l * overlap.length, w * overlap.width)?;
+                    *corner = mesh.moved_by(nodes[node], nodes[directions], l * overlap.length, w * overlap.width)?;
                 }
                 let corners = [a, b, c, d];
                 if zone.intersection(&Region::polygon(&corners, zone.tolerance())?)?.is_empty()? { continue; }

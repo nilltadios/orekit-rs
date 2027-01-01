@@ -3,6 +3,7 @@ use super::mapping::FieldShape;
 use super::{day_of_year, delays, slant, Delay, Gpt, Humidity, Itu, Mapping, MendesPavlis, Model, Site, Table, Weather, G};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Geodetic;
+use crate::errors::Error;
 use crate::math::gradient::Gradient;
 use crate::math::scalar::Scalar;
 use crate::time::{Epoch, FieldEpoch, Scale, Utc};
@@ -111,9 +112,9 @@ impl Air<'_> {
         }
     }
 
-    /// The same with derivatives, next to which Orekit rounds in another way. None where it fails: south of a grid, and above 99 degrees Celsius with the steam table.
-    pub fn field_at<T: Scalar>(&self, a: &FieldArrival<T>) -> Option<Weather<T>> {
-        Some(match self {
+    /// The same with derivatives, next to which Orekit rounds in another way. An error south of a grid, and above 99 degrees Celsius with the steam table.
+    pub fn field_at<T: Scalar>(&self, a: &FieldArrival<T>) -> Result<Weather<T>, Error> {
+        Ok(match self {
             Self::Constant(w) => Weather::fixed(w),
             Self::Reduced(w, humidity) => Weather::fixed(w).field_at_altitude(a.point.altitude, *humidity)?,
             Self::Gpt(grid) => grid.nearby(a.utc, &a.date, &a.point)?.weather(),
@@ -135,9 +136,9 @@ impl Factors<'_> {
         }
     }
 
-    /// What tells the factors at any elevation. None where Orekit fails.
-    fn field_shape<T: Scalar>(&self, a: &FieldArrival<T>) -> Option<FieldShape<T>> {
-        Some(match self {
+    /// What tells the factors at any elevation.
+    fn field_shape<T: Scalar>(&self, a: &FieldArrival<T>) -> Result<FieldShape<T>, Error> {
+        Ok(match self {
             Self::Function(mapping, coefficients) => {
                 let first = match coefficients { Coefficients::Constant(first) => first.map(T::from), Coefficients::Gpt(grid) => grid.nearby(a.utc, &a.date, &a.point)?.coefficients() };
                 FieldShape::new(*mapping, &a.point, a.date.day_of_year(Scale::Utc(a.utc)), first)
@@ -148,8 +149,8 @@ impl Factors<'_> {
         })
     }
 
-    /// Hydrostatic and wet factors with derivatives. None where Orekit fails, see [`Air::field_at`].
-    pub fn field_at<T: Scalar>(&self, a: &FieldArrival<T>, elevation: T) -> Option<[T; 2]> { Some(self.field_shape(a)?.factors(elevation, |x| x)) }
+    /// Hydrostatic and wet factors with derivatives. An error as for [`Air::field_at`].
+    pub fn field_at<T: Scalar>(&self, a: &FieldArrival<T>, elevation: T) -> Result<[T; 2], Error> { Ok(self.field_shape(a)?.factors(elevation, |x| x)) }
 
     fn with_derivatives(&self, a: &FieldArrival<Still>, elevation: G) -> [G; 2] {
         self.field_shape(a).map_or([G { v: UNKNOWN, d: [UNKNOWN; 6] }; 2], |shape| shape.factors(elevation, constant))
@@ -175,10 +176,10 @@ impl Whole<'_> {
         }
     }
 
-    /// The delays with derivatives. None where Orekit fails: without weather and outside a table.
-    fn field_delay<T: Scalar>(&self, a: &FieldArrival<T>, elevation: T) -> Option<Delay<T>> {
+    /// The delays with derivatives. An error without weather and outside a table.
+    fn field_delay<T: Scalar>(&self, a: &FieldArrival<T>, elevation: T) -> Result<Delay<T>, Error> {
         let same = |x: T| x;
-        Some(match self {
+        Ok(match self {
             Self::Model(model, air) => {
                 let w = model.field_weather(&a.point, air.field_at(a)?)?;
                 Delay { zenith: model.field_zenith(&a.point, &w), slant: model.field_slant(elevation, &a.point, &w, same) }
@@ -188,8 +189,8 @@ impl Whole<'_> {
         })
     }
 
-    fn field_zenith<T: Scalar>(&self, a: &FieldArrival<T>) -> Option<[T; 2]> {
-        Some(match self {
+    fn field_zenith<T: Scalar>(&self, a: &FieldArrival<T>) -> Result<[T; 2], Error> {
+        Ok(match self {
             Self::Model(model, air) => model.field_zenith(&a.point, &model.field_weather(&a.point, air.field_at(a)?)?),
             Self::Table(table) => [table.field_zenith(a.point.altitude)?, T::ZERO],
             Self::Constant(delay) => delay.zenith.map(T::from),
@@ -228,12 +229,12 @@ impl Zenith<'_> {
         }
     }
 
-    /// The same with derivatives. None where Orekit fails.
-    pub fn field_at<T: Scalar>(&self, a: &FieldArrival<T>) -> Option<[T; 2]> {
+    /// The same with derivatives.
+    pub fn field_at<T: Scalar>(&self, a: &FieldArrival<T>) -> Result<[T; 2], Error> {
         match self {
             Self::Of(whole) => whole.field_zenith(a),
-            Self::AskneNordius(air) => Some(air.field_at(a)?.field_zenith_delay()),
-            Self::Itu(itu, air) => Some(itu.field_zenith(&a.point, &air.field_at(a)?)),
+            Self::AskneNordius(air) => Ok(air.field_at(a)?.field_zenith_delay()),
+            Self::Itu(itu, air) => Ok(itu.field_zenith(&a.point, &air.field_at(a)?)),
         }
     }
 }
@@ -252,22 +253,22 @@ impl Source<'_> {
         }
     }
 
-    /// The delays with derivatives, next to which Orekit rounds in another way. None where it fails: south of a grid, outside a table and above 99 degrees Celsius with the steam table.
-    pub fn field_delay<T: Scalar>(&self, a: &FieldArrival<T>, azimuth: T, elevation: T) -> Option<Delay<T>> {
+    /// The delays with derivatives, next to which Orekit rounds in another way. An error south of a grid, outside a table and above 99 degrees Celsius with the steam table.
+    pub fn field_delay<T: Scalar>(&self, a: &FieldArrival<T>, azimuth: T, elevation: T) -> Result<Delay<T>, Error> {
         let (zenith, factors, gradients) = match self {
             Self::Whole(whole) => return whole.field_delay(a, elevation),
             Self::Mapped { zenith, factors, gradients } => (zenith, factors, gradients),
         };
         let ([zh, zw], [h, w]) = (zenith.field_at(a)?, factors.field_at(a, elevation)?);
         let [dry, wet] = match gradients {
-            Gradients::None if matches!(zenith, Zenith::Itu(..)) => return Some(Delay { zenith: [zh, zw], slant: [h * zh, w * zw] }),
-            Gradients::None => return Some(Delay { zenith: [zh, zw], slant: [zh * h, zw * w] }),
+            Gradients::None if matches!(zenith, Zenith::Itu(..)) => return Ok(Delay { zenith: [zh, zw], slant: [h * zh, w * zw] }),
+            Gradients::None => return Ok(Delay { zenith: [zh, zw], slant: [zh * h, zw * w] }),
             Gradients::Zero => [T::ZERO; 2],
             Gradients::Constant(all) => delays::field_tilt(all.map(T::from), azimuth, elevation),
             Gradients::Gpt(grid) if !grid.has_gradients() => [T::ZERO; 2],
-            Gradients::Gpt(grid) => delays::field_tilt(grid.nearby(a.utc, &a.date, &a.point)?.gradients()?, azimuth, elevation),
+            Gradients::Gpt(grid) => delays::field_tilt(grid.nearby(a.utc, &a.date, &a.point)?.gradients().unwrap_or([T::from(UNKNOWN); 4]), azimuth, elevation),
         };
-        Some(Delay { zenith: [zh, zw], slant: [zh * h + dry, zw * w + wet] })
+        Ok(Delay { zenith: [zh, zw], slant: [zh * h + dry, zw * w + wet] })
     }
 
     /// The whole delay along the line of sight with its derivatives, which come from the azimuth and elevation.
@@ -281,7 +282,7 @@ impl Source<'_> {
         // as numbers with derivatives, which are zeros but add to the sign of others
         let (h, w) = (h * G::constant(zh), w * G::constant(zw));
         if gradients.are_zero() { let zero = G::constant(0.0); return h + zero + (w + zero); }
-        let Some(gradients) = gradients.at(|grid| grid.nearby(a.utc, &a.date, &a.point).and_then(|n| n.gradients()).map_or([UNKNOWN; 4], |g| g.map(|x| x.v))) else { return h + w };
+        let Some(gradients) = gradients.at(|grid| grid.nearby(a.utc, &a.date, &a.point).ok().and_then(|n| n.gradients()).map_or([UNKNOWN; 4], |g| g.map(|x| x.v))) else { return h + w };
         let [dry, wet] = delays::field_tilt(gradients.map(G::constant), azimuth, elevation);
         h + dry + (w + wet)
     }
@@ -306,12 +307,12 @@ impl ZenithDelay<'_> {
 }
 
 impl<T: Scalar> ZenithDelay<'_, T> {
-    /// The delays with derivatives, also by the delay at zenith. None where Orekit fails.
-    pub fn field_delay(&self, a: &FieldArrival<T>, elevation: T) -> Option<Delay<T>> {
+    /// The delays with derivatives, also by the delay at zenith.
+    pub fn field_delay(&self, a: &FieldArrival<T>, elevation: T) -> Result<Delay<T>, Error> {
         let [dry, _] = self.hydrostatic.field_at(a)?;
         let wet = self.delay - dry;
         let [h, w] = self.factors.field_at(a, elevation)?;
-        Some(Delay { zenith: [dry, wet], slant: [h * dry, w * wet] })
+        Ok(Delay { zenith: [dry, wet], slant: [h * dry, w * wet] })
     }
 }
 

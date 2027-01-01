@@ -99,7 +99,7 @@ pub unsafe extern "C" fn orekit_rs_field_body_places(ephemeris: &Ephemeris, kind
             let date = FieldEpoch::from(epoch(date)).shifted_by(T::read(shift));
             let mut r = Results(out);
             match (e.field_position_in(center, frame, &date), e.field_velocity_in(center, frame, &date), e.field_state_in(center, frame, &date)) {
-                (Some(p), Some(v), Some(s)) => for u in [p, v, s.position, s.velocity, s.acceleration] { for c in u.0 { r.put(c); } },
+                (Ok(p), Ok(v), Ok(s)) => for u in [p, v, s.position, s.velocity, s.acceleration] { for c in u.0 { r.put(c); } },
                 _ => r.nothing::<T>(PLACE)
             }
             r.end();

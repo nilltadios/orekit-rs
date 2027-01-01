@@ -29,7 +29,16 @@ public final class FieldOfViewParity {
     /** A field of view on both sides, with its rough direction and size, null where a side refuses it, and the region if Orekit can make that. */
     record Seeing(String name, SphericalPolygonsSet zone, PolygonalFieldOfView orekit, RustFieldOfView rust, Vector3D center, double size) { }
 
-    static <T> T orNull(Callable<T> call) { try { return call.call(); } catch (Exception e) { return null; } }
+    private static final ThreadLocal<Exception> THROWN = new ThreadLocal<>();
+    /** What Orekit makes, or nothing if it fails; the exception stays for {@link #orSame}. */
+    static <T> T orNull(Callable<T> call) { THROWN.remove(); try { return call.call(); } catch (Exception e) { THROWN.set(e); return null; } }
+    /** What Rust makes, or nothing if it fails as Orekit did just before. */
+    static <T> T orSame(Callable<T> call) {
+        try { return call.call(); } catch (RustTessellation.Refused e) {
+            if (RustErrors.failed(THROWN.get())[0] != 1) throw new IllegalStateException("another error");
+            return null;
+        } catch (Exception e) { throw new IllegalStateException(e); }
+    }
 
     static double size(SplittableRandom r, int i) { return switch (i % 5) { case 0 -> 1.5 * r.nextDouble(); case 1 -> 0.05 * r.nextDouble(); case 2 -> 1e-3 * (1 + r.nextDouble()); default -> 0.6 * r.nextDouble(); }; }
 
@@ -40,7 +49,7 @@ public final class FieldOfViewParity {
         var cone = DefiningConeType.values()[r.nextInt(2)];
         PolygonalFieldOfView orekit = orNull(() -> new PolygonalFieldOfView(center, cone, meridian, radius, n, margin));
         return new Seeing("polygon " + center + " " + meridian + " " + radius + " " + n + " " + cone, orekit == null ? null : orekit.getZone(), orekit,
-            orNull(() -> new RustFieldOfView(center, cone, meridian, radius, n, margin)), center, radius);
+            orSame(() -> new RustFieldOfView(center, cone, meridian, radius, n, margin)), center, radius);
     }
 
     static Seeing dihedra(int i, SplittableRandom r) {
@@ -52,7 +61,7 @@ public final class FieldOfViewParity {
         double a = i % 23 == 0 ? Math.PI / 2 : i % 29 == 0 ? 1.6 : size(r, i), b = i % 4 == 0 ? a : i % 31 == 0 ? -0.1 : size(r, i), margin = i % 3 == 0 ? 0 : 0.1 * r.nextDouble() - 0.02;
         Vector3D first = x;
         return new Seeing("dihedra " + center + " " + first + " " + a + " " + y + " " + b, orNull(() -> dihedra(center, first, a, y, b)), orNull(() -> new DoubleDihedraFieldOfView(center, first, a, y, b, margin)),
-            orNull(() -> new RustFieldOfView(center, first, a, y, b, margin)), center, Math.min(1.5, Math.abs(a) + Math.abs(b)));
+            orSame(() -> new RustFieldOfView(center, first, a, y, b, margin)), center, Math.min(1.5, Math.abs(a) + Math.abs(b)));
     }
 
     /** Stars alone, with holes, islands in holes, several next to each other, all but a star, hemispheres and everything. */
@@ -76,7 +85,7 @@ public final class FieldOfViewParity {
         SphericalPolygonsSet made = zone;
         double margin = i % 3 == 0 ? 0 : 0.1 * r.nextDouble() - 0.02;
         return new Seeing("region " + tolerance + " " + Arrays.toString(RustTessellation.numbers(made)), made, orNull(() -> new PolygonalFieldOfView((SphericalPolygonsSet) made.copySelf(), margin)),
-            orNull(() -> new RustFieldOfView(made, margin)), center.getVector(), size);
+            orSame(() -> new RustFieldOfView(made, margin)), center.getVector(), size);
     }
 
     static Vector3D sight(int k, Seeing s, SplittableRandom r) {
@@ -134,6 +143,7 @@ public final class FieldOfViewParity {
             if (s.size / step > 100) step = s.size / 100;
             boolean extended = i % 5 == 4;
             double[] orekit, rust;
+            RuntimeException thrown = null;
             try {
                 var found = s.orekit.getFootprint(t, body, step, extended, distance);
                 orekit = flat((double) found.size(), found.stream().mapToDouble(List::size).toArray(), flat(found.stream().flatMap(List::stream).map(TessellationParity::numbers).toArray()));
@@ -141,8 +151,8 @@ public final class FieldOfViewParity {
                 orekit = flat(orekit, 0.0);
                 lines[Math.min(7, found.size())]++;
                 if (found.size() == 1 && !extended && found.getFirst().stream().allMatch(g -> onLimb(body, p, g))) limb++;
-            } catch (OrekitException e) { inside++; orekit = new double[] {1}; } catch (RuntimeException e) { orekit = new double[] {2}; }
-            try { rust = s.rust.footprintNumbers(t.toStaticTransform(), body, step, extended, distance); rust = rust == null ? new double[] {1} : flat(rust, 0.0); } catch (RustTessellation.Refused e) { rust = new double[] {2}; }
+            } catch (RuntimeException e) { if (e instanceof OrekitException) inside++; orekit = new double[] {1}; thrown = e; }
+            try { rust = s.rust.footprintNumbers(t.toStaticTransform(), body, step, extended, distance); rust = flat(rust, 0.0); } catch (RustTessellation.Refused e) { rust = RustErrors.failed(thrown); }
             footprints.add(new Case(s.name + " from " + p + " turned by " + t.getRotation().getQ0() + " " + t.getRotation().getQ1() + " " + t.getRotation().getQ2() + " " + t.getRotation().getQ3() + " step " + step, orekit, rust));
             s.rust.close();
         }

@@ -126,7 +126,7 @@ impl<'a> World<'a> {
 impl Thing {
     fn position<T: Scalar>(self, scene: &Scene, tree: &FieldTree<T>, to: Node, date: &FieldEpoch<T>) -> Option<Triple<T>> {
         match self {
-            Self::Body(center, above) => tree.position(above, to, date, scene.ephemeris?.field_place(center, date)?.0.position).ok(),
+            Self::Body(center, above) => tree.position(above, to, date, scene.ephemeris?.field_place(center, date).ok()?.0.position).ok(),
             Self::Origin(frame) => Some(tree.transform::<FieldStaticTransform<T>>(frame, to, date).ok()?.position_fixed(Vector3::ZERO)),
         }
     }
@@ -141,7 +141,7 @@ fn most(a: Varying, b: Varying) -> Varying { if b.v < a.v || a.v.is_nan() { a } 
 
 /// Of a body behind an ellipsoid, see [`Measure::Eclipse`].
 fn eclipse(body: &Ellipsoid, radius: f64, p: Triple<Varying>, light: Triple<Varying>, umbra: bool) -> Option<Varying> {
-    let limb = Triaxial::from(*body).field_limb(p, light)?;
+    let limb = Triaxial::from(*body).field_limb(p, light).ok()?;
     let (from_light, from_limb) = (p - light, p - limb);
     let separation = from_light.angle_to(p).ok()?;
     let size = (from_light.norm().inverse() * radius.abs()).asin();

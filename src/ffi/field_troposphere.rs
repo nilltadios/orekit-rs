@@ -47,9 +47,9 @@ pub unsafe extern "C" fn orekit_rs_field_troposphere(ctx: &Context, kind: i32, n
                 let Some(ZenithSpan { found: Some(k), .. }) = ZenithSpan::at(&all, a.date.date) else { return 1 };
                 ZenithDelay { delay: delays[*k], hydrostatic, factors }.field_delay(&a, elevation)
             };
-            perhaps(delay.map(|Delay { zenith: [zh, zw], slant: [sh, sw] }| [zh, zw, sh, sw]), &mut r);
+            perhaps(delay.ok().map(|Delay { zenith: [zh, zw], slant: [sh, sw] }| [zh, zw, sh, sw]), &mut r);
             let mapped = models[i].is_mapped();
-            perhaps(if mapped { factors.and_then(|f| f.field_at(&a, elevation)) } else { Some([T::from(f64::NAN); 2]) }, &mut r);
+            perhaps(if mapped { factors.and_then(|f| f.field_at(&a, elevation).ok()) } else { Some([T::from(f64::NAN); 2]) }, &mut r);
             r.end();
         }
         0

@@ -173,20 +173,24 @@ public final class TessellationParity {
         @Override public Vector3D alongTileDirection(Vector3D p, GeodeticPoint g) { if (nodes[0]-- == 0) throw new Endless(); return aiming.alongTileDirection(p, g); }
     }
 
+    private static final ThreadLocal<RuntimeException> THROWN = new ThreadLocal<>();
+
     static double[] orekit(OneAxisEllipsoid earth, Job j) {
-        return orRefusal(() -> {
+        THROWN.remove();
+        try {
             var t = new EllipsoidTessellator(earth, new Limited(j.aiming.orekit, new int[] {100_000}), j.quantization);
             var zone = (SphericalPolygonsSet) j.zone.copySelf();
             return j.sampled ? sorted(t.sample(zone, j.width, j.length), TessellationParity::numbers)
                 : sorted(t.tessellate(zone, j.width, j.length, j.widthOverlap, j.lengthOverlap, j.truncateWidth, j.truncateLength), TessellationParity::numbers);
-        });
+        } catch (RuntimeException e) { THROWN.set(e); return new double[] {1}; }
     }
+    /** Also compares the error with the last one of Orekit on this thread. */
     static double[] rust(OneAxisEllipsoid earth, Job j) {
-        return orRefusal(() -> {
+        try {
             var t = new RustTessellation(earth, j.aiming.rust, j.quantization);
             return j.sampled ? sorted(t.sample(j.zone, j.width, j.length), TessellationParity::numbers)
                 : sorted(t.tessellate(j.zone, j.width, j.length, j.widthOverlap, j.lengthOverlap, j.truncateWidth, j.truncateLength), TessellationParity::numbers);
-        });
+        } catch (RustTessellation.Refused e) { return RustErrors.failed(THROWN.get()); }
     }
 
     /** Points between the corners of a tile, which need not be flat or on the ground. */

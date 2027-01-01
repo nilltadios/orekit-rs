@@ -537,7 +537,7 @@ pub unsafe extern "C" fn orekit_rs_msis_density(ctx: &Context, sun: Option<&Ephe
     let mut settings = Settings::USUAL;
     settings.sun = sun;
     for &[number, value] in unsafe { slice::from_raw_parts(switches, count) } {
-        let Some(new) = usize::try_from(number).ok().and_then(|number| settings.with_switch(number, value)) else { return 1 };
+        let new = match settings.with_switch(number, value) { Ok(new) => new, Err(e) => { super::errors::keep(e); return 1 } };
         settings = new;
     }
     let ellipsoid = Ellipsoid { radius, flattening };
@@ -546,7 +546,7 @@ pub unsafe extern "C" fn orekit_rs_msis_density(ctx: &Context, sun: Option<&Ephe
         let (date, p) = (epochs[i], positions[i]);
         let spin = ctx.earth.gcrf_to_itrf(date, None);
         let Gradient { v, d: [a, b, c, d] } = atmosphere.density_with_derivatives(&ctx.earth, &ellipsoid, Instant { date, d: slopes[i] }, p.map(|[v, d @ ..]| Gradient { v, d }), &spin, seasons);
-        [v, a, b, c, d, atmosphere.density(&ctx.earth, &ellipsoid, date, Vector3::new(p[0][0], p[1][0], p[2][0]), &spin, seasons)]
+        [v, a, b, c, d, atmosphere.density_or_nan(&ctx.earth, &ellipsoid, date, Vector3::new(p[0][0], p[1][0], p[2][0]), &spin, seasons)]
     });
     0
 }

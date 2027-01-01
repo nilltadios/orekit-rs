@@ -97,15 +97,16 @@ public final class GeometryParity {
             StaticTransform still = t.toStaticTransform();
             double step = 0.02 + r.nextDouble(), distance = 1e7 * r.nextDouble();
             boolean extended = i % 5 == 4;
-            double[] orekit;
+            double[] orekit, rust;
+            RuntimeException thrown = null;
             try {
                 var found = s.orekit.getFootprint(t, body, step, extended, distance);
                 kinds[found.isEmpty() ? 0 : 1]++;
                 // the length tells an empty list from a refusal
                 orekit = flat(0.0, 0.0, numbers(found));
-            } catch (OrekitException e) { kinds[2]++; orekit = new double[] {1}; }
-            var rust = RustGeometry.footprintNumbers(s.rust, still, body, step, extended, distance);
-            cases.add(new Case(s.name + " from " + p, orekit, rust == null ? new double[] {1} : flat(0.0, 0.0, rust)));
+            } catch (OrekitException e) { kinds[2]++; orekit = new double[] {1}; thrown = e; }
+            try { rust = flat(0.0, 0.0, RustGeometry.footprintNumbers(s.rust, still, body, step, extended, distance)); } catch (RustTessellation.Refused e) { rust = RustErrors.failed(thrown); }
+            cases.add(new Case(s.name + " from " + p, orekit, rust));
         }
         compare("footprints", cases);
         System.out.printf("     %d see nothing, %d something, %d are inside the body%n", kinds[0], kinds[1], kinds[2]);

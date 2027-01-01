@@ -81,10 +81,10 @@ pub unsafe extern "C" fn orekit_rs_field_environment(ctx: &Context, ephemeris: &
             let to_earth = if date.has_zero_field() { FieldStaticTransform::fixed(&in_tree(GCRF, EARTH, fixed.plain())) } else { in_tree(GCRF, EARTH, fixed) };
             let density = if inertial { atmosphere.field_density_in_gcrf(&ctx.earth, &ellipsoid, &date, p, &to_earth, &mut seasons) }
                 else { atmosphere.field_density(&ctx.earth, &ellipsoid, &date, p, &to_earth, &mut seasons) };
-            perhaps(density.map(|d| [d]), &mut r);
-            perhaps(jb2008(&ctx.earth.utc, mjd, [sun_longitude, sun_latitude], &place, &jacchia).map(|d| [d]), &mut r);
+            perhaps(density.ok().map(|d| [d]), &mut r);
+            perhaps(jb2008(&ctx.earth.utc, mjd, [sun_longitude, sun_latitude], &place, &jacchia).ok().map(|d| [d]), &mut r);
             let season = crate::atmosphere::dtm2000::Season::new(*day as i32);
-            perhaps(dtm2000(&season, &place, hour_angle, &dtm).map(|d| [d]), &mut r);
+            perhaps(dtm2000(&season, &place, hour_angle, &dtm).ok().map(|d| [d]), &mut r);
             // without derivatives Orekit takes the plain change of frame, which has other signs of zero
             let to = if inertial { GCRF } else { EARTH };
             r.vector(field_wind(&if date.has_zero_field() { FieldKinematicTransform::fixed(&in_tree(EARTH, to, away.plain())) } else { in_tree(EARTH, to, away) }, p));

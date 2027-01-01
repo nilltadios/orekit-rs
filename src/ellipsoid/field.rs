@@ -3,6 +3,7 @@
 //! What is given in another frame takes its change `to_body` to the frame of the ellipsoid; without one it is given in the latter.
 use super::{Ellipsoid, Geodetic, Triaxial};
 use crate::coordinates::{FieldPlace, Triple};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::frames::dual::{exponent, Timed};
 use crate::frames::FieldStaticTransform;
 use crate::math::field_line::FieldLine;
@@ -155,11 +156,11 @@ impl Triaxial {
     /// See [`Triaxial::is_inside`].
     pub fn field_is_inside<T: Scalar>(&self, p: Triple<T>) -> bool { let [x, y, z] = self.field_scaled(p); (x * x + y * y + z * z - 1.0).value() <= 0.0 }
 
-    /// Section with the plane through `point`, see [`Triaxial::plane_section`]. None also for a normal of zero, where Orekit throws an exception.
-    pub fn field_plane_section<T: Scalar>(&self, point: Triple<T>, normal: Triple<T>) -> Option<FieldEllipse<T>> {
-        if !(normal.norm().value() >= f64::MIN_POSITIVE) && !normal.norm().value().is_nan() { return None; }
+    /// Section with the plane through `point`, see [`Triaxial::plane_section`].
+    pub fn field_plane_section<T: Scalar>(&self, point: Triple<T>, normal: Triple<T>) -> Result<Option<FieldEllipse<T>>, Error> {
+        if !(normal.norm().value() >= f64::MIN_POSITIVE) && !normal.norm().value().is_nan() { return Err(Hipparchus::ZeroNorm.into()); }
         let u = normal.orthogonal();
-        let v = normal.cross(u).unit().ok()?;
+        let v = normal.cross(u).unit()?;
         let [su, sv, sp] = [u, v, point].map(|w| self.field_scaled(w));
         let square = |[x, y, z]: [T; 3]| x * x + y * y + z * z;
         let (alpha, beta) = (square(su), square(sv));
@@ -184,17 +185,17 @@ impl Triaxial {
         let second = alpha * sin2 + beta * cos2 - cross;
         let constant = -((alpha * t + (gamma * n + delta) * 2.0) * t + (beta * n + epsilon * 2.0) * n + zeta);
         let (l, m) = ((constant / first).sqrt(), (constant / second).sqrt());
-        if (l + m).value().is_nan() { return None; }
+        if (l + m).value().is_nan() { return Ok(None); }
         let axis = |a: T, b: T| Triple::sum([a, b], [u, v]);
         let center = Triple::sum([T::ONE, t, n], [point, u, v]);
-        Some(if (l - m).value() > 0.0 { FieldEllipse { center, u: axis(cos, sin), v: axis(-sin, cos), a: l, b: m } }
-            else { FieldEllipse { center, u: axis(sin, -cos), v: axis(cos, sin), a: m, b: l } })
+        Ok(Some(if (l - m).value() > 0.0 { FieldEllipse { center, u: axis(cos, sin), v: axis(-sin, cos), a: l, b: m } }
+            else { FieldEllipse { center, u: axis(sin, -cos), v: axis(cos, sin), a: m, b: l } }))
     }
 
-    /// The point of the limb seen by `observer` that lies towards `outside`. None for an observer inside.
-    pub fn field_limb<T: Scalar>(&self, observer: Triple<T>, outside: Triple<T>) -> Option<Triple<T>> {
-        if self.field_is_inside(observer) { return None; }
-        let section = self.field_plane_section(Triple::ZERO, observer.cross(outside))?;
+    /// The point of the limb seen by `observer` that lies towards `outside`. An error for an observer inside.
+    pub fn field_limb<T: Scalar>(&self, observer: Triple<T>, outside: Triple<T>) -> Result<Triple<T>, Error> {
+        if self.field_is_inside(observer) { return Err(Orekit::PointInsideEllipsoid.into()); }
+        let section = self.field_plane_section(Triple::ZERO, observer.cross(outside))?.ok_or_else(|| Error::unchecked("a limb seen from a place that is no number"))?;
         // both tangents from the observer, on the unit circle
         let [x, y] = section.to_plane(observer);
         let (x, y) = (x / section.a, y / section.b);
@@ -210,7 +211,7 @@ impl Triaxial {
             [[gamma / s, (x * y - turned) / s], [s / alpha, (y + x * turned) / alpha]]
         };
         let [p, q] = tangents.map(|[x, y]| section.to_space([section.a * x, section.b * y]));
-        Some(if ((p - outside).norm() - (q - outside).norm()).value() <= 0.0 { p } else { q })
+        Ok(if ((p - outside).norm() - (q - outside).norm()).value() <= 0.0 { p } else { q })
     }
 }
 
@@ -319,33 +320,33 @@ impl Ellipsoid {
         FieldGeodetic::normalized(z.atan2((x * x + y * y).sqrt() * self.ratios().2), y.atan2(x), T::ZERO)
     }
 
-    /// The lowest point of the segment between two points in the frame of the ellipsoid. `None` if the search fails.
-    pub fn field_lowest_between<T: Scalar>(&self, from: Triple<T>, to: Triple<T>) -> Option<FieldGeodetic<T>> {
+    /// The lowest point of the segment between two points in the frame of the ellipsoid. An error if the search fails.
+    pub fn field_lowest_between<T: Scalar>(&self, from: Triple<T>, to: Triple<T>) -> Result<FieldGeodetic<T>, Error> {
         let delta = to - from;
         let at = |k: f64| self.field_geodetic(Triple::sum_of([1.0 - k, k], [from, to]));
         let climb = |p: &FieldGeodetic<T>| delta.dot(p.zenith()).value();
         let first = at(0.0);
-        if climb(&first) >= 0.0 { return Some(first); }
+        if climb(&first) >= 0.0 { return Ok(first); }
         let last = at(1.0);
-        if climb(&last) <= 0.0 { return Some(last); }
-        solve(|k| climb(&at(k)), 0.0, 1.0, 1e-14, 1000).map(at)
+        if climb(&last) <= 0.0 { return Ok(last); }
+        solve(|k| climb(&at(k)), 0.0, 1.0, 1e-14, 1000).map(at).ok_or_else(|| super::lines::not_between(climb(&first), climb(&last)))
     }
 
-    /// The point of a line at an altitude, on the same side as `close`, in the frame of the line. `None` if the line never gets there.
-    pub fn field_at_altitude<T: Scalar>(&self, line: &FieldLine<T>, altitude: T, close: Triple<T>, to_body: Option<&FieldStaticTransform<T>>) -> Option<Triple<T>> {
+    /// The point of a line at an altitude, on the same side as `close`, in the frame of the line. An error if the line never gets there.
+    pub fn field_at_altitude<T: Scalar>(&self, line: &FieldLine<T>, altitude: T, close: Triple<T>, to_body: Option<&FieldStaticTransform<T>>) -> Result<Triple<T>, Error> {
         let r = altitude + self.radius;
         let delta = r * r - line.origin.norm_sq();
-        if delta.value() < 0.0 { return None; }
+        if delta.value() < 0.0 { return Err(Error::new(Orekit::LineNeverCrossesAltitude, [altitude.value().into()])); }
         let mut k = signed(delta.sqrt(), line.abscissa(close));
         let direction = to_body.map_or(line.direction, |t| t.vector(line.direction));
         for _ in 0..100 {
             let p = line.at(k);
             let ground = self.field_geodetic(to_body.map_or(p, |t| t.position(p)));
             let missing = altitude - ground.altitude;
-            if missing.value().abs() <= 1.0e-6 { return Some(p); }
+            if missing.value().abs() <= 1.0e-6 { return Ok(p); }
             k = k + missing / ground.zenith().dot(direction);
         }
-        None
+        Err(Hipparchus::ConvergenceFailed.into())
     }
 
     /// The latitude on a map that keeps angles, see [`Ellipsoid::isometric_latitude`].

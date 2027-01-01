@@ -1,6 +1,7 @@
 //! Lines and points above an ellipsoid: where a line of sight meets the ground, the point below a satellite, the lowest point of
 //! a segment. Points and lines are given in any frame, with its change `to_body` to the frame of the ellipsoid.
 use super::{Ellipse, Ellipsoid, Geodetic, Triaxial};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::frames::{Chain, FullTransform, StaticTransform};
 use crate::math::fast::{atan2, hypot};
 use crate::math::line::Line;
@@ -10,6 +11,10 @@ use crate::math::Vector3;
 
 /// `None` in the frame of the ellipsoid itself, where a change would turn some minus zeros into zeros, and the center to the other pole.
 fn change(to_body: &StaticTransform) -> Option<&StaticTransform> { (*to_body != StaticTransform::IDENTITY).then_some(to_body) }
+
+/// The error of a search for a zero between 0 and 1 where the two values are not on both sides of it, or are no numbers.
+#[cold]
+pub(super) fn not_between(first: f64, last: f64) -> Error { Error::new(Hipparchus::NotBracketingInterval, [0.0.into(), 1.0.into(), first.into(), last.into()]) }
 
 impl Ellipsoid {
     pub fn polar_radius(&self) -> f64 { self.radius * (1.0 - self.flattening) }
@@ -70,29 +75,29 @@ impl Ellipsoid {
         let (r, z) = (linear_combination([ground.x, ground.y], [u.x, u.y]), ground.z);
         let zenith = Vector3::combine([r * meridian.b / meridian.a, z * meridian.a / meridian.b], [u, Vector3::PLUS_K]).normalize();
         let north = zenith.cross(Vector3::new(-u.y, u.x, 0.0));
-        let Some(across) = Triaxial::from(*self).plane_section(ground, north) else { return [Vector3::new(f64::NAN, f64::NAN, f64::NAN); 3] };
+        let Ok(Some(across)) = Triaxial::from(*self).plane_section(ground, north) else { return [Vector3::new(f64::NAN, f64::NAN, f64::NAN); 3] };
         let [_, v2, a2] = across.project_moving(state);
         let ground = [ground, v + v2, a + a2];
         if same { ground } else { to_body.inverse().apply(ground) }
     }
 
-    /// The lowest point of the segment between two points in the frame of the ellipsoid. `None` if the search fails.
-    pub fn lowest_between(&self, from: Vector3, to: Vector3) -> Option<Geodetic> {
+    /// The lowest point of the segment between two points in the frame of the ellipsoid. An error if the search fails.
+    pub fn lowest_between(&self, from: Vector3, to: Vector3) -> Result<Geodetic, Error> {
         let delta = to - from;
         let at = |k: f64| self.geodetic(Vector3::combine([1.0 - k, k], [from, to]));
         let climb = |p: &Geodetic| delta.dot(p.zenith());
         let first = at(0.0);
-        if climb(&first) >= 0.0 { return Some(first); }
+        if climb(&first) >= 0.0 { return Ok(first); }
         let last = at(1.0);
-        if climb(&last) <= 0.0 { return Some(last); }
-        solve(|k| climb(&at(k)), 0.0, 1.0, 1e-14, 1000).map(at)
+        if climb(&last) <= 0.0 { return Ok(last); }
+        solve(|k| climb(&at(k)), 0.0, 1.0, 1e-14, 1000).map(at).ok_or_else(|| not_between(climb(&first), climb(&last)))
     }
 
-    /// The point of a line at an altitude, on the same side as `close`, in the frame of the line. `None` if the line never gets there.
-    pub fn at_altitude(&self, line: &Line, altitude: f64, close: Vector3, to_body: &StaticTransform) -> Option<Vector3> {
+    /// The point of a line at an altitude, on the same side as `close`, in the frame of the line. An error if the line never gets there.
+    pub fn at_altitude(&self, line: &Line, altitude: f64, close: Vector3, to_body: &StaticTransform) -> Result<Vector3, Error> {
         let r = altitude + self.radius;
         let delta = r * r - line.origin.norm_sq();
-        if delta < 0.0 { return None; }
+        if delta < 0.0 { return Err(Error::new(Orekit::LineNeverCrossesAltitude, [altitude.into()])); }
         let mut k = delta.sqrt().copysign(line.abscissa(close));
         let change = change(to_body);
         let direction = change.map_or(line.direction, |c| c.rotation.apply(line.direction));
@@ -100,10 +105,10 @@ impl Ellipsoid {
             let p = line.at(k);
             let ground = self.geodetic(change.map_or(p, |c| c.position(p)));
             let missing = altitude - ground.altitude;
-            if missing.abs() <= 1.0e-6 { return Some(p); }
+            if missing.abs() <= 1.0e-6 { return Ok(p); }
             k += missing / ground.zenith().dot(direction);
         }
-        None
+        Err(Hipparchus::ConvergenceFailed.into())
     }
 }
 

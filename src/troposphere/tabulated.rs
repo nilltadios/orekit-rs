@@ -1,7 +1,7 @@
 //! Delay from a table by altitude and elevation.
 use super::{at_most, Delay};
 use crate::ellipsoid::Geodetic;
-use crate::errors::{Error, Hipparchus};
+use crate::errors::{Error, Hipparchus, Part};
 use crate::math::fast::to_radians;
 use crate::math::gradient::Real;
 use crate::math::rising;
@@ -71,11 +71,11 @@ impl Table {
         Delay { zenith: [self.at(h, FRAC_PI_2), 0.0], slant: [self.at(h, e), 0.0] }
     }
 
-    /// The delay at zenith with derivatives by the altitude. None outside the table, also if it does not reach the zenith.
-    pub(super) fn field_zenith<T: Scalar>(&self, altitude: T) -> Option<T> { self.field_at(held(altitude), T::from(FRAC_PI_2), |x| x) }
+    /// The delay at zenith with derivatives by the altitude. An error outside the table, also if it does not reach the zenith.
+    pub(super) fn field_zenith<T: Scalar>(&self, altitude: T) -> Result<T, Error> { self.field_at(held(altitude), T::from(FRAC_PI_2), |x| x) }
 
-    /// The delay along the line of sight; see [`Self::field_at`]. None outside the table.
-    pub(super) fn field_slant<T: Scalar, U: Scalar>(&self, altitude: T, elevation: U, lift: impl Fn(T) -> U) -> Option<U> {
+    /// The delay along the line of sight; see [`Self::field_at`]. An error outside the table.
+    pub(super) fn field_slant<T: Scalar, U: Scalar>(&self, altitude: T, elevation: U, lift: impl Fn(T) -> U) -> Result<U, Error> {
         let e = if elevation.value() < 0.0 { U::ZERO } else { elevation.at_most(PI) };
         self.field_at(held(altitude), if e.value() > 0.5 * PI { -e + U::from(PI) } else { e }, lift)
     }
@@ -94,8 +94,9 @@ impl Table {
     }
 
     /// The delay at an altitude and an elevation with derivatives, which may be of two kinds: `lift` turns the numbers of the place into those of the elevation.
-    fn field_at<T: Scalar, U: Scalar>(&self, x: T, y: U, lift: impl Fn(T) -> U) -> Option<U> {
-        let (i, j) = (first(&self.altitudes, x.value())?, first(&self.elevations, y.value())?);
+    fn field_at<T: Scalar, U: Scalar>(&self, x: T, y: U, lift: impl Fn(T) -> U) -> Result<U, Error> {
+        let within = |points: &[f64], v: f64| first(points, v).ok_or_else(|| Error::new(Hipparchus::OutOfRangeSimple, [v, points[0], points[points.len() - 1]].map(Part::from)));
+        let (i, j) = (within(&self.altitudes, x.value())?, within(&self.elevations, y.value())?);
         let across = |k: usize| {
             let (piece, start) = self.at_elevation(i, j + k, x.value());
             let t = x - start;
@@ -105,7 +106,7 @@ impl Table {
         let (piece, start) = field_akima(self.elevations_from(j), from_fn(across), y.value());
         let (piece, t) = (piece.map(lift), y - start);
         let used = piece.iter().rposition(|k| !k.is_zero()).unwrap_or(0);
-        Some(piece[..used].iter().rev().fold(piece[used], |sum, &k| t * sum + k))
+        Ok(piece[..used].iter().rev().fold(piece[used], |sum, &k| t * sum + k))
     }
 }
 

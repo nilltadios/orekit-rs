@@ -4,12 +4,18 @@ use crate::ellipsoid::Ellipsoid;
 use crate::math::fast::{pow, sin_cos, to_radians};
 use crate::math::Vector3;
 
-/// Density from the Earth-fixed positions of the Sun and the satellite; NaN below the table and 0 above it.
-pub fn density(earth: &Ellipsoid, exponent: f64, sun: Vector3, p: Vector3) -> f64 {
+/// The altitude that the table is for: that above the surface below the place, on the line from the center.
+#[inline(always)]
+pub(super) fn altitude(earth: &Ellipsoid, p: Vector3) -> f64 {
     let e2 = earth.flattening * (2.0 - earth.flattening);
     let r = p.norm();
     let sl = p.z / r;
-    let altitude = r - earth.radius * ((1.0 - e2) / (1.0 - e2 * (1.0 - sl * sl))).sqrt();
+    r - earth.radius * ((1.0 - e2) / (1.0 - e2 * (1.0 - sl * sl))).sqrt()
+}
+
+/// Density from the Earth-fixed positions of the Sun and the satellite; NaN below the table and 0 above it.
+pub fn density(earth: &Ellipsoid, exponent: f64, sun: Vector3, p: Vector3) -> f64 {
+    let altitude = altitude(earth, p);
     if altitude > ALT_RHO[ALT_RHO.len() - 1][0] { return 0.0; }
     if !(altitude >= ALT_RHO[0][0]) { return f64::NAN; }
     // the bulge lags the Sun by two hours

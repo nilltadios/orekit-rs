@@ -2,10 +2,11 @@
 use super::measures::Field;
 use super::scene::{Frame, View};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::errors::Error;
 use crate::math::fast::{self, sin_cos};
-use crate::math::sphere::{Boundary, Point, Region, Unresolved};
+use crate::math::sphere::{Boundary, Point, Region};
 use crate::math::Vector3;
-use crate::tessellation::{on_sphere, Aiming, Error, Size, Tessellator};
+use crate::tessellation::{on_sphere, Aiming, Size, Tessellator};
 use std::f64::consts::PI;
 
 /// The smallest cap around a region.
@@ -17,7 +18,7 @@ pub struct Cap { pub centre: Point, pub radius: f64 }
 pub struct Zone { boundary: Boundary, cap: Cap, margin: f64 }
 
 impl Zone {
-    pub fn new(region: &Region, cap: Cap, margin: f64) -> Result<Self, Unresolved> { Ok(Self { boundary: region.boundary()?, cap, margin }) }
+    pub fn new(region: &Region, cap: Cap, margin: f64) -> Result<Self, Error> { Ok(Self { boundary: region.boundary()?, cap, margin }) }
 
     /// Angle from the boundary to the point below the satellite, negative inside; far outside, the one from the cap.
     pub(super) fn offset(&self, s: &View) -> f64 {
@@ -36,11 +37,11 @@ pub struct Footprint { points: Vec<(Vector3, Vector3)>, body: Ellipsoid, centre:
 impl Footprint {
     /// With points about `step` metres from each other, which must be more than 0. An error if that makes millions of points.
     pub fn new(body: Ellipsoid, region: &Region, cap: Cap, step: f64, field: Field) -> Result<Self, Error> {
-        if step.is_nan() || step <= 0.0 { return Err(Error::TooMany); }
+        if step.is_nan() || step <= 0.0 { return Err(Error::refused("points on the ground without a distance between them")); }
         let mut points = Vec::new();
         for edge in region.boundary()?.loops()?.iter().flatten() {
             let n = (edge.length * body.radius / step).ceil();
-            if n > 4.0e6 { return Err(Error::TooMany); }
+            if n > 4.0e6 { return Err(Error::refused("millions of points on the ground")); }
             for i in (0..).map(f64::from).take_while(|&i| i < n) {
                 let p = Point::along(edge.at(i * edge.length / n));
                 points.push(Geodetic::normalized(0.5 * PI - p.phi, p.theta, 0.0));

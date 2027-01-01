@@ -3,6 +3,7 @@
 use super::tables::*;
 use super::weather::Activity;
 use crate::bodies::Ephemeris;
+use crate::errors::{Error, Hipparchus};
 use crate::math::fast::{cos, exp, log, min, pow, sin, sin_cos};
 use crate::math::lanes::Lanes;
 use crate::math::vector::linear_combination;
@@ -46,13 +47,14 @@ pub struct Settings<'a> {
 impl Settings<'_> {
     pub const USUAL: Self = Self { main: [1.0; 24], cross: [1.0; 24], sun: None };
 
-    /// With 1, a variation counts; with 0, it does not; with 2 only in others. For number 9 also -1, and -2 if it only counts in others. `None` for an unknown number.
-    pub fn with_switch(mut self, number: usize, value: i32) -> Option<Self> {
-        if !(1..=23).contains(&number) { return None; }
+    /// With 1, a variation counts; with 0, it does not; with 2 only in others. For number 9 also -1, and -2 if it only counts in others. An error for an unknown number.
+    pub fn with_switch(mut self, number: i32, value: i32) -> Result<Self, Error> {
+        if !(1..=23).contains(&number) { return Err(Error::new(Hipparchus::OutOfRangeSimple, [number.into(), 1.into(), 23.into()])); }
+        let number = number as usize;
         let (main, cross) = if number == 9 { (value.abs() == 1, matches!(value.abs(), 1 | 2)) } else { (value == 1, value > 0) };
         self.main[number] = if main { value as f64 } else { 0.0 };
         self.cross[number] = if cross { 1.0 } else { 0.0 };
-        Some(self)
+        Ok(self)
     }
 
     /// Whether the indices of the last days count instead of the daily one.

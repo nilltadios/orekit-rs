@@ -97,6 +97,13 @@ public final class RustErrors {
     /** The first of the differences of each kind, by the names of the errors. */
     static final Map<String, String> OTHER = new ConcurrentSkipListMap<>();
 
+    /** What a comparison has as numbers where both sides fail: 1, and 2 if the error of the last call is another one than that of Java, which is {@code null} if only Rust fails. */
+    static double[] failed(Throwable java) {
+        String difference = java == null ? null : difference(java, null, false);
+        if (difference != null) System.out.println(difference);
+        return new double[] {difference == null ? 1 : 2};
+    }
+
     /** An exception at the end of a line with an answer, as {@code ffi::errors::line} in Rust makes it. */
     static String line(Throwable java) {
         Error error = of(java);

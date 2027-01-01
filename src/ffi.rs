@@ -750,7 +750,7 @@ pub unsafe extern "C" fn orekit_rs_density(ctx: &Context, weather: Option<&Space
     for i in 0..n {
         // only Harris-Priester looks at the Sun
         let spin = if weather.is_some() { Spin { rotation: Rotation::IDENTITY, rate: Vector3::ZERO } } else { ctx.earth.gcrf_to_itrf(epochs[i], None) };
-        out[i] = atmosphere.density(&ctx.earth, &ellipsoid, epochs[i], positions[i], &spin, &mut seasons);
+        out[i] = atmosphere.density_or_nan(&ctx.earth, &ellipsoid, epochs[i], positions[i], &spin, &mut seasons);
     }
     0
 }

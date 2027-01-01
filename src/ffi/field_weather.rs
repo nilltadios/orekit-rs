@@ -44,17 +44,17 @@ pub unsafe extern "C" fn orekit_rs_field_weather(ctx: &Context, kind: i32, n: us
             let (mut r, mut x) = (Results(out), Numbers(&x[i * given..][..given]));
             let a: FieldArrival<T> = arrival(ctx, dates[i], &mut x);
             let (Some(air), Some(humidity)) = (unsafe { sources[i].air(None) }, humidity(sources[i].humidity)) else { return 1 };
-            weather(air.field_at(&a), &mut r);
+            weather(air.field_at(&a).ok(), &mut r);
             // other sources have no coefficients
             let none = T::from(f64::NAN);
-            let climate = if let Air::Gpt(grid) = air { grid.field_at(a.utc, &a.date, &a.point) } else { Some(Climate { weather: Weather::fixed(&Weather::standard()), a: [none; 2], gradients: [none; 4] }) };
+            let climate = if let Air::Gpt(grid) = air { grid.field_at(a.utc, &a.date, &a.point).ok() } else { Some(Climate { weather: Weather::fixed(&Weather::standard()), a: [none; 2], gradients: [none; 4] }) };
             perhaps(climate.map(|c| c.a), &mut r);
             let without = matches!(air, Air::Gpt(grid) if !grid.has_gradients());
             perhaps(climate.map(|c| c.gradients).or(without.then_some([none; 4])), &mut r);
             let [altitude, pressure, temperature, vapor, mean_temperature, decrease] = x.some();
             let given = Weather { altitude, pressure, temperature, vapor, mean_temperature, decrease };
-            perhaps(humidity.field_vapor(pressure, temperature, x.next()).map(|v| [v]), &mut r);
-            weather(given.field_at_altitude(a.point.altitude, humidity), &mut r);
+            perhaps(humidity.field_vapor(pressure, temperature, x.next()).ok().map(|v| [v]), &mut r);
+            weather(given.field_at_altitude(a.point.altitude, humidity).ok(), &mut r);
             r.end();
         }
         0

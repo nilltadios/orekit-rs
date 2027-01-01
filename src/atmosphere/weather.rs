@@ -28,6 +28,9 @@ pub struct Activity {
 const DAY: f64 = 86400.0;
 
 impl SpaceWeather {
+    /// The first and the last date.
+    pub fn dates(&self) -> [Epoch; 2] { self.span }
+
     pub fn parse(text: &str, utc: &Utc) -> Result<Self, Error> { Self::read(text, utc, &mut Reading::strict()) }
 
     /// Reads a file strictly or like Orekit, which does not look at the values of a second line for a date. It cannot use a file without the lines at which the daily and the monthly predictions begin;

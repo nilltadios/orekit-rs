@@ -125,11 +125,11 @@ impl Celestial<'_> {
 
 impl<T: Scalar> Whereabouts<T> for Celestial<'_> {
     fn stamped_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<StampedPlace<T>, Error> {
-        let (place, _) = self.ephemeris.field_place(self.center, at).ok_or_else(|| outside(at.date))?;
+        let (place, _) = self.ephemeris.field_place(self.center, at)?;
         Ok(tree.state(self.frame, frame, at, place)?.at(*at))
     }
     fn position_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> {
-        let (place, _) = self.ephemeris.field_place(self.center, at).ok_or_else(|| outside(at.date))?;
+        let (place, _) = self.ephemeris.field_place(self.center, at)?;
         Ok(tree.position(self.frame, frame, at, place.position)?)
     }
     fn plain_position_at(&self, tree: &FieldTree<'_, T>, date: Epoch, frame: Frame) -> Result<Vector3, Error> {
@@ -137,7 +137,7 @@ impl<T: Scalar> Whereabouts<T> for Celestial<'_> {
         if position.x.is_nan() { Err(outside(date)) } else { Ok(position) }
     }
     fn velocity_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> {
-        let (place, _) = self.ephemeris.field_place(self.center, at).ok_or_else(|| outside(at.date))?;
+        let (place, _) = self.ephemeris.field_place(self.center, at)?;
         Ok(tree.position_velocity(self.frame, frame, at, place.position, place.velocity)?.1)
     }
 }
@@ -179,7 +179,7 @@ impl<T: Scalar> Occultation<'_, T> {
     pub fn angles(&self, tree: &FieldTree<'_, T>, state: &FieldState<T>) -> Result<[T; 3], Error> {
         let satellite = state.path.position_in(tree, self.by.frame)?;
         let light = self.light.position_at(tree, &state.at(), self.by.frame)?;
-        let limb = Triaxial::from(self.by.shape).field_limb(satellite, light).ok_or(Orekit::PointInsideEllipsoid)?;
+        let limb = Triaxial::from(self.by.shape).field_limb(satellite, light)?;
         let (to_light, to_limb) = (satellite - light, satellite - limb);
         let between = to_light.angle(satellite);
         let radius = (to_light.norm().inverse() * self.radius).asin();

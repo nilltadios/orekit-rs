@@ -4,10 +4,11 @@ mod dtm2000;
 mod jacchia_bowman;
 mod msis;
 
-use super::{tables::ALT_RHO, Atmosphere, Known};
+use super::{tables::ALT_RHO, too_low, unknown, Atmosphere, Known};
 use crate::bodies::{Body, BodyFrame, Center, Ephemeris, Moment};
 use crate::coordinates::Triple;
 use crate::ellipsoid::field::FieldGeodetic;
+use crate::errors::{Error, Hipparchus};
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::{Earth, FieldKinematicTransform, FieldStaticTransform, Spin};
 use crate::geodetic;
@@ -51,39 +52,39 @@ fn constant<const N: usize>(q: Rotation) -> [Gradient<N>; 4] { [q.q0, q.q1, q.q2
 struct Site<'a, T: Scalar, C: Fn(Triple<T>) -> FieldGeodetic<T>> { earth: &'a Earth, ellipsoid: &'a Ellipsoid, date: FieldEpoch<T>, position: Triple<T>, geodetic: C }
 
 impl Atmosphere<'_> {
-    /// Density (kg/m^3) at a date and position with any derivatives; the position is Earth-fixed, and `to_earth` leads there from GCRF at the date. None where Orekit throws an exception: below
-    /// the lowest altitude of a model, and outside the dates of its tables and of the ephemeris.
+    /// Density (kg/m^3) at a date and position with any derivatives; the position is Earth-fixed, and `to_earth` leads there from GCRF at the date. An error below the lowest altitude of a
+    /// model, and outside the dates of its tables and of the ephemeris.
     pub fn field_density<T: Scalar>(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: &FieldEpoch<T>, p: Triple<T>, to_earth: &FieldStaticTransform<T>, seasons: &mut super::msis::Seasons)
-            -> Option<T> {
+            -> Result<T, Error> {
         let site = Site { earth, ellipsoid, date: *date, position: p, geodetic: |p| ellipsoid.field_geodetic(p) };
-        self.density_at(&site, |e| Some(to_earth.position(e.field_position_in(Center::Sun, BodyFrame::GCRF, date)?)), seasons)
+        self.density_at(&site, |e| Ok(to_earth.position(e.field_position_in(Center::Sun, BodyFrame::GCRF, date)?)), seasons)
     }
 
     /// The same at a position in GCRF. For Harris-Priester Orekit turns it as if the date had no derivatives.
     pub fn field_density_in_gcrf<T: Scalar>(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: &FieldEpoch<T>, p: Triple<T>, to_earth: &FieldStaticTransform<T>,
-            seasons: &mut super::msis::Seasons) -> Option<T> {
+            seasons: &mut super::msis::Seasons) -> Result<T, Error> {
         let fixed = if matches!(self, Self::HarrisPriester { .. }) { to_earth.plain().field_position(p) } else { to_earth.position(p) };
         self.field_density(earth, ellipsoid, date, fixed, to_earth, seasons)
     }
 
-    fn density_at<T: Scalar, C: Fn(Triple<T>) -> FieldGeodetic<T>>(&self, at: &Site<'_, T, C>, sun: impl Fn(&Ephemeris) -> Option<Triple<T>>, seasons: &mut super::msis::Seasons) -> Option<T> {
+    fn density_at<T: Scalar, C: Fn(Triple<T>) -> FieldGeodetic<T>>(&self, at: &Site<'_, T, C>, sun: impl Fn(&Ephemeris) -> Result<Triple<T>, Error>, seasons: &mut super::msis::Seasons) -> Result<T, Error> {
         let (date, utc) = (at.date.date, &at.earth.utc);
         match self {
             Self::HarrisPriester { ephemeris, exponent } => harris_priester(at.ellipsoid, *exponent, sun(ephemeris)?, at.position),
             Self::JacchiaBowman { version, ephemeris, activity } => {
-                let indices = match activity { Known::Table(t) => t.at(date).ok(), Known::Always(i) => Some(*i) }?;
+                let indices = match activity { Known::Table(t) => t.at(date).map_err(|e| unknown(e, t.dates(), date))?, Known::Always(i) => *i };
                 let (sun, p) = ((at.geodetic)(sun(ephemeris)?), (at.geodetic)(at.position));
                 jacchia_bowman::density(*version, days(utc, &at.date), [sun.longitude, sun.latitude], [p.latitude, p.longitude, p.altitude], &indices)
             }
             Self::Dtm2000 { ephemeris, activity } => {
-                let indices = match activity { Known::Table(t) => t.for_dtm2000(utc, date).ok(), Known::Always(i) => Some(*i) }?;
+                let indices = match activity { Known::Table(t) => t.for_dtm2000(utc, date).map_err(|e| unknown(e, t.dates(), date))?, Known::Always(i) => *i };
                 let (Triple([x, y, _]), Triple([sx, sy, _])) = (at.position, sun(ephemeris)?);
                 let hour_angle = (y * sx - x * sy).atan2(x * sx + y * sy) + PI;
                 dtm2000::density(super::season(&mut seasons.dtm2000, utc, date), &(at.geodetic)(at.position), hour_angle, &indices)
             }
-            Self::Exponential { density, altitude, scale } => Some((((at.geodetic)(at.position).altitude - *altitude) / -scale).exp() * *density),
+            Self::Exponential { density, altitude, scale } => Ok((((at.geodetic)(at.position).altitude - *altitude) / -scale).exp() * *density),
             Self::Nrlmsise00(activities) | Self::Nrlmsise00By(activities, _) => {
-                let activity = activities.at(utc, date).ok()?;
+                let activity = activities.at(utc, date).map_err(|e| unknown(e, activities.dates(), date))?;
                 let day = seasons.day_of(at.earth, date);
                 let sec = at.date.shift + date.since(day.midnight);
                 let p = (at.geodetic)(at.position);
@@ -96,7 +97,7 @@ impl Atmosphere<'_> {
                     let (Triple([x, y, _]), Triple([sx, sy, _])) = (at.position, sun(ephemeris)?);
                     place.solar_time = ((y * sx - x * sy).atan2(x * sx + y * sy) + PI) / T::from(PI) * 12.0;
                 }
-                let history = if settings.by_history() { activities.history(utc, date).ok()? } else { [0.0; 7] };
+                let history = if settings.by_history() { activities.history(utc, date)? } else { [0.0; 7] };
                 msis::density_by(&place, &activity, settings, &history, seasons)
             }
         }
@@ -108,7 +109,7 @@ impl Atmosphere<'_> {
             seasons: &mut super::msis::Seasons) -> Gradient<N> {
         let geodetic = |p: Triple<Gradient<N>>| { let [latitude, longitude, altitude] = coordinates(ellipsoid, p.0); FieldGeodetic { latitude, longitude, altitude } };
         let site = Site { earth, ellipsoid, date: FieldEpoch { date: at.date, shift: at.seconds(0.0) }, position: Triple(p), geodetic };
-        self.density_at(&site, |e| Some(Triple(at.sun(e, spin))), seasons).unwrap_or(Gradient { v: f64::NAN, d: [f64::NAN; N] })
+        self.density_at(&site, |e| Ok(Triple(at.sun(e, spin))), seasons).unwrap_or(Gradient { v: f64::NAN, d: [f64::NAN; N] })
     }
 
     /// The same at a position in GCRF. Harris-Priester turns it as if the date had no derivatives, as Orekit does.
@@ -126,15 +127,15 @@ fn days<T: Scalar>(utc: &Utc, date: &FieldEpoch<T>) -> T {
     (date.shift + in_day.to_f64()) / JULIAN_DAY + now.date.mjd() as f64
 }
 
-/// Density by JB2008 at a modified Julian day in UTC and geodetic coordinates, with the Sun over some longitude and latitude; none below 90 km.
-pub fn jb2008<T: Scalar>(utc: &Utc, mjd: T, sun: [T; 2], p: &FieldGeodetic<T>, indices: &super::jacchia_bowman::Indices) -> Option<T> {
+/// Density by JB2008 at a modified Julian day in UTC and geodetic coordinates, with the Sun over some longitude and latitude; an error below 90 km.
+pub fn jb2008<T: Scalar>(utc: &Utc, mjd: T, sun: [T; 2], p: &FieldGeodetic<T>, indices: &super::jacchia_bowman::Indices) -> Result<T, Error> {
     let day = mjd.value().floor();
     let date = FieldEpoch::from_modified_julian_date(day as i32, (mjd - day) * JULIAN_DAY, Scale::Utc(utc));
     jacchia_bowman::density(super::jacchia_bowman::Version::Jb2008, days(utc, &date), sun, [p.latitude, p.longitude, p.altitude], indices)
 }
 
-/// Density by DTM2000 at geodetic coordinates with a local hour angle (rad, 0 at midnight), on the day that `season` was made for; none below 120 km.
-pub fn dtm2000<T: Scalar>(season: &super::dtm2000::Season, p: &FieldGeodetic<T>, hour_angle: T, indices: &super::dtm2000::Indices) -> Option<T> {
+/// Density by DTM2000 at geodetic coordinates with a local hour angle (rad, 0 at midnight), on the day that `season` was made for; an error below 120 km.
+pub fn dtm2000<T: Scalar>(season: &super::dtm2000::Season, p: &FieldGeodetic<T>, hour_angle: T, indices: &super::dtm2000::Indices) -> Result<T, Error> {
     dtm2000::density(season, p, hour_angle, indices)
 }
 
@@ -150,17 +151,17 @@ fn coordinates<const N: usize>(ellipsoid: &Ellipsoid, p: Place<N>) -> [Gradient<
     [latitude, Gradient { v: normalize_angle(longitude.v, 0.0), ..longitude }, altitude]
 }
 
-/// Density by Harris and Priester from the Earth-fixed positions of the Sun and the satellite; none below the table and 0 above it.
-pub fn harris_priester<T: Scalar>(earth: &Ellipsoid, exponent: f64, sun: Triple<T>, p: Triple<T>) -> Option<T> {
+/// Density by Harris and Priester from the Earth-fixed positions of the Sun and the satellite; an error below the table and 0 above it.
+pub fn harris_priester<T: Scalar>(earth: &Ellipsoid, exponent: f64, sun: Triple<T>, p: Triple<T>) -> Result<T, Error> {
     let e2 = earth.flattening * (2.0 - earth.flattening);
     let r = p.norm();
     let cl2 = -(p.0[2] / r).square() + 1.0;
     let altitude = r - ((cl2 * -e2 + 1.0).inverse() * (1.0 - e2)).sqrt() * earth.radius;
     let height = altitude.value();
-    if height > ALT_RHO[ALT_RHO.len() - 1][0] { return Some(T::ZERO); }
-    if height < ALT_RHO[0][0] { return None; }
+    if height > ALT_RHO[ALT_RHO.len() - 1][0] { return Ok(T::ZERO); }
+    if height < ALT_RHO[0][0] { return Err(too_low(height, ALT_RHO[0][0])); }
     // around the Sun or the center of the Earth Orekit finds no direction
-    if sun.norm().value() == 0.0 || r.value() == 0.0 { return None; }
+    if sun.norm().value() == 0.0 || r.value() == 0.0 { return Err(Hipparchus::CannotNormalizeAZeroNormVector.into()); }
     let (sin_lag, cos_lag) = sin_cos(to_radians(30.0));
     let [x, y, z] = sun.normalize().0;
     let bulge = Triple([x * cos_lag - y * sin_lag, x * sin_lag + y * cos_lag, z]);
@@ -172,8 +173,8 @@ pub fn harris_priester<T: Scalar>(earth: &Ellipsoid, exponent: f64, sun: Triple<
     let part = (-altitude + low[0]) / (low[0] - high[0]);
     let between = |k: usize| T::from(high[k] / low[k]).power(part) * low[k];
     let night = between(1);
-    if day.value().abs() <= f64::from_bits(1) { return Some(night); }
-    Some(night + (between(2) - night) * day)
+    if day.value().abs() <= f64::from_bits(1) { return Ok(night); }
+    Ok(night + (between(2) - night) * day)
 }
 
 #[cfg(test)]
@@ -184,8 +185,8 @@ mod tests {
     fn no_density_around_the_sun() {
         let earth = Ellipsoid { radius: 6378137.0, flattening: 1.0 / 298.257 };
         let at = |x: f64| harris_priester(&earth, 4.0, Triple([x, 0.0, 0.0].map(Gradient::<1>::constant)), Triple([6.8e6, 0.0, 0.0].map(Gradient::constant)));
-        assert_eq!(at(1.0e11).map(|rho| rho.v), Some(5.02190637214091e-12));
-        assert!(at(0.0).is_none());
+        assert_eq!(at(1.0e11).map(|rho| rho.v), Ok(5.02190637214091e-12));
+        assert!(at(0.0).unwrap_err().is(Hipparchus::CannotNormalizeAZeroNormVector));
     }
 
     #[test]
@@ -207,10 +208,10 @@ mod tests {
         let p = Triple(std::array::from_fn(|k| Gradient { v: u[k] * r, d: [tangent[k]] }));
         let rho = harris_priester(&earth, exponent, sun, p).unwrap();
         assert_eq!(rho.d[0].to_bits(), 0);
-        // NaN position yields Some(NaN) without throwing, while zero position returns None
+        // NaN position gives one that is no number, a zero position is an error
         let nan_p = Triple([f64::NAN, 0.0, 0.0].map(Gradient::<1>::constant));
-        assert!(harris_priester(&earth, 4.0, sun, nan_p).is_some_and(|x| x.v.is_nan()));
+        assert!(harris_priester(&earth, 4.0, sun, nan_p).unwrap().v.is_nan());
         let zero_p = Triple([0.0, 0.0, 0.0].map(Gradient::<1>::constant));
-        assert!(harris_priester(&earth, 4.0, sun, zero_p).is_none());
+        assert!(harris_priester(&earth, 4.0, sun, zero_p).is_err());
     }
 }
