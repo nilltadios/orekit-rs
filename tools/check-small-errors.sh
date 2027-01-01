@@ -9946,6 +9946,14 @@ try Calendar src/time/offset.rs "if p < 0 { None }" "if false { None }"
 try Calendar src/time/calendar.rs "if year <= YEARS[0] || year > YEARS[1] { return None; }" ""
 # signs of zeros for a date whose derivatives are all zero
 try ForcedShift src/measurements/partials.rs "if at.shift == Gradient::ZERO {" "if false {"
+# the velocity of zero of a station on the Earth, in another frame
+CASES=3
+try Measurement src/measurements/partials.rs "Triple(apply(back.rotation, none.0)) - back.rate" "none - back.rate"
+unset CASES
+# corrections of measurements without a central body
+CASES=100
+try Correction src/measurements/partials.rs "if self.mu == 0.0 { self } else { Self { a: Triple([Gradient::ZERO; 3]), ..self } }" "Self { a: Triple([Gradient::ZERO; 3]), ..self }"
+unset CASES
 # chains of frames that ask each other: without room on the stack the process ends
 CASES=1500
 try FrameChain src/frames/tree/chain.rs "if chain <= USUAL {" "if true {"

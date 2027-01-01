@@ -203,8 +203,8 @@ impl<const N: usize> Orbit<N> {
     }
     /// The same, but moved by its position and velocity whatever the state is given by.
     pub fn by_position(self) -> Self { Self { elements: None, ..self } }
-    /// The same, but moved by the central attraction only.
-    pub fn by_attraction(self) -> Self { Self { a: Triple([Gradient::ZERO; 3]), ..self } }
+    /// The same, but moved by the central attraction only, if there is one.
+    pub fn by_attraction(self) -> Self { if self.mu == 0.0 { self } else { Self { a: Triple([Gradient::ZERO; 3]), ..self } } }
     fn moved(self, e: Ellipse<N>, dt: Gradient<N>) -> Option<Ellipse<N>> { self.pushed(e)?.map_or_else(|| e.shifted(dt), |a| e.pushed(a, dt)) }
     /// The acceleration by other forces.
     fn pushed(self, e: Ellipse<N>) -> Option<Option<V<N>>> { if self.extra.is_some() { Some(self.extra) } else { e.extra() } }

@@ -66,7 +66,7 @@ public final class CorrectionParity {
     /** The antenna with the offset that Orekit makes of the angles. */
     static Antenna rounded(Antenna a) { return attitude(a) instanceof LofOffset o ? new Antenna(a.center(), a.axes(), o.getOffset(), a.variation()) : a; }
 
-    static SpacecraftState turned(SpacecraftState s, Antenna a) { return s.withAttitude(attitude(a).getAttitude(s.getOrbit(), s.getDate(), GCRF)); }
+    static SpacecraftState turned(SpacecraftState s, Antenna a) { return s.withAttitude(attitude(a).getAttitude(s.isOrbitDefined() ? s.getOrbit() : s.getAbsPVA(), s.getDate(), GCRF)); }
 
     static FrequencyPattern pattern(Antenna a) {
         Variation v = a.variation();
@@ -400,14 +400,14 @@ public final class CorrectionParity {
                     boolean twoWay = way == 1;
                     SplittableRandom r = Seeds.random(40_000 + 100 * kind.ordinal() + 10 * way + sorts.indexOf(sort));
                     jobs.add(out -> {
-                        List<Case> all = cases(n / 4, r, sort, (i, some) -> free(corrected(r, i, ground(r, i, start, earth, kind, twoWay, true, true, false, false), some, earth)));
+                        List<Case> all = cases(n / 4, r, sort, (i, some) -> corrected(r, i, free(ground(r, i, start, earth, kind, twoWay, true, true, false, false)), some, earth));
                         return all.isEmpty() ? 0 : compareGround(out, effect + ", " + name(kind, twoWay) + ", no central body", ctx, earth, 0, all);
                     });
                 }
                 for (Link kind : Link.values()) for (Way way : Way.values()) if (way != Way.KNOWN && (kind == Link.RANGE || way != Way.TWO)) {
                     SplittableRandom r = Seeds.random(45_000 + 100 * kind.ordinal() + 10 * way.ordinal() + sorts.indexOf(sort));
                     jobs.add(out -> {
-                        List<Pair> all = cases(n / 4, r, sort, (i, some) -> free(corrected(r, i, link(r, i, start, kind, way, true), some, earth)));
+                        List<Pair> all = cases(n / 4, r, sort, (i, some) -> corrected(r, i, free(link(r, i, start, kind, way, true)), some, earth));
                         return all.isEmpty() ? 0 : compareLinks(out, effect + ", " + name(kind, way) + ", no central body", ctx, earth, 0, all);
                     });
                 }

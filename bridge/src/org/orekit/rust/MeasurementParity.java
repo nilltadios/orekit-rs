@@ -447,6 +447,13 @@ public final class MeasurementParity {
 
     static Case free(Case c) { return c == null ? null : new Case(c.java, c.rust, free(c.rust.stateDate(), c.rust.state(), c.state), c.numbers, c.moves); }
 
+    /** The same, but the satellite passes the very origin of the frame without an acceleration. */
+    static Case atOrigin(Case c) {
+        Measurement m = c.rust;
+        PVCoordinates state = new PVCoordinates(Vector3D.ZERO, m.state().getVelocity());
+        return new Case(c.java, new Measurement(m.kind(), m.twoWay(), m.date(), m.stateDate(), state, m.station(), m.near(), m.axes(), m.second(), m.signal(), m.details()), free(m.stateDate(), state, c.state), c.numbers, c.moves);
+    }
+
     static Pair free(Pair p) { return p == null ? null : new Pair(p.java, p.rust, IntStream.range(0, p.states.length).mapToObj(k -> free(p.rust.states().get(k).getDate(), p.rust.states().get(k), p.states[k])).toArray(SpacecraftState[]::new), p.numbers); }
 
     /** The value and its derivatives with respect to the state and the parameters. */
@@ -540,7 +547,10 @@ public final class MeasurementParity {
                 SplittableRandom r = Seeds.random(5000 + 10 * kind.ordinal() + way + (real ? 100 : 0));
                 jobs.add(out -> {
                     List<Case> all = new ArrayList<>();
-                    for (int i = 0; i < n / 3; i++) all.add(free(ground(r, i, start, earth, kind, twoWay, real, false)));
+                    for (int i = 0; i < n / 3; i++) {
+                        Case c = ground(r, i, start, earth, kind, twoWay, real, false);
+                        all.add(i % 50 == 20 ? atOrigin(c) : free(c));
+                    }
                     return compareGround(out, name(kind, twoWay) + ", no central body" + (real ? ", real clocks and offsets" : ""), ctx, earth, 0, all);
                 });
             }
@@ -552,6 +562,14 @@ public final class MeasurementParity {
                     return compareLinks(out, name(kind, way) + ", no central body", ctx, earth, 0, all);
                 });
             }
+            // the three of 42,000 measurements whose derivatives show how Orekit turns a velocity of zero, in every series of random numbers
+            for (Kind kind : List.of(Kind.RANGE_RATE, Kind.BISTATIC_RANGE_RATE, Kind.ARRIVAL_FREQUENCY)) jobs.add(out -> {
+                boolean twoWay = kind == Kind.RANGE_RATE;
+                SplittableRandom r = new SplittableRandom(0xBA5DC6D68D205191L + 4000 + 10 * kind.ordinal() + (twoWay ? 1 : 0));
+                Case last = null;
+                for (int i = 0; i <= (twoWay ? 2841 : kind == Kind.BISTATIC_RANGE_RATE ? 2670 : 2321); i++) last = ground(r, i, start, earth, kind, twoWay, true, false, true, true);
+                return compareGround(out, name(kind, twoWay) + ", turned Earth, zeros", ctx, earth, MU, List.of(last));
+            });
             jobs.add(out -> compareGround(out, name(Kind.BISTATIC_RANGE_RATE, false) + ", a rounded date", ctx, earth, MU, List.of(rounded(earth))));
             for (boolean real : new boolean[] {false, true}) for (Link kind : Link.values()) for (Way way : Way.values()) if (kind == Link.RANGE || way != Way.TWO) {
                 SplittableRandom r = Seeds.random(1000 + 10 * kind.ordinal() + way.ordinal() + (real ? 100 : 0));
