@@ -54,7 +54,8 @@ public final class ManeuverBench {
                     });
                     double plain = TleBench.seconds(() -> RustPropagation.run(ctx, settings, jobs, List.of())) * 1e3 / sats;
                     var all = Collections.nCopies(sats, plan);
-                    double rust = TleBench.seconds(() -> RustManeuvers.run(ctx, settings, jobs, all, List.of())) * 1e3 / sats, orekit = TleBench.seconds(java) * 1e3 / sats;
+                    double[] t = TleBench.inTurn(() -> TleBench.seconds(java), () -> TleBench.seconds(() -> RustManeuvers.run(ctx, settings, jobs, all, List.of())));
+                    double orekit = t[0] * 1e3 / sats, rust = t[1] * 1e3 / sats;
                     double[][] got = RustManeuvers.run(ctx, settings, jobs, all, List.of()).last();
                     if (!Arrays.deepEquals(want, got)) throw new IllegalStateException("results differ");
                     System.out.printf("%s, ms per satellite-day on %d threads: Orekit %.3f, Rust %.3f (%.1fx); Rust without manoeuvres %.4f%n",

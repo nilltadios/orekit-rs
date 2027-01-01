@@ -72,18 +72,20 @@ public final class EventBench {
                 Fleet fleet = Fleet.of(rust);
                 for (Watch w : List.of(passes, eclipses, ground, views, join("all of these", passes, eclipses, ground, views))) {
                     int[] found = new int[n];
-                    double java = PiecesBench.seconds(PiecesBench.parallel(n, i -> {
+                    TleBench.Job orekit = PiecesBench.parallel(n, i -> {
                         TLEPropagator p = TLEPropagator.selectExtrapolator(tles.get(i), teme);
                         found[i] = 0;
                         for (var d : w.java) p.addEventDetector(d.apply((s, e, up) -> { found[i]++; return Action.CONTINUE; }));
                         p.propagate(from, to);
-                    })) * 1e3 / n;
+                    });
+                    double java = TleBench.TURNED ? 0 : PiecesBench.seconds(orekit) * 1e3 / n;
                     double[] t = new double[2];
                     for (int k = 0; k < 2; k++) {
                         boolean fast = k == 1;
                         FOUND[k] = RustEvents.find(scene, fleet, w.rust, from, to, true, fast, THREADS).size();
                         t[k] = PiecesBench.seconds(() -> RustEvents.find(scene, fleet, w.rust, from, to, true, fast, THREADS)) * 1e3 / n;
                     }
+                    if (TleBench.TURNED) java = PiecesBench.seconds(orekit) * 1e3 / n;
                     FOUND[0] = Arrays.stream(found).sum();
                     show(n + " satellites on TLE, one day", w, "ms/satellite", java, t, n);
                 }
@@ -97,18 +99,20 @@ public final class EventBench {
             try (RustGravity g = new RustGravity(field, from)) {
                 Watch w = join("10 stations and umbra", passes, eclipses);
                 int[] found = new int[few];
-                double java = PiecesBench.seconds(PiecesBench.parallel(few, i -> {
+                TleBench.Job orekit = PiecesBench.parallel(few, i -> {
                     NumericalPropagator p = PropagationParity.java(new CartesianOrbit(orbits.get(i)), jobs.get(i).tolerances(), itrf, field);
                     found[i] = 0;
                     for (var d : w.java) p.addEventDetector(d.apply((s, e, up) -> { found[i]++; return Action.CONTINUE; }));
                     p.propagate(to);
-                })) * 1e3 / few;
+                });
+                double java = TleBench.TURNED ? 0 : PiecesBench.seconds(orekit) * 1e3 / few;
                 double[] t = new double[2];
                 for (int k = 0; k < 2; k++) {
                     var set = new RustPropagation.Settings(g, null, Set.of(), false, null, 4, mu, earth.getEquatorialRadius(), earth.getFlattening(), 0.001, 1000, k == 1, THREADS);
                     FOUND[k] = RustEvents.propagate(scene, set, jobs, null, w.rust, List.of()).events().size();
                     t[k] = PiecesBench.seconds(() -> RustEvents.propagate(scene, set, jobs, null, w.rust, List.of())) * 1e3 / few;
                 }
+                if (TleBench.TURNED) java = PiecesBench.seconds(orekit) * 1e3 / few;
                 FOUND[0] = Arrays.stream(found).sum();
                 show(few + " satellites, numerical, gravity 36x36, one day", w, "ms/satellite", java, t, few);
             }

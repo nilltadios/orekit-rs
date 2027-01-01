@@ -145,7 +145,9 @@ final class EnvironmentCheck {
     /** Not with -Dspeed=false, for runs that only look for differences. */
     static void speed(String name, int n, Runnable java, Runnable rust) {
         if (Seeds.OTHER || System.getProperty("speed", "").equals("false")) return;
-        double a = time(n, java), b = time(n, rust);
+        double[] t = new double[2];
+        for (int k : TleBench.TURNED ? new int[] {1, 0} : new int[] {0, 1}) t[k] = time(n, k == 0 ? java : rust);
+        double a = t[0], b = t[1];
         System.out.printf("speed %s, 1 thread: Orekit %.0f ns, Rust %.0f ns, ratio %.1f%n", name, a, b, a / b);
     }
 

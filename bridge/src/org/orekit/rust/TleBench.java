@@ -26,6 +26,17 @@ public final class TleBench {
         return t[t.length / 2];
     }
 
+    interface Timing { double get() throws Throwable; }
+
+    /** With -Dturned=true Rust is timed first, since what comes first may warm up the processor for the other, or take its share of a shared machine. */
+    static final boolean TURNED = Boolean.getBoolean("turned");
+
+    /** What Orekit takes and what Rust takes, one timed after the other. */
+    static double[] inTurn(Timing java, Timing rust) throws Throwable {
+        double first = (TURNED ? rust : java).get(), second = (TURNED ? java : rust).get();
+        return TURNED ? new double[] {second, first} : new double[] {first, second};
+    }
+
     static void java(List<TLE> tles, List<AbsoluteDate> dates, double[] out, Frame teme, boolean parallel) {
         int n = dates.size();
         IntStream s = IntStream.range(0, tles.size());
@@ -59,11 +70,12 @@ public final class TleBench {
             long pts = (long) sats * n;
             try (RustContext ctx = new RustContext(data); Arena arena = Arena.ofConfined(); RustTles rust = new RustTles(ctx, tles)) {
                 MemorySegment e = RustTles.epochs(arena, dates), o = arena.allocate(JAVA_DOUBLE, 6L * pts);
-                double j1 = seconds(() -> java(tles, dates, out, teme, false)), jn = seconds(() -> java(tles, dates, out, teme, true));
+                double[] one = inTurn(() -> seconds(() -> java(tles, dates, out, teme, false)), () -> seconds(() -> rust.propagate(e, n, o, 1)));
+                double[] all = inTurn(() -> seconds(() -> java(tles, dates, out, teme, true)), () -> seconds(() -> rust.propagate(e, n, o, cores)));
+                double j1 = one[0], r1 = one[1], jn = all[0], rn = all[1];
                 long a0 = threads.getCurrentThreadAllocatedBytes();
                 java(tles, dates, out, teme, false);
                 long garbage = (threads.getCurrentThreadAllocatedBytes() - a0) / pts;
-                double r1 = seconds(() -> rust.propagate(e, n, o, 1)), rn = seconds(() -> rust.propagate(e, n, o, cores));
                 for (int i = 0; i < out.length; i++) if (!MathParity.same(out[i], o.getAtIndex(JAVA_DOUBLE, i))) throw new IllegalStateException("results differ at " + i);
                 System.out.printf("%-15s 1 thread: Java %5.0f, Rust %4.0f ns/point (%.1fx) | %d threads: Java %4.0f, Rust %4.0f ns/point (%.1fx) | Java garbage %,d B/point%n",
                     Satellites.KINDS[kind], j1 / pts * 1e9, r1 / pts * 1e9, j1 / r1, cores, jn / pts * 1e9, rn / pts * 1e9, jn / rn, garbage);

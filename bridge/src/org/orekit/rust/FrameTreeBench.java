@@ -23,8 +23,9 @@ public final class FrameTreeBench {
             };
             double[] sink = new double[n];
             double[][][] out = new double[1][][];
-            double java = TleBench.seconds(() -> { for (int i = 0; i < n; i++) sink[i] = one.apply(i).getQ0(); });
-            double rust = TleBench.seconds(() -> out[0] = tree.transforms(detail, from.rust(), to.rust(), dates));
+            double[] t = TleBench.inTurn(() -> TleBench.seconds(() -> { for (int i = 0; i < n; i++) sink[i] = one.apply(i).getQ0(); }),
+                () -> TleBench.seconds(() -> out[0] = tree.transforms(detail, from.rust(), to.rust(), dates)));
+            double java = t[0], rust = t[1];
             for (int i = 0; i < n; i++) if (sink[i] != out[0][i][0]) throw new IllegalStateException(what + ": results differ at " + i);
             System.out.printf("%-44s %-9s Java %8.3f, Rust %7.3f us (%.1fx)%n", what, detail, java / n * 1e6, rust / n * 1e6, java / rust);
         }

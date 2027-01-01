@@ -113,9 +113,9 @@ public final class PartialsBench {
                         TleBench.Job bare = () -> IntStream.range(0, sats).parallel().forEach(i -> orekit(orbits.get(i), jobs.get(i).tolerances(), body, field, all).propagate(jobs.get(i).end()));
                         Set<RustEphemeris.Body> bodies = all ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : EnumSet.noneOf(RustEphemeris.Body.class);
                         var settings = new RustPropagation.Settings(g, planets, bodies, all, null, 4, mu, RADIUS, FLATTENING, 0.001, 1000, fast, THREADS, null);
-                        double a = TleBench.seconds(java) * 1e3 / sats, a0 = TleBench.seconds(bare) * 1e3 / sats;
-                        double b = TleBench.seconds(() -> RustPartials.run(ctx, settings, jobs, List.of(), parameters)) * 1e3 / sats;
-                        double b0 = TleBench.seconds(() -> RustPropagation.run(ctx, settings, jobs, List.of())) * 1e3 / sats;
+                        double[] t = TleBench.inTurn(() -> TleBench.seconds(java), () -> TleBench.seconds(() -> RustPartials.run(ctx, settings, jobs, List.of(), parameters)));
+                        double[] t0 = TleBench.inTurn(() -> TleBench.seconds(bare), () -> TleBench.seconds(() -> RustPropagation.run(ctx, settings, jobs, List.of())));
+                        double a = t[0] * 1e3 / sats, b = t[1] * 1e3 / sats, a0 = t0[0] * 1e3 / sats, b0 = t0[1] * 1e3 / sats;
                         var got = RustPartials.run(ctx, settings, jobs, List.of(), parameters);
                         double apart = 0, relative = 0;
                         for (int i = 0; i < sats; i++) {

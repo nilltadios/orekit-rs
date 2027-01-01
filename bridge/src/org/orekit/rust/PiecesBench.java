@@ -67,14 +67,19 @@ public final class PiecesBench {
                 }
                 p.propagate(from, to);
             });
-            double java = seconds(job) * 1e3 / tles.size();
+            double java = TleBench.TURNED ? 0 : seconds(job) * 1e3 / tles.size();
+            int[] n = new int[2];
+            double[] t = new double[2];
             try (RustTles rust = new RustTles(ctx, tles)) {
-                for (boolean fast : new boolean[] {false, true}) {
-                    int n = RustGround.events(ctx, earth, planets, rust, watches, from, to, true, fast, THREADS).size();
-                    double t = TleBench.seconds(() -> RustGround.events(ctx, earth, planets, rust, watches, from, to, true, fast, THREADS)) * 1e3 / tles.size();
-                    show((passes ? "passes over 4 stations, 3 days" : "umbra entries and exits, 3 days") + (fast ? ", fast" : ", exact"), "ms/satellite", java, t, String.format(" (%d and %d events)", Arrays.stream(found).sum(), n));
+                for (int k = 0; k < 2; k++) {
+                    boolean fast = k == 1;
+                    n[k] = RustGround.events(ctx, earth, planets, rust, watches, from, to, true, fast, THREADS).size();
+                    t[k] = TleBench.seconds(() -> RustGround.events(ctx, earth, planets, rust, watches, from, to, true, fast, THREADS)) * 1e3 / tles.size();
                 }
             }
+            if (TleBench.TURNED) java = seconds(job) * 1e3 / tles.size();
+            for (int k = 0; k < 2; k++)
+                show((passes ? "passes over 4 stations, 3 days" : "umbra entries and exits, 3 days") + (k == 1 ? ", fast" : ", exact"), "ms/satellite", java, t[k], String.format(" (%d and %d events)", Arrays.stream(found).sum(), n[k]));
         }
     }
 
@@ -99,11 +104,10 @@ public final class PiecesBench {
                     : new BrouwerLyddanePropagator(orbits.get(i), attitude, 1000, radius, mu, c[0], c[1], c[2], c[3], PropagationType.OSCULATING, 0);
                 // propagateOrbit gives states without building attitudes, like the Rust code
                 TleBench.Job job = () -> { for (int i = 0; i < n; i++) for (AbsoluteDate d : dates) sum[i] += propagated(java[i], d).getPosition().getX(); };
-                double a = seconds(job) * 1e9 / (n * m);
                 try (RustAnalytical rust = circular ? RustAnalytical.ecksteinHechler(orbits, PropagationType.OSCULATING, radius, mu, c[0], c[1], c[2], c[3], c[4], 1)
                         : RustAnalytical.brouwerLyddane(orbits, PropagationType.OSCULATING, radius, mu, c[0], c[1], c[2], c[3], null, 1)) {
-                    double b = TleBench.seconds(() -> rust.states(epochs, m, out, 1)) * 1e9 / (n * m);
-                    show((circular ? "Eckstein-Hechler" : "Brouwer-Lyddane") + ", 1 thread", "ns/point", a, b, "");
+                    double[] t = TleBench.inTurn(() -> seconds(job), () -> TleBench.seconds(() -> rust.states(epochs, m, out, 1)));
+                    show((circular ? "Eckstein-Hechler" : "Brouwer-Lyddane") + ", 1 thread", "ns/point", t[0] * 1e9 / (n * m), t[1] * 1e9 / (n * m), "");
                 }
             }
         }
@@ -127,7 +131,7 @@ public final class PiecesBench {
             List<RustPropagation.Job> jobs = new ArrayList<>();
             for (var o : orbits) jobs.add(new RustPropagation.Job(date, o.getPVCoordinates(), 500, ToleranceProvider.getDefaultToleranceProvider(0.01).getTolerances(o, set, PositionAngleType.ECCENTRIC), date.shiftedBy(86400), 0, 0, 5, 2.2));
             PVCoordinates[] pv = new PVCoordinates[n];
-            double java = seconds(parallel(n, i -> {
+            TleBench.Job orekit = parallel(n, i -> {
                 NumericalPropagator p = PropagationParity.java(new CartesianOrbit(orbits.get(i)), jobs.get(i).tolerances(), itrf, field, PropagationParity.extra(mu));
                 p.setOrbitParamsType(set);
                 p.setPositionAngleType(PositionAngleType.ECCENTRIC);
@@ -137,7 +141,9 @@ public final class PiecesBench {
                     p.addForceModel(new OceanTides(itrf, ae, mu, 20, 20, IERSConventions.IERS_2010, ut1));
                 }
                 pv[i] = p.propagate(date.shiftedBy(86400)).getPVCoordinates();
-            })) * 1e3 / n;
+            });
+            double java = TleBench.TURNED ? 0 : seconds(orekit) * 1e3 / n;
+            if (TleBench.TURNED) orekit.run();
             try (RustGravity g = new RustGravity(field, date); RustTides tides = tidal ? new RustTides(ae, mu, new RustTides.Solid(field.getTideSystem() == TideSystem.ZERO_TIDE, true), new RustTides.Ocean(tideFile, 20, 20, true)) : null) {
                 double[] t = new double[2], apart = new double[2];
                 for (int k = 0; k < 2; k++) {
@@ -146,8 +152,9 @@ public final class PiecesBench {
                     double[][] last = RustPropagation.run(ctx, settings, jobs, List.of()).last();
                     for (int i = 0; i < n; i++) apart[k] = Math.max(apart[k], pv[i].getPosition().subtract(new org.hipparchus.geometry.euclidean.threed.Vector3D(last[i][0], last[i][1], last[i][2])).getNorm());
                     t[k] = TleBench.seconds(() -> RustPropagation.run(ctx, settings, jobs, List.of())) * 1e3 / n;
-                    show("one day, 36x36, " + name + (k == 1 ? ", fast" : ", exact"), "ms/satellite", java, t[k], String.format(" (apart by up to %.1e m)", apart[k]));
                 }
+                if (TleBench.TURNED) java = seconds(orekit) * 1e3 / n;
+                for (int k = 0; k < 2; k++) show("one day, 36x36, " + name + (k == 1 ? ", fast" : ", exact"), "ms/satellite", java, t[k], String.format(" (apart by up to %.1e m)", apart[k]));
             }
         }
     }

@@ -44,8 +44,9 @@ public final class CcsdsBench {
         } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
-    static void bench(String what, CcsdsParity.Input f, int copies) throws Exception {
-        double java = best(() -> CcsdsParity.java(f)), rust = best(() -> { try (RustCcsds r = CcsdsParity.rust(f)) { return r; } });
+    static void bench(String what, CcsdsParity.Input f, int copies) throws Throwable {
+        double[] read = TleBench.inTurn(() -> best(() -> CcsdsParity.java(f)), () -> best(() -> { try (RustCcsds r = CcsdsParity.rust(f)) { return r; } }));
+        double java = read[0], rust = read[1];
         List<Object> messages = new ArrayList<>(copies);
         long before = heap();
         for (int i = 0; i < copies; i++) messages.add(CcsdsParity.java(f));
@@ -60,8 +61,9 @@ public final class CcsdsBench {
         if (f.kind() != Kind.APM && f.kind() != Kind.OCM) {
             Object message = CcsdsParity.java(f);
             try (RustCcsds r = CcsdsParity.rust(f)) {
-                java = best(() -> CcsdsParity.write(message, RustCcsds.Style.TEXT, 0));
-                rust = best(() -> r.write(RustCcsds.Style.TEXT, 0));
+                double[] write = TleBench.inTurn(() -> best(() -> CcsdsParity.write(message, RustCcsds.Style.TEXT, 0)), () -> best(() -> r.write(RustCcsds.Style.TEXT, 0)));
+                java = write[0];
+                rust = write[1];
             }
             System.out.printf("; write %.3f ms, Rust %.3f ms (%.0fx)", java, rust, java / rust);
         }
@@ -84,7 +86,7 @@ public final class CcsdsBench {
         return new CcsdsParity.Input(kind, "made-up", s.append(tail).toString().getBytes(StandardCharsets.UTF_8));
     }
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) throws Throwable {
         CcsdsParity.start();
         String start = "CREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nTIME_SYSTEM = UTC\n";
         bench("OPM", file(Kind.OPM, "odm/opm/OPMExample2.txt"), 2000);

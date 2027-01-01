@@ -31,7 +31,11 @@ public final class MeanBench {
         return best;
     }
 
-    static void print(String what, double java, double rust) { System.out.printf("%s: Orekit %.2f ms, Rust %.3f ms, %.0f times as fast%n", what, java, rust, java / rust); }
+    static void print(String what, int n, IntConsumer java, IntConsumer rust) {
+        double[] t;
+        try { t = TleBench.inTurn(() -> time(n, java), () -> time(n, rust)); } catch (RuntimeException | Error e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+        System.out.printf("%s: Orekit %.2f ms, Rust %.3f ms, %.0f times as fast%n", what, t[0], t[1], t[0] / t[1]);
+    }
 
     /** Orbit determination with the random cases of the comparisons that Orekit finishes. */
     static void estimation(RustContext ctx, MeanElementsParity.World world, String name, boolean named) {
@@ -41,18 +45,18 @@ public final class MeanBench {
             if (named && !extended) continue;
             var r = new SplittableRandom(1);
             List<MeanEstimationParity.Case> cases = IntStream.range(0, 12).mapToObj(i -> MeanEstimationParity.make(r, i, name, extended, named, false, false, false, false, world, set)).filter(c -> MeanEstimationParity.orekit(c, set, world.models(name, c.guess())).code() == 0).toList();
-            print((extended ? "extended" : "unscented") + " filter, " + what, time(cases.size(), i -> MeanEstimationParity.orekit(cases.get(i), set, world.models(name, cases.get(i).guess()))), time(cases.size(), i -> {
+            print((extended ? "extended" : "unscented") + " filter, " + what, cases.size(), i -> MeanEstimationParity.orekit(cases.get(i), set, world.models(name, cases.get(i).guess())), i -> {
                 var c = cases.get(i);
                 RustEstimation.filterMean(ctx, set.elements(c.kind(), PropagationType.MEAN), c.guess(), c.scale(), c.parameters(), c.numbers(), c.rust(), c.spread(), c.covariance(), c.noise(), c.growing());
-            }));
+            });
         }
         var r = new SplittableRandom(2);
         ToDoubleFunction<MeanBatchParity.Case> orekit = c -> EstimationParity.orekit(MeanBatchParity.builder(c, set, world.models(name, c.guess())), c.java().get(), c.method(), c.threshold(), s -> MeanElementsParity.elements(s.getOrbit()))[0];
         List<MeanBatchParity.Case> cases = IntStream.range(0, 10).mapToObj(i -> MeanBatchParity.make(r, i, name, named, false, world, set)).filter(c -> !Double.isNaN(orekit.applyAsDouble(c))).toList();
-        print("least squares, " + what, time(cases.size(), i -> orekit.applyAsDouble(cases.get(i))), time(cases.size(), i -> {
+        print("least squares, " + what, cases.size(), i -> orekit.applyAsDouble(cases.get(i)), i -> {
             var c = cases.get(i);
             RustEstimation.fitMean(ctx, set.elements(c.given(), c.kind()), c.guess(), c.scale(), c.parameters(), c.others(), c.rust(), c.method(), c.threshold(), 30, 50);
-        }));
+        });
     }
 
     /** The mean orbit of an osculating one. */
@@ -64,8 +68,8 @@ public final class MeanBench {
         var place = theories.get().preprocessing(orbit);
         var given = new RustConversion.Place(orbit.getDate(), place.getPVCoordinates(), place.getMu());
         Settings set = tle ? null : world.settings(name);
-        print("mean orbit by least squares, " + name, time(200, i -> new LeastSquaresConverter(theories.get(), new LevenbergMarquardtOptimizer(), 1e-4, 100).convertToMean(orbit)),
-            time(200, i -> { if (tle) RustConversion.mean(ctx, given, 1e-4, 100); else RustConversion.mean(ctx, set, job, given, 1e-4, 100); }));
+        print("mean orbit by least squares, " + name, 200, i -> new LeastSquaresConverter(theories.get(), new LevenbergMarquardtOptimizer(), 1e-4, 100).convertToMean(orbit),
+            i -> { if (tle) RustConversion.mean(ctx, given, 1e-4, 100); else RustConversion.mean(ctx, set, job, given, 1e-4, 100); });
     }
 
     public static void main(String[] args) throws Throwable {
@@ -89,7 +93,7 @@ public final class MeanBench {
                     jobs.add(MeanElementsParity.job(new SplittableRandom(i), m, 30 * 86400, tolerances, name));
                 }
                 var parameters = MeanPartialsParity.parameters(MeanPartialsParity.models(world, name, jobs.get(0)), 0, null);
-                print("30 days with derivatives, " + name + ", " + parameters.size() + " parameters", time(n, i -> {
+                print("30 days with derivatives, " + name + ", " + parameters.size() + " parameters", n, i -> {
                     Job j = jobs.get(i);
                     var p = new DSSTPropagator(new DormandPrince853Integrator(set.minStep(), set.maxStep(), j.tolerances()[0], j.tolerances()[1]), PropagationType.MEAN);
                     for (var m : world.models(name, j)) p.addForceModel(m);
@@ -97,7 +101,7 @@ public final class MeanBench {
                     for (var m : p.getAllForceModels()) for (var d : m.getParametersDrivers()) d.setSelected(true);
                     p.setupMatricesComputation("stm", null, null);
                     p.propagate(j.end());
-                }), time(n, i -> RustMeanElements.propagate(ctx, set, List.of(jobs.get(i)), List.of(), parameters)));
+                }, i -> RustMeanElements.propagate(ctx, set, List.of(jobs.get(i)), List.of(), parameters));
             }
         }
     }

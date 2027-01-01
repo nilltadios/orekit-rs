@@ -18,8 +18,9 @@ public final class EarthFramesBench {
         double[] sink = new double[n];
         int cores = Runtime.getRuntime().availableProcessors();
         java.util.function.IntConsumer one = i -> sink[i] = java.at(i).getRotation().getQ0();
-        double j1 = TleBench.seconds(() -> { for (int i = 0; i < n; i++) one.accept(i); }), jn = TleBench.seconds(() -> IntStream.range(0, n).parallel().forEach(one));
-        double r1 = TleBench.seconds(() -> rust.accept(1)), rn = TleBench.seconds(() -> rust.accept(cores));
+        double[] single = TleBench.inTurn(() -> TleBench.seconds(() -> { for (int i = 0; i < n; i++) one.accept(i); }), () -> TleBench.seconds(() -> rust.accept(1)));
+        double[] all = TleBench.inTurn(() -> TleBench.seconds(() -> IntStream.range(0, n).parallel().forEach(one)), () -> TleBench.seconds(() -> rust.accept(cores)));
+        double j1 = single[0], r1 = single[1], jn = all[0], rn = all[1];
         for (int i = 0; i < n; i++) if (sink[i] != out.getAtIndex(JAVA_DOUBLE, (long) RustEarthFrames.SIZE * i)) throw new IllegalStateException(what + ": results differ at " + i);
         System.out.printf("%-32s 1 thread: Java %8.3f, Rust %7.3f us (%.1fx) | %d threads: Java %7.3f, Rust %6.3f us (%.1fx)%n",
             what, j1 / n * 1e6, r1 / n * 1e6, j1 / r1, cores, jn / n * 1e6, rn / n * 1e6, jn / rn);
