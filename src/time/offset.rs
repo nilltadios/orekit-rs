@@ -1,3 +1,4 @@
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::math::fast::rint;
 use std::ops::{Add, Neg, Sub};
 
@@ -65,12 +66,13 @@ impl TimeOffset {
         Self::from_total(self.total() * p as i128)
     }
 
-    /// The product, or nothing where Orekit has an error because it could be too large: that depends on the parts of both factors.
-    pub(crate) fn mul_checked(self, p: i64) -> Option<Self> {
+    /// The product, or an error where Orekit has one because it could be too large: that depends on the parts of both factors.
+    pub(crate) fn mul_checked(self, p: i64) -> Result<Self, Error> {
+        if p < 0 { return Err(Error::new(Orekit::NotPositive, [p.into()])); }
         const SPLIT: u64 = 1_000_000_000;
-        let (p, s) = (p.unsigned_abs(), if !self.is_finite() { 0 } else if self.seconds < 0 { (-self).seconds.unsigned_abs() } else { self.seconds as u64 });
+        let (p, s) = (p as u64, if !self.is_finite() { 0 } else if self.seconds < 0 { (-self).seconds.unsigned_abs() } else { self.seconds as u64 });
         let high = (p / SPLIT) * (s % SPLIT) + (p % SPLIT) * (s / SPLIT);
-        ((p < SPLIT || s < SPLIT) && high < SPLIT).then(|| self.mul(p as i64))
+        if (p < SPLIT || s < SPLIT) && high < SPLIT { Ok(self.mul(p as i64)) } else { Err(Error::new(Hipparchus::OverflowInMultiplication, [(s as i64).into(), (p as i64).into()])) }
     }
 
     /// Quotient by a positive divisor. The sub-attosecond remainder is dropped the way Java Orekit
@@ -93,11 +95,17 @@ impl TimeOffset {
     }
 
     /// Parses a plain decimal such as "-3.4401300" or "1.5e-3" without going through binary.
-    pub fn parse(s: &str) -> Option<Self> { Self::parse_any(s.trim()).filter(|t| t.is_finite() && s.contains(|c: char| c.is_ascii_digit())) }
+    /// What is no number, or none that a duration can have, is an error also where Orekit takes it for zero or infinite.
+    pub fn parse(s: &str) -> Result<Self, Error> {
+        let t = Self::parse_any(s.trim())?;
+        if t.is_finite() && s.contains(|c: char| c.is_ascii_digit()) { Ok(t) } else { Err(Error::refused(format!("{s} for a duration"))) }
+    }
 
     /// The same for numbers that may be too large for a duration: like Orekit, which has an infinite one for some and digits that are not those of the number for others. A sign,
     /// a point or an exponent on its own is zero.
-    pub(crate) fn parse_any(s: &str) -> Option<Self> {
+    pub(crate) fn parse_any(s: &str) -> Result<Self, Error> { Self::number(s).ok_or_else(|| Error::new(Orekit::CannotParseData, [s.into()])) }
+
+    fn number(s: &str) -> Option<Self> {
         let (negative, body) = match s.as_bytes().first()? { b'-' => (true, &s[1..]), b'+' => (false, &s[1..]), _ => (false, s) };
         let (mantissa, power) = body.split_once(['e', 'E']).unwrap_or((body, ""));
         let (whole, part) = mantissa.split_once('.').unwrap_or((mantissa, ""));

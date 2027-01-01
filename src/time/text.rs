@@ -1,5 +1,6 @@
 //! Dates and readings of clocks as text, names of months, and the dates of Java and Unix.
 use super::{Date, DateTime, Epoch, Scale, TimeOffset, Unit, JULIAN_DAY};
+use crate::errors::{Error, Orekit};
 use std::fmt;
 
 const ATTOS: i64 = 1_000_000_000_000_000_000;
@@ -11,10 +12,13 @@ const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "Jun
 pub fn month_name(month: i32) -> Option<&'static str> { MONTHS.get(usize::try_from(month).ok()?.checked_sub(1)?).copied() }
 
 /// The number of a month from its name, its abbreviation or its number, in any case and with blanks around it.
-pub fn parse_month(text: &str) -> Option<i32> {
+pub fn parse_month(text: &str) -> Result<i32, Error> {
+    let all = text;
     let text = text.trim_matches(|c| c <= ' ');
     let named = MONTHS.iter().position(|m| m.eq_ignore_ascii_case(text) || m[..3].eq_ignore_ascii_case(text)).map(|i| i as i32 + 1);
-    named.or_else(|| text.parse().ok().filter(|n| (1..=12).contains(n)))
+    if let Some(month) = named { return Ok(month); }
+    let number = text.parse::<i32>().map_err(|_| Error::new(Orekit::UnknownMonth, [all.into()]))?;
+    if (1..=12).contains(&number) { Ok(number) } else { Err(Error::new(Orekit::UnknownMonth, [number.into()])) }
 }
 
 impl fmt::Display for Date {
@@ -143,6 +147,6 @@ mod tests {
         assert_eq!((t.text().as_str(), t.rounded_text(60, 1).as_str(), t.rounded_text(61, 1).as_str()), ("2003-12-31T23:59:59.960000000000000856", "2004-01-01T00:00:00.0", "2003-12-31T23:59:60.0"));
         assert_eq!(DateTime::new(2003, 1, 1, 0, 0, 0.5).unwrap().rfc3339(-90), "2003-01-01T00:00:00.5-01:30");
         assert_eq!(duration_text(-90061.0).unwrap(), "-1 d 1 h 1 min 1.0 s");
-        assert_eq!([" aug ", "September", "11", "0", "x"].map(parse_month), [Some(8), Some(9), Some(11), None, None]);
+        assert_eq!([" aug ", "September", "11", "0", "x"].map(|m| parse_month(m).ok()), [Some(8), Some(9), Some(11), None, None]);
     }
 }

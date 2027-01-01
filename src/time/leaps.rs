@@ -3,6 +3,7 @@
 //! Orekit skips lines that it cannot read, so that a leap second is missing, reads numbers that are not separated, and takes offsets so large that time jumps back.
 use super::scales::Model;
 use super::{Date, TimeOffset, Utc};
+use crate::errors::{Error, Orekit, Part as Of};
 use crate::frames::{dated, row};
 use crate::gnss::Lines;
 use crate::math::fast;
@@ -27,68 +28,72 @@ fn digits(text: &str) -> bool { !text.is_empty() && text.bytes().all(|c| c.is_as
 
 impl Utc {
     /// Parses `UTC-TAI.history` of the IERS. Only the lines since 1972 count; the drift before is known.
-    pub fn parse_history(text: &str) -> Result<Self, String> { Self::read_history(text, &mut Reading::strict()) }
+    pub fn parse_history(text: &str) -> Result<Self, Error> { Self::read_history(text, &mut Reading::strict()) }
 
     /// The same, strictly or like Orekit, which skips lines that it cannot read.
-    pub fn read_history(text: &str, how: &mut Reading) -> Result<Self, String> {
+    pub fn read_history(text: &str, how: &mut Reading) -> Result<Self, Error> {
         let from = || [Blanks(0), Year, Blanks(1), Word(&MONTHS), Maybe("."), Blanks(1), Spaced, Maybe("."), Blanks(0), Text("-"), Blanks(1)];
         let ends = || [Blanks(1), Digits(1, usize::MAX), Text("s"), Blanks(0)];
         let to = [Blanks(0), Year, Blanks(1), Word(&MONTHS), Maybe("."), Blanks(1), Spaced, Maybe(".")];
         let (regular, last): (Vec<Part>, Vec<Part>) = (from().into_iter().chain(to).chain(ends()).collect(), from().into_iter().chain(ends()).collect());
         let mut models: Vec<Model> = Vec::new();
-        let (mut year, mut ended) = (NONE, false);
+        // the last line, once it was there
+        let (mut year, mut end) = (NONE, 0);
         for (n, line) in (1..).zip(Lines(text)) {
             let values = matched(&regular, line);
-            if values.is_some() && ended { return Err(format!("line {n}: the dates are not in order")); }
+            if values.is_some() && end > 0 { return Err(how.wrong(Error::new(Orekit::UnexpectedDataAfterLineInFile, [end.into(), Of::File, line.into()]))); }
             let Some(values) = values.or_else(|| matched(&last, line)) else {
                 // before 1972 there are fractions of seconds and drifts
-                if line.trim_end_matches(is_blank).strip_suffix('s').is_some_and(|l| !l.contains(['+', '('])) { how.must(n, format!("cannot read {line}"))?; }
+                if line.trim_end_matches(is_blank).strip_suffix('s').is_some_and(|l| !l.contains(['+', '('])) { how.lost(n, format!("cannot read {line}"))?; }
                 continue;
             };
             let from = if values[0] == NONE { year } else { values[0] };
             if values.len() == 4 {
-                if ended { how.must(n, "a line after the last one")?; }
-                ended = true;
+                if end > 0 { how.lost(n, "a line after the last one")?; }
+                end = n;
             } else { year = if values[3] == NONE { from } else { values[3] }; }
             let month = MONTHS.iter().position(|m| *m == values[1]).map_or(0, |m| m as i32 + 1);
-            let [Ok(from), Ok(day), Ok(offset)] = [from, values[2].trim(), values[values.len() - 1]].map(str::parse::<i32>) else { return Err(format!("line {n}: cannot read {line}")) };
-            add(&mut models, n, Date::new(from, month, day).ok().ok_or_else(|| how.end(n, format!("cannot read {line}")))?, |date| whole_seconds(date, offset))?;
+            let [Ok(from), Ok(day)] = [from, values[2].trim()].map(str::parse::<i32>) else { return Err(how.error(n, line)) };
+            let date = Date::new(from, month, day).map_err(|e| how.stop(e))?;
+            let offset = values[values.len() - 1].parse::<i32>().map_err(|_| how.error(n, line))?;
+            check_order(&models, n, date, how)?;
+            models.push(whole_seconds(date, offset));
         }
-        if models.is_empty() { Err("there are no leap seconds".into()) } else { Self::from_models(&models, how) }
+        if models.is_empty() { Err(nothing()) } else { Self::from_models(&models, how) }
     }
 
     /// Parses a USNO `tai-utc.dat` file.
-    pub fn parse_tai_utc_dat(text: &str) -> Result<Self, String> { Self::read_tai_utc_dat(text, &mut Reading::strict()) }
+    pub fn parse_tai_utc_dat(text: &str) -> Result<Self, Error> { Self::read_tai_utc_dat(text, &mut Reading::strict()) }
 
     /// The same, strictly or like Orekit, which skips lines that it cannot read.
-    pub fn read_tai_utc_dat(text: &str, how: &mut Reading) -> Result<Self, String> {
+    pub fn read_tai_utc_dat(text: &str, how: &mut Reading) -> Result<Self, Error> {
         table(text, &[Blanks(0), Whole, Blanks(0), Word(&CAPITALS), Blanks(0), Whole, Blanks(1), Text("=JD"), Blanks(0), Real, Blanks(1), Text("TAI-UTC="), Blanks(0), Real, Blanks(1), Text("S"), Blanks(1),
             Text("+"), Blanks(1), Text("(MJD"), Blanks(1), Text("-"), Blanks(0), Real, Blanks(0), Text(")"), Blanks(1), Text("X"), Blanks(0), Real, Blanks(0), Text("S"), Blanks(0)], how)
     }
 
     /// Parses `LeapSecond.dat` of AGI (Ansys STK).
-    pub fn parse_agi(text: &str) -> Result<Self, String> { Self::read_agi(text, &mut Reading::strict()) }
+    pub fn parse_agi(text: &str) -> Result<Self, Error> { Self::read_agi(text, &mut Reading::strict()) }
 
     /// The same, strictly or like Orekit, which skips lines that it cannot read.
-    pub fn read_agi(text: &str, how: &mut Reading) -> Result<Self, String> {
+    pub fn read_agi(text: &str, how: &mut Reading) -> Result<Self, Error> {
         table(text, &[Blanks(0), Whole, Blanks(0), Word(&CAPITALS), Blanks(0), Whole, Blanks(0), Real, Blanks(0), Real, Blanks(0), Real, Blanks(0), Real, Blanks(0)], how)
     }
 
     /// Finds the leap seconds in Bulletins A, given by their texts, as jumps of UT1-UTC between two days. The bulletins must have all days with
     /// leap seconds: what TAI-UTC was before them follows from its first value.
-    pub fn parse_bulletins_a<'a>(texts: impl IntoIterator<Item = &'a str>) -> Result<Self, String> { Self::read_bulletins_a(texts, &mut Reading::strict()) }
+    pub fn parse_bulletins_a<'a>(texts: impl IntoIterator<Item = &'a str>) -> Result<Self, Error> { Self::read_bulletins_a(texts, &mut Reading::strict()) }
 
     /// The same, strictly or like Orekit, which skips a table that follows another one without a line between them.
-    pub fn read_bulletins_a<'a>(texts: impl IntoIterator<Item = &'a str>, how: &mut Reading) -> Result<Self, String> {
+    pub fn read_bulletins_a<'a>(texts: impl IntoIterator<Item = &'a str>, how: &mut Reading) -> Result<Self, Error> {
         let (mut ut1, mut tai) = (BTreeMap::new(), BTreeMap::new());
         for text in texts { bulletin(text, &mut ut1, &mut tai, how)?; }
-        let (&first, &known) = tai.first_key_value().ok_or("there is no bulletin")?;
+        let (&first, &known) = tai.first_key_value().ok_or_else(|| Error::unchecked("there is no bulletin"))?;
         let jumps: Vec<i32> = ut1.iter().zip(ut1.iter().skip(1)).filter(|(a, b)| (b.1 - a.1).abs() > 0.5).map(|(_, b)| *b.0).collect();
         let mut offset: i32 = known - jumps.iter().take_while(|j| **j <= first).count() as i32;
         let mut models: Vec<Model> = jumps.iter().map(|&j| { offset += 1; whole_seconds(Date::from_mjd(j), offset) }).collect();
         for (&day, &value) in &tai {
             let before = models.iter().rfind(|m| m.0.mjd() < day + 1);
-            if before.is_some_and(|m| m.2.seconds != value as i64) { return Err(format!("a leap second before day {day} is missing")); }
+            if let Some(m) = before.filter(|m| m.2.seconds != value as i64) { return Err(how.stop(Error::new(Orekit::MissingEarthOrientationParametersBetweenDates, [m.0, Date::from_mjd(day + 1)].map(|d| d.to_string().into())))); }
         }
         // the drift ends in 1972
         let start = Date { year: 1972, month: 1, day: 1 };
@@ -101,35 +106,38 @@ impl Utc {
     }
 }
 
-/// Adds a line, whose date must be after those before.
-fn add(models: &mut Vec<Model>, line: usize, date: Date, model: impl FnOnce(Date) -> Model) -> Result<(), String> {
-    if models.last().is_some_and(|p| p.0 >= date) { return Err(format!("line {line}: the dates are not in order")); }
-    models.push(model(date));
-    Ok(())
+#[cold]
+fn nothing() -> Error { Error::new(Orekit::NoEntriesInIersUtcTaiHistoryFile, [Of::File]) }
+
+/// The date of a line must be after those before.
+fn check_order(models: &[Model], line: usize, date: Date, how: &mut Reading) -> Result<(), Error> {
+    if models.last().is_some_and(|p| p.0 >= date) { Err(how.wrong(Error::new(Orekit::NonChronologicalDatesInFile, [Of::File, line.into()]))) } else { Ok(()) }
 }
 
 /// Reads a table with year, month, day, Julian date, TAI-UTC, reference day and drift.
-fn table(text: &str, pattern: &[Part], how: &mut Reading) -> Result<Utc, String> {
+fn table(text: &str, pattern: &[Part], how: &mut Reading) -> Result<Utc, Error> {
     let mut models: Vec<Model> = Vec::new();
     for (n, line) in (1..).zip(Lines(text)) {
         let wrong = || format!("cannot read {line}");
         let Some(v) = matched(pattern, line) else {
             // a number alone is that of the lines
-            if line.split_whitespace().nth(1).is_some() { how.must(n, wrong())?; }
+            if line.split_whitespace().nth(1).is_some() { how.lost(n, wrong())?; }
             continue;
         };
-        if glued(&v) { how.must(n, wrong())?; }
-        let error = || format!("line {n}: {}", wrong());
+        if glued(&v) { how.lost(n, wrong())?; }
         let month = CAPITALS.iter().position(|m| *m == v[1]).map_or(0, |m| m as i32 + 1);
-        let (Ok(year), Ok(day)) = (v[0].parse(), v[2].parse()) else { return Err(error()) };
-        let date = Date::new(year, month, day).ok().ok_or_else(|| how.end(n, wrong()))?;
+        let (Ok(year), Ok(day)) = (v[0].parse(), v[2].parse()) else { return Err(how.error(n, line)) };
+        let date = Date::new(year, month, day).map_err(|e| how.stop(e))?;
         let [julian, reference] = [v[3], v[5]].map(|x| x.parse::<f64>().unwrap_or(f64::NAN));
-        if (julian.ceil() as i32).checked_sub(2_400_001) != Some(date.mjd()) { return Err(error()); }
-        let (Some(offset), Some(drift)) = (TimeOffset::parse_any(v[4]), TimeOffset::parse_any(v[6])) else { return Err(error()) };
-        if offset.seconds.unsigned_abs() > 1 << 32 || !drift.is_finite() || reference.abs() > 1e8 { how.must(n, wrong())?; }
-        add(&mut models, n, date, |date| (date, fast::rint(reference) as i32, offset, drift.attos / DRIFT))?;
+        let day = (julian.ceil() as i32).wrapping_sub(2_400_001);
+        if day != date.mjd() { return Err(how.wrong(Error::new(Orekit::InconsistentDatesInIersFile, [Of::File, year.into(), month.into(), date.day.into(), day.into()]))); }
+        check_order(&models, n, date, how)?;
+        let offset = TimeOffset::parse_any(v[4]).map_err(|e| how.wrong(e))?;
+        let drift = TimeOffset::parse_any(v[6]).map_err(|e| how.wrong(e))?;
+        if offset.seconds.unsigned_abs() > 1 << 32 || !drift.is_finite() || reference.abs() > 1e8 { how.lost(n, wrong())?; }
+        models.push((date, fast::rint(reference) as i32, offset, drift.attos / DRIFT));
     }
-    if models.is_empty() { Err("there are no leap seconds".into()) } else { Utc::from_models(&models, how) }
+    if models.is_empty() { Err(nothing()) } else { Utc::from_models(&models, how) }
 }
 
 const RAPID: &str = "COMBINED EARTH ORIENTATION PARAMETERS:";
@@ -139,14 +147,15 @@ const PREDICTIONS: &str = "PREDICTIONS:";
 const COLUMNS: &str = "MJD x(arcsec) y(arcsec) UT1-UTC(sec)";
 
 /// Collects UT1-UTC and TAI-UTC (s) by day from a Bulletin A.
-fn bulletin(text: &str, ut1: &mut BTreeMap<i32, f64>, tai: &mut BTreeMap<i32, i32>, how: &mut Reading) -> Result<(), String> {
+fn bulletin(text: &str, ut1: &mut BTreeMap<i32, f64>, tai: &mut BTreeMap<i32, i32>, how: &mut Reading) -> Result<(), Error> {
     let mut lines = (1..).zip(Lines(text));
+    let end = || unexpected_end(Lines(text).count());
     let mut seen = Vec::new();
     while let Some((_, line)) = lines.next() {
         let Some(title) = title(line).filter(|t| !seen.contains(t)) else { continue };
         seen.push(title);
         if title == PREDICTIONS {
-            let (day, offset) = lines.find_map(|(n, line)| Some(tai_minus_utc(line)?.map_err(|why| how.end(n, why)))).ok_or("TAI-UTC is missing")??;
+            let (day, offset) = lines.find_map(|(_, line)| tai_minus_utc(line)).ok_or_else(end)?.map_err(|why| how.stop(Error::unchecked(why)))?;
             tai.insert(day, offset);
             continue;
         }
@@ -154,16 +163,20 @@ fn bulletin(text: &str, ut1: &mut BTreeMap<i32, f64>, tai: &mut BTreeMap<i32, i3
         let pattern = dated(n);
         let mut started = false;
         let (n, last_line) = loop {
-            let (n, line) = lines.next().ok_or("unexpected end of the file")?;
+            let (n, line) = lines.next().ok_or_else(end)?;
             let Some((mjd, values)) = row(&pattern, line, n, how)? else { if started { break (n, line) } else { continue } };
             ut1.insert(mjd, values[place]);
             started = true;
         };
         // Orekit skips that table
-        if self::title(last_line).is_some_and(|t| !seen.contains(&t)) { how.must(n, "there is no line between two tables")?; }
+        if self::title(last_line).is_some_and(|t| !seen.contains(&t)) { how.lost(n, "there is no line between two tables")?; }
     }
-    if seen.contains(&RAPID) && seen.contains(&COLUMNS) { Ok(()) } else { Err("a table is missing".into()) }
+    if seen.contains(&RAPID) && seen.contains(&COLUMNS) { Ok(()) } else { Err(Error::new(Orekit::NotASupportedIersDataFile, [Of::File])) }
 }
+
+/// The error of a file that ends after this line, too early.
+#[cold]
+pub(crate) fn unexpected_end(line: usize) -> Error { Error::new(Orekit::UnexpectedEndOfFileAfterLine, [Of::File, line.into()]) }
 
 /// The table that a line begins.
 fn title(line: &str) -> Option<&'static str> {

@@ -1,6 +1,7 @@
 //! Leap seconds.
 use super::{names, Kept, Named, Outcome, Source};
 use crate::data::{Data, Stop};
+use crate::errors::Orekit;
 use crate::reading::Reading;
 use crate::time::Utc;
 use std::sync::Arc;
@@ -30,7 +31,7 @@ impl Times {
     pub fn given(utc: Utc) -> Self { Self { from: None, utc: utc.into() } }
 
     /// Leap seconds. A file that cannot be read is an error, or left out like in Orekit, which goes on with the next file of the same kind then, but not with those of the next kind.
-    pub fn utc(&self) -> Outcome<&Utc> { self.utc.get(|| self.from.as_ref().map_or(Err("no files".into()), |(source, kinds)| source.read(|data, how| read(data, kinds, how)))) }
+    pub fn utc(&self) -> Outcome<&Utc> { self.utc.get(|| self.from.as_ref().map_or(Err(super::not_given("leap seconds")), |(source, kinds)| source.read(|data, how| read(data, kinds, how)))) }
 }
 
 fn read(data: &Data, kinds: &[(LeapSeconds, Named)], how: &mut Reading) -> Outcome<Utc> {
@@ -40,5 +41,5 @@ fn read(data: &Data, kinds: &[(LeapSeconds, Named)], how: &mut Reading) -> Outco
         data.each(|name| named(name), how, |file, how| file.closed(read(&file.text(), how), how), |_, utc| { found = Some(utc); false }).map_err(Stop::why)?;
         if let Some(utc) = found { return Ok(utc); }
     }
-    Err("there is no file with leap seconds".into())
+    Err(Orekit::NoIersUtcTaiHistoryDataLoaded.into())
 }

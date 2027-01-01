@@ -35,11 +35,16 @@ pub use times::{LeapSeconds, Times};
 pub use weather::Weather;
 
 use crate::data::Data;
+use crate::errors::{Error, Orekit};
 use crate::reading::{Problem, Reading};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-type Outcome<T> = Result<T, String>;
+type Outcome<T> = Result<T, Error>;
+
+/// For a part of a set that was given, and does not have what is asked for.
+#[cold]
+fn not_given(what: &str) -> Error { Error::refused(format!("{what} that was not given")) }
 
 /// Says whether a file has the name of some kind of files; those of Orekit are in [`names`].
 pub type Named = Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -116,7 +121,7 @@ impl DataSet {
     /// The usual files of a folder such as `orekit-data`, or an error if there is no such folder.
     pub fn from_folder(folder: impl AsRef<Path>) -> Outcome<Self> {
         let folder = folder.as_ref();
-        if !folder.is_dir() { return Err(format!("{} is not a folder", folder.display())); }
+        if !folder.is_dir() { return Err(Error::new(if folder.exists() { Orekit::NotADirectory } else { Orekit::DataRootDirectoryDoesNotExist }, [folder.display().to_string().into()])); }
         Ok(Self::new(&Source::strict(Data::new([folder]))))
     }
 
@@ -142,7 +147,7 @@ mod tests {
 
         fn content(&self, content: Vec<u8>) -> Outcome<Vec<u8>> {
             self.reads.fetch_add(1, Ordering::SeqCst);
-            if self.damaged.load(Ordering::SeqCst) { Err("damaged".into()) } else { Ok(content) }
+            if self.damaged.load(Ordering::SeqCst) { Err(Error::told("damaged")) } else { Ok(content) }
         }
     }
 
@@ -175,7 +180,7 @@ mod tests {
         let (source, reads, damaged) = counted();
         let set = DataSet::new(&source);
         damaged.store(true, Ordering::SeqCst);
-        for _ in 0..2 { assert!(set.times.utc().is_err_and(|why| why.contains("damaged"))); }
+        for _ in 0..2 { assert!(set.times.utc().is_err_and(|why| why.to_string().contains("damaged"))); }
         damaged.store(false, Ordering::SeqCst);
         assert!(set.times.utc().is_ok());
         assert_eq!(reads.load(Ordering::SeqCst), 3);

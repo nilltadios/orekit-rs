@@ -100,6 +100,12 @@ impl Error {
         self
     }
 
+    /// The same, also for an error that has no place for a file: it gets the name before its text if it is none of Orekit's and does not have it already.
+    pub(crate) fn of_file(mut self, name: &str) -> Self {
+        if !self.is_orekit() && !self.0.parts.contains(&Part::File) && let Some(Part::Text(what)) = self.0.parts.last_mut() && !what.contains(name) { *what = format!("{name}: {what}").into(); }
+        self.in_file(name)
+    }
+
     /// The text that Orekit has in this language. Dates are in UTC, or with None in TAI, as in Orekit without data. Messages that are not translated are in English.
     pub fn text(&self, language: Language, utc: Option<&Utc>) -> String {
         let pattern = self.0.message.pattern(language);

@@ -1,5 +1,5 @@
 //! Earth orientation.
-use super::{names, Kept, Outcome, Source, Times};
+use super::{names, not_given, Kept, Outcome, Source, Times};
 use crate::frames::{Conventions, Earth, EopFormat};
 use crate::time::{Utc, JULIAN_DAY};
 use std::sync::Arc;
@@ -39,13 +39,13 @@ impl Earths {
 
     /// The leap seconds with which the files are read: also here those of the set may be others if it has been put together from several.
     pub fn utc(&self) -> Outcome<&Utc> {
-        match &self.from { Some(from) => from.times.utc(), None => self.kept.iter().find_map(|k| k.get(|| Err(String::new())).ok()).map(|earth| &earth.utc).ok_or_else(|| "no Earth orientation at all".into()) }
+        match &self.from { Some(from) => from.times.utc(), None => self.kept.iter().find_map(|k| k.get(|| Err(not_given(""))).ok()).map(|earth| &earth.utc).ok_or_else(|| not_given("Earth orientation")) }
     }
 
     /// Earth orientation for some conventions. Without `tides` it is what Orekit calls simple. If there are no files at all it is an error, or as in Orekit one without any corrections.
     pub fn earth(&self, conventions: Conventions, tides: bool) -> Outcome<&Arc<Earth>> {
         self.kept[place(conventions, tides)].get(|| {
-            let From { source, times, files, longest_gap } = self.from.as_ref().ok_or("no Earth orientation for these conventions")?;
+            let From { source, times, files, longest_gap } = self.from.as_ref().ok_or_else(|| not_given("Earth orientation for these conventions"))?;
             source.read(|data, how| data.read_earth_of(|_| times.utc().cloned(), conventions, tides, |name, format| files(name, conventions, format), *longest_gap, how)).map(Arc::new)
         })
     }

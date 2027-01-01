@@ -6,19 +6,20 @@
 //! What Java hands on of a damaged file that is compressed twice, or compressed in an archive, depends on the sizes of its buffers, and it goes on after the damage in a Hatanaka file
 //! from a damaged archive or `.Z` file. Both only matter if what is read there is wrong too: such files are left out with the others in their place or archive.
 use crate::compress::{uncompress_into, MOST_BITS};
+use crate::errors::{Error, Orekit};
 use crate::gnss::observation::{uncompress_or_fault, Fault};
 use crate::frames::{Conventions, Days, Earth, EopFormat, ItrfVersions};
 use crate::inflate::{gunzip_into, Archive};
 use crate::reading::Reading;
 use std::borrow::Cow;
 use std::fs;
-use crate::time::{Utc, JULIAN_DAY};
+use crate::time::{Epoch, Utc, JULIAN_DAY};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 mod places;
 pub use places::{truncated, FileFilter, Filters, Place, Source, DATA_PATH};
 
-type Outcome<T> = Result<T, String>;
+type Outcome<T> = Result<T, Error>;
 
 pub struct DataFile {
     /// Without the folder and the endings of compressed files, such as `finals2000A.all` for `finals2000A.all.gz`.
@@ -27,7 +28,7 @@ pub struct DataFile {
     pub path: String,
     pub content: Vec<u8>,
     /// Why there is no more content, if the file or its archive is damaged. Only [`Data::read`] like Orekit gives such files.
-    pub damage: Option<String>,
+    pub damage: Option<Error>,
     /// All bytes of a damaged file: Java's readers of text lose some of them, and `content` has only its whole lines.
     whole: Option<Vec<u8>>,
     pub(crate) ending: Ending,
@@ -38,9 +39,9 @@ pub struct DataFile {
 pub(crate) enum Ending {
     #[default] Fine,
     /// The archive ends within the file.
-    Cut(String),
+    Cut(Error),
     /// It ends within the name of the next one. Java closes a file with another error twice, and does not notice this one then.
-    Next(String),
+    Next(Error),
 }
 
 impl DataFile {
@@ -50,7 +51,7 @@ impl DataFile {
     /// What Orekit makes of a file for which there is this result, if its reader closes the file.
     pub(crate) fn closed<T>(&self, read: Outcome<T>, how: &mut Reading) -> Result<T, Stop> {
         let damage = match &self.ending { Ending::Cut(why) | Ending::Next(why) => { if read.is_ok() { return Err(Stop::Place(why.clone())); } self.damage.as_ref().or(Some(why)) } Ending::Fine => self.damage.as_ref() };
-        Stop::of(read, how, damage.map(String::as_str))
+        Stop::of(read, how, damage)
     }
 
     pub fn text(&self) -> Cow<'_, str> { String::from_utf8_lossy(&self.content) }
@@ -115,7 +116,7 @@ impl Data {
             self.each(|n| n == name, how, |file, how| file.closed(read(&file.text(), how), how), |_, utc| { found = Some(utc); false }).map_err(Stop::why)?;
             if let Some(utc) = found { return Ok(utc); }
         }
-        Err("there is no file with leap seconds".into())
+        Err(Orekit::NoIersUtcTaiHistoryDataLoaded.into())
     }
 
     /// Leap seconds, and the Earth orientation of all files `finals`, `eopc04`, `bulletina` and `bulletinb` for some conventions, with the last published values for each day.
@@ -144,7 +145,7 @@ impl Data {
                 // the parser of Java does not leave out wrong characters
                 let valid = if format == EopFormat::Xml { std::str::from_utf8(&file.content).map_or_else(|e| e.valid_up_to(), |s| s.len()) } else { file.content.len() };
                 let read = days.add(format, &file.path, &String::from_utf8_lossy(&file.content[..valid]), how);
-                let read = if valid < file.content.len() && file.damage.is_none() { Stop::of(read, how, Some("characters that are not UTF-8")) } else { file.closed(read, how) };
+                let read = if valid < file.content.len() && file.damage.is_none() { Stop::of(read, how, Some(&Error::unchecked("characters that are not UTF-8"))) } else { file.closed(read, how) };
                 if read.is_err() { days.truncate(start); }
                 read
             }, |_, ()| true);
@@ -152,10 +153,10 @@ impl Data {
         }
         if days.len() == 0 {
             if let Some(why) = last { return Err(why); }
-            how.must(0, "there is no file with Earth orientation")?;
+            how.lost(0, "there is no file with Earth orientation")?;
         }
         let eop = days.finish(tides)?;
-        if let Some(gap) = eop.entries().windows(2).find(|w| w[1].date.since(w[0].date) > longest_gap) { return Err(format!("there is no Earth orientation between {:?} and {:?}", gap[0].date, gap[1].date)); }
+        if let Some(gap) = eop.entries().windows(2).find(|w| w[1].date.since(w[0].date) > longest_gap) { return Err(missing(gap[0].date, gap[1].date)); }
         Ok(Earth { utc, eop })
     }
 
@@ -164,12 +165,13 @@ impl Data {
         let (versions, mut empty, mut wrong) = (std::cell::RefCell::new(ItrfVersions::default()), false, None);
         self.each(|n| n == "itrf-versions.conf", how, |file, how| {
             let mut versions = versions.borrow_mut();
-            let read = file.closed(versions.add(&file.text()), how);
+            let read = file.closed(versions.add(&file.text()).map_err(|e| how.wrong(e)), how);
             let Err(why) = read else { empty = true; return Ok(()) };
             if versions.is_empty() { return Err(why); }
             let why = why.why();
-            if empty { how.must(0, why).map_err(Stop::File)?; return Err(Stop::Enough); }
-            wrong = Some(format!("{}: {why}", file.path));
+            let why = why.of_file(&file.path);
+            if empty { how.lost(0, why.to_string()).map_err(Stop::File)?; return Err(Stop::Enough); }
+            wrong = Some(why.clone());
             Err(Stop::All(why))
         }, |_, ()| versions.borrow().is_empty()).map_err(|e| wrong.take().map_or(e, Stop::File))?;
         Ok(versions.into_inner())
@@ -210,6 +212,9 @@ impl Data {
     }
 }
 
+#[cold]
+fn missing(from: Epoch, to: Epoch) -> Error { Error::new(Orekit::MissingEarthOrientationParametersBetweenDatesGap, [from.into(), to.into(), to.since(from).into()]) }
+
 /// The format of a file with Earth orientation for some conventions, by its name.
 fn orientation(name: &str, conventions: Conventions) -> Option<EopFormat> {
     let old = conventions == Conventions::Iers1996;
@@ -228,10 +233,10 @@ fn orientation(name: &str, conventions: Conventions) -> Option<EopFormat> {
 
 /// Why a file or place is left out. Orekit has two kinds of exceptions: one leaves out the file, one also those that would follow in its place or archive.
 pub(crate) enum Stop {
-    File(String),
-    Place(String),
+    File(Error),
+    Place(Error),
     /// Nothing is read any more.
-    All(String),
+    All(Error),
     /// Nothing is wrong with a file, but it is not of use.
     Unfit,
     /// The end of the search: what came before the error in this file is enough, but the file does not count as read.
@@ -240,15 +245,21 @@ pub(crate) enum Stop {
 
 impl Stop {
     /// What a reader gives for a file, which may be damaged after its content.
-    pub(crate) fn of<T>(read: Outcome<T>, how: &mut Reading, damage: Option<&str>) -> Result<T, Self> {
+    pub(crate) fn of<T>(read: Outcome<T>, how: &mut Reading, damage: Option<&Error>) -> Result<T, Self> {
         if let Some(why) = damage {
-            if !how.before_end(&read) { return Err(Self::Place(why.into())); }
+            if !how.before_end(&read) { return Err(Self::Place(why.clone())); }
             if read.is_ok() && !how.is_strict() { _ = how.note(0, format!("{why}, after what is read")); }
         }
         read.map_err(|why| if how.ends() { Self::All(why) } else { Self::File(why) })
     }
 
-    pub(crate) fn why(self) -> String { match self { Self::File(why) | Self::Place(why) | Self::All(why) => why, Self::Unfit | Self::Enough => String::new() } }
+    /// The error for a search that is over.
+    pub(crate) fn why(self) -> Error { match self { Self::File(why) | Self::Place(why) | Self::All(why) => why, Self::Unfit | Self::Enough => Error::unchecked("no file is of use") } }
+
+    /// With the name of the file.
+    fn of_file(self, path: &str) -> Self {
+        match self { Self::File(why) => Self::File(why.of_file(path)), Self::Place(why) => Self::Place(why.of_file(path)), Self::All(why) => Self::All(why.of_file(path)), other => other }
+    }
 }
 
 struct Search<'h, W, P, K> { wanted: W, parse: P, keep: K, how: &'h mut Reading, done: bool, /// The paths of the archives that end too early.
@@ -266,11 +277,13 @@ impl<T, W: Fn(&str) -> bool, P: FnMut(&DataFile) -> Result<T, Stop>, K: FnMut(Da
         last.map_or(Ok(()), |why| Err(Stop::File(why)))
     }
 
-    /// Notes why something is left out; the search ends if it is strict.
-    fn stop(&mut self, why: Stop) -> Stop {
-        let (Stop::File(text) | Stop::Place(text) | Stop::All(text)) = &why else { return why };
-        let text = text.clone();
-        match self.how.note(0, text.clone()) { Ok(()) => why, Err(_) => Stop::All(text) }
+    /// Notes why something at a place is left out; the search ends if it is strict.
+    fn stop(&mut self, why: Stop, path: &str) -> Stop {
+        let why = why.of_file(path);
+        let (Stop::File(error) | Stop::Place(error) | Stop::All(error)) = &why else { return why };
+        let (error, text) = (error.clone(), error.to_string());
+        let text = if text.contains(path) { text } else { format!("{path}: {text}") };
+        match self.how.note(0, text) { Ok(()) => why, Err(_) => Stop::All(error) }
     }
 
     fn place(&mut self, place: &Place) -> Used {
@@ -290,14 +303,14 @@ impl<T, W: Fn(&str) -> bool, P: FnMut(&DataFile) -> Result<T, Stop>, K: FnMut(Da
     fn one(&mut self, name: &str, at: String, content: impl FnOnce() -> Outcome<Vec<u8>>) -> Used {
         if !is_archive(name) { return self.file(name, at, || content().map(|c| (c, None)), Ending::Fine); }
         // a damaged archive does not keep those beside it from being read
-        let used = match content() { Ok(content) => self.archive(&at, &content, None), Err(why) => Err(self.stop(Stop::Place(why))) };
+        let used = match content() { Ok(content) => self.archive(&at, &content, None), Err(why) => Err(self.stop(Stop::Place(why), &at)) };
         used.map_err(|e| if let Stop::Place(why) = e { Stop::File(why) } else { e })
     }
 
     fn path(&mut self, path: PathBuf, name: &str) -> Used {
         let at = path.to_string_lossy().into_owned();
         if !path.is_dir() { return self.one(name, at, || content(&path)); }
-        let entries = fs::read_dir(&path).and_then(|all| all.map(|e| e.map(|e| e.path())).collect::<Result<Vec<_>, _>>()).map_err(|e| self.stop(Stop::File(format!("{at}: {e}"))))?;
+        let entries = fs::read_dir(&path).and_then(|all| all.map(|e| e.map(|e| e.path())).collect::<Result<Vec<_>, _>>()).map_err(|e| self.stop(Stop::File(Error::unchecked(e.to_string())), &at))?;
         let mut entries: Vec<_> = entries.into_iter().map(|p| (p.file_name().unwrap_or_default().to_string_lossy().into_owned(), p)).collect();
         // as Java compares texts
         entries.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
@@ -307,21 +320,22 @@ impl<T, W: Fn(&str) -> bool, P: FnMut(&DataFile) -> Result<T, Stop>, K: FnMut(Da
     }
 
     /// `content` gives the bytes of the file, and why there are no more if it is damaged.
-    fn file(&mut self, name: &str, path: String, content: impl FnOnce() -> Outcome<(Vec<u8>, Option<String>)>, ending: Ending) -> Used {
-        let (filters, name) = self.data.filters.of(name).map_err(|why| self.stop(Stop::All(format!("{path}: {why}"))))?;
+    fn file(&mut self, name: &str, path: String, content: impl FnOnce() -> Outcome<(Vec<u8>, Option<Error>)>, ending: Ending) -> Used {
+        let whole_name = name.to_string();
+        let (filters, name) = self.data.filters.of(name).map_err(|why| self.stop(Stop::All(why), &path))?;
         if !(self.wanted)(&name) { return Ok(false); }
-        let (mut content, mut damage) = content().map_err(|e| self.stop(Stop::Place(e)))?;
+        let (mut content, mut damage) = content().map_err(|e| self.stop(Stop::Place(e), &path))?;
         // whether Java's readers of text lose the last part of 8192 characters: not if they know that there is nothing after it
         let mut parts = true;
         for (i, filter) in filters.iter().enumerate() {
             let mut out = Vec::with_capacity(4 * content.len());
             // Orekit cannot read a gzip file from a .Z file
-            let end = if !self.how.is_strict() && i > 0 && matches!((&filters[i - 1], filter), (Filter::Unix, Filter::Gzip)) { Err(Stop::Place("a gzip file in a .Z file".into())) } else { {
+            let end = if !self.how.is_strict() && i > 0 && matches!((&filters[i - 1], filter), (Filter::Unix, Filter::Gzip)) { Err(Stop::Place(Error::unchecked("a gzip file in a .Z file"))) } else { {
                 if *filter == Filter::Hatanaka && damage.is_some() { cut(&mut content, parts); }
                 let mut own = if self.how.is_strict() { Reading::strict() } else { Reading::like_orekit() };
                 let end = match filter {
                     Filter::Given(k) => self.data.filters.apply(*k, std::mem::take(&mut content)).map(|c| out = c).map_err(Stop::Place),
-                    filter => filter.apply(&content, &mut out, damage.is_some(), &mut own, &mut parts),
+                    filter => filter.apply(&content, &mut out, damage.is_some(), &mut own, &mut parts).map_err(|e| e.of_file(self.data.filters.name_before(&whole_name, i).as_str())),
                 };
                 if !self.how.is_strict() { for p in own.problems() { _ = self.how.note(p.line, format!("{path}: {}", p.what)); } }
                 end
@@ -329,9 +343,8 @@ impl<T, W: Fn(&str) -> bool, P: FnMut(&DataFile) -> Result<T, Stop>, K: FnMut(Da
             content = out;
             match end {
                 Err(Stop::Place(why)) => { damage.get_or_insert(why); }
-                Err(Stop::File(why)) => return Err(self.stop(Stop::File(format!("{path}: {why}")))),
-                Err(Stop::All(why)) => return Err(self.stop(Stop::All(format!("{path}: {why}")))),
                 Err(Stop::Unfit | Stop::Enough) => return Ok(false),
+                Err(why) => return Err(self.stop(why, &path)),
                 // what is damaged after the end of a gzip file is not read
                 Ok(()) => if *filter == Filter::Gzip && !self.how.is_strict() && let Some(why) = damage.take() { _ = self.how.note(0, format!("{path}: {why}, after the end of the content")); }
             }
@@ -349,47 +362,45 @@ impl<T, W: Fn(&str) -> bool, P: FnMut(&DataFile) -> Result<T, Stop>, K: FnMut(Da
             Ok(read) => { self.data.note(&file.path); self.done = !(self.keep)(file, read); Ok(true) }
             Err(Stop::Unfit) => Ok(false),
             Err(Stop::Enough) => { self.done = true; Ok(true) }
-            Err(Stop::File(why)) => Err(self.stop(Stop::File(format!("{}: {why}", file.path)))),
-            Err(Stop::Place(why)) => Err(self.stop(Stop::Place(format!("{}: {why}", file.path)))),
-            Err(Stop::All(why)) => Err(self.stop(Stop::All(format!("{}: {why}", file.path)))),
+            Err(why) => Err(self.stop(why, &file.path)),
         }
     }
 
     /// `damage` says why the archive ends if it is one in a damaged archive.
-    fn archive(&mut self, path: &str, archive: &[u8], damage: Option<String>) -> Used {
+    fn archive(&mut self, path: &str, archive: &[u8], damage: Option<Error>) -> Used {
         let used = self.entries(path, archive, damage);
         if matches!(used, Err(Stop::Place(_))) { self.dead.push(path.into()); }
         used
     }
 
-    fn entries(&mut self, path: &str, archive: &[u8], damage: Option<String>) -> Used {
+    fn entries(&mut self, path: &str, archive: &[u8], damage: Option<Error>) -> Used {
         let mut all = All::default();
         let mut entries = if self.how.is_strict() { Archive::new(archive) } else { Archive::like_java(archive) }.peekable();
         while let Some(entry) = entries.next() {
-            let entry = entry.map_err(|e| self.stop(Stop::Place(format!("{path}: {e}"))))?;
-            let at = format!("{path}!/{}", entry.name);
+            let entry = entry.map_err(|e| self.stop(Stop::Place(Error::unchecked(e)), path))?;
+            let (at, damage) = (format!("{path}!/{}", entry.name), entry.damage.map(Error::unchecked));
             if entry.two_sizes { _ = self.how.note(0, format!("{at}: two sizes")); }
             let name = entry.name.rsplit('/').next().unwrap_or_default();
             if !entry.name.ends_with('/') && !self.done {
-                let used = if is_archive(name) { self.archive(&at, &entry.content, entry.damage.clone()) } else {
-                    let ending = match (&entry.damage, entries.peek()) { (Some(why), _) => Ending::Cut(why.clone()), (None, Some(Err(why))) => Ending::Next(format!("{path}: {why}")), _ => Ending::Fine };
+                let used = if is_archive(name) { self.archive(&at, &entry.content, damage.clone()) } else {
+                    let ending = match (&damage, entries.peek()) { (Some(why), _) => Ending::Cut(why.clone()), (None, Some(Err(why))) => Ending::Next(Error::unchecked(format!("{path}: {why}"))), _ => Ending::Fine };
                     let next = matches!(ending, Ending::Next(_));
-                    let used = self.file(name, at.clone(), || Ok((entry.content, entry.damage.clone())), ending);
+                    let used = self.file(name, at.clone(), || Ok((entry.content, damage.clone())), ending);
                     if next && matches!(used, Err(Stop::File(_))) { all.add(used)?; break; }
                     used
                 };
                 all.add(used)?;
             }
-            if let Some(why) = entry.damage { return Err(self.stop(Stop::Place(format!("{at}: {why}")))); }
+            if let Some(why) = damage { return Err(self.stop(Stop::Place(why), &at)); }
         }
-        if let Some(why) = damage { return Err(self.stop(Stop::Place(format!("{path}: {why}")))); }
+        if let Some(why) = damage { return Err(self.stop(Stop::Place(why), path)); }
         all.used()
     }
 }
 
 /// What came of several files: an error only if none was used.
 #[derive(Default)]
-struct All { used: bool, last: Option<String> }
+struct All { used: bool, last: Option<Error> }
 
 impl All {
     fn add(&mut self, used: Used) -> Result<(), Stop> {
@@ -420,11 +431,11 @@ impl Filter {
     fn apply(self, file: &[u8], out: &mut Vec<u8>, damaged: bool, how: &mut Reading, parts: &mut bool) -> Result<(), Stop> {
         *parts = self != Self::Unix;
         match self {
-            Self::Gzip => gunzip_into(file, out).map_err(|(why, whole)| { *parts = !whole; Stop::Place(why) }),
+            Self::Gzip => gunzip_into(file, out).map_err(|(why, whole)| { *parts = !whole; Stop::Place(Error::unchecked(why)) }),
             Self::Unix => uncompress_into(file, out, how).map_err(match file { _ if damaged && file.len() < 3 => Stop::Place, [0x1F, 0x9D] => Stop::All, [0x1F, 0x9D, settings, ..] if settings & 0x1F > MOST_BITS => Stop::All, [0x1F, 0x9D, ..] => Stop::Place, _ => Stop::File }),
             Self::Given(_) => unreachable!("filters of the user are applied where they are known"),
             Self::Hatanaka => {
-                let text = uncompress_or_fault(&String::from_utf8_lossy(file), how).map_err(|(why, fault)| (if fault == Fault::Java { Stop::All } else if damaged && fault == Fault::End { Stop::Place } else { Stop::File })(why.to_string()))?;
+                let text = uncompress_or_fault(&String::from_utf8_lossy(file), how).map_err(|(why, fault)| if fault == Fault::Java { Stop::All(why) } else if damaged && fault == Fault::End { Stop::Place(why) } else { Stop::File(why) })?;
                 *out = text.into_bytes();
                 Ok(())
             }
@@ -441,7 +452,7 @@ impl Filter {
 
 fn file_name(path: &Path) -> String { path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()) }
 
-fn content(path: &Path) -> Outcome<Vec<u8>> { fs::read(path).map_err(|e| format!("{}: {e}", path.display())) }
+fn content(path: &Path) -> Outcome<Vec<u8>> { fs::read(path).map_err(|e| Error::unchecked(format!("{}: {e}", path.display()))) }
 
 /// Compares a name with a pattern: `?` is a letter, a digit or _, `#` a digit, `*` a letter from a to x or 0.
 fn fits(name: &str, pattern: &str) -> bool {

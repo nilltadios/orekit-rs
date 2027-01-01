@@ -1,4 +1,5 @@
 use super::{ClockScale, Date, DateTime, Epoch, SatelliteClock, TimeOffset, JULIAN_CENTURY, JULIAN_DAY};
+use crate::errors::Error;
 use crate::math::fast;
 use crate::reading::Reading;
 
@@ -63,15 +64,15 @@ const DRIFT: [(i32, i32, i32, i64, i64); 13] = [
 
 impl Utc {
     /// Builds the history from its parts in order. The drift until 1972 is added if they begin later.
-    pub(super) fn from_models(models: &[Model], how: &mut Reading) -> Result<Self, String> {
-        let leaps = Self::link(models).ok_or_else(|| how.end(0, "an offset is too large"))?;
+    pub(super) fn from_models(models: &[Model], how: &mut Reading) -> Result<Self, Error> {
+        let leaps = Self::link(models).map_err(|e| how.stop(e))?;
         let ordered = leaps.is_sorted_by(|a, b| is_before(a.date, b.date) && a.date.0 != b.date.0);
-        if !ordered { how.must(0, "the leap seconds are not in order")?; }
+        if !ordered { how.lost(0, "the leap seconds are not in order")?; }
         Ok(Self { leaps, ordered })
     }
 
-    /// The leaps between the parts, or nothing if an offset is too large to calculate with.
-    fn link(models: &[Model]) -> Option<Vec<Leap>> {
+    /// The leaps between the parts, or an error if an offset is too large to calculate with.
+    fn link(models: &[Model]) -> Result<Vec<Leap>, Error> {
         let mut leaps: Vec<Leap> = Vec::with_capacity(models.len());
         let drift = DRIFT.iter().map(|&(year, month, mjd_ref, millionths, slope)| {
             (Date { year, month, day: 1 }, mjd_ref, TimeOffset::new(0, millionths * 1_000_000_000_000), slope)
@@ -89,7 +90,7 @@ impl Utc {
             leaps.push(Leap { date: start, validity_start: start.shifted_exact(leap), mjd, leap, offset, mjd_ref, slope,
                 reference: tai_midnight(mjd_ref).shifted_exact(offset) });
         }
-        Some(leaps)
+        Ok(leaps)
     }
 
     pub fn leaps(&self) -> &[Leap] { &self.leaps }

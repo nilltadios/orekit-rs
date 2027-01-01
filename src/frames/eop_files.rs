@@ -4,8 +4,9 @@ use super::eop::{finals, Eop, EopEntry, EopKind};
 use super::eop_c04;
 use super::realizations::{ItrfVersion, ItrfVersions};
 use crate::ccsds::{Event, Reader};
+use crate::errors::{Error, Hipparchus, Orekit, Part as Of};
 use crate::gnss::{header::as_java, sinex::Sinex};
-use crate::time::{Date, DateTime, Scale, TimeOffset, Utc, JULIAN_DAY};
+use crate::time::{parse_month, unexpected_end, Date, DateTime, Scale, TimeOffset, Utc, JULIAN_DAY};
 use crate::gnss::Lines;
 use crate::pattern::{glued, matched, Part::{self, *}};
 use crate::reading::Reading;
@@ -15,7 +16,7 @@ use std::rc::Rc;
 const MILLI: f64 = 1.0e-3;
 const BLANK: [char; 2] = [' ', '\t'];
 
-type Outcome<T = ()> = Result<T, String>;
+type Outcome<T = ()> = Result<T, Error>;
 /// Lines with their numbers.
 type Rows<'a> = std::iter::Zip<std::ops::RangeFrom<usize>, Lines<'a>>;
 
@@ -60,7 +61,7 @@ impl Eop {
             let mut own = how.another();
             let read = days.add(format, name, text, &mut own);
             how.take(own, name);
-            read.map_err(|e| format!("{name}: {e}"))?;
+            read.map_err(|e| e.of_file(name))?;
         }
         days.finish(tides)
     }
@@ -73,10 +74,10 @@ impl Eop {
     pub fn read_sinex(file: &Sinex, conventions: Conventions, tides: bool, itrf: ItrfVersion, how: &mut Reading) -> Outcome<Self> {
         let mut found: Vec<_> = file.orientation.iter().collect();
         found.sort_by_key(|o| o.date);
-        let first = *found.first().ok_or("the file has no Earth orientation")?;
-        let (start, end) = file.header.start.zip(file.header.end).filter(|h| h.1.is_finite()).ok_or("the file does not say what time it covers")?;
+        let first = *found.first().ok_or_else(|| Error::unchecked("the file has no Earth orientation"))?;
+        let (start, end) = file.header.start.zip(file.header.end).filter(|h| h.1.is_finite()).ok_or_else(|| Error::unchecked("the file does not say what time it covers"))?;
         let near = |i: i64| [start.shifted_exact(TimeOffset::new(i, 0)), end.shifted_exact(if i == 0 { TimeOffset::new(0, -1) } else { TimeOffset::new(-i, 0) })];
-        if found.iter().any(|o| o.values[..4].iter().any(|v| v.is_nan())) { how.must(0, "the pole, the length of day or UT1-UTC is missing")?; }
+        if found.iter().any(|o| o.values[..4].iter().any(|v| v.is_nan())) { how.lost(0, "the pole, the length of day or UT1-UTC is missing")?; }
         let ends = (0..5).flat_map(near).map(|date| (date, first.values));
         let mut entries = found.iter().map(|o| (o.date, o.values)).chain(ends).map(|(date, values)| {
             let [x, y, lod, ut1_utc, psi, epsilon, dx, dy] = values.map(|v| if v.is_nan() { 0.0 } else { v });
@@ -110,7 +111,7 @@ impl<'a> Days<'a> {
     /// Reads a file. After an error, none of its days are there.
     pub fn add(&mut self, format: EopFormat, name: &str, text: &str, how: &mut Reading) -> Outcome {
         let start = self.days.len();
-        let mut file = File { name: name.into(), all: self };
+        let mut file = File { name: name.into(), text, all: self };
         let read = match format {
             EopFormat::BulletinA => file.bulletin_a(text, how),
             EopFormat::BulletinB => file.bulletin_b(text, how),
@@ -133,12 +134,12 @@ impl<'a> Days<'a> {
         self.days.sort_by_key(|p| p.entry.date);
         let mut wrong = None;
         self.days.dedup_by(|next, day| day.entry.date == next.entry.date && { if day.mjd != next.mjd { wrong.get_or_insert([day.mjd, next.mjd]); } day.merge(next); true });
-        if let Some([a, b]) = wrong { return Err(format!("the days {a} and {b} are at the same date")); }
+        if let Some([a, b]) = wrong { return Err(Error::new(Orekit::IncompatibleEarthOrientationParameters, [a, b].map(|d| Date::from_mjd(d).to_string().into()))); }
         Eop::new(self.days.into_iter().map(|p| p.entry).collect(), self.conventions, tides)
     }
 }
 
-struct File<'a, 'b> { name: Rc<str>, all: &'b mut Days<'a> }
+struct File<'a, 'b> { name: Rc<str>, text: &'b str, all: &'b mut Days<'a> }
 
 impl File<'_, '_> {
     /// A day without any values.
@@ -181,7 +182,6 @@ const TABLES: [(&str, Group, bool); 7] = [
 ];
 
 const MONTHS: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-const LONG: [&str; 12] = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"];
 
 /// Lines of a table, which begin with some parts, then the modified Julian day and `n` numbers.
 fn numbers(start: impl IntoIterator<Item = Part>, n: usize) -> Vec<Part> {
@@ -194,15 +194,22 @@ fn with_date(indented: bool, n: usize) -> Vec<Part> { numbers([Blanks(indented a
 /// Those of a Bulletin A.
 pub(crate) fn dated(n: usize) -> Vec<Part> { with_date(true, n) }
 
+/// Java has an exception of its own for a whole number that it cannot read, which ends the search for files.
+fn whole(text: &str, n: usize, how: &mut Reading) -> Outcome<i32> { text.parse().map_err(|_| how.stop(Error::unchecked(format!("line {n}: {text} for a whole number")))) }
+
+/// For a day that has this modified Julian day in the file, but another date.
+#[cold]
+fn inconsistent([year, month, day]: [i32; 3], mjd: i32, how: &mut Reading) -> Error { how.wrong(Error::new(Orekit::InconsistentDatesInIersFile, [Of::File, year.into(), month.into(), day.into(), mjd.into()])) }
+
 fn values(words: &[&str]) -> Vec<f64> { words.iter().map(|w| w.parse().unwrap_or(f64::NAN)).collect() }
 
 /// Date, modified Julian day and values of a line that matches a pattern of [`with_date`].
 fn date_and_day(pattern: &[Part], line: &str, n: usize, how: &mut Reading) -> Outcome<Option<([i32; 3], i32, Vec<f64>)>> {
     let Some(words) = matched(pattern, line) else { return Ok(None) };
-    if glued(&words[..3]) { how.must(n, format!("the parts of a date are not separated: {line}"))?; }
-    let mut whole = [0; 4];
-    for (d, w) in whole.iter_mut().zip(&words) { *d = w.parse().map_err(|_| how.end(n, format!("wrong date: {line}")))?; }
-    let [year, month, day, mjd] = whole;
+    if glued(&words[..3]) { how.lost(n, format!("the parts of a date are not separated: {line}"))?; }
+    let mut date = [0; 4];
+    for (d, w) in date.iter_mut().zip(&words) { *d = whole(w, n, how)?; }
+    let [year, month, day, mjd] = date;
     Ok(Some(([year, month, day], mjd, values(&words[4..]))))
 }
 
@@ -210,7 +217,7 @@ fn date_and_day(pattern: &[Part], line: &str, n: usize, how: &mut Reading) -> Ou
 pub(crate) fn row(pattern: &[Part], line: &str, n: usize, how: &mut Reading) -> Outcome<Option<(i32, Vec<f64>)>> {
     let Some((date, mjd, values)) = date_and_day(pattern, line, n, how)? else { return Ok(None) };
     let Date { year, month, day } = Date::from_mjd(mjd);
-    if (year % 100, month, day) != (date[0] % 100, date[1], date[2]) { return Err(format!("line {n}: day {mjd} has the date {date:?}")); }
+    if (year % 100, month, day) != (date[0] % 100, date[1], date[2]) { return Err(inconsistent(date, mjd, how)); }
     Ok(Some((mjd, values)))
 }
 
@@ -222,11 +229,11 @@ impl File<'_, '_> {
             let Some(k) = table(line).filter(|&k| !seen[k]) else { continue };
             seen[k] = true;
             // the date is that of the file before, if there is one
-            if !published { how.must(n, "a table comes before the date of publication")?; }
+            if !published { how.lost(n, "a table comes before the date of publication")?; }
             self.table(&mut lines, k, &seen, how)?;
         }
         let [rapid, _, predicted, nutation, nutation_final, offsets, offsets_final] = seen;
-        if rapid && predicted && nutation == offsets && nutation_final == offsets_final { Ok(()) } else { Err("a table is missing".into()) }
+        if rapid && predicted && nutation == offsets && nutation_final == offsets_final { Ok(()) } else { Err(Error::new(Orekit::NotASupportedIersDataFile, [Of::File])) }
     }
 
     fn table(&mut self, lines: &mut Rows, k: usize, seen: &[bool; 7], how: &mut Reading) -> Outcome {
@@ -239,7 +246,7 @@ impl File<'_, '_> {
             let Some((mjd, values)) = row else {
                 if self.all.days.len() == start { continue; }
                 // Orekit skips that table
-                if table(line).is_some_and(|k| !seen[k]) { how.must(n, "there is no line between two tables")?; }
+                if table(line).is_some_and(|k| !seen[k]) { how.lost(n, "there is no line between two tables")?; }
                 return Ok(());
             };
             let mut entry = self.day(Date::from_mjd(mjd), self.all.versions.of_file(&self.name)(mjd));
@@ -256,29 +263,22 @@ impl File<'_, '_> {
             }
             self.all.days.push(Values { mjd, entry, from });
         }
-        if self.all.days.len() == start { Err("the last table is empty".into()) } else { Ok(()) }
+        if self.all.days.len() == start { Err(self.end()) } else { Ok(()) }
     }
 
     /// Finds the date of publication of a Bulletin A, and checks that volume and number belong to it.
     fn publication(&mut self, lines: &mut Rows, how: &mut Reading) -> Outcome {
         const ANY: usize = usize::MAX;
         let pattern = [Blanks(1), Whole, Blanks(1), Letters(1, ANY), Blanks(0), Whole, Blanks(0), Text("Vol."), Blanks(1), Letters(1, ANY), Blanks(0), Text("No."), Blanks(0), Whole, Blanks(0)];
-        let Some((n, line, words)) = lines.find_map(|(n, line)| Some((n, line, matched(&pattern, line)?))) else { return Ok(()) };
-        let wrong = |how: &mut Reading| how.end(n, format!("wrong date: {line}"));
-        let (Ok(day), Ok(year), Ok(week)) = (words[0].parse::<i32>(), words[2].parse::<i32>(), words[4].parse::<i32>()) else { return Err(wrong(how)) };
-        let date = Date::new(year, month(words[1], n, how)?, day).ok().ok_or_else(|| wrong(how))?;
+        let Some((n, words)) = lines.find_map(|(n, line)| Some((n, matched(&pattern, line)?))) else { return Ok(()) };
+        let (year, month) = (whole(words[2], n, how)?, parse_month(words[1]).map_err(|e| how.stop(e))?);
+        let date = Date::new(year, month, whole(words[0], n, how)?).map_err(|e| how.stop(e))?;
         self.all.published = self.origin(date.mjd());
-        let volume = words[3].to_ascii_uppercase();
-        if roman(year - 1987) != volume {
-            let other = format!("the volume does not belong to the year: {line}");
-            return Err(if volume.bytes().all(|b| b"IVXLCDM".contains(&b)) { format!("line {n}: {other}") } else { how.end(n, other) });
-        }
-        // the week belongs to the year of its Thursday
-        let monday = date.mjd() - (date.mjd() + 2).rem_euclid(7);
-        let first = |mjd: i32| Date::new(Date::from_mjd(mjd).year, 1, 1).ok().map_or(0, Date::mjd);
-        let (of_thursday, new_year) = ((monday + 3 - first(monday + 3)) / 7 + 1, first(date.mjd()));
-        let shifted = (new_year + 2).rem_euclid(7) == 3 && week == of_thursday - 1 || of_thursday == 1 && week == 53;
-        if week == of_thursday || shifted { Ok(()) } else { Err(format!("line {n}: the number does not belong to the week: {line}")) }
+        let wrong = || Error::new(Orekit::UnexpectedDataAtLineInFile, [n.into(), Of::File]);
+        if roman(&words[3].to_ascii_uppercase()).map_err(|e| how.stop(e))? != year.wrapping_sub(1987) { return Err(how.wrong(wrong())); }
+        let (number, week) = (whole(words[4], n, how)?, date.week());
+        let shifted = Date::new(year, 1, 1).is_ok_and(|d| d.day_of_week() == 4) && number == week - 1 || week == 1 && number == 53;
+        if number == week || shifted { Ok(()) } else { Err(how.wrong(wrong())) }
     }
 }
 
@@ -292,25 +292,17 @@ fn is_bulletin_a(line: &str) -> bool {
     line.starts_with(BLANK) && title.is_some_and(|t| t.trim_matches(' ') == "I E R S   B U L L E T I N - A")
 }
 
-/// The number of a month from its name or the first three letters of it.
-fn month(name: &str, line: usize, how: &mut Reading) -> Outcome<i32> {
-    let name = name.to_ascii_uppercase();
-    MONTHS.iter().zip(LONG).position(|(short, long)| *short == name || long == name).map(|m| m as i32 + 1).ok_or_else(|| how.end(line, format!("unknown month {name}")))
-}
-
-/// Up to the 11th century, as nobody writes them like that later.
-fn roman(mut n: i32) -> String {
-    let mut out = String::new();
-    if n > 1000 { return out; }
-    for (value, letters) in [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")] {
-        while n >= value { out += letters; n -= value; }
+/// The value of a Roman numeral. As in Java, each letter may follow itself as often as it likes.
+fn roman(text: &str) -> Outcome<i32> {
+    let (mut rest, mut value) = (text, 0);
+    for (one, letters) in [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")] {
+        while let Some(after) = rest.strip_prefix(letters) {
+            (rest, value) = (after, value + one);
+            if letters.len() > 1 { break; }
+        }
     }
-    out
-}
-
-/// Skips lines up to the first that `find` accepts.
-fn seek<'a, T>(lines: &mut Rows<'a>, mut find: impl FnMut(&'a str) -> Option<T>) -> Outcome<(usize, T)> {
-    lines.find_map(|(n, line)| Some((n, find(line)?))).ok_or_else(|| "unexpected end of the file".into())
+    if !rest.is_empty() || text.is_empty() { return Err(Error::new(Hipparchus::InvalidRomanNumeral, [text.into()])); }
+    if value < 4000 { Ok(value) } else { Err(Error::new(Hipparchus::RomanNumeralRange, [value.into()])) }
 }
 
 /// What follows the number of a section and " - ", if it begins with three words in capitals.
@@ -329,14 +321,20 @@ fn starts_final_values(line: &str) -> bool { ["Final values", "Final Bulletin B 
 fn ends_final_values(line: &str) -> bool { title(line).starts_with("Preliminary extension") }
 
 impl File<'_, '_> {
+    /// The error of a file that ends too early.
+    #[cold]
+    fn end(&self) -> Error { unexpected_end(Lines(self.text).count()) }
+
+    /// Skips lines up to the first that `find` accepts.
+    fn seek<'l, T>(&self, lines: &mut Rows<'l>, mut find: impl FnMut(&'l str) -> Option<T>) -> Outcome<(usize, T)> { lines.find_map(|(n, line)| Some((n, find(line)?))).ok_or_else(|| self.end()) }
+
     fn bulletin_b(&mut self, text: &str, how: &mut Reading) -> Outcome {
         let mut lines = (1..).zip(Lines(text));
         let date = [Blanks(0), Digits(1, 2), Text(" "), Letters(3, 9), Text(" "), Digits(4, 4)];
-        let (n, words) = seek(&mut lines, |line| matched(&date, line.trim_end_matches(' ')))?;
+        let (_, words) = self.seek(&mut lines, |line| matched(&date, line.trim_end_matches(' ')))?;
         let (day, name, year) = (words[0], words[1], words[2]);
-        let month = month(&name[..3], n, how)?;
-        let published = Date::new(year.parse().unwrap_or(0), month, day.parse().unwrap_or(0)).ok().ok_or_else(|| how.end(n, "wrong date of publication"))?.mjd();
-        let (_, old) = seek(&mut lines, |line| section(line, '1').map(|title| title.starts_with("EARTH ")))?;
+        let published = parse_month(&name[..3]).and_then(|month| Date::new(year.parse().unwrap_or(0), month, day.parse().unwrap_or(0))).map_err(|e| how.stop(e))?.mjd();
+        let (_, old) = self.seek(&mut lines, |line| section(line, '1').map(|title| title.starts_with("EARTH ")))?;
         if old { self.smoothed(&mut lines, published, how) } else { self.final_values(&mut lines, published, how) }
     }
 
@@ -344,16 +342,16 @@ impl File<'_, '_> {
     fn smoothed(&mut self, lines: &mut Rows, published: i32, how: &mut Reading) -> Outcome {
         let pattern = |n| numbers([Blanks(1), Word(&MONTHS), Blanks(0), Whole], n);
         let read = |pattern: &[Part], line: &str| matched(pattern, line).and_then(|words| Some((words[2].parse::<i32>().ok()?, values(&words[3..]))));
-        seek(lines, |l| starts_final_values(l).then_some(()))?;
+        self.seek(lines, |l| starts_final_values(l).then_some(()))?;
         let (of_first, of_second) = (pattern(6), pattern(7));
         let mut days: Option<(i32, i32)> = None;
         let end = loop {
-            let (n, l) = lines.next().ok_or("unexpected end of the file")?;
+            let (n, l) = lines.next().ok_or_else(|| self.end())?;
             if let Some((mjd, _)) = read(&of_first, l) { days = Some(days.map_or((mjd, mjd), |(a, b)| (a.min(mjd), b.max(mjd)))); }
             else if ends_final_values(l) && !starts_final_values(l) { break n; }
         };
-        if days.is_none() { how.must(end, "there are no final values")?; }
-        let (n, offsets) = seek(lines, |l| {
+        if days.is_none() { how.lost(end, "there are no final values")?; }
+        let (n, offsets) = self.seek(lines, |l| {
             let title = section(l, '2').filter(|t| t.starts_with("SMOOTHED "))?;
             let (nutation, offsets) = (title.rfind("DPSI, DEPSILON"), title.rfind("dX, dY"));
             nutation.max(offsets).map(|_| offsets > nutation)
@@ -370,32 +368,32 @@ impl File<'_, '_> {
             self.add(mjd, published, entry, if offsets { Group::Offsets } else { Group::Nutation }, [v[5], v[6]].map(|v| MILLI * ARC_SECOND * v));
             if mjd >= last { how.enough(); return Ok(()); }
         }
-        how.must(at, "final values are missing")
+        how.lost(at, "final values are missing")
     }
 
     /// The layout since 2010: the length of day comes in a table of its own.
     fn final_values(&mut self, lines: &mut Rows, published: i32, how: &mut Reading) -> Outcome {
-        seek(lines, |l| starts_final_values(l).then_some(()))?;
+        self.seek(lines, |l| starts_final_values(l).then_some(()))?;
         let (pattern, mut at) = (with_date(false, 10), 0);
         let mut days = BTreeMap::new();
         for (n, l) in lines.by_ref() {
             at = n;
             if let Some((date, mjd, values)) = date_and_day(&pattern, l, n, how)? {
-                let known = Date::new(date[0], date[1], date[2]).ok().ok_or_else(|| how.end(n, format!("wrong date: {l}")))?;
-                if known.mjd() != mjd { return Err(format!("line {n}: day {mjd} has the date {date:?}")); }
+                let known = Date::new(date[0], date[1], date[2]).map_err(|e| how.stop(e))?;
+                if known.mjd() != mjd { return Err(inconsistent(date, mjd, how)); }
                 days.insert(mjd, (values, f64::NAN));
             } else if ends_final_values(l) { break; }
         }
-        if days.is_empty() { how.must(at, "there are no final values")?; }
-        seek(lines, |l| section(l, '3').map(|_| ()))?;
+        if days.is_empty() { how.lost(at, "there are no final values")?; }
+        self.seek(lines, |l| section(l, '3').map(|_| ()))?;
         let Some((&first, &last)) = days.keys().next().zip(days.keys().last()) else { return Ok(()) };
         let pattern = with_date(false, 4);
         for (n, l) in lines {
             let Some(words) = matched(&pattern, l) else { continue };
             let (mjd, v) = (words[3].parse().unwrap_or(0), values(&words[4..5]));
             if mjd < first { continue; }
-            if glued(&words[..3]) { how.must(n, format!("the parts of a date are not separated: {l}"))?; }
-            days.get_mut(&mjd).ok_or_else(|| format!("line {n}: day {mjd} has a length but no other values"))?.1 = MILLI * v[0];
+            if glued(&words[..3]) { how.lost(n, format!("the parts of a date are not separated: {l}"))?; }
+            days.get_mut(&mjd).ok_or_else(|| how.wrong(no_values()))?.1 = MILLI * v[0];
             if mjd >= last { how.enough(); break; }
         }
         let (versions, name) = (self.all.versions, self.name.clone());
@@ -404,12 +402,16 @@ impl File<'_, '_> {
             let mas = |v: f64| MILLI * ARC_SECOND * v;
             let entry = EopEntry { x: mas(v[0]), y: mas(v[1]), ut1_utc: MILLI * v[2], lod, kind: EopKind::Final, ..self.day(Date::from_mjd(mjd), itrf(mjd)) };
             let offsets = [mas(v[3]), mas(v[4])];
-            if (entry.ut1_utc + lod + entry.x + entry.y + offsets[0] + offsets[1]).is_nan() { return Err(format!("day {mjd} has no length")); }
+            if (entry.ut1_utc + lod + entry.x + entry.y + offsets[0] + offsets[1]).is_nan() { return Err(no_values()); }
             self.add(mjd, published, entry, Group::Offsets, offsets);
         }
         Ok(())
     }
 }
+
+/// For a day of a Bulletin B that is only in one of its tables.
+#[cold]
+fn no_values() -> Error { Error::new(Orekit::UnexpectedFileFormatErrorForLoader, [Of::File, "BulletinBFilesLoader".into()]) }
 
 /// Units of the XML and CSV files, in the order of `NAMES`.
 const NAMES: [&str; 9] = ["LOD", "X", "Y", "x_rate", "y_rate", "dPsi", "dEpsilon", "dX", "dY"];
@@ -436,12 +438,12 @@ enum Content { Unknown, Daily, Final }
 
 impl File<'_, '_> {
     fn xml(&mut self, text: &str, how: &mut Reading) -> Outcome {
-        let mut reader = Reader::new(text).map_err(|e| e.to_string())?;
+        let mut reader = Reader::new(text)?;
         // values of Bulletin A do not replace those that are there already
         let (mut content, mut rapid, mut day, mut buffer, mut misread) = (Content::Unknown, false, Day::NOTHING, String::new(), Vec::new());
         let (versions, file) = (self.all.versions, self.name.clone());
         let mut itrf = versions.of_file(&file);
-        while let Some(event) = reader.next().map_err(|e| e.to_string())? {
+        while let Some(event) = reader.next()? {
             match event {
                 Event::Text(t) => buffer += &t,
                 Event::Start { name, attributes } => {
@@ -467,15 +469,15 @@ impl File<'_, '_> {
                 Event::End(name) => {
                     if WORDS.contains(&buffer.as_str()) && unit(name).is_some_and(|u| u != buffer) && !misread.contains(&name) {
                         misread.push(name);
-                        how.must(reader.line(), format!("{name} in {buffer}, which Orekit misreads"))?;
+                        how.lost(reader.line(), format!("{name} in {buffer}, which Orekit misreads"))?;
                     }
                     match (content, name) {
                         (Content::Unknown, _) => {}
                         (Content::Daily, "dataEOP") | (Content::Final, "EOPSet") => self.end_day(&day, content == Content::Final, &mut itrf, &reader, how)?,
                         (Content::Daily, "pole" | "UT" | "nutation") | (Content::Final, "bulletinA") => rapid = false,
                         _ if buffer.is_empty() => {}
-                        (Content::Final, "date") if buffer.trim_end_matches('-').split('-').count() != 3 => how.must(reader.line(), "a date that is not one")?,
-                        _ => day.set(name, &buffer, content == Content::Final, rapid).ok_or_else(|| how.end(reader.line(), format!("wrong value of {name}")))?,
+                        (Content::Final, "date") if buffer.trim_end_matches('-').split('-').count() != 3 => how.lost(reader.line(), "a date that is not one")?,
+                        _ => day.set(name, &buffer, content == Content::Final, rapid).map_err(|e| how.stop(e))?,
                     }
                 }
             }
@@ -484,14 +486,13 @@ impl File<'_, '_> {
     }
 
     fn end_day(&mut self, day: &Day, with_rates: bool, itrf: &mut impl FnMut(i32) -> ItrfVersion, reader: &Reader, how: &mut Reading) -> Outcome {
-        const WRONG: &str = "a day without or with inconsistent dates";
-        let Some(date) = day.date else { return Err(how.end(reader.line(), WRONG)) };
-        if date.mjd() != day.mjd { return Err(format!("line {}: {WRONG}", reader.line())); }
+        let date = day.date.ok_or_else(|| how.stop(no_date()))?;
+        if date.mjd() != day.mjd { return Err(inconsistent([date.year, date.month, date.day], day.mjd, how)); }
         let [lod, x, y, x_rate, y_rate, dd_psi, dd_epsilon, dx, dy] = day.values;
         if day.ut1_utc.is_nan() || x.is_nan() || y.is_nan() { return Ok(()); }
-        let Some(at) = day.at else { return Err(how.end(reader.line(), WRONG)) };
-        if at != date { how.must(reader.line(), "the number of the day comes before its date")?; }
-        if !day.started { how.must(reader.line(), "a day outside of a time series")?; }
+        let at = day.at.ok_or_else(|| how.stop(no_date()))?;
+        if at != date { how.lost(reader.line(), "the number of the day comes before its date")?; }
+        if !day.started { how.lost(reader.line(), "a day outside of a time series")?; }
         // Orekit does not use the rates of daily files
         let [x_rate, y_rate] = if with_rates { [x_rate, y_rate] } else { [f64::NAN; 2] };
         let entry = EopEntry { ut1_utc: day.ut1_utc, lod, x, y, x_rate, y_rate, ..self.day(at, itrf(day.mjd)) };
@@ -501,29 +502,34 @@ impl File<'_, '_> {
     }
 }
 
+#[cold]
+fn no_date() -> Error { Error::unchecked("a day without a date") }
+
 impl Day {
-    /// Takes the text of an element, or returns nothing if it is wrong.
-    fn set(&mut self, name: &str, text: &str, finals: bool, rapid: bool) -> Option<()> {
-        let whole = || text.parse::<i32>().ok();
+    /// Takes the text of an element.
+    fn set(&mut self, name: &str, text: &str, finals: bool, rapid: bool) -> Outcome {
+        let whole = |text: &str| text.parse::<i32>().map_err(|_| Error::unchecked(format!("{text} for a whole number in {name}")));
+        let date = self.date.ok_or_else(no_date);
         match name {
-            "dateYear" if !finals => self.date = Some(Date::new(whole()?, 1, 1).ok()?),
-            "dateMonth" if !finals => self.date = Some(Date::new(self.date?.year, whole()?, 1).ok()?),
-            "dateDay" if !finals => self.date = Some(Date::new(self.date?.year, self.date?.month, whole()?).ok()?),
+            "dateYear" if !finals => self.date = Some(Date::new(whole(text)?, 1, 1)?),
+            "dateMonth" if !finals => self.date = Some(Date::new(date?.year, whole(text)?, 1)?),
+            "dateDay" if !finals => { let Date { year, month, .. } = date?; self.date = Some(Date::new(year, month, whole(text)?)?); }
             "date" if finals => {
-                let mut parts = text.split('-').map(|p| p.parse().ok());
-                self.date = Some(Date::new(parts.next()??, parts.next()??, parts.next()??).ok()?);
+                let mut parts = text.split('-').map(whole);
+                let mut next = || parts.next().unwrap_or_else(|| whole(""));
+                self.date = Some(Date::new(next()?, next()?, next()?)?);
             }
-            "MJD" => (self.mjd, self.at) = (whole()?, Some(self.date?)),
+            "MJD" => (self.mjd, self.at) = (whole(text)?, Some(date?)),
             _ => {
                 let (place, unit) = match NAMES.iter().position(|n| *n == name) {
                     Some(k) => (&mut self.values[k], UNITS[k]),
                     None if name == if finals { "UT1_UTC" } else { "UT1-UTC" } => (&mut self.ut1_utc, 1.0),
-                    None => return Some(()),
+                    None => return Ok(()),
                 };
-                if !rapid || place.is_nan() { *place = as_java(text)? * unit; }
+                if !rapid || place.is_nan() { *place = as_java(text).ok_or_else(|| Error::unchecked(format!("{text} for a number in {name}")))? * unit; }
             }
         }
-        Some(())
+        Ok(())
     }
 }
 
@@ -531,17 +537,19 @@ impl File<'_, '_> {
     /// Orekit takes all values in seconds and arcseconds, although Bulletins A and B have thousandths of them.
     fn csv(&mut self, text: &str, how: &mut Reading) -> Outcome {
         let mut lines = (1..).zip(Lines(text));
-        let header: Vec<&str> = lines.next().map_or("", |l| l.1).split(';').collect();
+        let nothing = || Error::new(Orekit::NotASupportedIersDataFile, [Of::File]);
+        let first = lines.next().ok_or_else(nothing)?.1;
+        let header: Vec<&str> = first.split(';').collect();
         let column = |name: &str| header.iter().rposition(|h| *h == name);
-        let need = |name: &str| column(name).ok_or_else(|| format!("line 1: there is no column {name}"));
-        let days = [need("MJD")?, need("Year")?, need("Month")?, need("Day")?];
+        let mut need = |name: &str| column(name).ok_or_else(|| how.error(1, first));
+        let days = [need("Year")?, need("Month")?, need("Day")?, need("MJD")?];
         let columns = [need("x_pole")?, need("y_pole")?, need("UT1-UTC")?, need("LOD")?].map(Some);
         let (group, a, b) = if column("dX").is_some() { (Group::Offsets, "dX", "dY") } else { (Group::Nutation, "dPsi", "dEpsilon") };
         let mut offsets = [column(a), column(b)];
         if offsets.contains(&None) {
             // Orekit needs a pair, but then takes dX if it is there
             if column("dPsi").and(column("dEpsilon")).is_none() { need(a)?; need(b)?; }
-            how.must(1, "there is no column dY")?;
+            how.lost(1, "there is no column dY")?;
             offsets[1] = None;
         }
         let rates = [column("x_rate"), column("y_rate")];
@@ -551,22 +559,21 @@ impl File<'_, '_> {
         for (n, line) in lines {
             let fields: Vec<&str> = line.split(';').collect();
             let field = |i: usize| fields.get(i).copied().unwrap_or("");
-            let wrong = || format!("cannot read {line}");
-            let mut date = [0; 4];
-            for (d, i) in date.iter_mut().zip(days) { *d = field(i).parse().map_err(|_| how.end(n, wrong()))?; }
-            let mjd = date[0];
-            let known = Date::new(date[1], date[2], date[3]).ok().ok_or_else(|| how.end(n, wrong()))?;
-            if known.mjd() != mjd { return Err(format!("line {n}: {}", wrong())); }
-            let mut number = |i: Option<usize>, unit: f64| match i.map_or("", field) { "" => Ok(f64::NAN), t => as_java(t).map(|v| v * unit).ok_or_else(|| how.end(n, wrong())) };
+            let mut part = |i: usize| whole(field(days[i]), n, how);
+            let date = [part(0)?, part(1)?, part(2)?];
+            let known = Date::new(date[0], date[1], date[2]).map_err(|e| how.stop(e))?;
+            let mjd = whole(field(days[3]), n, how)?;
+            if known.mjd() != mjd { return Err(inconsistent(date, mjd, how)); }
+            let mut number = |i: Option<usize>, unit: f64| match i.map_or("", field) { "" => Ok(f64::NAN), t => as_java(t).map(|v| v * unit).ok_or_else(|| how.stop(Error::unchecked(format!("line {n}: {t} for a number")))) };
             let entry = EopEntry {
                 x: number(columns[0], ARC_SECOND)?, y: number(columns[1], ARC_SECOND)?, ut1_utc: number(columns[2], 1.0)?, lod: number(columns[3], 1.0)?,
                 x_rate: number(rates[0], ARC_SECOND * (1.0 / JULIAN_DAY))?, y_rate: number(rates[1], ARC_SECOND * (1.0 / JULIAN_DAY))?, ..self.day(known, itrf(mjd))
             };
             let offsets = [number(offsets[0], ARC_SECOND)?, number(offsets[1], ARC_SECOND)?];
             let large = entry.ut1_utc.abs() > 1.0 || group == Group::Offsets && offsets.iter().any(|o| o.abs() > 0.01 * ARC_SECOND);
-            if large && !std::mem::replace(&mut misread, true) { how.must(n, "values in thousandths of a second")?; }
+            if large && !std::mem::replace(&mut misread, true) { how.lost(n, "values in thousandths of a second")?; }
             self.add(mjd, mjd, entry, group, offsets);
         }
-        if self.all.days.len() == start { Err("there are no days".into()) } else { Ok(()) }
+        if self.all.days.len() == start { Err(nothing()) } else { Ok(()) }
     }
 }

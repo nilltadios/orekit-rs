@@ -1,5 +1,6 @@
 //! A gravity field file that has been read, up to a lower degree and order.
 use super::{index, GravityFile, Varying};
+use crate::errors::{Error, Orekit};
 
 /// Whether the coefficients of a gravity field contain the permanent tide.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -20,8 +21,9 @@ impl TideSystem {
 
 impl GravityFile {
     /// The coefficients of the file up to a degree and order, normalized or not. An error if the file has been read only up to lower ones.
-    pub(crate) fn limited(&self, degree: usize, order: usize, normalized: bool) -> Result<Self, String> {
-        if degree > self.degree || order > self.order { return Err(format!("the gravity field ends at degree {} and order {}", self.degree, self.order)); }
+    pub(crate) fn limited(&self, degree: usize, order: usize, normalized: bool) -> Result<Self, Error> {
+        if degree > self.degree { return Err(Error::new(Orekit::TooLargeDegreeForGravityField, [degree.into(), self.degree.into()])); }
+        if order > self.order { return Err(Error::new(Orekit::TooLargeOrderForGravityField, [order.into(), self.order.into()])); }
         let size = index(degree + 1, 0);
         let Varying { spans, containers, parts } = &self.varying;
         let mut varying = Varying { spans: spans.clone(), containers: containers.iter().map(|c| c[..size].to_vec()).collect(), parts: parts.clone() };

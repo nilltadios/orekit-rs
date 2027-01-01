@@ -1,5 +1,6 @@
 //! Where files come from, and the filters through which they go.
 use super::{content, file_name, Data, Filter, Outcome};
+use crate::errors::{Error, Orekit};
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -31,12 +32,12 @@ impl<P: Into<PathBuf>> From<P> for Source { fn from(path: P) -> Self { Self::Pat
 /// Something that makes another file of one before it is read, such as one that was compressed in a way of its own.
 ///
 /// ```
-/// use orekit_rs::data::{Data, FileFilter, Filters, Place, Source};
+/// use orekit_rs::{data::{Data, FileFilter, Filters, Place, Source}, errors::Error};
 /// /// Files that end with `.upper` are read in small letters.
 /// struct Small;
 /// impl FileFilter for Small {
 ///     fn name(&self, name: &str) -> Option<String> { name.strip_suffix(".upper").map(Into::into) }
-///     fn content(&self, content: Vec<u8>) -> Result<Vec<u8>, String> { Ok(content.to_ascii_lowercase()) }
+///     fn content(&self, content: Vec<u8>) -> Result<Vec<u8>, Error> { Ok(content.to_ascii_lowercase()) }
 /// }
 /// let place = Place::Files(vec![Source::Content { name: "a.txt.upper".into(), content: b"HELLO".as_slice().into() }]);
 /// let data = Data::with([place], Filters::default().and(Small));
@@ -47,7 +48,7 @@ pub trait FileFilter: Send + Sync {
     fn name(&self, name: &str) -> Option<String>;
 
     /// The content behind a content. After an error the rest of the place or archive is not read, as when a file cannot be uncompressed.
-    fn content(&self, content: Vec<u8>) -> Result<Vec<u8>, String>;
+    fn content(&self, content: Vec<u8>) -> Result<Vec<u8>, Error>;
 }
 
 /// Filters in the order in which they are tried. The first that is for a file makes another one of it, and then all are tried again, until none is for it.
@@ -78,11 +79,17 @@ impl Filters {
     pub(super) fn of(&self, name: &str) -> Outcome<(Vec<Filter>, String)> {
         let (mut filters, mut name) = (Vec::new(), name.to_string());
         while let Some((filter, plain)) = self.order.iter().find_map(|&f| Some((f, match f { Filter::Given(k) => self.given[k].name(&name)?, f => f.name(&name)? }))) {
-            if filters.len() == Self::MOST { return Err("the filters never end".into()); }
+            if filters.len() == Self::MOST { return Err(Error::refused("filters that never end")); }
             filters.push(filter);
             name = plain;
         }
         Ok((filters, name))
+    }
+
+    /// The name of a file before some of its filters, which is the one that they know.
+    #[cold]
+    pub(super) fn name_before(&self, name: &str, filters: usize) -> String {
+        (0..filters).fold(name.to_string(), |name, _| self.order.iter().find_map(|&f| match f { Filter::Given(k) => self.given[k].name(&name), f => f.name(&name) }).unwrap_or(name))
     }
 
     pub(super) fn apply(&self, given: usize, content: Vec<u8>) -> Outcome<Vec<u8>> { self.given[given].content(content) }
@@ -101,8 +108,8 @@ impl Data {
         let mut roots = Vec::new();
         for path in std::env::split_paths(paths).filter(|p| !p.as_os_str().is_empty()) {
             let is_archive = super::is_archive(&path.to_string_lossy());
-            if !path.exists() { return Err(format!("{} {} does not exist", if is_archive { "the archive" } else { "the folder" }, path.display())); }
-            if !path.is_dir() && !is_archive { return Err(format!("{} is neither a folder nor a ZIP archive", path.display())); }
+            if !path.exists() { return Err(Error::new(if is_archive { Orekit::UnableToFindFile } else { Orekit::DataRootDirectoryDoesNotExist }, [path.display().to_string().into()])); }
+            if !path.is_dir() && !is_archive { return Err(Error::new(Orekit::NeitherDirectoryNorZipOrJar, [path.display().to_string().into()])); }
             roots.push(path);
         }
         Ok(Self::new(roots))

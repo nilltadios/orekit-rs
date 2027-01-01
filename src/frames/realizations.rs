@@ -2,6 +2,7 @@
 use super::tables::HELMERT;
 use super::{Chain, FullTransform, Spin, StaticTransform, Transform};
 use crate::ccsds::Motion;
+use crate::errors::{Error, Orekit, Part};
 use crate::gnss::Lines;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::{Date, Epoch, TimeOffset};
@@ -16,9 +17,18 @@ impl ItrfVersion {
         (2008, Self::I2008), (2014, Self::I2014), (2020, Self::I2020)];
 
     /// From a year with two or four digits.
-    pub fn from_year(year: i32) -> Option<Self> {
-        let year = if year >= 100 { year } else if year > 87 { year + 1900 } else { year + 2000 };
-        Self::ALL.iter().find(|v| v.0 == year).map(|v| v.1)
+    pub fn from_year(year: i32) -> Result<Self, Error> {
+        let full = if year >= 100 { year } else if year > 87 { year + 1900 } else { year + 2000 };
+        Self::ALL.iter().find(|v| v.0 == full).map(|v| v.1).ok_or_else(|| Error::new(Orekit::NoSuchItrfFrame, [year.into()]))
+    }
+
+    /// From a name such as `ITRF-2014` or `itrf14`.
+    pub fn from_name(name: &str) -> Result<Self, Error> { Self::year_in(name).and_then(|year| Self::from_year(year).ok()).ok_or_else(|| Error::new(Orekit::NoSuchItrfFrame, [name.into()])) }
+
+    fn year_in(name: &str) -> Option<i32> {
+        let year = name.get(..4).filter(|p| p.eq_ignore_ascii_case("itrf")).and(name.get(4..))?;
+        let digits = year.strip_prefix(['-', '_', ' ']).unwrap_or(year);
+        Some(digits).filter(|d| (2..5).contains(&d.len()) && d.bytes().all(|c| c.is_ascii_digit()))?.parse().ok()
     }
 
     pub fn year(self) -> i32 { Self::ALL[self as usize].0 }
@@ -81,7 +91,7 @@ pub struct ItrfVersions(Vec<Validity>);
 struct Validity { prefix: String, days: std::ops::Range<i32>, version: ItrfVersion }
 
 impl ItrfVersions {
-    pub fn parse(text: &str) -> Result<Self, String> {
+    pub fn parse(text: &str) -> Result<Self, Error> {
         let mut all = Self::default();
         all.add(text)?;
         Ok(all)
@@ -90,7 +100,7 @@ impl ItrfVersions {
     pub(crate) fn is_empty(&self) -> bool { self.0.is_empty() }
 
     /// Adds the lines of a file, after an error only those before it.
-    pub(crate) fn add(&mut self, text: &str) -> Result<(), String> {
+    pub(crate) fn add(&mut self, text: &str) -> Result<(), Error> {
         let day = |s: &str, open: i32| -> Option<i32> {
             if s.bytes().all(|c| c == b'-') { return Some(open); }
             let parts: Vec<&str> = s.split('-').collect();
@@ -98,21 +108,22 @@ impl ItrfVersions {
             if [year, month, day].map(str::len) != [4, 2, 2] || parts.iter().any(|p| !p.bytes().all(|c| c.is_ascii_digit())) { return None; }
             Some(Date::new(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?).ok()?.mjd())
         };
-        let version = |s: &str| {
-            let year = s.get(..4).filter(|p| p.eq_ignore_ascii_case("itrf")).and(s.get(4..))?;
-            let digits = year.strip_prefix(['-', '_', ' ']).unwrap_or(year);
-            ItrfVersion::from_year(Some(digits).filter(|d| (2..5).contains(&d.len()) && d.bytes().all(|c| c.is_ascii_digit()))?.parse().ok()?)
-        };
-        let line = |l: &str| -> Option<Validity> {
+        // prefix, days and name of the version
+        let line = |l: &str| -> Option<(String, std::ops::Range<i32>, String)> {
             // the version may have a blank in it
             let mut rest = l;
             let [prefix, from, to] = std::array::from_fn(|_| { let (word, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, "")); rest = after.trim_start(); word });
-            if prefix.contains(['/', '\\']) || to.is_empty() { return None; }
-            Some(Validity { prefix: prefix.into(), days: day(from, i32::MIN)?..day(to, i32::MAX)?, version: version(rest)? })
+            if to.is_empty() { return None; }
+            ItrfVersion::year_in(rest)?;
+            Some((prefix.into(), day(from, i32::MIN)?..day(to, i32::MAX)?, rest.into()))
         };
-        for (n, l) in (1..).zip(Lines(text)) {
+        for (n, l) in (1usize..).zip(Lines(text)) {
             let l = l.trim();
-            if !l.is_empty() && !l.starts_with('#') { self.0.push(line(l).ok_or_else(|| format!("ITRF versions line {n}: cannot parse {l:?}"))?); }
+            if l.is_empty() || l.starts_with('#') { continue; }
+            let (prefix, days, name) = line(l).ok_or_else(|| Error::new(Orekit::UnableToParseLineInFile, [n.into(), Part::File, l.into()]))?;
+            let version = ItrfVersion::from_name(&name)?;
+            if prefix.contains(['/', '\\']) { return Err(Error::new(Orekit::ItrfVersionsPrefixOnly, [prefix.into()])); }
+            self.0.push(Validity { prefix, days, version });
         }
         Ok(())
     }

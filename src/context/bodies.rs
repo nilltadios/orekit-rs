@@ -1,8 +1,9 @@
 //! Ephemerides of the Sun, the Moon and the planets.
-use super::{names, Kept, Named, Outcome, Source};
+use super::{names, not_given, Kept, Named, Outcome, Source};
 use crate::bodies::files::{At, Files};
 use crate::bodies::{Constants, Ephemeris};
 use crate::data::Stop;
+use crate::errors::Orekit;
 use crate::time::Epoch;
 use std::sync::Arc;
 
@@ -30,7 +31,7 @@ impl Bodies {
 
     fn both(&self) -> Outcome<&(Ephemeris, Constants)> {
         self.kept.get(|| {
-            let (source, kinds) = self.from.as_ref().ok_or("no files")?;
+            let (source, kinds) = self.from.as_ref().ok_or_else(|| not_given("ephemerides"))?;
             source.read(|data, how| {
                 let mut last = None;
                 for named in kinds {
@@ -43,8 +44,8 @@ impl Bodies {
                         let dead = data.by_place(|name| named(name), how, |place, file, how| {
                             let at = At { place, archive: file.path.split_once("!/").map(|p| p.0.to_string()), ending: file.ending.clone() };
                             let (used, why) = files.add_like_orekit(file.records(), at, file.damage.is_some(), how);
-                            let why = why.as_ref().or(file.damage.as_ref()).map(|why| format!("{}: {why}", file.path));
-                            if let Some(why) = why { _ = how.note(0, why.clone()); read = Err(why); }
+                            let why = why.or_else(|| file.damage.clone()).map(|why| why.of_file(&file.path));
+                            if let Some(why) = why { let text = why.to_string(); _ = how.note(0, if text.contains(&file.path) { text } else { format!("{}: {text}", file.path) }); read = Err(why); }
                             used
                         });
                         files.end_archives(&dead);
@@ -59,7 +60,7 @@ impl Bodies {
                     if let Some(both) = files.finish(self.span, how) { return Ok(both); }
                     last = read.err().or(last);
                 }
-                Err(last.unwrap_or_else(|| "there is no file with ephemerides".into()))
+                Err(last.unwrap_or_else(|| Orekit::NoJplEphemeridesBinaryFilesFound.into()))
             })
         })
     }

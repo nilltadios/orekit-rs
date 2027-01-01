@@ -1,10 +1,12 @@
 //! Gravity field files in the SHM format of GFZ, the GRGS format, and those of the EGM and SHA models.
-use super::{blank, complete, fits, has_room, index, number, wanted, words, GravityFile, Part, Spans, TideSystem, Varying};
+use super::{blank, complete, first_missing, has_room, incomplete, index, no_term, number, other_date, put, wanted, word, words, GravityFile, Part, Spans, TideSystem, Varying};
+use crate::errors::{Error, Orekit};
 use crate::gnss::Lines;
 use crate::reading::Reading;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_YEAR};
+use std::collections::HashMap;
 
-type Outcome<T = ()> = Result<T, String>;
+type Outcome<T = ()> = Result<T, Error>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GravityFormat {
@@ -18,30 +20,36 @@ pub enum GravityFormat {
     Sha,
 }
 
-/// Whether a coefficient has no value yet. A zero may be given again.
-fn is_free(cs: [f64; 2]) -> bool { cs[0].is_nan() || cs == [0.0; 2] }
-
 /// Coefficients (C, S) by `index` with NaN where there is none, and drifts per year since a date. They are normalized unless `plain`.
-struct Table { degree: usize, order: usize, plain: bool, values: Vec<[f64; 2]>, drifts: Vec<[f64; 2]>, reference: Option<Epoch>, tides: TideSystem }
+struct Table { degree: usize, order: usize, plain: bool, values: Vec<[f64; 2]>, drifts: Vec<[f64; 2]>, reference: Option<Epoch>, tides: TideSystem,
+    /// Those of a file that is too short for all coefficients of its degree, by degree, order and whether it is a drift: a table for all of them could take all memory.
+    few: Option<HashMap<(usize, usize, bool), [f64; 2]>> }
 
 impl Table {
-    fn new(degree: usize, order: usize) -> Self { Self { degree, order: order.min(degree), plain: false, values: vec![[f64::NAN; 2]; index(degree + 1, 0)], drifts: Vec::new(), reference: None, tides: TideSystem::Unknown } }
+    /// For a file with so many bytes, which needs no more room than it has coefficients, unless they may be missing.
+    fn new(degree: usize, order: usize, bytes: usize, missing: bool) -> Self {
+        let few = (!has_room(degree, order, bytes, missing)).then(HashMap::new);
+        let values = if few.is_some() { Vec::new() } else { vec![[f64::NAN; 2]; index(degree + 1, 0)] };
+        Self { degree, order, plain: false, values, drifts: Vec::new(), reference: None, tides: TideSystem::Unknown, few }
+    }
 
     fn wanted(&self, n: i32, m: i32) -> Option<(usize, usize)> { wanted(n, m, self.degree, self.order) }
 
-    /// Adds a coefficient or its drift, which must be wanted.
-    fn add(&mut self, n: usize, m: usize, cs: [f64; 2], drift: bool) -> Option<()> {
-        if drift && self.drifts.is_empty() { self.drifts = vec![[f64::NAN; 2]; self.values.len()]; }
-        let place = &mut (if drift { &mut self.drifts } else { &mut self.values })[index(n, m)];
-        is_free(*place).then(|| *place = cs)
+    /// Adds a coefficient or its drift, which must be wanted. C and S are read one after the other.
+    fn add(&mut self, at: (usize, usize), cs: [&str; 2], drift: bool, how: &mut Reading) -> Option<()> {
+        if drift && self.few.is_none() && self.drifts.is_empty() { self.drifts = vec![[f64::NAN; 2]; self.values.len()]; }
+        let place = match &mut self.few { Some(few) => few.entry((at.0, at.1, drift)).or_insert([f64::NAN; 2]), None => &mut (if drift { &mut self.drifts } else { &mut self.values })[index(at.0, at.1)] };
+        for (place, text) in place.iter_mut().zip(cs) { put(place, number(text)?, at, how)?; }
+        Some(())
     }
 
     fn finish(self, mu: f64, radius: f64, missing: bool) -> Outcome<GravityFile> {
-        let Self { degree, order, plain, mut values, drifts, reference, tides } = self;
+        let Self { degree, order, plain, mut values, drifts, reference, tides, few } = self;
+        if let Some(few) = few { return Err(first_missing(degree, order, |n, m| !few.contains_key(&(n, m, false))).filter(|_| !missing).unwrap_or_else(|| Error::refused(format!("a file with {degree} for its degree")))); }
         complete(&mut values, degree, order, missing)?;
         let mut varying = Varying::default();
         if !drifts.is_empty() {
-            let reference = reference.ok_or("drifts need a date of reference")?;
+            let reference = reference.ok_or_else(|| Error::refused("drifts without a date of reference"))?;
             varying = Varying { spans: Some(Spans::new(Some(0))), containers: vec![vec![None; values.len()]], parts: Vec::new() };
             for (i, drift) in drifts.iter().copied().enumerate().filter(|(_, d)| !d[0].is_nan()) {
                 varying.containers[0][i] = Some(varying.parts.len());
@@ -52,7 +60,7 @@ impl Table {
     }
 }
 
-fn noon(year: i32, month: i32, day: i32) -> Option<Epoch> { Some(Scale::Tt.to_epoch(&DateTime { date: Date::new(year, month, day).ok()?, hour: 12, minute: 0, second: TimeOffset::ZERO })) }
+fn noon(year: i32, month: i32, day: i32) -> Outcome<Epoch> { Ok(Scale::Tt.to_epoch(&DateTime { date: Date::new(year, month, day)?, hour: 12, minute: 0, second: TimeOffset::ZERO })) }
 
 impl GravityFile {
     /// Reads coefficients up to `degree` and `order`, or as many as the file has.
@@ -80,9 +88,9 @@ impl GravityFile {
         match format {
             GravityFormat::Icgem => Self::icgem(&text, degree, order, missing, how),
             GravityFormat::Shm => shm(lines, wanted, how),
-            GravityFormat::Grgs => grgs(lines, wanted),
-            GravityFormat::Egm => egm(lines, wanted)?.finish(3.986004415e14, 6378136.3, missing),
-            GravityFormat::EgmWgs84 => egm(lines, wanted)?.finish(3.986004418e14, 6378137.0, missing),
+            GravityFormat::Grgs => grgs(lines, wanted, how),
+            GravityFormat::Egm => egm(lines, wanted, how)?.finish(3.986004415e14, 6378136.3, missing),
+            GravityFormat::EgmWgs84 => egm(lines, wanted, how)?.finish(3.986004418e14, 6378137.0, missing),
             GravityFormat::Sha => sha(lines, wanted, how),
         }
     }
@@ -94,15 +102,10 @@ struct Wanted { degree: usize, order: usize, bytes: usize, missing: bool }
 
 impl Wanted {
     /// A table for a file that says it has this degree.
-    fn table(self, found: usize) -> Option<Table> {
-        let degree = self.degree.min(found);
-        fits(degree, self.order, self.bytes, self.missing).then(|| Table::new(degree, self.order))
-    }
-
-    /// The same, also for a small table that the file cannot fill.
-    fn table_or_room(self, found: usize) -> Option<Table> {
-        let degree = self.degree.min(found);
-        has_room(degree, self.order, self.bytes, self.missing).then(|| Table::new(degree, self.order))
+    fn table(self, found: i32, how: &mut Reading) -> Option<Table> {
+        if found < 0 { return how.fail(no_term(found, 0, found, found)); }
+        let degree = self.degree.min(found as usize);
+        Some(Table::new(degree, self.order.min(degree), self.bytes, self.missing))
     }
 }
 
@@ -112,11 +115,20 @@ fn length(line: &str) -> usize { if line.is_ascii() { line.len() } else { line.e
 /// A part of a line from one of Java's characters to another.
 fn part(line: &str, from: usize, to: usize) -> Option<String> { let all: Vec<u16> = line.encode_utf16().take(to).collect(); all.get(from..to).map(String::from_utf16_lossy) }
 
-fn cannot_read(n: usize, line: &str) -> String { format!("cannot read line {n}: {}", line.trim_end()) }
+/// A whole number that is part of a date. Java ends with a text that is too short for it.
+fn digits(text: &str, from: usize, to: usize, how: &mut Reading) -> Option<i32> {
+    if text.len() < to { return how.break_off(Error::unchecked(format!("the date {text}, which is too short"))); }
+    text.get(from..to)?.parse().ok()
+}
 
 fn shm<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted, how: &mut Reading) -> Outcome<GravityFile> {
-    let first = lines.next().map_or("", |l| l.1);
-    if !first.starts_with("FIRST ") || part(first, 49, 56).is_none_or(|p| p != "SHM    ") { return Err("not a gravity field file in SHM format".into()); }
+    const READER: &str = "SHMFormatReader";
+    let first = lines.next().ok_or_else(|| incomplete(READER))?.1;
+    let short = |how: &mut Reading| how.stop(Error::unchecked("the first line is too short"));
+    if length(first) < 6 { return Err(short(how)); }
+    if !first.starts_with("FIRST ") { return Err(incomplete(READER)); }
+    if length(first) < 56 { return Err(short(how)); }
+    if part(first, 49, 56).is_none_or(|p| p != "SHM    ") { return Err(incomplete(READER)); }
     let (mut constants, mut table, mut found) = (None, None, false);
     // the drifts, by the highest degree and order of one in any table
     let mut drifts: Option<(usize, usize)> = None;
@@ -124,51 +136,57 @@ fn shm<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted, ho
         let tab: Vec<&str> = if line.starts_with(blank) { continue } else { words(line) };
         // Orekit compares only so many letters of this one
         let name = if line.starts_with("GRCOEF") { "GRCOEF" } else { tab[0] };
-        if name == "SHM" && table.is_some() { how.must(n, "a second table, which replaces the first one")?; }
-        let mut impossible = false;
-        let mut read = || -> Option<()> {
+        if name == "SHM" && table.is_some() { how.lost(n, "a second table, which replaces the first one")?; }
+        let mut read = |how: &mut Reading| -> Option<()> {
             match name {
-                "EARTH" => constants = Some((number(tab.get(1)?)?, number(tab.get(2)?)?)),
+                "EARTH" => constants = Some((number(word(&tab, 1, how)?)?, number(word(&tab, 2, how)?)?)),
                 "SHM" => {
                     let reference = table.as_ref().and_then(|t: &Table| t.reference);
                     let line = line.to_lowercase();
                     let tides = if line.contains("exclusive permanent tide") { TideSystem::TideFree } else { TideSystem::Unknown };
-                    table = Some(Table { plain: !line.contains("fully normalized"), tides, reference, ..wanted.table_or_room(tab.get(1)?.parse::<i32>().ok()?.try_into().ok()?)? });
+                    table = Some(Table { plain: !line.contains("fully normalized"), tides, reference, ..wanted.table(word(&tab, 1, how)?.parse().ok()?, how)? });
                 }
                 "GRCOF2" | "GRCOEF" | "GRDOTA" => {
-                    let (table, drift) = (table.as_mut()?, name == "GRDOTA");
+                    let at = (word(&tab, 1, how)?.parse().ok()?, word(&tab, 2, how)?.parse().ok()?);
+                    let Some(table) = &mut table else { return how.break_off(Error::unchecked("a coefficient before the degree of the file")) };
+                    let drift = name == "GRDOTA";
                     found = true;
-                    let Some((n, m)) = table.wanted(tab.get(1)?.parse().ok()?, tab.get(2)?.parse().ok()?) else { return Some(()) };
-                    table.add(n, m, [number(tab.get(3)?)?, number(tab.get(4)?)?], drift)?;
+                    let Some((n, m)) = table.wanted(at.0, at.1) else { return Some(()) };
+                    // without S, C is read nevertheless
+                    table.add((n, m), [word(&tab, 3, how)?, tab.get(4).copied().unwrap_or("0")], drift, how)?;
+                    word(&tab, 4, how)?;
                     if drift {
                         drifts = Some(drifts.map_or((n, m), |d| (d.0.max(n), d.1.max(m))));
-                        let part = |a, b| tab.get(7)?.get(a..b)?.parse::<i32>().ok();
-                        let day = [part(0, 4)?, part(4, 6)?, part(6, 8)?];
-                        let date = noon(day[0], day[1], day[2]);
-                        impossible = date.is_none();
-                        let date = date?;
-                        if *table.reference.get_or_insert(date) != date { return None; }
+                        let day = word(&tab, 7, how)?;
+                        let day = [digits(day, 0, 4, how)?, digits(day, 4, 6, how)?, digits(day, 6, 8, how)?];
+                        let date = match noon(day[0], day[1], day[2]) { Ok(date) => date, Err(e) => return how.break_off(e) };
+                        let known = *table.reference.get_or_insert(date);
+                        if known != date { return how.fail(other_date(known, date)); }
                     }
                 }
                 _ => {}
             }
             Some(())
         };
-        if read().is_none() { return Err(if impossible { how.end(n, "an impossible date") } else { cannot_read(n, line) }); }
+        read(how).ok_or_else(|| how.error(n, line))?;
     }
-    let (mu, radius) = constants.ok_or("there is no radius of the Earth")?;
-    let mut table = table.filter(|_| found).ok_or("there are no coefficients")?;
-    if let Some((degree, order)) = drifts {
-        if degree > table.degree || order > table.order { return Err("there are drifts of coefficients that the last table does not have".into()); }
+    let (mu, radius) = constants.ok_or_else(|| incomplete(READER))?;
+    let mut table = table.filter(|_| found).ok_or_else(|| incomplete(READER))?;
+    if let (Some((degree, order)), None) = (drifts, &table.few) {
+        let all = || (0..=degree).flat_map(|n| (0..=n.min(order)).map(move |m| (n, m)));
+        // drifts of coefficients that the last table does not have
+        if let Some((n, m)) = all().find(|&(n, m)| n > table.degree || m > table.order) { return Err(no_term(n as i32, m as i32, table.degree as i32, table.order as i32)); }
         // those of a table before are zero in the last one
         if table.drifts.is_empty() { table.drifts = vec![[f64::NAN; 2]; table.values.len()]; }
-        for n in 0..=degree { for m in 0..=n.min(order) { let d = &mut table.drifts[index(n, m)]; if d[0].is_nan() { *d = [0.0; 2]; } } }
+        for (n, m) in all() { let d = &mut table.drifts[index(n, m)]; if d[0].is_nan() { *d = [0.0; 2]; } }
     }
     table.finish(mu, radius, wanted.missing)
 }
 
 /// A number with at most one digit before its point and two in its exponent, and the text after it, which may be another number.
-fn real(text: &str) -> Option<(f64, &str)> {
+fn real(text: &str) -> Option<(f64, &str)> { let (own, rest) = written_real(text)?; Some((number(own)?, rest)) }
+
+fn written_real(text: &str) -> Option<(&str, &str)> {
     let text = text.trim_start_matches(blank);
     let end = text.find(['e', 'E', 'd', 'D'])? + 4;
     let (own, rest) = (text.get(..end)?, &text[end..]);
@@ -176,20 +194,19 @@ fn real(text: &str) -> Option<(f64, &str)> {
     let (before, after) = own[..end - 4].split_once('.')?;
     let before = before.strip_prefix(['+', '-']).unwrap_or(before);
     let well_formed = before.len() < 2 && digits(before) && !after.is_empty() && digits(after) && own[end - 3..].starts_with(['+', '-']) && digits(&own[end - 2..]);
-    Some((number(own).filter(|_| well_formed)?, rest))
+    well_formed.then_some((own, rest))
 }
 
-/// A number without a sign.
-fn count(text: &str) -> Option<i32> { text.parse().ok().filter(|_| text.bytes().all(|c| c.is_ascii_digit())) }
+fn is_count(text: &str) -> bool { !text.is_empty() && text.bytes().all(|c| c.is_ascii_digit()) }
 
-fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted) -> Outcome<GravityFile> {
+/// A number without a sign. Java ends with one that is too large, or is not there.
+fn count(text: &str, how: &mut Reading) -> Option<i32> { text.parse().ok().or_else(|| how.break_off(Error::unchecked(format!("{text} for a whole number")))) }
+
+fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted, how: &mut Reading) -> Outcome<GravityFile> {
     let (mut constants, mut reference, mut table, mut found) = ((f64::NAN, f64::NAN), None, None, false);
-    let mut twice = false;
-    // the degree of a file that is too short for its coefficients, and those that it has: a table for all of them could take all memory
-    let (mut short, mut few) = (None, std::collections::HashMap::new());
     for (n, line) in lines {
         let words = || words(line);
-        let mut read = || -> Option<()> {
+        let mut read = |how: &mut Reading| -> Option<()> {
             // only one more column than these nine words
             if n == 6 && words().len() > 10 { return None; }
             match n {
@@ -204,92 +221,109 @@ fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted) -> Ou
                 4 => {
                     let ["REFERENCE", "DATE", ":", year] = words()[..] else { return None };
                     let (year, zeros) = year.split_once('.')?;
-                    if zeros.is_empty() || zeros.bytes().any(|c| c != b'0') { return None; }
-                    reference = Some(noon(count(year)?, 1, 1)?);
+                    if zeros.is_empty() || zeros.bytes().any(|c| c != b'0') || !is_count(year) { return None; }
+                    reference = noon(count(year, how)?, 1, 1).ok();
                 }
                 5 => {
                     let words = words();
                     let ["MAXIMAL", "DEGREE", ":", found, ..] = words[..] else { return None };
                     // something must follow, if only a blank
-                    if words.len() == 4 && !line.ends_with(blank) { return None; }
-                    let found = count(found)? as usize;
-                    table = wanted.table(found).map(|t| Table { reference, ..t });
-                    if table.is_none() { short = Some(found.min(wanted.degree)); }
+                    if words.len() == 4 && !line.ends_with(blank) || !is_count(found) { return None; }
+                    table = Some(Table { reference, ..wanted.table(count(found, how)?, how)? });
                 }
                 6 => (words().join(" ").trim_end_matches(" LIB") == "L M DOT CBAR SBAR SIGMA C SIGMA S" && ["SIGMA C", "SIGMA S"].iter().all(|s| line.contains(s))).then_some(())?,
                 _ => {
-                    let (at, dot) = (|a, b| count(line.get(a..b)?.trim_matches(' ')), line.get(6..9)?);
-                    if dot != "DOT" && dot != "   " { return None; }
-                    let (c, rest) = real(&line[9..])?;
-                    let (s, rest) = real(rest)?;
+                    let (degree, order, dot) = (line.get(0..3)?, line.get(3..6)?, line.get(6..9)?);
+                    if dot != "DOT" && dot != "   " || ![degree, order].iter().all(|t| t.bytes().all(|c| c == b' ' || c.is_ascii_digit())) { return None; }
+                    let (c, rest) = written_real(&line[9..])?;
+                    let (s, rest) = written_real(rest)?;
                     // two uncertainties, and maybe a number
-                    let rest = real(real(rest)?.1)?.1;
+                    let rest = written_real(written_real(rest)?.1)?.1;
                     if !rest.is_empty() && !rest.starts_with(blank) || !rest.trim_matches(blank).bytes().all(|c| c.is_ascii_digit()) { return None; }
                     found = true;
-                    let (degree, order) = match &table { Some(table) => (table.degree, table.order), None => (short?, wanted.order) };
-                    let Some((n, m)) = super::wanted(at(0, 3)?, at(3, 6)?, degree, order) else { return Some(()) };
-                    twice = match &mut table {
-                        Some(table) => table.add(n, m, [c, s], dot == "DOT").is_none(),
-                        None => few.insert((n, m, dot == "DOT"), [c, s]).is_some_and(|before| !is_free(before)),
-                    };
+                    let (degree, order) = (count(degree.trim_matches(' '), how)?, count(order.trim_matches(' '), how)?);
+                    let table = table.as_mut()?;
+                    let Some(at) = table.wanted(degree, order) else { return Some(()) };
+                    table.add(at, [c, s], dot == "DOT", how)?;
                 }
             }
             Some(())
         };
-        read().ok_or_else(|| cannot_read(n, line))?;
-        if twice { return Err(format!("the coefficient in line {n} is there twice")); }
+        read(how).ok_or_else(|| how.error(n, line))?;
     }
-    if short.is_some() { return Err("the file is too short for its coefficients".into()); }
-    table.filter(|_| found).ok_or("there are no coefficients")?.finish(constants.0, constants.1, wanted.missing)
+    table.filter(|_| found).ok_or_else(|| incomplete("GRGSFormatReader"))?.finish(constants.0, constants.1, wanted.missing)
 }
 
-fn egm<'a>(lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted) -> Outcome<Table> {
-    let mut rows: Vec<(usize, usize, [f64; 2])> = Vec::new();
-    for (n, line) in lines.filter(|l| length(l.1) >= 15) {
-        let mut read = || {
-            let [n, m, c, s, _, _] = words(line)[..] else { return None };
-            let [n, m] = [n, m].map(|x| x.parse::<i32>().ok().and_then(|x| usize::try_from(x).ok()));
-            let (n, m) = (n?, m?);
+fn egm<'a>(lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted, how: &mut Reading) -> Outcome<Table> {
+    const READER: &str = "EGMFormatReader";
+    // the table grows with the degrees that come, as far as the file could fill it
+    let mut table = Table::new(0, 0, wanted.bytes, wanted.missing);
+    let mut few = HashMap::new();
+    let mut largest: Option<(usize, usize)> = None;
+    for (line_number, line) in lines.filter(|l| length(l.1) >= 15) {
+        let tab = words(line);
+        let mut read = |how: &mut Reading| {
+            let [n, m] = [word(&tab, 0, how)?.parse::<i32>().ok()?, word(&tab, 1, how)?.parse::<i32>().ok()?];
+            let (n, m) = (usize::try_from(n).ok()?, usize::try_from(m).ok()?);
             if n > wanted.degree || m > wanted.order { return Some(()); }
-            // Orekit makes room for such a coefficient until there is no memory left
-            if m > n { return None; }
-            rows.push((n, m, [number(c)?, number(s)?]));
+            if m > n { return how.fail(Error::unchecked(format!("coefficient {n}, {m}, for which Orekit makes room until there is no memory left"))); }
+            let place = if has_room(n, n, wanted.bytes, wanted.missing) {
+                if n > table.degree { (table.degree, table.order) = (n, n); table.values.resize(index(n + 1, 0), [f64::NAN; 2]); }
+                &mut table.values[index(n, m)]
+            } else { few.entry((n, m, false)).or_insert([f64::NAN; 2]) };
+            put(&mut place[0], number(word(&tab, 2, how)?)?, (n, m), how)?;
+            put(&mut place[1], number(word(&tab, 3, how)?)?, (n, m), how)?;
+            largest = Some(largest.map_or((n, m), |l| (l.0.max(n), l.1.max(m))));
             Some(())
         };
-        read().ok_or_else(|| cannot_read(n, line))?;
+        read(how).ok_or_else(|| how.error(line_number, line))?;
+        // Orekit reads such a line, and no more after it
+        if tab.len() != 6 { return Err(how.wrong(incomplete(READER))); }
     }
-    let largest = rows.iter().fold((0, 0), |a, r| (a.0.max(r.0), a.1.max(r.1)));
-    if rows.is_empty() { return Err("there are no coefficients".into()); }
-    let mut table = Wanted { order: largest.1, ..wanted }.table(largest.0).ok_or("coefficients are missing")?;
-    for (n, m, cs) in rows { table.add(n, m, cs, false).ok_or_else(|| format!("coefficient {n}, {m} is there twice"))?; }
-    Ok(table)
+    let (degree, order) = largest.ok_or_else(|| incomplete(READER))?;
+    if !few.is_empty() {
+        for (i, cs) in table.values.iter().enumerate().filter(|(_, cs)| !cs[0].is_nan()) { let (n, m) = super::place(i); few.insert((n, m, false), *cs); }
+        return Ok(Table { degree, order, few: Some(few), ..table });
+    }
+    table.values.truncate(index(degree + 1, 0));
+    Ok(Table { degree, order, ..table })
 }
 
 /// Such files are read as a whole: also a coefficient that is not wanted must be there.
 fn sha<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted, how: &mut Reading) -> Outcome<GravityFile> {
     let Some((n, header)) = lines.next() else {
-        if !wanted.missing { return Err("the file is empty".into()); }
         // Orekit has room for this degree before it reads anything
-        how.must(0, "the file is empty")?;
-        return Table::new(wanted.degree.min(120), wanted.order.min(120)).finish(f64::NAN, f64::NAN, true);
+        if !wanted.missing { return Table::new(120, 120, wanted.bytes, false).finish(f64::NAN, f64::NAN, false); }
+        how.lost(0, "the file is empty")?;
+        return Table::new(wanted.degree.min(120), wanted.order.min(wanted.degree).min(120), wanted.bytes, true).finish(f64::NAN, f64::NAN, true);
     };
-    let value = |t: &str| real(t).filter(|(_, rest)| rest.is_empty() && !t.contains(['d', 'D'])).map(|v| v.0);
-    let read = || {
-        let [mu, radius, found, orders] = words(header)[..] else { return None };
-        Some((value(mu)?, value(radius)?, count(found)? as usize, count(orders)? as usize))
+    let is_real = |t: &str| written_real(t).is_some_and(|(_, rest)| rest.is_empty());
+    // Java reads these numbers as they are
+    let value = |t: &str| t.parse::<f64>().ok();
+    let read = |how: &mut Reading| {
+        let [mu, radius, degree, order] = words(header)[..] else { return None };
+        if !is_real(mu) || !is_real(radius) || !is_count(degree) || !is_count(order) { return None; }
+        let (mu, radius) = (value(mu)?, value(radius)?);
+        let (found, orders) = (degree.parse::<i32>().ok()?, order.parse::<i32>().ok()?);
+        // Orekit reads an order one above the degree, and fails with larger ones
+        if orders > found.saturating_add(1) { return how.break_off(Error::unchecked(format!("an order of {orders} for degree {found}"))); }
+        // it has values for these three in any case
+        if found == 0 { return how.fail(no_term(1, 0, found, orders)); }
+        if orders == 0 { return how.fail(no_term(1, 1, found, orders)); }
+        Some((mu, radius, found as usize, orders as usize))
     };
-    // Orekit reads an order one above the degree, and fails with larger ones
-    let (mu, radius, found, orders) = read().filter(|r| r.2 > 0 && r.3 > 0 && r.3 <= r.2 + 1 && fits(r.2, r.3, wanted.bytes, wanted.missing)).ok_or_else(|| cannot_read(n, header))?;
-    let mut table = Table::new(found, orders);
-    for (n, m, c) in [(0, 0, 1.0), (1, 0, 0.0), (1, 1, 0.0)] { table.add(n, m, [c, 0.0], false); }
+    let (mu, radius, found, orders) = read(how).ok_or_else(|| how.error(n, header))?;
+    let mut table = Table::new(found, orders, wanted.bytes, wanted.missing);
+    for (at, c) in [((0, 0), "1.0"), ((1, 0), "0.0"), ((1, 1), "0.0")] { table.add(at, [c, "0.0"], false, how); }
     for (n, line) in lines {
-        let mut read = || {
+        let mut read = |how: &mut Reading| {
             let [n, m, c, s, error_c, error_s] = words(line)[..] else { return None };
-            let (n, m) = table.wanted(count(n)?, count(m)?)?;
-            value(error_c).and(value(error_s))?;
-            table.add(n, m, [value(c)?, value(s)?], false)
+            if !is_count(n) || !is_count(m) || ![c, s, error_c, error_s].iter().all(|t| is_real(t)) { return None; }
+            let (n, m) = (n.parse::<i32>().ok()?, m.parse::<i32>().ok()?);
+            let Some(at) = table.wanted(n, m) else { return how.fail(no_term(n, m, found as i32, orders as i32)) };
+            table.add(at, [c, s], false, how)
         };
-        read().ok_or_else(|| cannot_read(n, line))?;
+        read(how).ok_or_else(|| how.error(n, line))?;
     }
     let mut file = table.finish(mu, radius, wanted.missing)?;
     file.constant.truncate(index(found.min(wanted.degree) + 1, 0));

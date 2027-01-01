@@ -1,10 +1,11 @@
 //! The ephemerides of a folder: several files put together, also those of the INPOP series, as Orekit's `JPLEphemeridesLoader` does it.
 use crate::data::Ending;
-use super::{bad, just_after, piece_start, Body, Center, Ephemeris, Record, Track};
+use crate::errors::{Error, Orekit};
+use super::{bad, just_after, outside, unreadable, piece_start, Body, Center, Ephemeris, Record, Track};
 use crate::reading::Reading;
 use crate::time::{Epoch, Scale, TimeOffset, JULIAN_DAY};
 
-type Outcome<T = ()> = Result<T, String>;
+type Outcome<T = ()> = Result<T, Error>;
 
 /// The constants in the header of an ephemeris file, by their names.
 #[derive(Clone, Debug)]
@@ -59,9 +60,11 @@ struct Header<'a> { head: Record<'a>, size: usize, inpop: bool }
 
 impl<'a> Header<'a> {
     fn new(bytes: &'a [u8]) -> Outcome<Self> {
-        if bytes.len() < 2860 { return Err(bad("too short")); }
+        if bytes.len() < 2860 { return Err(unreadable()); }
         let (head, size, inpop) = Self::size(bytes);
-        let size = size.filter(|&n| n >= 2860 && 2 * n <= bytes.len()).ok_or_else(|| bad("bad size of its records"))?;
+        let size = size.ok_or_else(|| if inpop { unreadable() } else { bad() })?;
+        if size < 2860 { return Err(Error::unchecked(format!("records of {size} bytes, which are too short for the header"))); }
+        if 2 * size > bytes.len() { return Err(unreadable()); }
         Ok(Self { head, size, inpop })
     }
 
@@ -186,7 +189,7 @@ impl OneFile {
     }
 
     /// Which body has no data where the header says.
-    fn outside(&self) -> Option<String> { self.outside.iter().position(|&b| b).map(|i| bad(&format!("the data for {:?} lie outside its records", Body::ALL[i]))) }
+    fn outside(&self) -> Option<Error> { self.outside.iter().position(|&b| b).map(|i| outside(&format!("{:?}", Body::ALL[i]))) }
 
     /// What Orekit finds wrong if it reads what it needs between two dates.
     fn fault_in(&self, span: Span) -> Option<Fault> { self.fault.filter(|_| self.is_needed(span) && self.reads(span[1]) == self.records.len()) }
@@ -205,7 +208,7 @@ impl Files {
     pub(crate) fn end_archives(&mut self, archives: &[String]) {
         for path in archives {
             let outer = path.split_once("!/").map_or(path.as_str(), |p| p.0);
-            if let Some(last) = self.read.iter_mut().rfind(|f| f.at.archive.as_deref() == Some(outer)) && last.at.ending == Ending::Fine { last.at.ending = Ending::Cut("the archive ends too early".into()); }
+            if let Some(last) = self.read.iter_mut().rfind(|f| f.at.archive.as_deref() == Some(outer)) && last.at.ending == Ending::Fine { last.at.ending = Ending::Cut(Error::unchecked("the archive ends too early")); }
         }
     }
 
@@ -217,7 +220,7 @@ impl Files {
 
     /// The same like Orekit, which has the records before one that is wrong, also those before the place from which on a file is `damaged`. The
     /// answer is whether Orekit can use the file for some dates, and the reason if there is not all.
-    pub(crate) fn add_like_orekit(&mut self, bytes: &[u8], at: At, damaged: bool, how: &Reading) -> (bool, Option<String>) {
+    pub(crate) fn add_like_orekit(&mut self, bytes: &[u8], at: At, damaged: bool, how: &Reading) -> (bool, Option<Error>) {
         let cut = damaged && Header::is_cut(bytes);
         let always = [-1.0e15, 1.0e15].map(|t| Epoch::J2000.shifted(t));
         // it never comes to what is behind a file that is damaged in its header, not even to take constants from there
@@ -231,16 +234,19 @@ impl Files {
     }
 
     /// What is in a file, and what is wrong with it after that.
-    fn read_file(&mut self, bytes: &[u8], how: &Reading) -> Outcome<(OneFile, Option<String>)> {
+    fn read_file(&mut self, bytes: &[u8], how: &Reading) -> Outcome<(OneFile, Option<Error>)> {
         let header = Header::new(bytes)?;
         let constants = self.constants.get_or_insert_with(|| header.constants());
         let [au, ratio] = [2680, 2688].map(|at| header.head.double(at));
         let au = 1000.0 * au;
-        if !(1.4e11..=1.6e11).contains(&au) || !(80.0..=82.0).contains(&ratio) { return Err(bad("bad constants")); }
-        if (constants.astronomical_unit() - au).abs() >= 10.0 { return Err("the astronomical unit is not that of the other files".into()); }
-        if (constants.earth_moon_ratio() - ratio).abs() >= 1.0e-5 { return Err("the ratio of the masses of the Earth and the Moon is not that of the other files".into()); }
+        if au.is_nan() || ratio.is_nan() { return Err(Error::refused("constants that are no numbers")); }
+        if !(1.4e11..=1.6e11).contains(&au) { return Err(bad()); }
+        let [known_au, known_ratio] = [constants.astronomical_unit(), constants.earth_moon_ratio()];
+        if (known_au - au).abs() >= 10.0 { return Err(Error::new(Orekit::InconsistentAstronomicalUnitInFiles, [known_au.into(), au.into()])); }
+        if !(80.0..=82.0).contains(&ratio) { return Err(bad()); }
+        if (known_ratio - ratio).abs() >= 1.0e-5 { return Err(Error::new(Orekit::InconsistentEarthMoonRatioInFiles, [known_ratio.into(), ratio.into()])); }
         let meaning = Meaning::of(&header, constants);
-        if how.is_strict() && bytes.len() < 3 * header.size { return Err(bad("no data")); }
+        if how.is_strict() && bytes.len() < 3 * header.size { return Err(Error::damaged("there are no data")); }
         let (mut tracks, mut records): ([Track; 11], _) = (Default::default(), Vec::new());
         let mut outside = [false; 11];
         // Orekit also takes numbers from before the data, where the dates are
@@ -353,14 +359,14 @@ impl Files {
 
 /// Reads the records of a file, up to one with an error, which is the result then. An error is one of the header. The data of a body begin at least at the number `start` of a
 /// record; those that do not are left out.
-fn read_records(header: &Header, meaning: &Meaning, start: i64, tracks: &mut [Track; 11], records: &mut Vec<[Epoch; 2]>, outside: &mut [bool; 11]) -> Outcome<Option<String>> {
+fn read_records(header: &Header, meaning: &Meaning, start: i64, tracks: &mut [Track; 11], records: &mut Vec<[Epoch; 2]>, outside: &mut [bool; 11]) -> Outcome<Option<Error>> {
     let Header { head, size, .. } = header;
     let date = |record: &Record, at: usize| meaning.scale.to_epoch(&record.date(at));
-    if ![2652, 2660].iter().all(|&at| is_day(head.double(at))) { return Err(bad("bad header")); }
+    if ![2652, 2660].iter().all(|&at| is_day(head.double(at))) { return Err(Error::refused("a header whose dates are no days")); }
     let [first, last] = meaning.dates(header);
     let days = head.double(2668);
     let index: [[i64; 3]; 11] = std::array::from_fn(|i| [0, 4, 8].map(|k| head.int(2696 + 12 * i + k)));
-    if last <= first || index.iter().flatten().any(|&v| v < 0) || (2828..2840).step_by(4).any(|at| head.int(at) < 0) || !(days > 0.0 && days < 100.0) { return Err(bad("bad header")); }
+    if last <= first || index.iter().flatten().any(|&v| v < 0) || (2828..2840).step_by(4).any(|at| head.int(at) < 0) || !(days > 0.0 && days < 100.0) { return Err(bad()); }
     for (id, [first, terms, pieces]) in index.map(|v| v.map(|n| n as usize)).into_iter().enumerate() {
         if pieces == 0 || terms == 0 { continue; }
         let end = (first as u128).wrapping_sub(1).wrapping_add((meaning.components * (pieces - 1) + 3) as u128 * terms as u128);
@@ -372,9 +378,10 @@ fn read_records(header: &Header, meaning: &Meaning, start: i64, tracks: &mut [Tr
     }
     for record in head.bytes[(2 * size).min(head.bytes.len())..].chunks_exact(*size) {
         let record = Record { bytes: record, big: head.big };
-        if ![0, 8].iter().all(|&at| is_day(record.double(at))) { return Ok(Some(bad("a record without dates"))); }
+        if ![0, 8].iter().all(|&at| is_day(record.double(at))) { return Ok(Some(Error::refused("a record whose dates are no days"))); }
         let (from, to) = (date(&record, 0), date(&record, 8));
-        if from < first || to > last { return Ok(Some(bad("a record outside the dates of the file"))); }
+        if from < first { return Ok(Some(Error::new(Orekit::OutOfRangeEphemeridesDateBefore, [from.into(), first.into(), last.into(), first.since(from).into()]))); }
+        if to > last { return Ok(Some(Error::new(Orekit::OutOfRangeEphemeridesDateAfter, [to.into(), first.into(), last.into(), to.since(last).into()]))); }
         records.push([from, to]);
         for (track, [first, terms, pieces]) in tracks.iter_mut().zip(index.map(|v| v.map(|n| n as usize))) {
             if track.terms == 0 { continue; }

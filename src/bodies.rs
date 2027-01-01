@@ -14,6 +14,7 @@ pub use frames::{BodyAxes, BodyFrame, Center, Detail, LagrangeFrame};
 pub(crate) use frames::hourly;
 pub use poles::Pole;
 
+use crate::errors::{Error, Orekit, Part};
 use crate::frames::dual::Dual;
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::lof::Number;
@@ -104,7 +105,7 @@ pub struct Libration(Track);
 
 impl Libration {
     /// Reads the records between two dates; `None` reads everything.
-    pub fn parse(bytes: &[u8], span: Option<(Epoch, Epoch)>) -> Result<Self, String> {
+    pub fn parse(bytes: &[u8], span: Option<(Epoch, Epoch)>) -> Result<Self, Error> {
         File::new(bytes)?.track(12, "the libration", 1.0, span).map(Self)
     }
 
@@ -162,19 +163,29 @@ fn just_after(date: Epoch) -> Epoch { Epoch(date.0 + TimeOffset { seconds: 0, at
 /// An ephemeris file: its bytes, the size of its records and the place of its contents in them.
 struct File<'a> { head: Record<'a>, size: usize, index: [[i64; 3]; 13] }
 
-fn bad(what: &str) -> String { format!("not a JPL ephemeris file: {what}") }
+/// The error of a file that has something else in its header than ephemerides.
+#[cold]
+fn bad() -> Error { Error::new(Orekit::NotAJplEphemeridesBinaryFile, [Part::File]) }
+
+/// The error of a file that ends within its header.
+#[cold]
+fn unreadable() -> Error { Error::new(Orekit::UnableToReadJplHeader, [Part::File]) }
+
+/// For a body whose data are not where the header says. Orekit breaks off with an index that is too large.
+#[cold]
+fn outside(name: &str) -> Error { Error::unchecked(format!("the data for {name} lie outside its records")) }
 
 impl<'a> File<'a> {
-    fn new(bytes: &'a [u8]) -> Result<Self, String> {
-        if bytes.len() < 2860 { return Err(bad("too short")); }
+    fn new(bytes: &'a [u8]) -> Result<Self, Error> {
+        if bytes.len() < 2860 { return Err(unreadable()); }
         // the ephemeris number tells the byte order
         let big = i32::from_be_bytes(bytes[2840..2844].try_into().unwrap()) as u32 <= 1 << 15;
         let head = Record { bytes, big };
         let index: [[i64; 3]; 13] = std::array::from_fn(|i| [0, 4, 8].map(|k| head.int(if i == 12 { 2844 } else { 2696 + 12 * i } + k)));
         let size = index.iter().enumerate().map(|(i, [_, n, m])| n * m * if i == 11 { 2 } else { 3 }).sum::<i64>();
-        if !(1..1 << 20).contains(&size) || index.iter().flatten().any(|&v| v < 0) { return Err(bad("bad index")); }
+        if !(1..1 << 20).contains(&size) || index.iter().flatten().any(|&v| v < 0) { return Err(bad()); }
         let size = (size as usize + 2) * 8;
-        if bytes.len() < 3 * size { return Err(bad("no data")); }
+        if bytes.len() < 3 * size { return Err(Error::damaged("there are no data")); }
         Ok(Self { head, size, index })
     }
 
@@ -184,7 +195,7 @@ impl<'a> File<'a> {
     }
 
     /// The coefficients of three coordinates in `unit` between two dates.
-    fn track(&self, id: usize, name: &str, unit: f64, span: Option<(Epoch, Epoch)>) -> Result<Track, String> {
+    fn track(&self, id: usize, name: &str, unit: f64, span: Option<(Epoch, Epoch)>) -> Result<Track, Error> {
         let [first, terms, pieces] = self.index[id].map(|v| v as usize);
         let (mut track, mut at_end) = (Track::default(), false);
         let days = self.head.double(2668);
@@ -194,9 +205,9 @@ impl<'a> File<'a> {
             let (from, to) = (Scale::Tdb.to_epoch(&start), Scale::Tdb.to_epoch(&record.date(8)));
             at_end = !span.is_some_and(|(a, b)| to < a || from > b);
             if !at_end { continue; }
-            if pieces == 0 { return Err(bad(&format!("no data for {name}"))); }
+            if pieces == 0 { return Err(Error::refused(format!("a file without data for {name}"))); }
             if first < 3 || (first - 1) as u128 + 3 * terms as u128 * pieces as u128 > self.size as u128 / 8 {
-                return Err(bad(&format!("the data for {name} lie outside its records")));
+                return Err(outside(name));
             }
             let duration = TimeOffset::from_f64(days).div(pieces as i64).mul(86400);
             (track.duration, track.terms) = (duration.to_f64(), terms);
@@ -205,14 +216,14 @@ impl<'a> File<'a> {
                 // files split in two repeat a record
                 if track.starts.last().is_some_and(|s| s.0 >= start) {
                     if r > 0 { continue; }
-                    return Err(bad("records out of order"));
+                    return Err(Error::damaged("the records are not in order"));
                 }
                 track.starts.push((start, Moment::new(start).tdb));
                 let at = first - 1 + 3 * i * terms;
                 track.coefficients.extend((at..at + 3 * terms).map(|j| unit * record.double(8 * j)));
             }
         }
-        if track.starts.is_empty() { return Err("the ephemeris file does not cover these dates".into()); }
+        if track.starts.is_empty() { return Err(Error::refused("dates that the file does not cover")); }
         // at exactly its start Orekit still takes the piece before the last one of a file, since it looks for two pieces from there on
         if at_end && let [.., _, last] = &mut track.starts[..] { last.0 = just_after(last.0); }
         Ok(track)
@@ -270,11 +281,11 @@ impl Ephemeris {
 
     /// Reads the records between two dates; `None` reads everything. Memory use grows with the span, by about
     /// 16 kB per year at most for a planet and 29 kB for the Moon.
-    pub fn parse(bytes: &[u8], bodies: &[Body], span: Option<(Epoch, Epoch)>) -> Result<Self, String> {
+    pub fn parse(bytes: &[u8], bodies: &[Body], span: Option<(Epoch, Epoch)>) -> Result<Self, Error> {
         let file = File::new(bytes)?;
         let au = file.constant("AU").unwrap_or(file.head.double(2680)) * 1000.0;
         let earth_moon_ratio = file.constant("EMRAT").unwrap_or(file.head.double(2688));
-        if !(1.4e11..1.6e11).contains(&au) || !(80.0..82.0).contains(&earth_moon_ratio) { return Err(bad("bad constants")); }
+        if !(1.4e11..1.6e11).contains(&au) || !(80.0..82.0).contains(&earth_moon_ratio) { return Err(bad()); }
         let gm_of = |name: &str| file.constant(name).map_or(f64::NAN, |g| g * au * au * au / (JULIAN_DAY * JULIAN_DAY));
         let mut gm = ["GM1", "GM2", "GMB", "GM4", "GM5", "GM6", "GM7", "GM8", "GM9", "", "GMS"].map(gm_of);
         gm[Body::Moon as usize] = gm[Body::EarthMoon as usize] / (1.0 + earth_moon_ratio);
@@ -396,6 +407,6 @@ pub(crate) mod tests {
         let read = |first, terms, pieces| Ephemeris::parse(&file(first, terms, pieces), &[Body::Mercury], None).map(|_| ());
         assert_eq!(read(3, 1, 1), Ok(()));
         assert_eq!(read(3, 2, 2), Ok(()));
-        for first in [0, 1, 2, 4, 1000, i32::MAX] { assert!(read(first, 1, 1).unwrap_err().contains("outside"), "{first}"); }
+        for first in [0, 1, 2, 4, 1000, i32::MAX] { assert!(read(first, 1, 1).unwrap_err().to_string().contains("outside"), "{first}"); }
     }
 }

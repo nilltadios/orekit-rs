@@ -98,6 +98,13 @@ impl Reading {
     #[cold]
     pub(crate) fn fail_unchecked<T>(&mut self, what: impl Into<Cow<'static, str>>) -> Option<T> { self.fail(Error::unchecked(what)) }
 
+    /// Ends the reading with an error that in Java is not an `OrekitException`, which also ends a search for files.
+    #[cold]
+    pub(crate) fn break_off<T>(&mut self, error: impl Into<Error>) -> Option<T> {
+        self.ends = true;
+        self.fail(error)
+    }
+
     /// What a part of a line gives, or the end of the reading.
     pub(crate) fn part<T>(&mut self, part: Result<T, Error>) -> Option<T> { part.map_or_else(|e| self.fail(e), Some) }
 
@@ -127,6 +134,12 @@ impl Reading {
         error.into()
     }
 
+    /// An error about a line, and not about the end of the file.
+    pub(crate) fn wrong(&mut self, error: impl Into<Error>) -> Error {
+        self.in_line = true;
+        error.into()
+    }
+
     /// Like [`Self::note`], for readers whose errors are texts.
     pub(crate) fn must(&mut self, line: usize, what: impl Into<Cow<'static, str>>) -> Result<(), String> {
         self.note(line as u32, what).map_err(|_| self.problems.last().map_or(String::new(), Problem::to_string))
@@ -152,8 +165,8 @@ impl Reading {
 
     pub(crate) fn enough(&mut self) { self.enough = true; }
 
-    /// Whether the reader was done, or found an error, before the end of the file. Errors at the end do not name a line.
-    pub(crate) fn before_end<T>(&self, read: &Result<T, String>) -> bool { self.enough || read.as_ref().is_err_and(|why| why.contains("line ")) }
+    /// Whether the reader was done, or found an error, before the end of the file.
+    pub(crate) fn before_end<T>(&self, read: &Result<T, Error>) -> bool { self.enough || read.is_err() && self.in_line }
 
     /// One of the same way for another file.
     pub(crate) fn another(&self) -> Self { Self { lenient: self.lenient, ..Self::default() } }
