@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tries the deliberate errors of tools/check-small-errors.sh against the recorded comparisons, many with one build: tools/change_all.py make <folder> <first> <last> [exclude file]
+"""Tries the deliberate errors of tools/check-small-errors.sh against the recorded comparisons, many with one build: tools/change_all.py make <folder> <first> <last> [exclude file], or @<file with numbers> and anything for <first> and <last>
 
 Writes a copy of the library to the folder in which each function with errors has a copy of its body for each of them, taken if CHANGED has its number. Errors outside of functions, or in those
 that the compiler evaluates, cannot be switched on this way; they are listed. Then, in that folder, `cargo test --profile quick --test replay --no-run` builds it, and `tools/change_all.py play` plays the tapes."""
@@ -10,9 +10,12 @@ def errors(script="tools/check-small-errors.sh"):
     lines = open(script).read().split("\n")
     start = next(i for i, l in enumerate(lines) if l.startswith("m=src/attitude/moving.rs"))
     body = re.sub(r"^one\(\) \{.*$", "", "\n".join(lines[start:]), flags=re.M).replace("exit $missed", "")
-    head = """try() { printf '%s\\0%s\\0%s\\0%s\\0%s\\0%s\\0' "$1" "$2" "$3" "$4" "${CASES:-}|${JAVA_OPTS:-}" "$ONE"; }
+    # which cases it runs is decided at the beginning of try
+    begin = next(i for i, l in enumerate(lines) if l.startswith("try() {"))
+    end = next(i for i, l in enumerate(lines) if "without an error the comparison must pass" in l)
+    head = "ONE= checked= whole= missed=0 only= part=\n" + "\n".join(lines[begin:end]) + """
+printf '%s\\0%s\\0%s\\0%s\\0%s\\0%s\\0' "$test" "$1" "$2" "$3" "$cases|${JAVA_OPTS:-}" "$ONE"; }
 one() { local ONE=$1; shift; try "$@"; }
-ONE= checked= whole= missed=0 only= part=
 """
     out = subprocess.run(["bash", "-s"], input=(head + body).encode(), stdout=subprocess.PIPE, check=True).stdout.decode().split("\0")[:-1]
     found = [out[i:i + 6] for i in range(0, len(out), 6)]
@@ -88,7 +91,9 @@ if __name__ == "__main__" and sys.argv[1] == "check":
     sys.exit(1 if bad or others else 0)
 
 if __name__ == "__main__" and sys.argv[1] == "make":
-    folder, first, last = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+    folder = sys.argv[2]
+    # numbers, or @file with a list of them
+    wanted = [int(n) for n in open(sys.argv[3][1:]).read().split()] if sys.argv[3][0] == "@" else range(int(sys.argv[3]), int(sys.argv[4]))
     not_these = {int(n) for n in open(sys.argv[5]).read().split()} if len(sys.argv) > 5 and os.path.exists(sys.argv[5]) else set()
     all_ = errors()
     for part in ("src", "tests"):
@@ -97,8 +102,8 @@ if __name__ == "__main__" and sys.argv[1] == "make":
     os.makedirs(folder, exist_ok=True)
     for f in ("Cargo.toml", "Cargo.lock"): shutil.copy(f, folder)
     files, none = {}, []
-    for n in range(first, min(last, len(all_))):
-        if n not in not_these: files.setdefault(all_[n][1], []).append((n, all_[n][2], all_[n][3]))
+    for n in wanted:
+        if n < len(all_) and n not in not_these: files.setdefault(all_[n][1], []).append((n, all_[n][2], all_[n][3]))
     for path, list_ in files.items():
         text, left = changed(open(path).read(), list_)
         none += left

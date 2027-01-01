@@ -91,7 +91,7 @@ more = ["%-4s %4d %4d %18.11e %18.11e %10.4e %10.4e" % ("gfc", n, m, 1e-5 / n**2
 write("Potential/eigen-6s.gfc", text + "\n" + "\n".join(more) + "\n")
 
 # ocean tides up to degree 30
-text = read("tides/fes2004_Cnm-Snm-8x8.dat").rstrip("\n")
+text = "".join(l + "\n" for l in read("tides/fes2004_Cnm-Snm-8x8.dat").splitlines() if l and l[0] != "#").rstrip("\n")
 waves = list(dict.fromkeys(l[:12] for l in text.splitlines() if re.match(r"[ \d]{3}\.\d{3} ", l)))
 has = {(l[:12], *map(int, l[12:].split()[:2])) for l in text.splitlines() if l[:12] in waves}
 # all degrees and orders of a wave, since a wave with gaps gives no numbers

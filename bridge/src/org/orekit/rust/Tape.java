@@ -133,7 +133,7 @@ final class Tape {
 
     private static Region region(long address) {
         var e = REGIONS.floorEntry(address);
-        return e != null && address <= e.getKey() + e.getValue().size ? e.getValue() : null;
+        return e != null && address < e.getKey() + e.getValue().size ? e.getValue() : null;
     }
 
     /** Whether this can be an address that Rust gave. */
@@ -274,12 +274,21 @@ final class Tape {
     static final Path FOLDER = Path.of("/tmp/orekit-rs-tape/00000000");
     private static final Map<String, byte[]> FILES = new TreeMap<>();
 
+    /** What is in a folder. Other threads may change it meanwhile; what is gone when it is read does not matter to this call. */
+    private static void look(Path folder, Map<String, byte[]> now) {
+        File[] all = folder.toFile().listFiles();
+        if (all == null) return;
+        for (File f : all) {
+            String name = FOLDER.relativize(f.toPath()).toString();
+            if (f.isDirectory()) { now.put(name, null); look(f.toPath(), now); }
+            else try { now.put(name, Files.readAllBytes(f.toPath())); } catch (IOException e) { }
+        }
+    }
+
     /** Writes down which files and folders are there that were not, or have other contents, and which are gone. */
     private static void files() throws IOException {
         Map<String, byte[]> now = new TreeMap<>();
-        if (Files.isDirectory(FOLDER)) try (var all = Files.walk(FOLDER)) {
-            for (Path p : all.toList()) if (!p.equals(FOLDER)) now.put(FOLDER.relativize(p).toString(), Files.isDirectory(p) ? null : Files.readAllBytes(p));
-        }
+        look(FOLDER, now);
         List<String> gone = new ArrayList<>(FILES.keySet());
         gone.removeIf(p -> now.containsKey(p) && (now.get(p) == null) == (FILES.get(p) == null));
         // what is in a folder goes before it
@@ -361,7 +370,7 @@ final class Tape {
         number(arguments.length);
         for (Object a : arguments) switch (a) {
             case Double d -> { OUT.write(1); raw(Double.doubleToRawLongBits(d)); }
-            case MemorySegment s -> { if (s.address() != 0 && s.byteSize() == 0 && region(s.address()) == null && !HANDLES.containsKey(s.address())) OUT.write(7); else reference(s.address()); }
+            case MemorySegment s -> { if (s.address() != 0 && s.byteSize() == 0 && region(s.address()) == null && !HANDLES.containsKey(s.address()) && !STUBS.containsKey(s.address())) OUT.write(7); else reference(s.address()); }
             case Boolean b -> { OUT.write(10); signed(b ? 1 : 0); }
             case Integer n -> { OUT.write(0); signed(n); }
             case Number n -> { OUT.write(10); signed(n.longValue()); }
@@ -443,7 +452,7 @@ final class Tape {
         if (SPOIL != null) {
             return note(GIVERS.get(s.address()) + "/view", size) ? Arena.global().allocateFrom(JAVA_BYTE, flipped(all.toArray(JAVA_BYTE), null)) : all;
         }
-        if (!HANDLES.containsKey(s.address()) && region(s.address()) == null) return all;
+        if (!HANDLES.containsKey(s.address()) || region(s.address()) != null) return all;
         OUT.write(5);
         reference(s.address());
         number(size);

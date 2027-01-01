@@ -22,15 +22,17 @@ if [ "$main" = build ]; then
   sed -i -E 's/Path\.of\("target\/(data-parity|damaged-places)/Path.of("\/tmp\/orekit-rs-tape\/00000000\/\1/g' "$source"/*.java
   # fewer cases where the argument is only a factor, and not beyond the files of tools/make_test_data.py
   fewer() { local file="$source/$1Parity.java"; shift; for e in "$@"; do grep -qE "${e%%=>*}" "$file" || { echo "nothing to replace in $file: $e"; exit 1; }; sed -i -E "s/${e%%=>*}/${e##*=>}/g" "$file"; done; }
-  fewer Tides '\{50, 50\}, \{51, 51\}, \{100, 100\}=>{20, 20}, {30, 30}'
+  fewer Tides '\{50, 50\}, \{51, 51\}, \{100, 100\}=>{20, 20}, {30, 30}' '50x20=>30x20'
+  fewer Data 'subList\(17000, 19500\)=>subList(13000, 15500)'
   fewer Propagation ', \{240, 240\}=>'
   fewer GravityFile '240=>120'
-  fewer Ionosphere '20_000 \* scale=>200 * scale'
-  fewer Magnetic '20_000 \* scale=>100 * scale' '1500 \* scale=>10 * scale' '2000 \* scale=>20 * scale' '400 \* scale=>4 * scale'
+  fewer Ionosphere '20_000 \* scale=>2_000 * scale' 'int k = 5000;=>int k = 2000;'
+  fewer Magnetic '20_000 \* scale=>2_000 * scale' '1500 \* scale=>30 * scale' '2000 \* scale=>40 * scale' '400 \* scale=>10 * scale'
   fewer Displacement ' 100 \* scale=> 2 * scale' '300 \* scale=>6 * scale' '500 \* scale=>10 * scale'
   fewer GnssMessage '100 \* Integer=>Integer' 'passes \/ 100\)=>passes \/ 100 + 2)'
   fewer GpsSubFrame '1000 \* Integer=>Integer'
   for part in FieldOrbit FieldTransform FieldTime FormulaPoles IntelsatField; do fewer $part '10 \* Integer=>Integer'; done
+  fewer Kepler 'sats = 400, m = 1001=>sats = 200, m = 41'
   fewer Troposphere 'subList\(0, 3000\)=>subList(0, Math.min(3000, dates.size()))'
   fewer EarthModels '20 \* Integer=>Integer'; fewer DensityGradient '40 \* Integer=>Integer'; fewer Clocks '5 \* Integer=>Integer'
   # functions of Java that Rust calls

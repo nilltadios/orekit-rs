@@ -2,6 +2,19 @@
 # bytes only @, the width of a row and these bytes. SPOIL=<function/place> tools/record.sh <comparison> shows that nothing notices a change there.
 # Bytes between the fields of a row, which Rust leaves as they are.
 * orekit_rs_cycle_slips/5@24:1
-* orekit_rs_gnss_file_table(2)/view@4:1
-* orekit_rs_gnss_file_table(0)/view@32:29,30,31
 * orekit_rs_field_messages/7@408:356,357,358,359
+HostileParity orekit_rs_gnss_file_table(2)/view@4:1
+HostileParity orekit_rs_gnss_file_table(0)/view@32:29,30,31
+GnssFilesParity orekit_rs_gnss_file_table(2)/view@4:1
+# This table is lines of clock files, which end at byte 26, or epochs of observations, which end at byte 29 with a flag that the tapes of RinexWriter and Hostile check.
+GnssFilesParity orekit_rs_gnss_file_table(0)/view@32:26,27,28,29,30,31
+BoundaryFilesParity orekit_rs_gnss_file_table(2)/view@4:1
+BoundaryFilesParity orekit_rs_gnss_file_table(0)/view@32:29,30,31
+DamagedFilesParity orekit_rs_gnss_file_table(2)/view@4:1
+DamagedFilesParity orekit_rs_gnss_file_table(0)/view@32:26,27,28,29,30,31
+RinexWriterParity orekit_rs_gnss_file_table(2)/view@4:1
+RinexWriterParity orekit_rs_gnss_file_table(0)/view@32:29,30,31
+GnssProcessingParity orekit_rs_gnss_file_table(2)/view@4:1
+GnssProcessingParity orekit_rs_gnss_file_table(0)/view@32:29,30,31
+RinexWriterParity orekit_rs_gnss_file_table(3)/view@96:44,45,46,47
+RinexWriterParity orekit_rs_gnss_file_table(5)/view@16:12,13,14,15

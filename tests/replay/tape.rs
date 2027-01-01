@@ -114,6 +114,7 @@ struct Player<'a> {
     /// Their numbers.
     numbers: HashMap<*mut u8, usize>,
     trace: bool,
+    choosing: bool,
     /// Which functions have given them, with their first number of 32 bits.
     givers: Vec<String>,
     giver: String,
@@ -128,6 +129,12 @@ struct Player<'a> {
 }
 
 fn word(b: &[u8], at: usize) -> u64 { u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) }
+
+/// Of words, of which all that are not numbers count alike, and the bytes after them.
+fn checksum(words: impl Iterator<Item = u64>, rest: &[u8]) -> u64 {
+    let words = words.map(|w| if f64::from_bits(w).is_nan() { 0x7FF8 << 48 } else { w });
+    words.chain(rest.iter().map(|b| *b as u64)).fold(0xCBF2_9CE4_8422_2325, |h, w| (h ^ w).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29))
+}
 
 fn same(a: u64, b: u64) -> bool { a == b || f64::from_bits(a).is_nan() && f64::from_bits(b).is_nan() }
 
@@ -216,8 +223,8 @@ impl<'a> Player<'a> {
     }
 
     /// Compares only a checksum of memory after a call, without the addresses in it.
-    fn compare_checksum(&mut self, at: *mut u8, before: &[u8], what: &dyn Fn() -> String) {
-        let checksum = self.tape.word();
+    fn compare_checksum(&mut self, at: *mut u8, before: &[u8], place: &str, what: &dyn Fn() -> String) {
+        let wanted = self.tape.word();
         let got = unsafe { std::slice::from_raw_parts(at, before.len()) }.to_vec();
         let mut hidden = vec![false; got.len() / 8];
         for _ in 0..self.tape.number() {
@@ -228,14 +235,11 @@ impl<'a> Player<'a> {
             match self.reference(tag) { Place::New(number) => self.give(number, there), Place::Same(p) => if p != there { self.differs(format!("{}, address at byte {}", what(), 8 * i)); } }
         }
         let known = |w: u64| self.numbers.contains_key(&(w as *mut u8)) || self.places.range(..=w as usize).next_back().is_some_and(|(at, id)| w as usize <= at + self.regions[*id].as_ref().unwrap().size);
-        let mut h = 0xCBF2_9CE4_8422_2325_u64;
-        let mut add = |w: u64| h = ((h ^ w).wrapping_mul(0x9E37_79B9_7F4A_7C15)).rotate_left(29);
-        for (i, hidden) in hidden.into_iter().enumerate() {
+        let words = hidden.into_iter().enumerate().map(|(i, hidden)| {
             let w = word(&got, 8 * i);
-            add(if hidden || w > 1 << 32 && w < 1 << 47 && w % 8 == 0 && w == word(before, 8 * i) && known(w) { 0 } else if f64::from_bits(w).is_nan() { 0x7FF8 << 48 } else { w });
-        }
-        for b in &got[got.len() & !7..] { add(*b as u64); }
-        if h != checksum { self.differs(format!("{}: not the checksum of what Orekit gives, in {} bytes", what(), got.len())); }
+            if hidden || w > 1 << 32 && w < 1 << 47 && w % 8 == 0 && w == word(before, 8 * i) && known(w) { 0 } else { w }
+        });
+        if checksum(words, &got[got.len() & !7..]) != wanted && !self.unchecked.contains_key(place) { self.differs(format!("{}: not the checksum of what Orekit gives, in {} bytes", what(), got.len())); }
     }
 
     fn tell(&self, word: &str) { eprintln!("{word}{}", self.fingerprints.iter().map(|f| format!(" {f:016x}")).collect::<String>()); }
@@ -293,7 +297,7 @@ impl<'a> Player<'a> {
             let at = self.regions[id].as_ref().unwrap().at();
             let want = reached.remove(&id).unwrap_or_else(|| panic!("{name}: memory {id} was not reached"));
             let place = &places[&id];
-            if self.tape.byte() == 1 { self.compare_checksum(at, &want, &|| what(&format!(", memory {id} at argument {place}"))); continue; }
+            if self.tape.byte() == 1 { self.compare_checksum(at, &want, &format!("{name}/{place}"), &|| what(&format!(", memory {id} at argument {place}"))); continue; }
             self.compare(at, want, &format!("{name}/{place}"), &|| what(&format!(", memory {id} at argument {place}")));
         }
         // what stays as it was with Java stays here too
@@ -321,7 +325,17 @@ impl<'a> Player<'a> {
     fn play(&mut self) {
         loop {
             match self.tape.byte() {
-                0 => return,
+                // the end, or another tape after this one
+                0 => {
+                    if self.tape.0.is_empty() || self.tape.0[0] == 0 { return; }
+                    self.regions.clear();
+                    self.places.clear();
+                    self.handles.clear();
+                    self.numbers.clear();
+                    self.functions.clear();
+                    self.names.clear();
+                    self.counts.clear();
+                }
                 1 => {
                     let size = self.tape.number();
                     // one word more, so that no two regions touch
@@ -356,6 +370,15 @@ impl<'a> Player<'a> {
                     let size = self.tape.number();
                     self.compare(at, vec![0; size], &format!("{giver}/view"), &|| format!("memory from {giver}, {size} bytes"));
                 }
+                13 => {
+                    let tag = self.tape.byte();
+                    let Place::Same(at) = self.reference(tag) else { panic!() };
+                    let giver = self.numbers.get(&at).map_or("", |k| &self.givers[*k]).to_string();
+                    let size = self.tape.number();
+                    let mut got = unsafe { std::slice::from_raw_parts(at, size) }.to_vec();
+                    if let Some(Some((width, bytes))) = self.unchecked.get(format!("{giver}/view").as_str()) { for row in got.chunks_mut(*width) { for b in bytes { if let Some(b) = row.get_mut(*b) { *b = 0; } } } }
+                    if checksum(got.as_chunks().0.iter().map(|w| u64::from_le_bytes(*w)), &got[got.len() & !7..]) != self.tape.word() { self.differs(format!("memory from {giver}, {size} bytes: not the checksum of what Orekit gives")); }
+                }
                 9 => { let p = self.tape.text(); std::fs::create_dir_all(format!("{}/{p}", self.files)).unwrap(); }
                 10 => {
                     let p = format!("{}/{}", self.files, self.tape.text());
@@ -367,25 +390,36 @@ impl<'a> Player<'a> {
                     let p = format!("{}/{}", self.files, self.tape.text());
                     if Path::new(&p).is_dir() { std::fs::remove_dir(p).unwrap(); } else { std::fs::remove_file(p).unwrap(); }
                 }
-                12 => self.fingerprints = vec![self.tape.word()],
+                12 => { let own = self.tape.word(); if self.choosing { self.fingerprints = vec![own]; } }
                 other => panic!("a mark {other} on the tape"),
             }
         }
     }
 }
 
-/// Plays a tape. Fails if one bit differs from what Java has seen.
+/// Plays the tapes of a comparison: that with its name, and others with its name, - and a number. Fails if one bit differs from what Java has seen.
+pub fn play_all(folder: &Path, name: &str) {
+    play(folder, name);
+    for k in 2.. {
+        let more = format!("{name}-{k}");
+        if !folder.join(format!("{more}.tape.gz")).exists() { return; }
+        play(folder, &more);
+    }
+}
+
 pub fn play(folder: &Path, name: &str) {
     let tape = unpacked(folder, &format!("{name}.tape.gz"));
     let list = std::fs::read_to_string(folder.join("unchecked.txt")).unwrap_or_default();
+    // a second tape of a comparison has its name with - and a number
+    let of_name = name.split('-').next().unwrap();
     let unchecked = list.lines().filter(|l| !l.starts_with('#')).filter_map(|l| {
         let (of, place) = l.split_once(' ')?;
-        if of != name && of != "*" { return None; }
+        if of != of_name && of != "*" { return None; }
         let Some((place, bytes)) = place.split_once('@') else { return Some((place, None)) };
         let (width, bytes) = bytes.split_once(':')?;
         Some((place, Some((width.parse().ok()?, bytes.split(',').map(|n| n.parse().unwrap()).collect()))))
     }).collect();
-    let mut player = Player { folder, files: own_folder(), tape: Bytes(&tape), all: &tape, functions: vec![], unchecked, regions: vec![], places: BTreeMap::new(), handles: vec![], numbers: HashMap::new(), trace: std::env::var_os("TRACE").is_some(), fingerprints: vec![], led: vec![], givers: vec![], giver: String::new(), long: HashMap::new(), names: vec![], counts: vec![], wrong: vec![], differences: 0 };
+    let mut player = Player { folder, files: own_folder(), tape: Bytes(&tape), all: &tape, functions: vec![], unchecked, regions: vec![], places: BTreeMap::new(), handles: vec![], numbers: HashMap::new(), trace: std::env::var_os("TRACE").is_some(), choosing: std::env::var_os("CHANGED").is_some() || std::env::var_os("CHOOSE").is_some(), fingerprints: vec![], led: vec![], givers: vec![], giver: String::new(), long: HashMap::new(), names: vec![], counts: vec![], wrong: vec![], differences: 0 };
     // it stops where what comes back does not fit any more, since later calls would use memory that does not fit either
     let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| player.play()));
     if Path::new(&player.files).exists() { std::fs::remove_dir_all(&player.files).unwrap(); }

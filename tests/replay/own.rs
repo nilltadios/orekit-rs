@@ -9,11 +9,18 @@ struct Known { sizes: Vec<usize>, answers: HashMap<Vec<u8>, (Vec<u8>, i32)>, sur
 
 static ALL: [Mutex<Option<Known>>; ROOM] = [const { Mutex::new(None) }; ROOM];
 
+/// All that are not numbers are the same.
+fn plain(mut question: Vec<u8>) -> Vec<u8> {
+    for w in question.as_chunks_mut::<8>().0 { if f64::from_le_bytes(*w).is_nan() { *w = f64::NAN.to_le_bytes(); } }
+    question
+}
+
 /// Answers with what is known, or says that it failed. Arguments: whole numbers as bytes, then addresses, of which the last gets the answer.
 unsafe fn answer(k: usize, mut question: Vec<u8>, at: &[*const u8], out: *mut u8) -> i32 {
     let mut guard = ALL[k].lock().unwrap();
     let known = guard.as_mut().expect("a function that is still there");
     for (p, n) in at.iter().zip(&known.sizes) { if *n > 0 { question.extend_from_slice(unsafe { std::slice::from_raw_parts(*p, *n) }); } }
+    let question = plain(question);
     match known.answers.get(&question) {
         Some((answer, result)) => { unsafe { std::ptr::copy_nonoverlapping(answer.as_ptr(), out, answer.len()); } *result }
         None => {
@@ -55,7 +62,7 @@ impl Function {
         Self { k, whole, count }
     }
 
-    pub fn learn(&self, question: Vec<u8>, answer: Vec<u8>, result: i32) { ALL[self.k].lock().unwrap().as_mut().unwrap().answers.insert(question, (answer, result)); }
+    pub fn learn(&self, question: Vec<u8>, answer: Vec<u8>, result: i32) { ALL[self.k].lock().unwrap().as_mut().unwrap().answers.insert(plain(question), (answer, result)); }
 
     pub fn surprise(&self) -> Option<String> { ALL[self.k].lock().unwrap().as_ref().unwrap().surprise.clone() }
 
