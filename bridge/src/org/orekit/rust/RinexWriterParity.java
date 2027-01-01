@@ -8,6 +8,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.*;
 import org.orekit.files.rinex.clock.*;
 import org.orekit.files.rinex.navigation.*;
@@ -249,6 +251,25 @@ public final class RinexWriterParity {
         try { return GnssParity.absurd(GnssParity.messages(GnssParity.file(text))); } catch (IOException | RuntimeException e) { return false; }
     }
 
+    static final Pattern LINE = Pattern.compile("navigation line (\\d+):");
+
+    /**
+     * The file with another week in the line that Rust refuses, if the week there is beyond a million. Orekit moves such a week by whole cycles if it is negative,
+     * so that the message does not show it any more. Null if the line has no such week; if something else is wrong with the line, the new file is refused, too.
+     */
+    static String withUsualWeek(String text, String why) {
+        Matcher m = LINE.matcher(why);
+        if (!m.find()) return null;
+        String[] lines = text.split("\n", -1);
+        int n = Integer.parseInt(m.group(1)) - 1, start = (text.startsWith("     2") ? 3 : 4) + 2 * 19;
+        if (n >= lines.length || lines[n].length() < start + 19) return null;
+        try {
+            if (Math.abs(Double.parseDouble(lines[n].substring(start, start + 19).replace('D', 'E').trim())) <= 1_000_000) return null;
+        } catch (NumberFormatException e) { return null; }
+        lines[n] = lines[n].substring(0, start) + " 1.631000000000e+03" + lines[n].substring(start + 19);
+        return String.join("\n", lines);
+    }
+
     static void navigation(String name, String text, List<Double> versions) {
         RinexNavigation java;
         String why = "";
@@ -272,7 +293,10 @@ public final class RinexWriterParity {
         } catch (IOException e) {
             unread++;
             // Orekit loses a last message without its last line, which may hold a week beyond all reason, too
-            if (java != null && !GnssParity.absurd(GnssParity.messages(java)) && !absurd(text + " \n")) fail(name, "only Rust cannot read it: " + e.getMessage());
+            if (java != null && !GnssParity.absurd(GnssParity.messages(java)) && !absurd(text + " \n")) {
+                String other = withUsualWeek(text, e.getMessage());
+                if (other == null) fail(name, "only Rust cannot read it: " + e.getMessage()); else navigation(name + " with a usual week", other, versions);
+            }
         }
     }
 
