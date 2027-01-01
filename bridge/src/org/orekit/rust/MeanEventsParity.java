@@ -75,7 +75,7 @@ public final class MeanEventsParity {
         double span = (r.nextInt(3) == 0 ? -1 : 1) * (5000 + (r.nextInt(3) == 0 ? 400000 : 90000) * r.nextDouble());
         Job job = MeanElementsParity.job(r, start, span, ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(MeanElementsParity.orbit(start), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN), name);
         var kinds = List.of(PropagationType.MEAN, PropagationType.OSCULATING);
-        Settings set = world.settings(name).elements(kinds.get(r.nextInt(2)), kinds.get(r.nextInt(2))).grid(MeanElementsParity.grid(new SplittableRandom(seed ^ 77)));
+        Settings set = world.settings(name).elements(kinds.get(r.nextInt(2)), kinds.get(r.nextInt(2))).grid(MeanElementsParity.grid(Seeds.random(seed ^ 77)));
         List<AbsoluteDate> dates = DoubleStream.concat(DoubleStream.of(0), r.doubles(5).sorted()).mapToObj(x -> start.date().shiftedBy(x * span)).toList();
         var seen = new Satellite(Motion.NUMERICAL, null, new KeplerianOrbit(MeanElementsParity.orbit(start)));
         Motion other = Motion.values()[r.nextInt(2)];
@@ -92,7 +92,7 @@ public final class MeanEventsParity {
         }
         boolean beside = r.nextInt(3) == 0, pushes = r.nextBoolean();
         double[] own = r.doubles(OWN).toArray();
-        Equations equations = Equations.random(new SplittableRandom(~seed), pushes, span);
+        Equations equations = Equations.random(Seeds.random(~seed), pushes, span);
         String story = title + " with " + name + ", " + set.given() + " to " + set.wanted() + ", " + span + " s, " + law.rust() + (beside ? ", " + equations : "") + ": "
             + ties.stream().map(x -> x.kind() + " " + x.asked().response() + " -> " + List.of("nothing", "restart", "new state", "impulse").get(x.how())).toList();
 

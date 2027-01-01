@@ -844,7 +844,7 @@ public final class FieldEncounterParity {
     private List<CcsdsParity.Input> buildCdmInputs(int extraRandom) throws Throwable {
         List<CcsdsParity.Input> files = new ArrayList<>(CcsdsParity.files().stream().filter(f -> f.kind() == RustCcsds.Kind.CDM).toList());
         String[] frames = {"GCRF", "EME2000", "ITRF", "ITRF-97", "ITRF2000", "ITRF2008", "ITRF2014", "WGS84", "GTOD", "GRC", "TOD", "TEME", "J2000", "ICRF", "MCI"};
-        SplittableRandom r = new SplittableRandom(19);
+        SplittableRandom r = Seeds.random(19);
         for (int i = 0; i < extraRandom; i++) {
             AbsoluteDate date = new AbsoluteDate(2005 + r.nextInt(16), 1 + r.nextInt(12), 1 + r.nextInt(28), r.nextInt(24), r.nextInt(60), 59.999 * r.nextDouble(), TimeScalesFactory.getUTC());
             String frame = frames[r.nextInt(frames.length)], other = i % 5 == 0 ? frames[r.nextInt(frames.length)] : frame;

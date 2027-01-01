@@ -232,7 +232,7 @@ public final class TogetherParity {
             List<GNSSOrbitalElements<?>> messages = IntStream.range(0, 4 * n).<GNSSOrbitalElements<?>>mapToObj(i -> GnssParity.random(i % 5, i % 3 == 0)).toList();
             List<String> bad = Collections.synchronizedList(new ArrayList<>());
             IntStream.range(only < 0 ? 0 : only, only < 0 ? n : only + 1).parallel().forEach(i -> {
-                try { String d = differs(w, new SplittableRandom(77L + i + 1_000_000_007L * series), messages, i); if (d != null) bad.add("case " + i + ": " + d); }
+                try { String d = differs(w, Seeds.random(77L + i + 1_000_000_007L * series), messages, i); if (d != null) bad.add("case " + i + ": " + d); }
                 catch (Exception | Error e) { e.printStackTrace(); bad.add("case " + i + ": " + e); }
             });
             ForceParity.failures += bad.size();
