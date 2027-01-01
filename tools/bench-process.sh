@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Whole-process time, CPU and peak memory of the same tasks in Orekit, in Java through the bridge, and in Rust alone.
 # Usage: tools/bench-process.sh [satellites in the TLE task] [satellites in the numerical task]
-# Runs one process at a time so that they do not disturb each other; about a minute.
+# Runs one process at a time so that they do not disturb each other; about a minute. TURNED=true begins with the last task.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 unset OREKIT_RS_PROFILE  # always the full build
@@ -17,16 +17,26 @@ measure() { # label, command...
     'BEGIN { printf "%-34s %6.2f s elapsed %7.2f s CPU %5.0f MB peak   %s\n", l, w, u + s, m / 1024, o }'
 }
 export JAVA_OPTS
-for threads in 1 8; do
+limited=" -Xmx96m"
+cores=$(nproc 2>/dev/null || echo 8)
+for threads in 1 $((cores < 8 ? cores : 8)); do
   echo "== $threads thread(s)"
-  JAVA_OPTS="-Dthreads=$threads -XX:ActiveProcessorCount=$threads"
-  measure "TLE to ITRF: Orekit" tools/java.sh ProcessBench tles-orekit "$work/tles"
-  JAVA_OPTS="$JAVA_OPTS -Xmx96m" measure "TLE to ITRF: Orekit, 96 MB heap" tools/java.sh ProcessBench tles-orekit "$work/tles"
-  measure "TLE to ITRF: Java with bridge" tools/java.sh ProcessBench tles-bridge "$work/tles"
-  measure "TLE to ITRF: Rust alone" target/release/examples/catalogue "$OREKIT_DATA" "$work/tles" $threads
-  measure "Gravity 36x36: Orekit" tools/java.sh ProcessBench orbits-orekit "${2:-128}"
-  measure "Gravity 36x36: Java with bridge" tools/java.sh ProcessBench orbits-bridge "${2:-128}"
-  measure "Same with matrices: Orekit" tools/java.sh ProcessBench partials-orekit "${2:-128}"
-  JAVA_OPTS="$JAVA_OPTS -Xmx96m" measure "Same with matrices: Orekit, 96 MB heap" tools/java.sh ProcessBench partials-orekit "${2:-128}"
-  measure "Same with matrices: with bridge" tools/java.sh ProcessBench partials-bridge "${2:-128}"
+  base="-Dthreads=$threads -XX:ActiveProcessorCount=$threads"
+  # label, further options of Java, command; with TURNED=true from the last to the first
+  tasks=(
+    "TLE to ITRF: Orekit||tools/java.sh ProcessBench tles-orekit $work/tles"
+    "TLE to ITRF: Orekit, 96 MB heap|$limited|tools/java.sh ProcessBench tles-orekit $work/tles"
+    "TLE to ITRF: Java with bridge||tools/java.sh ProcessBench tles-bridge $work/tles"
+    "TLE to ITRF: Rust alone||target/release/examples/catalogue $OREKIT_DATA $work/tles $threads"
+    "Gravity 36x36: Orekit||tools/java.sh ProcessBench orbits-orekit ${2:-128}"
+    "Gravity 36x36: Java with bridge||tools/java.sh ProcessBench orbits-bridge ${2:-128}"
+    "Same with matrices: Orekit||tools/java.sh ProcessBench partials-orekit ${2:-128}"
+    "Same with matrices: Orekit, 96 MB heap|$limited|tools/java.sh ProcessBench partials-orekit ${2:-128}"
+    "Same with matrices: with bridge||tools/java.sh ProcessBench partials-bridge ${2:-128}"
+  )
+  for ((i = 0; i < ${#tasks[@]}; i++)); do
+    IFS='|' read -r label options command <<< "${tasks[$([ "${TURNED:-}" = true ] && echo $((${#tasks[@]} - 1 - i)) || echo $i)]}"
+    [[ $command == target/* && ! -x ${command%% *} ]] && { echo "$label: not built (tools/cargo.sh build --release --example catalogue)"; continue; }
+    JAVA_OPTS="$base$options" measure "$label" $command
+  done
 done
