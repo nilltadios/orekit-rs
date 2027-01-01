@@ -212,8 +212,11 @@ def not_compiling(folder, *what):
         m = json.loads(l).get("message")
         if not isinstance(m, dict) or m.get("level") != "error" or not m["spans"]: continue
         span = next((s for s in m["spans"] if s["is_primary"]), m["spans"][0])
-        found = re.findall(r"crate::changed::on\((\d+)\)", open(f"{folder}/{span['file_name']}", "rb").read()[:span["byte_start"]].decode())
-        if found: bad.add(int(found[-1]))
+        on, text = r"crate::changed::on\((\d+)\)", open(f"{folder}/{span['file_name']}", "rb").read()
+        # the copy of a body that the place is in comes after its number; a choice between constants is in the place itself
+        inside = re.findall(on, text[span["byte_start"]:span["byte_end"]].decode(errors="replace"))
+        found = inside or re.findall(on, text[:span["byte_start"]].decode())[-1:]
+        if found: bad |= set(map(int, found))
         else: others.append(m["rendered"])
     if others and not bad: sys.exit("\n".join(others[:5]))
     return bad
