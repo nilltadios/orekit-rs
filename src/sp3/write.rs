@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn bases_by_their_number() {
-        let header = Header { bases: [1.25, 1.025], more_bases: vec![[2.0, 3.0], [4.0, 5.0]], ..Header::new() };
+        let header = Header { bases: [1.25, 1.025], more_bases: vec![[2.0, 3.0], [4.0, 5.0], [6.0, 7.0], [8.0, 9.0]], ..Header::new() };
         assert_eq!([0, 1, 2].map(|bases| header.bases_of(Quality { bases, ..Quality::default() })), [[1.25, 1.025], [2.0, 3.0], [4.0, 5.0]]);
         assert_eq!(header.day_fraction, 0.0);
     }

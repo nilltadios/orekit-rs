@@ -449,4 +449,9 @@ mod tests {
         assert!(complete(&mut values.clone(), 2, 2, false).is_err() && complete(&mut values, 2, 2, true).is_ok());
         assert!(values[1] == [0.0; 2] && values[2][0] == 3.0 && values[2][1].is_nan() && values[5] == [0.0; 2]);
     }
+
+    #[test]
+    fn the_largest_degree() {
+        assert!(fits(LARGEST, 0, 0, true) && !fits(LARGEST + 1, 0, 0, true) && !fits(LARGEST, 0, 0, false));
+    }
 }

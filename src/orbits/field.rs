@@ -683,4 +683,11 @@ mod tests {
             assert!(FieldOrbit::interpolate(&other, &at, &Interpolation { points: 2, threshold: 0.0 }, 2).is_none());
         }
     }
+
+    #[test]
+    fn an_orbit_without_size_is_no_ellipse() {
+        let all = all();
+        assert_eq!(all.each_ref().map(|o| o.is_elliptical()), [true, false, true, true]);
+        assert_eq!(all[1].period().v, f64::INFINITY);
+    }
 }

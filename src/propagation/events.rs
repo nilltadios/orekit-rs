@@ -417,4 +417,13 @@ mod tests {
         assert!((steps(plain) - 48.0).abs() < 1e-9 && (steps(varied) - 60.0).abs() < 1e-9, "{plain} {varied}");
         assert!(next_check(start, end, -60.0).is_none() && next_check(end, start, -60.0).is_none());
     }
+
+    #[test]
+    fn the_next_date_is_half_a_rounding_away() {
+        use super::Clock;
+        use crate::time::{Epoch, FieldEpoch, TimeOffset};
+        let at = FieldEpoch::<f64>::from(Epoch::J2000);
+        let step = |forward: bool| (Clock::next(at, forward).date.0 - Epoch::J2000.0);
+        assert_eq!([step(true), step(false)], [TimeOffset { seconds: 0, attos: 111 }, TimeOffset { seconds: -1, attos: 999_999_999_999_999_889 }]);
+    }
 }

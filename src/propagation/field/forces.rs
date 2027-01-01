@@ -206,3 +206,14 @@ impl<'l, T: Scalar> Impulse<'l, T> {
         Ok(FieldState { path, attitude: old.attitude, mass, mass_rate: T::ZERO, extra: old.extra.clone(), rates: old.rates.clone() })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_often_a_switch_is_looked_for() {
+        let engine = Engine::<f64>::new(Epoch::J2000, 10.0, Thrust::Basic { unit: crate::math::Vector3::PLUS_I, thrust: 1.0, flow: -0.1 });
+        assert_eq!((engine.max_calls, engine.threshold), (100, 1e-10));
+    }
+}

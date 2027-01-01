@@ -264,4 +264,12 @@ mod tests {
         assert_eq!(moved(50.0), 0.0);
         assert!(moved(3000.0) > 1.0 && moved(6000.0) > 1.5 * moved(3000.0));
     }
+
+    #[test]
+    fn a_short_propagation_goes_from_its_start_to_its_end() {
+        for end in [0.25, -0.25] {
+            let (_, flight) = flight(end);
+            assert_eq!(flight.span(), (START.shifted(end.min(0.0)), START.shifted(end.max(0.0))));
+        }
+    }
 }

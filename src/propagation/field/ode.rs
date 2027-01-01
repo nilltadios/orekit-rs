@@ -394,3 +394,14 @@ fn first_step<T: Scalar>(problem: &mut impl Problem<T>, control: &Control, start
     if h > control.max { h = control.max; }
     Ok(sign * h)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_without_length_has_the_time_of_its_end() {
+        let at = |t: f64| Seconds(t);
+        assert!(at(1.0).serves(at(1.0f64.next_up())) && !at(1.0).serves(at(1.0f64.next_up().next_up())));
+    }
+}

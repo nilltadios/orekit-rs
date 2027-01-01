@@ -180,3 +180,20 @@ impl<'a> Tree<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One number that is missing is enough.
+    #[test]
+    fn changes_that_are_not_known() {
+        let some = Vector3::new(f64::NAN, 1.0, 2.0);
+        let full = FullTransform::IDENTITY;
+        assert!(!full.is_undefined() && FullTransform { translation: some, ..full }.is_undefined());
+        let kinematic = Transform::from(full);
+        assert!(!kinematic.is_undefined() && Transform { translation: some, ..kinematic }.is_undefined());
+        let fixed = StaticTransform::from(full);
+        assert!(!fixed.is_undefined() && StaticTransform { translation: some, ..fixed }.is_undefined());
+    }
+}

@@ -155,4 +155,13 @@ mod tests {
     fn last_day_of_week() {
         assert_eq!(Date::from_j2000_day(i32::MAX).day_of_week(), 3);
     }
+
+    /// A reading never has more seconds than its minute.
+    #[test]
+    fn the_last_second_of_a_minute() {
+        let date = Date { year: 2019, month: 5, day: 6 };
+        let second = |leap: i64, minute: i64| DateTime::from_day_time(date, TimeOffset { seconds: 3659, attos: 5 }, TimeOffset { seconds: leap, attos: 0 }, minute).second;
+        assert_eq!([second(0, 60), second(1, 61)], [TimeOffset { seconds: 59, attos: 5 }, TimeOffset { seconds: 60, attos: 5 }]);
+        assert_eq!(second(1, 60), TimeOffset { seconds: 59, attos: 999_999_999_999_999_999 });
+    }
 }

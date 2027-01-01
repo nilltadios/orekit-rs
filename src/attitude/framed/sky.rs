@@ -97,3 +97,14 @@ impl<'s> Sky<'s> {
 }
 
 fn known(state: [Vector3; 3]) -> Option<State> { if state[0].x.is_nan() { None } else { Some(state.into()) } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn states_without_a_position() {
+        let (v, some) = (Vector3::PLUS_I, Vector3::new(f64::NAN, 1.0, 2.0));
+        assert!(known([some, v, v]).is_none() && known([v, some, v]).is_some());
+    }
+}

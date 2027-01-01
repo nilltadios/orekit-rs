@@ -68,3 +68,15 @@ impl Host<7> for Varied<'_, '_> {
         Some((t, Jump { acceleration: [x, y, z], sooner }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sixteen_parameters_are_known() {
+        let forces = Forces::default();
+        assert_eq!([0, 16, 17].map(|n| Varied::knows(&forces, None, &vec![Parameter::CentralAttraction; n])), [true, true, false]);
+        assert!(!Varied::knows(&forces, None, &[Parameter::Mass]));
+    }
+}

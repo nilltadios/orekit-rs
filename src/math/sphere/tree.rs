@@ -433,6 +433,9 @@ mod tests {
         let (a, b) = (Point::along(Vector3::PLUS_I), Point::along(Vector3::PLUS_J));
         let c = between(a, b, 0.25).vector;
         assert!((c.angle(a.vector) - std::f64::consts::FRAC_PI_8).abs() < 1e-15 && (c.angle(b.vector) - 3.0 * std::f64::consts::FRAC_PI_8).abs() < 1e-15);
+        // not a right angle, whose parts have the same sines from either end
+        let d = between(a, Point::along(c), 0.25).vector;
+        assert!((d.angle(a.vector) - std::f64::consts::FRAC_PI_8 / 4.0).abs() < 1e-15);
         assert!(Region::everything(true, SMALLEST_TOLERANCE).is_ok() && Region::everything(true, SMALLEST_TOLERANCE.next_down()).is_err());
     }
 
