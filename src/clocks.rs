@@ -108,15 +108,20 @@ const FUTURE: Epoch = Epoch(TimeOffset::POS_INFINITY);
 
 impl<T> Clock<T> {
     /// The offset with the numbers that `read` makes of those in the model. A polynomial without a reference date has no name here for its error, only the end of one.
-    pub fn offset_by<U: Value>(&self, at: &When<U>, read: &impl Fn(&T) -> U) -> Result<Offset<U>, Error> {
+    pub fn offset_by<U: Value>(&self, at: &When<U>, read: &impl Fn(&T) -> U) -> Result<Offset<U>, Error> { self.offset_at(at, read, false) }
+
+    /// The same, or as Orekit's models with derivatives (`strict`), whose polynomials need a term and a reference date.
+    fn offset_at<U: Value>(&self, at: &When<U>, read: &impl Fn(&T) -> U, strict: bool) -> Result<Offset<U>, Error> {
         let when = |w: &When<T>| When { date: w.date, shift: read(&w.shift) };
         let both = |[a, b]: &[Self; 2], join: fn(U, U) -> U| {
-            let (a, b) = (a.offset_by(at, read)?, b.offset_by(at, read)?);
+            let (a, b) = (a.offset_at(at, read, strict)?, b.offset_at(at, read, strict)?);
             Ok(Offset { at: a.at, bias: join(a.bias, b.bias), rate: join(a.rate, b.rate), acceleration: join(a.acceleration, b.acceleration) })
         };
         match self {
             Self::Constant(bias) => Ok(Offset { at: *at, bias: read(bias), rate: U::ZERO, acceleration: U::ZERO }),
             Self::Polynomial { reference, terms } => {
+                if strict && terms.is_empty() { return Err(Hipparchus::EmptyPolynomialsCoefficientsArray.into()); }
+                if strict && reference.is_none() { return Err(Error::unchecked("derivatives of a polynomial without a reference date")); }
                 let dt = match reference { Some(r) => at.since(&when(r)), None if terms.len() < 2 => U::ZERO, None => return Err(undated()) };
                 let [bias, rate, acceleration] = polynomial(terms.len(), |i| read(&terms[i]), dt);
                 Ok(Offset { at: *at, bias, rate, acceleration })
@@ -124,7 +129,7 @@ impl<T> Clock<T> {
             Self::Sampled(s) => hermite(window(&s.offsets, s.points, at.date, |o| o.at.date).ok_or_else(|| { let [first, last] = s.validity(); beyond(at.date, first, last) })?.iter().map(|o| Offset { at: when(&o.at), bias: read(&o.bias), rate: read(&o.rate), acceleration: read(&o.acceleration) }), at),
             Self::Aggregated(spans) => {
                 let model = spans[..spans.partition_point(|s| s.0 <= at.date)].last().and_then(|s| s.1.as_ref());
-                model.ok_or_else(|| Error::new(Orekit::NoDataGenerated, [at.date.into()]))?.offset_by(at, read)
+                model.ok_or_else(|| Error::new(Orekit::NoDataGenerated, [at.date.into()]))?.offset_at(at, read, strict)
             }
             Self::Sum(pair) => both(pair, |a, b| a + b),
             Self::Difference(pair) => both(pair, |a, b| a - b),
@@ -132,12 +137,23 @@ impl<T> Clock<T> {
     }
 
     /// Whether each polynomial has the reference date that it needs, also where another model counts. Orekit has no derivatives of any of them otherwise.
-    fn has_dates(&self) -> bool {
+    fn has_dates(&self) -> bool { self.undated_at(None, &mut 0).is_none() }
+
+    /// The number, among all polynomials, of the first one without the reference date that it needs; of those that count at a date if there is one.
+    fn undated_at(&self, date: Option<Epoch>, before: &mut usize) -> Option<usize> {
         match self {
-            Self::Constant(_) | Self::Sampled(_) => true,
-            Self::Polynomial { reference, terms } => reference.is_some() || terms.len() < 2,
-            Self::Aggregated(spans) => spans.iter().all(|s| s.1.as_ref().is_none_or(Self::has_dates)),
-            Self::Sum(pair) | Self::Difference(pair) => pair.iter().all(Self::has_dates),
+            Self::Constant(_) | Self::Sampled(_) => None,
+            Self::Polynomial { reference, terms } => { *before += 1; (reference.is_none() && terms.len() > 1).then_some(*before - 1) }
+            Self::Aggregated(spans) => {
+                let now = date.map(|date| spans.partition_point(|s| s.0 <= date));
+                let mut found = None;
+                for (i, span) in spans.iter().enumerate() {
+                    let lacking = span.1.as_ref().and_then(|clock| clock.undated_at(date, before));
+                    if now.is_none_or(|now| i + 1 == now) { found = found.or(lacking); }
+                }
+                found
+            }
+            Self::Sum(pair) | Self::Difference(pair) => pair.iter().map(|clock| clock.undated_at(date, before)).fold(None, Option::or),
         }
     }
 }

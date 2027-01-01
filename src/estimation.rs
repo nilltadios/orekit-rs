@@ -237,7 +237,7 @@ pub struct Model<'a> {
 
 /// A quantity between two satellites where that of one is asked for.
 #[cold]
-fn between() -> Error { Error::told("something between two satellites cannot be measured of one") }
+fn between() -> Error { Error::unchecked("something between two satellites cannot be measured of one") }
 
 /// What Hipparchus says where the measurements do not determine something.
 #[cold]

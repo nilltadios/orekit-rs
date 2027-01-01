@@ -343,7 +343,9 @@ pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, count: usize, satellite
                     out.for_each(|o| o.fill(f64::NAN));
                     estimates.for_each(|o| o.fill(f64::NAN));
                     matrices.fill(f64::NAN);
-                    return code(e);
+                    let lacks = code(e);
+                    // an unscented filter needs no derivatives, so it does not say that they are missing
+                    return if spread.is_some() { -1 } else { lacks };
                 }
             };
             let Some(out) = out.next() else { return 0 };

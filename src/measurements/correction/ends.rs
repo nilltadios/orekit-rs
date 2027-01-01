@@ -141,7 +141,7 @@ pub(super) fn antennas(case: &Case, sort: Sort, own: &Antenna, other: &Antenna) 
 }
 
 fn turn_around<'a>(case: &Case, own: &Antenna, after: impl Fn(Epoch) -> Result<(Station, &'a Antenna<'a>), Error>) -> Result<f64, Error> {
-    let Kind::TurnAroundRange { second } = case.kind else { return Err(Error::told("the signal does not turn around")) };
+    let Kind::TurnAroundRange { second } = case.kind else { return Err(Error::unchecked("the signal does not turn around")) };
     let (dates, observer) = (case.passage.dates, case.observer);
     let place = |o: &Observer, i: usize| if case.passage.with_derivatives && i != 0 { case.rounded(o, dates[i]).position } else { o.at(case.earth, dates[i]).0 };
     let [start, turn, end] = [place(observer, 0), place(second, 2), place(observer, 4)];
