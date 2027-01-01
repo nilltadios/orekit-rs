@@ -8990,10 +8990,10 @@ try AttitudeFrames src/attitude/framed.rs 'laws.sort_by_key(|l| l.0);' ''
 try AttitudeFrames src/attitude/framed.rs 'Self::Turning(_, start, _) => start.shifted(date.since(*start)),' ''
 try AttitudeFrames src/attitude/framed.rs 'Self::Along(frame) => sky.change::<FullTransform>(to, *frame, date)?.turn,' 'Self::Along(frame) => sky.change::<FullTransform>(*frame, to, date)?.turn,'
 try AttitudeFrames src/attitude/framed.rs 'to, start.shifted(elapsed))?' 'to, date)?'
-try AttitudeFrames src/attitude/framed.rs "            Self::Spinning { axis, .. } if axis.norm() == 0.0 => return Err(Hipparchus::ZeroNormForRotationAxis.into()),
-            Self::Spinning { base, start, axis, rate } => spinning" "            Self::Spinning { base, start, axis, rate } => spinning"
-try AttitudeFrames src/attitude/framed.rs "            Self::Spinning { axis, .. } if axis.norm() == 0.0 => return Err(Hipparchus::ZeroNormForRotationAxis.into()),
-            Self::Spinning { base, start, axis, rate } => {" "            Self::Spinning { base, start, axis, rate } => {"
+try AttitudeFrames src/attitude/framed.rs "                if axis.norm() == 0.0 { return Err(Hipparchus::ZeroNormForRotationAxis.into()); }
+                spinning(base" "                spinning(base"
+try AttitudeFrames src/attitude/framed.rs "                if axis.norm() == 0.0 { return Err(Hipparchus::ZeroNormForRotationAxis.into()); }
+                next(base" "                next(base"
 try AttitudeFrames src/attitude/framed.rs 'motion.after(sky.change::<FullTransform>(to, *frame, date)?.turn) }' 'sky.turned(motion, *frame, to, date)? }'
 try AttitudeFrames src/attitude/framed.rs 'Relative::ToLocal(inertial, axes) => offset.after(sky.local(*axes, satellite, *inertial, date, to)?)' 'Relative::ToLocal(inertial, axes) => sky.turned(offset.after(sky.local(*axes, satellite, *inertial, date, *inertial)?), *inertial, to, date)?'
 try AttitudeFrames src/attitude/framed.rs '&|date| sky.mark_place(sun, date, *inertial))?;' '&|date| Some(sky.mark(sun, date, *inertial)?.position))?;'
@@ -10083,7 +10083,7 @@ try Aim src/control/aim.rs "self.mu.ok_or_else(|| Orekit::UndefinedOrbit.into())
 try Propagator src/attitude/sequence.rs "[window.into(), threshold.into()]" "[threshold.into(), window.into()]"
 try Propagator src/attitude/table.rs "[rows.len().into(), samples.into()]" "[samples.into(), rows.len().into()]"
 try Propagator src/propagator/integrated.rs "if from.mass <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [from.mass.into()])); }" "if from.mass <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [(-from.mass).into()])); }"
-try Propagator src/propagator/integrated.rs "return Err(Orekit::CannotStartPropagationFromInfinity.into());" "return Err(Orekit::InitialStateNotSpecifiedForOrbitPropagation.into());"
+try Propagator src/propagator/formula.rs "return Err(Orekit::CannotStartPropagationFromInfinity.into());" "return Err(Orekit::InitialStateNotSpecifiedForOrbitPropagation.into());"
 try FieldPropagator src/propagation/field/zonal.rs "[name.into(), (tries + 1).into()]" "[name.into(), tries.into()]"
 try FieldPropagator src/propagation/field/eckstein_hechler.rs "Orekit::AlmostEquatorialOrbit, [i.value().to_degrees().into()]" "Orekit::AlmostEquatorialOrbit, [i.value().into()]"
 try FieldPropagator src/propagation/field/state.rs "[date.into(), turned.into()]" "[turned.into(), date.into()]"
