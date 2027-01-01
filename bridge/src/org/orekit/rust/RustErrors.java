@@ -187,6 +187,9 @@ public final class RustErrors {
 
     private static String name(String line) { return line.split("!")[1]; }
 
+    /** A text without its dates, for a side that does not know UTC. */
+    static String undated(String text) { return DATE.matcher(text).replaceAll("").replace(" TAI", ""); }
+
     /** What a detector or another thing of Java without a name of its own is called is not compared. */
     private static String nameless(String line) { return line.replaceAll("(?:[\\w$]+[./])+[\\w$/]+@[0-9a-f]{1,8}\\b", "an event detector"); }
 

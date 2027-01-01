@@ -577,7 +577,7 @@ public final class AttitudeFramesParity {
         n = questions.size();
         try { answers = RustFramedAttitudes.ask(tree, world.ephemeris, law.rust, satellite.rust, questions); } catch (IllegalArgumentException e) { rustError = e.getMessage(); }
         if (!error.equals("none")) refused++;
-        refusals.add(new double[] {0}, new double[] {error.equals(rustError) ? 0 : 1}, law.kind + ": Orekit says " + error + ", Rust " + rustError);
+        refusals.add(new double[] {0}, new double[] {RustErrors.undated(error).equals(RustErrors.undated(rustError)) ? 0 : 1}, law.kind + ": Orekit says " + error + ", Rust " + rustError);
         if (orekit == null || answers == null) return true;
         Map<Integer, String> noted = RustErrors.noted(world.context(IERSConventions.IERS_2010, false));
         for (int i = 0; i < n; i++) {
