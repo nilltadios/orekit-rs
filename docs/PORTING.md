@@ -1273,6 +1273,17 @@ Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity
 and edge-case inputs, exits with 0 only if every bit matches, and takes from some seconds to several minutes, on four cores that also do other work up to half an hour. A new test should be shown
 to fail when the Rust code is deliberately made slightly wrong.
 
+## What was compared with Java, counted
+
+On 1 January 2027 every comparison ran once as `tools/parity.sh` runs it, with the code of `98f61ac` and the quick build: 190 of the 191 ended with all values identical, with about 11 million cases and at least 14.0 billion values
+together (the sum of what the comparisons themselves report; some report only a part). None found a different value. Three needed help:
+
+- `FieldSwitchingParity` could not end, since one of its 432 propagations stays in one place in Orekit too (F351, C15 in `ADVERSARIAL-CHECK.md`). With the comparison repaired at `4a673b6` the other 431 are identical.
+- `DataPlacesParity` stopped once because 1 GB was not enough for the tables that Orekit makes for a damaged `.Z` file (NEW-1, C13). With 3 GB it is identical.
+- `PropagatorEventParity` was ended by a time limit of the machine after nine of its fourteen kinds of propagator. The other five ran by themselves, with the same random numbers.
+
+With fewer or more cases than usual one more comparison failed, `FrameTreeParity 66` and `400`, for a wrong expectation about the reason of an error (C14), which is repaired. No value was different there either.
+
 ## Style
 
 Lean, readable Rust: short functions, plain names, comments only for what the code cannot say. No dependencies.
