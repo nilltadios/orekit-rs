@@ -1017,9 +1017,51 @@ compared with Java. `tools/coverage.py` reads this section, so its counts are th
 - text and equality: `toString`, `equals`, `hashCode` and serialization, where no file or name depends on them.
 - state of a parser: which part of a file comes next, where the port has another structure that reads the same files.
 - never used by Orekit: code that nothing in Orekit calls, not even with other settings.
-- rare case: lines within a method that is compared, for inputs that no comparison has had. The port has them unless a line in this document says otherwise, but they are not checked.
+- cannot be reached: lines within a method that is compared, which no input of Orekit's own functions gets to. The table below says why for each class. Lines for rare cases that are not in this list have inputs in the comparisons.
+- rare case: the same, but without a proof: no input was found that gets there.
 - kept for speed: the corrections by tides that `EOPHistory` interpolates between kept ones, at dates with derivatives. The port computes them at each date.
 - compiler plugin: what warns at compile time where the default data context is used.
+
+What keeps the lines that "cannot be reached", and those of a "rare case", from running:
+
+| Class | What does not run | Why |
+| --- | --- | --- |
+| `NRLMSISE00` | four branches for heights below 72.5 km | the methods around them return before that, or are called above it only |
+| `KalmanEstimatorUtil` | `checkDimension` for the matrices that the filter makes, and its message | the matrix is made with the number that is checked. They differ only if a program selects a parameter after the filter was made, which the port does not allow: it takes what is looked for once. Covariances and noise of a wrong size are compared (`MeanEstimationParity`) or refused |
+| `OcmParser`, `OmmParser`, `OpmParser`, `CdmParser`, `AcmWriter`, `CdmWriter`, `OcmWriter`, `OemWriter`, `OmmWriter`, `OpmWriter`, `TdmWriter` | functions that give 0, 1, `STRICT_COMPLIANCE` or the conventions to a context; blocks that are made if there are none; `inData` of messages with one segment | nobody asks the context for these in such a message, the blocks were always made before, and nothing calls `inData` there |
+| `EphemerisOcmWriter`, `EphemerisOemWriter`, `AttitudeWriter`, `CPFWriter`, `IIRVFileWriter` | the end of writing where there is no ephemeris | a file without any is an exception before, or nothing in Orekit hands on `null`; in the port a file is a value and never missing |
+| `AbstractMessageWriter`, `CdmMessageWriter` | the present time as date of creation | such a text cannot be compared. The port has no clock and refuses a message without this date |
+| `AbstractGenerator` | units with negative powers only, and a method that nothing calls | no message has such a unit |
+| `Oem`, `OemWriter` | metadata without name and number, states without velocity | the parser refuses the first, and what it reads always has velocities |
+| `PrecessionFinder` | a spin of zero | it gets a turned unit vector, which is never zero |
+| `AttitudeEndpoints` | the frame of the satellite | nothing calls it |
+| `CPFParser`, `CRDParser` | a flag that is always false; an empty eighth field; what comes after `H9` | fields of a line that is split at blanks are not empty, and reading ends at `H9` |
+| `CRD` | a constructor with usual values, the name of a range of another kind | nothing calls them |
+| `HatanakaCompressFilter` | blanks after the epoch | this part always has its full width |
+| `AbstractNavigationMessageWriter` | a date of a GLONASS message | these have a writer of their own |
+| `BaseRinexWriter` | closing the output, and its exceptions | only writing to files and streams has that; the port gives the text |
+| `DAFWriter` | filling up a constant of 28 characters, an empty text, a record before the last one that is not full | they are always full |
+| `IIRVTermUtils`, `DoubleValuedIIRVTerm`, `IIRVVector` | filling up on the right, numbers without decimals, lines of the wrong kind | all terms are filled up on the left and have decimals, and the parser checks the lines first |
+| `LambdaMethod`, `IntegerLeastSquareComparator`, `AmbiguitySolver` | "never reached", as Orekit says itself; comparisons with `null`; fixing parameters that are no ambiguities | the loop before it ends with an exception (F105) |
+| `IgsSsrMessageType` | a message whose number is beyond all systems | no message of the list has one |
+| `NtripClient`, `StreamMonitor`, `PeerCache` | interrupted threads, a cache that another thread changes meanwhile | needs two threads at the same moment; the port takes `&mut` for what changes, so it cannot happen |
+| `FieldRay` | the angle seen from above a pole | the method is called only if the point is not there |
+| `ModipGrid` | latitudes below -90 degrees | points are brought to -90 to 90 degrees when they are made |
+| `CR3BPSystem` | a point that is none of the five | there are five |
+| `IodLambert`, `LambertSolver` | a solution without velocities | the solver ends with an exception instead. The port returns `None`, which has no matrix |
+| `Frames` | frames made from bodies instead of from a function | only hands on |
+| `EstimatedMeasurement`, `EstimatedMeasurementBase` | derivatives by a parameter that the measurement does not have; names of parameters | an exception, and lists that are fields in the port |
+| `Mesh`, `EllipsoidTessellator` | a mesh of one node, spikes of its boundary, an arc without length | the first node is always taken for one inside, so it gets neighbours, and nodes are added in blocks, which have no spikes. None of 36,000 random zones had any, which is no proof |
+| `ClockOffset` | made from fewer or more than three terms | its only caller, `PolynomialClockModel`, always gives three |
+| `EarthBasedStationTransformProvider` | a station as seen from the frame that its axes belong to | measurements ask for stations in the inertial frame of the satellite. In the tree of frames of the port that is the frame of the station itself |
+| `NonKeplerianDriversFactory` | a parameter that is wanted, in a propagator with derivatives that gets another state | ends in an `ArrayIndexOutOfBoundsException` (F268), as the message then has no room for it |
+| `RinexObservationWriter` | a scale factor for more than twelve of the types of a system | what was read never has one, as Orekit loses such factors (F61). Only a header made by a program can. The port has the same lines, unchecked |
+| `Acm` | the name of a satellite with a designator and no `OBJECT_NAME` | `OBJECT_NAME` is mandatory in an ACM, and a file without it is refused before |
+| `JPLEphemeridesLoader` | whether the Earth still takes data | nobody asks, as the Earth is not read from a file |
+| `SemiAnalyticalUnscentedKalmanModel` | changing parameters | this filter ends with an exception if there are any (F284) |
+| `MarshallSolarActivityFutureEstimation` | adding means of the flux before those that are kept | any earlier date begins a new list |
+| `TimeOffset` | rounding an infinite time | only times of a day are rounded, which are finite |
+| `PolynomialClockModel` | a clock without terms, with derivatives | ends with an exception before (F243) |
 
 What "never used by Orekit" would give to somebody who calls it from a program of their own:
 
@@ -1042,7 +1084,7 @@ What "never used by Orekit" would give to somebody who calls it from a program o
 | bodies | failure | JPLEphemeridesLoader 5 |
 | bodies | hands on | BodyShape 21, FieldGeodeticPoint 2, JPLLibration 8, Loxodrome 4, PredefinedIAUPoles 4 |
 | bodies | loading | LazyLoadedCelestialBodies 40 |
-| bodies | rare case | CR3BPSystem 2, JPLEphemeridesLoader 2 |
+| bodies | cannot be reached | CR3BPSystem 1, JPLEphemeridesLoader 2 |
 | bodies | text and equality | FieldGeodeticPoint 27, GeodeticPoint 2 |
 | bodies | usual data | CelestialBodyFactory 107, PredefinedIAUPoles 31 |
 | compiler/plugin | access | DefaultDataContextPlugin 31 |
@@ -1053,40 +1095,35 @@ What "never used by Orekit" would give to somebody who calls it from a program o
 | control/heuristics/lambert | access | LambertDifferentialCorrector 6, LambertSolution 22 |
 | control/heuristics/lambert | failure | LambertSolver 4 |
 | control/heuristics/lambert | hands on | FieldLambertBoundaryVelocities 3 |
-| control/heuristics/lambert | rare case | LambertSolver 7 |
+| control/heuristics/lambert | cannot be reached | LambertSolver 7 |
 | control/heuristics/lambert | text and equality | FieldLambertBoundaryVelocities 3, LambertBoundaryConditions 8, LambertBoundaryVelocities 3, LambertSolution 2 |
 | control/indirect/adjoint | access | CartesianAdjointJ2Term 1 |
 | control/indirect/adjoint | failure | CartesianAdjointDerivativesProvider 2 |
 | control/indirect/adjoint | hands on | FieldCartesianAdjointDerivativesProvider 6 |
-| control/indirect/adjoint | never used by Orekit | AbstractCartesianAdjointEquationTerm 40 |
 | control/indirect/adjoint/cost | access | BoundedCartesianEnergy 2, CartesianCost 4, CartesianFlightDurationCost 3, CartesianFuelCost 4, FieldAbstractCartesianCost 3, FieldBoundedCartesianEnergy 2, FieldCartesianCost 10, FieldCartesianFlightDurationCost 2, FieldCartesianFuelCost 2 |
 | control/indirect/adjoint/cost | failure | FieldPenalizedCartesianFuelCost 2, PenalizedCartesianFuelCost 2 |
 | control/indirect/adjoint/cost | hands on | BoundedCartesianEnergy 5, CartesianCost 25, CartesianFuelCost 5, FieldBoundedCartesianEnergy 4, FieldCartesianFlightDurationCost 5, FieldCartesianFuelCost 4, FieldLogarithmicBarrierCartesianFuel 4, FieldQuadraticPenaltyCartesianFuel 6, FieldUnboundedCartesianEnergy 4, FieldUnboundedCartesianEnergyNeglectingMass 3, QuadraticPenaltyCartesianFuel 6, UnboundedCartesianEnergy 4 |
 | control/indirect/shooting | access | NewtonFixedBoundaryCartesianSingleShooting 1, ShootingBoundaryOutput 3 |
 | control/indirect/shooting/propagation | usual data | ShootingPropagationSettings 8 |
 | control/relative | failure | RelativeManeuverComputer 6 |
-| control/relative/forced | rare case | TearDropMotion 2 |
 | data | access | AbstractListCrawler 2, DataContext 9, DataProvidersManager 8, NetworkCrawler 10 |
 | data | declaration | DataFilter 3, DataLoader 5 |
 | data | failure | DirectoryCrawler 3, FundamentalNutationArguments 5, PoissonSeriesParser 8 |
 | data | hands on | PoissonSeries 11 |
 | data | loading | AbstractSelfFeedingLoader 21, ClasspathCrawler 62, DataProvidersManager 15, DataSource 88, ExceptionalDataContext 24, NetworkCrawler 22, SimpleTimeStampedTableParser 7, ZipJarCrawler 61 |
-| data | never used by Orekit | GeneralTerm 20, LuniSolarTerm 9, NoFarPlanetsTerm 16, PlanetaryTerm 14 |
-| data | rare case | PoissonSeriesParser 3, SeriesTerm 6 |
 | data | usual data | DefaultDataContextHolder 11, FundamentalNutationArguments 10 |
 | errors | failure | FrameAncestorException 7, LocalizedException 5, OrekitException 76, OrekitIOException 35, OrekitIllegalArgumentException 35, OrekitIllegalStateException 35, OrekitInternalError 34, OrekitMessages 397, OrekitParseException 36, TimeStampedCacheException 37, UnsupportedParameterException 22 |
 | estimation/iod | access | ConstantRangeGuess 17 |
 | estimation/iod | declaration | IodGoodingRangeGuess 9 |
 | estimation/iod | failure | IodGibbs 1, IodHerrickGibbs 3 |
 | estimation/iod | hands on | IodGooding 8 |
-| estimation/iod | rare case | IodLambert 2 |
-| estimation/leastsquares | access | BatchLSEstimator 27 |
+| estimation/iod | cannot be reached | IodLambert 2 |
+| estimation/leastsquares | access | BatchLSEstimator 27, RMSConvergenceChecker 3 |
 | estimation/leastsquares | declaration | BatchLSObserver 9, ModelObserver 4 |
-| estimation/leastsquares | never used by Orekit | RMSConvergenceChecker 3 |
 | estimation/measurements | access | AbstractRangeRelatedMeasurement 6, AngularRaDec 5, BistaticRangeRelatedMeasurement 10, DualReceiverMeasurement 10, EarthBasedStation 13, EstimatedEarthFrameProvider 2, EstimatedMeasurementBase 9, EstimationsProvider 9, FDOA 1, MultiplexedMeasurement 4, ObservedMeasurement 5, PVMeasurement 2, PositionMeasurement 3, TurnAroundRange 8 |
 | estimation/measurements | failure | EarthBasedStation 2, EstimatedEarthFrameProvider 9, EstimatedMeasurement 5, MeasurementQuality 6 |
 | estimation/measurements | hands on | AbstractMeasurement 24, EarthBasedStation 8, MeasurementQuality 6, ObserverSatellite 20, PVMeasurement 71, PseudoMeasurement 6 |
-| estimation/measurements | rare case | AbstractParticipant 5, EarthBasedStationTransformProvider 2, EstimatedMeasurement 9, EstimatedMeasurementBase 2 |
+| estimation/measurements | cannot be reached | EarthBasedStationTransformProvider 2, EstimatedMeasurement 9, EstimatedMeasurementBase 2 |
 | estimation/measurements | text and equality | ComparableMeasurement 6, ObservableSatellite 2 |
 | estimation/measurements/filtering | access | DualFrequencyHatchFilter 3, DualFrequencySmoother 2, HatchFilter 6, SingleFrequencySmoother 2 |
 | estimation/measurements/filtering | hands on | MeasurementFilter 5, ResidualFilter 3 |
@@ -1096,7 +1133,7 @@ What "never used by Orekit" would give to somebody who calls it from a program o
 | estimation/measurements/gnss | access | AbstractDualFrequencyCombination 2, AbstractLambdaMethod 3, AbstractSingleFrequencyCombination 1, AbstractWindUp 2, CombinationType 1, CombinedObservationData 3, CombinedObservationDataSet 11, CommonParametersWithDerivatives 3, CommonParametersWithoutDerivatives 3, InterSatellitesPhase 2, MelbourneWubbenaCombination 2, OneWayGNSSPhase 2, Phase 1 |
 | estimation/measurements/gnss | declaration | AmbiguityAcceptance 4, CycleSlipDetectors 3, IntegerLeastSquareSolver 4, MeasurementCombination 4 |
 | estimation/measurements/gnss | failure | AbstractDualFrequencyCombination 6, AbstractSingleFrequencyCombination 6 |
-| estimation/measurements/gnss | rare case | AmbiguitySolver 3, IntegerLeastSquareComparator 5, LambdaMethod 1 |
+| estimation/measurements/gnss | cannot be reached | AmbiguitySolver 3, IntegerLeastSquareComparator 3, LambdaMethod 1 |
 | estimation/measurements/gnss | text and equality | AmbiguityCache 2 |
 | estimation/measurements/model | failure | RaDecModel 2, TopocentricAzElModel 2 |
 | estimation/measurements/model | hands on | OneLeggedRangeRateModel 4, RaDecModel 3, TopocentricAzElModel 3, TwoLeggedRangeRateModel 5 |
@@ -1110,73 +1147,69 @@ What "never used by Orekit" would give to somebody who calls it from a program o
 | estimation/sequential | declaration | CovarianceMatrixProvider 4, KalmanEstimation 17, SemiAnalyticalProcess 8 |
 | estimation/sequential | failure | AbstractKalmanEstimationCommon 19, KalmanEstimatorBuilder 2, KalmanEstimatorUtil 8, PhysicalEstimatedState 7, SemiAnalyticalKalmanEstimatorBuilder 2, SemiAnalyticalKalmanModel 3, SemiAnalyticalUnscentedKalmanEstimatorBuilder 4, SemiAnalyticalUnscentedKalmanModel 4, UnscentedKalmanEstimatorBuilder 4 |
 | estimation/sequential | hands on | AbstractKalmanEstimator 5, ConstantProcessNoise 5, KalmanEstimator 12, MeasurementDecorator 3, SemiAnalyticalKalmanEstimator 6, UnivariateProcessNoise 4, UnscentedKalmanEstimator 12 |
-| estimation/sequential | rare case | KalmanEstimatorUtil 19, SemiAnalyticalKalmanModel 2, SemiAnalyticalUnscentedKalmanModel 5 |
+| estimation/sequential | cannot be reached | KalmanEstimatorUtil 19, SemiAnalyticalUnscentedKalmanModel 4 |
 | files/ccsds/definitions | access | CelestialBodyFrame 63, CenterName 5, OdMethodFacade 2, OnOff 2, PocMethodType 45 |
 | files/ccsds/definitions | declaration | CcsdsFrameMapper 7 |
 | files/ccsds/definitions | failure | FrameFacade 4, OdMethodFacade 2 |
 | files/ccsds/definitions | hands on | BodyFacade 5 |
-| files/ccsds/definitions | rare case | OdMethodFacade 2 |
 | files/ccsds/definitions | text and equality | OrekitCcsdsFrameMapper 4 |
 | files/ccsds/definitions | usual data | BodyFacade 3, CenterName 1 |
 | files/ccsds/ndm | access | AbstractBuilder 15, NdmConstituent 12, ParserBuilder 26 |
 | files/ccsds/ndm | failure | NdmConstituent 13, NdmWriter 3 |
 | files/ccsds/ndm/adm | access | AttitudeEndpoints 7, SpinFinder 2 |
 | files/ccsds/ndm/adm | hands on | AdmMetadata 9, AttitudeType 2 |
-| files/ccsds/ndm/adm | rare case | AttitudeEndpoints 2, PrecessionFinder 4 |
+| files/ccsds/ndm/adm | cannot be reached | AttitudeEndpoints 2, PrecessionFinder 4 |
 | files/ccsds/ndm/adm | text and equality | AttitudeEndpoints 2, AttitudeType 2 |
 | files/ccsds/ndm/adm/acm | access | AcmParser 2, AcmSatelliteEphemeris 9, AttitudeCovariance 2, AttitudeDeterminationSensor 2, AttitudeState 4, AttitudeStateHistory 9 |
 | files/ccsds/ndm/adm/acm | hands on | AcmParser 2 |
-| files/ccsds/ndm/adm/acm | rare case | Acm 14, AcmWriter 4 |
+| files/ccsds/ndm/adm/acm | cannot be reached | Acm 2, AcmWriter 3 |
 | files/ccsds/ndm/adm/acm | state of a parser | AttitudeManeuverKey 7 |
 | files/ccsds/ndm/adm/aem | access | AemSatelliteEphemeris 9, AttitudeEntry 2 |
 | files/ccsds/ndm/adm/aem | failure | AemWriter 1, AttitudeWriter 5, StreamingAemWriter 10 |
 | files/ccsds/ndm/adm/aem | hands on | AemParser 2 |
-| files/ccsds/ndm/adm/aem | rare case | AttitudeWriter 3 |
+| files/ccsds/ndm/adm/aem | cannot be reached | AttitudeWriter 3 |
 | files/ccsds/ndm/adm/aem | state of a parser | AemMetadataKey 3 |
 | files/ccsds/ndm/adm/apm | access | ApmData 3, ApmParser 2, Euler 8 |
 | files/ccsds/ndm/adm/apm | hands on | Apm 3, ApmData 2 |
-| files/ccsds/ndm/adm/apm | rare case | ApmData 2 |
 | files/ccsds/ndm/adm/apm | state of a parser | SpinStabilizedKey 1 |
 | files/ccsds/ndm/cdm | access | AdditionalCovarianceMetadata 26, AdditionalParameters 16, CdmData 16, CdmMessageWriter 7, CdmMetadata 10, CdmParser 2, CdmRelativeMetadata 41, ODParameters 2, XYZCovariance 2 |
 | files/ccsds/ndm/cdm | failure | CdmRelativeMetadata 2, SigmaEigenvectorsCovariance 4, XYZCovariance 3 |
 | files/ccsds/ndm/cdm | hands on | AdditionalCovarianceMetadata 5, Cdm 3, CdmData 6, XYZCovariance 40 |
-| files/ccsds/ndm/cdm | rare case | CdmMessageWriter 2, CdmParser 5, CdmWriter 3 |
+| files/ccsds/ndm/cdm | cannot be reached | CdmMessageWriter 2, CdmParser 5, CdmWriter 2 |
 | files/ccsds/ndm/cdm | state of a parser | CdmParser 3 |
 | files/ccsds/ndm/cdm | text and equality | Maneuvrable 2 |
 | files/ccsds/ndm/odm | access | OdmParser 2 |
 | files/ccsds/ndm/odm | failure | OdmParser 2 |
-| files/ccsds/ndm/odm | rare case | OdmParser 5 |
 | files/ccsds/ndm/odm/ocm | access | ManeuverFieldType 1, OcmParser 2, OcmSatelliteEphemeris 9, OrbitCovariance 2, OrbitCovarianceHistoryMetadata 2, OrbitPhysicalProperties 2 |
 | files/ccsds/ndm/odm/ocm | failure | EphemerisOcmWriter 1, ManeuverFieldType 8, StreamingOcmWriter 10 |
 | files/ccsds/ndm/odm/ocm | hands on | OcmParser 2, StreamingOcmWriter 3 |
-| files/ccsds/ndm/odm/ocm | rare case | EphemerisOcmWriter 5, OcmParser 12, OcmWriter 3 |
+| files/ccsds/ndm/odm/ocm | cannot be reached | EphemerisOcmWriter 3, OcmParser 8, OcmWriter 2 |
 | files/ccsds/ndm/odm/oem | access | OemData 2, OemSatelliteEphemeris 6 |
 | files/ccsds/ndm/odm/oem | failure | EphemerisOemWriter 1, OemWriter 1, StreamingOemWriter 10 |
-| files/ccsds/ndm/odm/oem | rare case | EphemerisOemWriter 2, Oem 2, OemWriter 2 |
+| files/ccsds/ndm/odm/oem | cannot be reached | EphemerisOemWriter 2, Oem 2, OemWriter 2 |
 | files/ccsds/ndm/odm/oem | state of a parser | OemParser 2 |
 | files/ccsds/ndm/odm/omm | access | OmmParser 2 |
 | files/ccsds/ndm/odm/omm | hands on | Omm 2 |
-| files/ccsds/ndm/odm/omm | rare case | OmmParser 2, OmmTle 2, OmmWriter 1 |
+| files/ccsds/ndm/odm/omm | cannot be reached | OmmParser 2, OmmWriter 1 |
 | files/ccsds/ndm/odm/omm | state of a parser | OmmParser 7 |
 | files/ccsds/ndm/odm/opm | access | Opm 2, OpmData 5, OpmParser 2 |
 | files/ccsds/ndm/odm/opm | hands on | Opm 14, OpmData 2 |
-| files/ccsds/ndm/odm/opm | rare case | OpmParser 2, OpmWriter 1 |
+| files/ccsds/ndm/odm/opm | cannot be reached | OpmParser 2, OpmWriter 1 |
 | files/ccsds/ndm/odm/opm | state of a parser | OpmParser 11 |
 | files/ccsds/ndm/tdm | access | ObservationsBlock 6, TdmMetadata 35 |
 | files/ccsds/ndm/tdm | declaration | RangeUnitsConverter 4 |
 | files/ccsds/ndm/tdm | failure | ObservationType 3 |
-| files/ccsds/ndm/tdm | rare case | TdmWriter 3 |
+| files/ccsds/ndm/tdm | cannot be reached | TdmWriter 2 |
 | files/ccsds/section | access | CommentsContainer 4, Segment 4 |
 | files/ccsds/section | declaration | Data 2 |
 | files/ccsds/section | failure | Metadata 4 |
 | files/ccsds/section | state of a parser | KvnStructureKey 3, XmlStructureKey 2 |
 | files/ccsds/utils/generation | access | AbstractGenerator 3, AbstractMessageWriter 7, Generator 16 |
-| files/ccsds/utils/generation | rare case | AbstractGenerator 2, AbstractMessageWriter 2, KvnGenerator 9 |
+| files/ccsds/utils/generation | cannot be reached | AbstractGenerator 2, AbstractMessageWriter 2 |
 | files/ccsds/utils/lexical | declaration | LexicalAnalyzer 3, MessageParser 9, XmlTokenBuilder 5 |
 | files/ccsds/utils/lexical | failure | KvnLexicalAnalyzer 5, ParseToken 11, XmlLexicalAnalyzer 5 |
 | files/ccsds/utils/lexical | hands on | ParseToken 2 |
 | files/ccsds/utils/lexical | loading | LexicalAnalyzerSelector 39 |
-| files/ccsds/utils/lexical | rare case | XmlLexicalAnalyzer 3 |
 | files/ccsds/utils/lexical | state of a parser | ParseToken 36 |
 | files/ccsds/utils/parsing | access | AbstractMessageParser 2 |
 | files/ccsds/utils/parsing | declaration | ProcessingState 3 |
@@ -1189,36 +1222,35 @@ What "never used by Orekit" would give to somebody who calls it from a program o
 | files/iirv | access | IIRVBuilder 132, IIRVEphemerisFile 13, IIRVMessage 1, IIRVSegment 2, IIRVVector 24, StreamingIIRVFileWriter 2 |
 | files/iirv | failure | IIRVBuilder 2, IIRVEphemerisFile 2, IIRVFileWriter 3, IIRVParser 9, IIRVVector 26 |
 | files/iirv | hands on | IIRVBuilder 2, IIRVEphemerisFile 3, IIRVMessage 57, IIRVParser 4, IIRVVector 5 |
-| files/iirv | rare case | IIRVFileWriter 2, IIRVVector 4 |
+| files/iirv | cannot be reached | IIRVFileWriter 2, IIRVVector 4 |
 | files/iirv | text and equality | IIRVVector 20 |
 | files/iirv/terms | access | CoordinateSystemTerm 2 |
 | files/iirv/terms | failure | CheckSumTerm 7, IIRVTermUtils 2, SequenceNumberTerm 2 |
 | files/iirv/terms | hands on | CoordinateSystemTerm 4, DataSourceTerm 4, DayOfYearTerm 4, MessageClassTerm 4, PositionVectorComponentTerm 4, SupportIdCodeTerm 5, VectorEpochTerm 9, VectorTypeTerm 3, VehicleIdCodeTerm 4 |
-| files/iirv/terms | rare case | IIRVTermUtils 2 |
+| files/iirv/terms | cannot be reached | IIRVTermUtils 2 |
 | files/iirv/terms/base | failure | DoubleValuedIIRVTerm 4, IIRVVectorTerm 2, LongValuedIIRVTerm 6 |
-| files/iirv/terms/base | rare case | DoubleValuedIIRVTerm 2 |
+| files/iirv/terms/base | cannot be reached | DoubleValuedIIRVTerm 2 |
 | files/iirv/terms/base | text and equality | IIRVVectorTerm 5 |
 | files/ilrs | access | CPF 17, CRD 4, CRDConfiguration 22, CRDHeader 32, CRDParser 1 |
 | files/ilrs | failure | CPFParser 5, CPFWriter 1, CRDParser 3 |
 | files/ilrs | hands on | CPF 3, CPFParser 2, CPFWriter 3, CRD 14, CRDParser 2, StreamingCpfWriter 25 |
-| files/ilrs | rare case | CPFParser 2, CPFWriter 2, CRD 7, CRDParser 2 |
+| files/ilrs | cannot be reached | CPFParser 2, CPFWriter 2, CRD 3, CRDParser 2 |
 | files/ilrs | text and equality | CRDConfiguration 13 |
 | files/ilrs | usual data | CRDParser 3 |
-| files/rinex | rare case | HatanakaCompressFilter 2 |
+| files/rinex | cannot be reached | HatanakaCompressFilter 2 |
 | files/rinex/clock | access | ReferenceClock 5, RinexClock 1, RinexClockHeader 8 |
 | files/rinex/clock | failure | RinexClockParser 3 |
 | files/rinex/clock | state of a parser | RinexClockParser 2 |
 | files/rinex/navigation | access | RinexNavigation 19 |
 | files/rinex/navigation | failure | TypeSvMessage 4 |
-| files/rinex/navigation | rare case | RinexNavigationWriter 6 |
 | files/rinex/navigation | usual data | RinexNavigationWriter 1 |
 | files/rinex/navigation/parsers | failure | ParseInfo 4, RecordLineParser 17 |
-| files/rinex/navigation/writers/ephemeris | rare case | AbstractNavigationMessageWriter 2 |
+| files/rinex/navigation/writers/ephemeris | cannot be reached | AbstractNavigationMessageWriter 1 |
 | files/rinex/observation | failure | RinexObservationParser 3 |
-| files/rinex/observation | rare case | RinexObservationWriter 4 |
+| files/rinex/observation | cannot be reached | RinexObservationWriter 4 |
 | files/rinex/section | access | RinexBaseHeader 2 |
 | files/rinex/utils | failure | BaseRinexWriter 7 |
-| files/rinex/utils | rare case | BaseRinexWriter 2 |
+| files/rinex/utils | cannot be reached | BaseRinexWriter 2 |
 | files/sinex | access | DifferentialSignalBias 9, ObservableSpecificSignalBias 9, SatelliteDifferentialSignalBias 2, SatelliteObservableSpecificSignalBias 2, Station 17, StationDifferentialSignalBias 2, StationObservableSpecificSignalBias 2 |
 | files/sinex | failure | AbstractSinexParser 3, Station 6 |
 | files/sinex | hands on | DifferentialSignalBias 2, ObservableSpecificSignalBias 2 |
@@ -1226,11 +1258,10 @@ What "never used by Orekit" would give to somebody who calls it from a program o
 | files/sp3 | access | SP3 10 |
 | files/sp3 | failure | SP3Parser 7 |
 | files/sp3 | hands on | SP3Parser 1 |
-| files/sp3 | rare case | SP3Writer 4 |
 | files/spice/binary/daf/generic | access | DAFSummaryRecord 2 |
 | files/spice/binary/daf/generic | failure | DAFFileRecord 3, DAFParser 3, DAFWriter 5 |
 | files/spice/binary/daf/generic | hands on | DAFWriter 3 |
-| files/spice/binary/daf/generic | rare case | DAFWriter 6 |
+| files/spice/binary/daf/generic | cannot be reached | DAFWriter 6 |
 | files/stk | access | STKEphemerisFile 7, STKEphemerisFileParser 2 |
 | files/stk | failure | STKEphemerisFileParser 6 |
 | frames | access | AbstractFrames 83, CachedTransformProvider 3, FieldCachedTransformProvider 8, FieldKinematicTransform 2, HelmertTransformation 3, ITRFVersion 4, LOFType 60, LazyLoadedEop 3, LocalMagneticFieldFrame 5, OrphanFrame 5, TopocentricTransformProvider 2, TransformProviderUtils 4 |
@@ -1240,7 +1271,7 @@ What "never used by Orekit" would give to somebody who calls it from a program o
 | frames | kept for speed | EOPHistory 26 |
 | frames | loading | LazyLoadedEop 7, LazyLoadedFrames 12 |
 | frames | never used by Orekit | TEMEProvider 21 |
-| frames | rare case | Frames 12, PeerCache 6 |
+| frames | cannot be reached | Frames 1, PeerCache 6 |
 | frames | text and equality | OrphanFrame 2 |
 | frames | usual data | EOPHistory 4, EclipticProvider 5, FramesFactory 238, HelmertTransformation 7, ITRFVersionLoader 3 |
 | frames/encounter | hands on | EncounterLOF 4 |
@@ -1268,13 +1299,13 @@ What "never used by Orekit" would give to somebody who calls it from a program o
 | gnss/metric/ntrip | access | CasterRecord 3, DataStreamRecord 2, GnssData 17, NetworkRecord 3, NtripClient 3 |
 | gnss/metric/ntrip | declaration | MessageObserver 3 |
 | gnss/metric/ntrip | failure | NtripClient 5, StreamMonitor 5 |
-| gnss/metric/ntrip | rare case | NtripClient 2, StreamMonitor 3 |
+| gnss/metric/ntrip | cannot be reached | NtripClient 2, StreamMonitor 3 |
 | gnss/metric/ntrip | text and equality | NavigationSystem 2 |
 | gnss/metric/parser | declaration | MessageType 4 |
 | gnss/metric/parser | failure | AbstractEncodedMessage 2, DataField 20, EncodedMessage 5, RtcmDataField 3 |
 | gnss/metric/parser | loading | HexadecimalSequenceEncodedMessage 22, InputStreamEncodedMessage 14 |
 | gnss/metric/parser | never used by Orekit | DataType 33 |
-| gnss/metric/parser | rare case | IgsSsrMessageType 1 |
+| gnss/metric/parser | cannot be reached | IgsSsrMessageType 1 |
 | gnss/rflink/gps | access | SubFrame 2 |
 | gnss/rflink/gps | hands on | SubFrame 2 |
 | models | declaration | AtmosphericRefractionModel 3 |
@@ -1289,11 +1320,11 @@ What "never used by Orekit" would give to somebody who calls it from a program o
 | models/earth/atmosphere | declaration | DTM2000InputParameters 8, JB2006InputParameters 11, JB2008InputParameters 13, NRLMSISE00InputParameters 7 |
 | models/earth/atmosphere | failure | AbstractJacchiaBowmanModel 3, DTM2000 9, NRLMSISE00 3 |
 | models/earth/atmosphere | hands on | HarrisPriester 4, JB2008 10 |
-| models/earth/atmosphere | rare case | HarrisPriester 2, NRLMSISE00 47 |
+| models/earth/atmosphere | cannot be reached | NRLMSISE00 8 |
 | models/earth/atmosphere/data | access | AbstractSolarActivityData 2, CommonLineReader 4, CssiSpaceWeatherDataLoader 14, DtcDataLoader 3, MarshallSolarActivityFutureEstimation 2 |
 | models/earth/atmosphere/data | failure | AbstractSolarActivityData 3 |
 | models/earth/atmosphere/data | hands on | JB2008SpaceEnvironmentData 15 |
-| models/earth/atmosphere/data | rare case | AbstractSolarActivityData 2, MarshallSolarActivityFutureEstimation 2 |
+| models/earth/atmosphere/data | cannot be reached | MarshallSolarActivityFutureEstimation 2 |
 | models/earth/atmosphere/data | text and equality | CssiSpaceWeatherDataLoader 70, MarshallSolarActivityFutureEstimationLoader 25 |
 | models/earth/atmosphere/data | usual data | CssiSpaceWeatherData 4, MarshallSolarActivityFutureEstimation 12, MarshallSolarActivityFutureEstimationLoader 3 |
 | models/earth/displacement | access | Tide 6 |
@@ -1306,7 +1337,7 @@ What "never used by Orekit" would give to somebody who calls it from a program o
 | models/earth/ionosphere/nequick | access | NeQuickGalileo 2, NeQuickItu 2, NeQuickModel 2 |
 | models/earth/ionosphere/nequick | failure | CCIRLoader 9, ModipGrid 4, NeQuickGalileo 3 |
 | models/earth/ionosphere/nequick | hands on | FieldNeQuickParameters 3 |
-| models/earth/ionosphere/nequick | rare case | FieldRay 2, ModipGrid 1 |
+| models/earth/ionosphere/nequick | cannot be reached | FieldRay 2, ModipGrid 1 |
 | models/earth/ionosphere/nequick | usual data | NeQuickGalileo 3 |
 | models/earth/tessellation | failure | EllipsoidTessellator 7, Mesh 2 |
 | models/earth/tessellation | hands on | EllipsoidTessellator 13 |
@@ -1321,12 +1352,11 @@ What "never used by Orekit" would give to somebody who calls it from a program o
 | propagation/analytical/gnss | access | ClockCorrectionsProvider 2, FieldClockCorrectionsProvider 2, FieldGnssPropagator 4, GLONASSAnalyticalPropagator 7, GLONASSAnalyticalPropagatorBuilder 4, GNSSPropagator 1, SBASPropagator 9 |
 | propagation/analytical/gnss | failure | GLONASSAnalyticalPropagator 1, SBASPropagator 2 |
 | propagation/analytical/gnss | hands on | FieldGnssPropagator 7, GNSSExtendedPositionProvider 13, GNSSPropagator 9 |
-| propagation/analytical/gnss | rare case | GLONASSAnalyticalPropagator 1 |
 | propagation/analytical/gnss/data | access | BeidouAlmanacFactory 4, BeidouCivilianNavigationMessageFactory 8, BeidouCivilianType 2, CivilianNavigationMessageFactory 5, GNSSOrbitalElementsFactory 2, GalileoAlmanacFactory 15, QZSSAlmanacFactory 8, SBASNavigationMessage 3 |
 | propagation/analytical/gnss/data | declaration | FieldGNSSClockElements 8, GLONASSOrbitalElements 65, NavigationMessage 4, SBASOrbitalElements 24 |
 | propagation/analytical/gnss/data | hands on | GLONASSAlmanac 5, GLONASSFdmaNavigationMessage 10, SBASNavigationMessage 5 |
 | propagation/analytical/gnss/data | never used by Orekit | GLONASSEphemeris 95 |
-| propagation/analytical/gnss/data | rare case | NonKeplerianDriversFactory 6 |
+| propagation/analytical/gnss/data | cannot be reached | NonKeplerianDriversFactory 3 |
 | ssa/collision/shorttermencounter/probability/twod | access | Alfano2005 1, Alfriend1999 3, Alfriend1999Max 3, Chan1997 1, FieldShortTermEncounter2DDefinition 5, Laas2015 1, Patera2005 2, ShortTermEncounter2DDefinition 7, ShortTermEncounter2DPOCMethodType 20 |
 | ssa/collision/shorttermencounter/probability/twod | hands on | AbstractShortTermEncounter1DNumerical2DPOCMethod 33, FieldShortTermEncounter2DDefinition 12, ShortTermEncounter2DDefinition 13, ShortTermEncounter2DPOCMethod 77 |
 | ssa/metrics | access | FieldProbabilityOfCollision 4, ProbabilityOfCollision 4 |
@@ -1336,13 +1366,13 @@ What "never used by Orekit" would give to somebody who calls it from a program o
 | time | failure | DateComponents 5, TimeOffset 8 |
 | time | hands on | AbsoluteDate 74, AbstractFieldTimeInterpolator 5, AbstractTimeInterpolator 2, AbstractTimeScales 7, DateTimeComponents 28, FieldAbsoluteDate 154, FieldTimeInterpolator 22, FieldTimeStampedPair 5, GNSSDate 11, TimeComponents 63, TimeInterval 3, TimeOffset 18, TimeStampedDoubleAndDerivativeHermiteInterpolator 6, TimeStampedDoubleHermiteInterpolator 6, TimeStampedField 4, TimeUtils 4 |
 | time | loading | LazyLoadedTimeScales 7 |
-| time | rare case | GMSTScale 2, TimeOffset 8 |
+| time | cannot be reached | TimeOffset 2 |
 | time | text and equality | ConstantOffsetTimeScale 3, DateComponents 4, GLONASSScale 3, GMSTScale 2, SatelliteClockScale 3, TCBScale 3, TCGScale 3, TDBScale 2, TimeOffset 24, TimeStampedDouble 3, TimeStampedDoubleAndDerivative 8, UT1Scale 3, UTCScale 2 |
 | time | usual data | AGILeapSecondFilesLoader 4, GLONASSDate 7, TAIUTCDatFilesLoader 4, TimeScalesFactory 82, UTCTAIBulletinAFilesLoader 4, UTCTAIHistoryFilesLoader 3 |
 | time/clocks | access | AggregatedFieldClockModel 2, PolynomialClockModel 18, SampledFieldClockModel 3 |
 | time/clocks | failure | AggregatedFieldClockModel 4, ClockOffset 2, PolynomialClockModel 3 |
 | time/clocks | hands on | AggregatedClockModel 14, ClockModel 2, ClocksDifference 3, ClocksSum 3, FieldClockModel 9, FieldClockOffset 4, PerfectClockModel 6, PolynomialClockModel 3 |
-| time/clocks | rare case | ClockOffset 6, PolynomialClockModel 2 |
+| time/clocks | cannot be reached | ClockOffset 6, PolynomialClockModel 2 |
 
 ### In propagation, orbits, attitudes, forces, signals and utilities
 
