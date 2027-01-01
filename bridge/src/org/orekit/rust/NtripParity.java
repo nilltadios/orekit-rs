@@ -205,6 +205,7 @@ public final class NtripParity {
                 synchronized (caster.requests) { asked.add(new TreeMap<>(caster.requests)); }
             }
         }
+        if (RECORD != null) record(what, toRust, proxy == 2, host, timeout, proxy, lines, said.get(0), asked.get(0));
         compared += said.get(0).chars().filter(c -> c == '|').count() + asked.get(0).values().stream().mapToInt(List::size).sum();
         // Java sends a password at once when it knows it
         if (what.equals("password")) asked.forEach(a -> a.values().forEach(list -> { if (list.size() > 2) list.subList(2, list.size()).clear(); }));
@@ -221,6 +222,25 @@ public final class NtripParity {
                 if (!asked.get(0).equals(asked.get(1))) System.out.println("  " + what + " asks: " + asked.get(0) + "\n    and " + asked.get(1));
             }
         }
+    }
+
+    /** For tests/replay/casters.rs: -Dorekit.casters=file writes down what the server answers, what the client is told, and what Orekit has made of it, if all is the same in Rust. */
+    private static final String RECORD = System.getProperty("orekit.casters");
+    private static final ByteArrayOutputStream WRITTEN = new ByteArrayOutputStream();
+    private static int written = 0;
+    private static void number(long n) { while ((n & ~127L) != 0) { WRITTEN.write((int) (n & 127 | 128)); n >>>= 7; } WRITTEN.write((int) n); }
+    private static void put(byte[] b) { number(b.length); WRITTEN.writeBytes(b); }
+    private static void record(String what, Map<String, List<Answer>> answers, boolean socks, String host, int timeout, int proxy, String[] lines, String said, Map<String, List<String>> asked) {
+        written++;
+        put(bytes(what)); number(socks ? 1 : 0);
+        put(bytes("server\t" + (proxy > 0 ? "caster.example" : host) + "\t" + (proxy > 0 ? "2101" : "PORT") + "\t" + timeout + (proxy > 0 ? "\nproxy\t" + proxy + "\t127.0.0.1\tPORT" : "") + "\n" + String.join("\n", lines)));
+        number(answers.size());
+        for (var e : new TreeMap<>(answers).entrySet()) {
+            put(bytes(e.getKey())); number(e.getValue().size());
+            for (Answer a : e.getValue()) { put(a.bytes); number(a.delay); number(a.silent ? 1 : 0); }
+        }
+        put(bytes(said)); number(asked.size());
+        asked.forEach((path, all) -> { put(bytes(path)); number(all.size()); all.forEach(s -> put(bytes(s))); });
     }
 
     static void report(String what) {
@@ -442,6 +462,13 @@ public final class NtripParity {
         streams(passes);
         others();
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " TESTS FAILED, VALUES DIFFER");
+        if (RECORD != null && failures == 0) {
+            byte[] all = WRITTEN.toByteArray();
+            WRITTEN.reset();
+            number(written);
+            Files.write(Path.of(RECORD), Tape.packed(join(WRITTEN.toByteArray(), all), "", new byte[0]));
+            System.out.println("KEPT " + written + " cases");
+        }
         System.exit(failures == 0 ? 0 : 1);
     }
 }

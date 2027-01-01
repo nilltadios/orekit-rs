@@ -520,7 +520,7 @@ final class Tape {
 
     /** Copies of what came earlier, however far away, then gzip, which looks back 32 kB only: how many bytes are new, these, how many to copy and from how far back.
      * Before that the name of a long piece, or none, whose content comes before the first byte. */
-    private static byte[] packed(byte[] content, String base, byte[] before) throws IOException {
+    static byte[] packed(byte[] content, String base, byte[] before) throws IOException {
         byte[] in = Arrays.copyOf(before, before.length + content.length);
         System.arraycopy(content, 0, in, before.length, content.length);
         final int block = 32;

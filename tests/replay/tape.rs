@@ -15,7 +15,8 @@ impl<'a> Bytes<'a> {
     }
     fn signed(&mut self) -> i64 { let n = self.number() as u64; (n >> 1) as i64 ^ -((n & 1) as i64) }
     fn word(&mut self) -> u64 { u64::from_le_bytes(self.take(8).try_into().unwrap()) }
-    fn text(&mut self) -> &'a str { let n = self.number(); std::str::from_utf8(self.take(n)).unwrap() }
+    pub fn bytes(&mut self) -> &'a [u8] { let n = self.number(); self.take(n) }
+    fn text(&mut self) -> &'a str { std::str::from_utf8(self.bytes()).unwrap() }
 }
 
 /// The folder that the tapes name, and the one that this run uses in its place. The names have the same length.
@@ -30,7 +31,7 @@ fn own_folder() -> String {
 pub fn folder() -> PathBuf { PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/tapes") }
 
 /// A file of new bytes and copies of earlier ones, inside of gzip. It may name a piece whose bytes come before its own.
-fn unpacked(folder: &Path, path: &str) -> Vec<u8> {
+pub fn unpacked(folder: &Path, path: &str) -> Vec<u8> {
     let file = std::fs::read(folder.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
     let packed = orekit_rs::inflate::gunzip(&file).unwrap_or_else(|e| panic!("{path}: {e}"));
     let mut from = Bytes(&packed);
