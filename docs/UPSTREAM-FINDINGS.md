@@ -1937,6 +1937,10 @@ its own filter made. With a filter that gives every COMMENT twice, a comment of 
 seconds are compared: positive infinity equals the times with the last second that there is. The same times as the instance are less than infinity. So `AbsoluteDate.FUTURE_INFINITY.isAfter(last)` is false and `last.isBefore(FUTURE_INFINITY)` is true.
 Only dates some 292 billion years away are concerned. `TimeOffset::compare_to` copies this; the order of dates in the port is the same from both sides.
 
+**NEW-2. `TimeOffset.multiply` loses 2^64 ns for some large factors.** Run `tools/java.sh UpstreamFindings productTooLarge`. 0.999999999999999999 s times 9223372036854775807 is too small by 18446744073.709551616 s, without an error. The method takes both
+factors apart into digits of 10^9 and checks the products that count as seconds for an overflow, but not the sum `pHigh * aLow + pLow * aHigh`, which counts as nanoseconds and goes beyond 64 bits for factors above 8.2e18. The result itself
+would fit. `TimeOffset::times` copies this.
+
 **F480. `SequentialBatchLSEstimator` does not go by an orbit that is known.** `SequentialGaussNewtonOptimizer.withAPrioriData` of Hipparchus takes a state and its covariance, but uses only the number of elements of the state. Its equations say
 that each step is zero within the covariance, not that the orbit is the known one. So a known orbit slows the search down and changes nothing else. With an orbit that is 100 m off and known to 1 m, and 20 perfect positions with a standard deviation
 of 1 m, the search needs 26 iterations instead of 4 and ends 1e-6 m from the orbit of the positions; if the orbit is known to 0.1 m, 1,000 iterations are not enough. An earlier fit given by `withEvaluation` works the same way, as its residuals are

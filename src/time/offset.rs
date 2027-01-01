@@ -76,7 +76,14 @@ impl TimeOffset {
         const SPLIT: u64 = 1_000_000_000;
         let (p, s) = (p.unsigned_abs(), if !self.is_finite() { 0 } else if self.seconds < 0 { (-self).seconds.unsigned_abs() } else { self.seconds as u64 });
         let high = (p / SPLIT) * (s % SPLIT) + (p % SPLIT) * (s / SPLIT);
-        ((p < SPLIT || s < SPLIT) && high < SPLIT).then(|| self.mul(p as i64))
+        if p >= SPLIT && s >= SPLIT || high >= SPLIT { return None; }
+        let abs = if self.is_finite() && self.seconds < 0 { -self } else { self };
+        // Orekit does not notice that this can be too large for a whole number of 64 bits (NEW-2 in docs/UPSTREAM-FINDINGS.md)
+        if self.is_finite() && (p / SPLIT) * (abs.attos as u64 % SPLIT) + (p % SPLIT) * (abs.attos as u64 / SPLIT) > i64::MAX as u64 {
+            let wrong = Self::from_total(abs.total() * p as i128 - (1i128 << 64) * SPLIT as i128);
+            return Some(if self.seconds < 0 { -wrong } else { wrong });
+        }
+        Some(self.mul(p as i64))
     }
 
     /// The order that Orekit's `compareTo` gives. It is that of [`Ord`], except that an infinite one equals the finite ones with the last or first second that there is when it is asked
@@ -210,5 +217,8 @@ mod tests {
         assert_eq!(t.times(1_000_000_000), None);
         assert_eq!(t.times(-1), None);
         assert_eq!(t.times(999_999_999), Some(TimeOffset::new(999_999_999_000_000_000, 0)));
+        // numbers of Orekit, which loses 2^64 ns here
+        let t = TimeOffset::new(0, 999_999_999_999_999_998);
+        assert_eq!(t.times(8_801_211_426_567_599_550), Some(TimeOffset::new(8_801_211_408_120_855_458, 688_025_530_864_800_900)));
     }
 }

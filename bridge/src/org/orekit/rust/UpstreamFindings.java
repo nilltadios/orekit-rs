@@ -138,6 +138,16 @@ public final class UpstreamFindings {
         System.out.println("NEW-1 FUTURE_INFINITY.isAfter(last): " + AbsoluteDate.FUTURE_INFINITY.isAfter(date) + ", last.isBefore(FUTURE_INFINITY): " + date.isBefore(AbsoluteDate.FUTURE_INFINITY));
     }
 
+    /** A time of almost a second, taken as often as a whole number of 64 bits allows. */
+    static void productTooLarge() {
+        TimeOffset t = new TimeOffset(0L, 999999999999999999L);
+        long times = Long.MAX_VALUE;
+        TimeOffset product = t.multiply(times);
+        java.math.BigInteger attos = java.math.BigInteger.valueOf(t.getAttoSeconds()).multiply(java.math.BigInteger.valueOf(times));
+        java.math.BigInteger given = java.math.BigInteger.valueOf(product.getSeconds()).multiply(java.math.BigInteger.TEN.pow(18)).add(java.math.BigInteger.valueOf(product.getAttoSeconds()));
+        System.out.println("NEW-2 " + t + " s times " + times + " is " + product + " s, too small by " + new java.math.BigDecimal(attos.subtract(given), 18) + " s");
+    }
+
     /** y' = -y^3 from 1, whose slope becomes infinite in a step that is much too long. */
     static void infiniteStages() {
         int[] ends = new int[3];
@@ -6885,6 +6895,7 @@ public final class UpstreamFindings {
         separately("damagedArrays");
         separately("hugeFiles");
         infiniteOrder();
+        productTooLarge();
         infiniteStages();
         lessCommonForces();
         osculatingDerivatives();
