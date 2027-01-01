@@ -129,6 +129,15 @@ public final class UpstreamFindings {
         return times.get(2) / ((12 - 2 * Math.sqrt(6)) / 135);
     }
 
+    /** Infinite times and the last second that there is. */
+    static void infiniteOrder() {
+        TimeOffset last = new TimeOffset(Long.MAX_VALUE, 5L), first = new TimeOffset(Long.MIN_VALUE, 5L);
+        System.out.println("NEW-1 infinity compared with the last second: " + TimeOffset.POSITIVE_INFINITY.compareTo(last) + ", the last second with infinity: " + last.compareTo(TimeOffset.POSITIVE_INFINITY)
+            + "; the same in the past: " + TimeOffset.NEGATIVE_INFINITY.compareTo(first) + " and " + first.compareTo(TimeOffset.NEGATIVE_INFINITY));
+        AbsoluteDate date = new AbsoluteDate(last);
+        System.out.println("NEW-1 FUTURE_INFINITY.isAfter(last): " + AbsoluteDate.FUTURE_INFINITY.isAfter(date) + ", last.isBefore(FUTURE_INFINITY): " + date.isBefore(AbsoluteDate.FUTURE_INFINITY));
+    }
+
     /** y' = -y^3 from 1, whose slope becomes infinite in a step that is much too long. */
     static void infiniteStages() {
         int[] ends = new int[3];
@@ -6875,6 +6884,7 @@ public final class UpstreamFindings {
         separately("neverEndingAlmanacs");
         separately("damagedArrays");
         separately("hugeFiles");
+        infiniteOrder();
         infiniteStages();
         lessCommonForces();
         osculatingDerivatives();

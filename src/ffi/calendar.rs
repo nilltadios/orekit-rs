@@ -34,7 +34,19 @@ fn answer(ctx: &Context, name: &str, q: &[&str], out: &mut Lines) -> Option<()> 
     let reading = |i: usize| Some(DateTime { date: Date::from_j2000_day(whole(i)?), hour: whole(i + 1)?, minute: whole(i + 2)?, second: offset(i + 3)? });
     let clock = |i: usize| scale(ctx, whole(i)?, &|_| 0.0);
     match name {
-        "day" => { let d = Date::from_j2000_day(whole(0)?); out.whole(&[d.year, d.month, d.day, d.j2000_day(), d.mjd(), d.day_of_year(), d.week(), d.day_of_week()]).text(d); }
+        "day" => {
+            let d = Date::from_j2000_day(whole(0)?);
+            out.whole(&[d.year, d.month, d.day, d.j2000_day(), d.mjd(), d.day_of_week()]).text(d);
+            for n in [d.day_of_year(), d.week()] { out.text(n.map_or_else(|| "none".into(), |n| n.to_string())); }
+        }
+        "order" => {
+            let (a, b) = (offset(0)?, offset(2)?);
+            let order = a.compare_to(b);
+            out.whole(&[order as i32]).text(order.is_lt()).text(order.is_gt()).text(a == b);
+            // `Ord` has to be the same seen from both sides, and so differs for an infinite time against the last or first second that there is
+            if a.cmp(&b) != order && (a.is_finite() || b.seconds != a.seconds) { out.text("another order"); }
+        }
+        "product" => if let Some(t) = offset(0)?.times(long(2)?) { out.date(Epoch(t)); },
         "calendar" | "week" | "day of year" => {
             let (year, a) = (whole(0)?, whole(1)?);
             let date = match name { "calendar" => Date::new(year, a, whole(2)?), "week" => Date::from_week(year, a, whole(2)?), _ => Date::from_day_of_year(year, a) };

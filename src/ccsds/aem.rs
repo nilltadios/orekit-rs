@@ -105,7 +105,6 @@ impl Aem {
             let start = s.check()?;
             // the latest start before the date, or else the earliest; of two that are the same, the segment that comes last
             let better = |old: Epoch| {
-                let [old, start, date] = [old, start, date].map(Epoch::chronological);
                 match (old <= date, start <= date) { (true, true) => start >= old, (false, false) => start <= old, (_, new) => new }
             };
             if found.is_none_or(|(old, _)| better(old)) { found = Some((start, s)); }

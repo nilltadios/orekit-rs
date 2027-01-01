@@ -44,9 +44,6 @@ impl Epoch {
     pub const PAST_INFINITY: Self = Self(TimeOffset::NEG_INFINITY);
     pub const FUTURE_INFINITY: Self = Self(TimeOffset::POS_INFINITY);
 
-    /// For sorting as in Orekit, where a date that is not a number is the greatest.
-    pub fn chronological(self) -> (bool, Self) { (self.0.is_nan(), self) }
-
     #[inline] pub fn shifted(self, dt: f64) -> Self { Self(self.0 + TimeOffset::from_f64(dt)) }
     #[inline] pub fn shifted_exact(self, dt: TimeOffset) -> Self { Self(self.0 + dt) }
     /// Elapsed seconds since `other`, rounded once from the exact difference.

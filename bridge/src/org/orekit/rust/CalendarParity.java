@@ -67,11 +67,53 @@ public final class CalendarParity {
     static void days(int n) {
         for (int i = 0; i < n; i++) {
             int d = day();
-            ask("day", () -> { DateComponents c = new DateComponents(d); return all(c.getYear(), c.getMonth(), c.getDay(), c.getJ2000Day(), c.getMJD(), c.getDayOfYear(), c.getCalendarWeek(), c.getDayOfWeek(), c); }, d);
+            ask("day", () -> {
+                DateComponents c = new DateComponents(d);
+                return all(c.getYear(), c.getMonth(), c.getDay(), c.getJ2000Day(), c.getMJD(), c.getDayOfWeek(), c, orNone(c::getDayOfYear), orNone(c::getCalendarWeek));
+            }, d);
             int year = below(3) == 0 ? new int[] {-1, 0, 1, 4, 1582, 1900, 2000, 2004}[below(8)] : r.nextInt(-5000, 5000), month = below(15) - 1, date = below(34) - 1, week = below(56) - 1, number = below(3) == 0 ? 365 + below(3) : below(368) - 1;
             ask("calendar", () -> all(new DateComponents(year, month, date).getJ2000Day()), year, month, date);
             ask("week", () -> all(DateComponents.createFromWeekComponents(year, week, date / 4).getJ2000Day()), year, week, date / 4);
             ask("day of year", () -> all(new DateComponents(year, number).getJ2000Day()), year, number);
+        }
+    }
+
+    static Object orNone(Supplier<Object> value) { try { return value.get(); } catch (RuntimeException e) { return "none"; } }
+
+    /** Days at both ends of what 32 bits can count, and their years. */
+    static void lastDays(int n) {
+        for (int i = 0; i < n; i++) {
+            int d = below(2) == 0 ? Integer.MIN_VALUE + below(900) : Integer.MAX_VALUE - below(900), year = below(2) == 0 ? -5877490 + below(4) - 1 : 5881610 + below(4) - 2, number = below(367), week = below(55), day = below(8), month = below(13);
+            ask("day", () -> {
+                DateComponents c = new DateComponents(d);
+                return all(c.getYear(), c.getMonth(), c.getDay(), c.getJ2000Day(), c.getMJD(), c.getDayOfWeek(), c, orNone(c::getDayOfYear), orNone(c::getCalendarWeek));
+            }, d);
+            ask("calendar", () -> all(new DateComponents(year, month, 1 + number / 12).getJ2000Day()), year, month, 1 + number / 12);
+            ask("week", () -> all(DateComponents.createFromWeekComponents(year, week, day).getJ2000Day()), year, week, day);
+            ask("day of year", () -> all(new DateComponents(year, number).getJ2000Day()), year, number);
+        }
+    }
+
+    static TimeOffset any() {
+        return switch (below(9)) {
+            case 0 -> TimeOffset.NaN;
+            case 1 -> TimeOffset.POSITIVE_INFINITY;
+            case 2 -> TimeOffset.NEGATIVE_INFINITY;
+            case 3 -> new TimeOffset(Long.MAX_VALUE - below(2), (long) below(2));
+            case 4 -> new TimeOffset(Long.MIN_VALUE + below(2), (long) below(2));
+            case 5 -> TimeOffset.ZERO;
+            case 6 -> new TimeOffset((long) below(3) - 1, (long) below(3) * 499_999_999_999_999_999L);
+            default -> new TimeOffset(r.nextLong() >> below(64), r.nextLong(1_000_000_000_000_000_000L));
+        };
+    }
+
+    /** Which of two times is the earlier one, also if they are infinite or no numbers, and times multiplied by numbers that may be too large. */
+    static void offsets(int n) {
+        for (int i = 0; i < n; i++) {
+            TimeOffset a = any(), b = below(4) == 0 ? a : any();
+            long factor = below(6) == 0 ? below(3) - 1 : r.nextLong() >>> below(2) >> below(63);
+            ask("order", () -> { AbsoluteDate x = new AbsoluteDate(a), y = new AbsoluteDate(b); return all(a.compareTo(b), x.isBefore(y), x.isAfter(y), a.equals(b)); }, a, b);
+            ask("product", () -> all(a.multiply(factor)), a, factor);
         }
     }
 
@@ -195,6 +237,8 @@ public final class CalendarParity {
         parts.put("durations, angles and intervals", CalendarParity::others);
         parts.put("numbers with derivatives between samples", CalendarParity::moving);
         parts.put("weeks, clocks some seconds later and decimal numbers", CalendarParity::weeks);
+        parts.put("the first and the last days that can be counted", CalendarParity::lastDays);
+        parts.put("the order of times and their products", CalendarParity::offsets);
         try (RustContext context = new RustContext(Setup.orekitData())) {
             SCALES = DataContext.getDefault().getTimeScales();
             CLOCKS = new TimeScale[] {SCALES.getTAI(), SCALES.getTT(), SCALES.getTDB(), SCALES.getTCG(), SCALES.getTCB(), SCALES.getGPS(), SCALES.getBDT(), SCALES.getUTC()};
