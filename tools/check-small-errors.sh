@@ -2536,6 +2536,8 @@ m=src/frames/transform.rs
 try EarthFrames $m "self.velocity + rotation.apply_inverse(next.velocity + rate.cross(next.translation))" "self.velocity + rotation.apply_inverse(next.velocity) + rotation.apply_inverse(rate.cross(next.translation))"
 try EarthFrames $m "Self { translation: -p, velocity: rate.cross(p) - v, spin" "Self { translation: -p, velocity: v - rate.cross(p), spin"
 m=src/frames/conventions.rs
+# a pole that is kept for another edition of the conventions
+try EarthFrames $m "filter(|(of, _)| *of == (self, date))" "filter(|(of, _)| of.1 == date)"
 try EarthFrames $m "&ARGUMENTS_1996, Self::Iers2003 => &ARGUMENTS_2003" "&ARGUMENTS, Self::Iers2003 => &ARGUMENTS_2003"
 try EarthFrames $m "+ t * s(-0.07259)" "+ t * s(-0.07159)"
 m=src/frames/mod.rs

@@ -1,5 +1,7 @@
 //! What differs between the 1996, 2003 and 2010 editions of the IERS conventions: precession, nutation, pole
 //! coordinates, sidereal time and ocean tides.
+use std::cell::RefCell;
+
 use super::dual::Dual;
 use super::poisson::{polynomial, polynomial_rate, Arguments, Series};
 use super::series::{ARGUMENTS, ARGUMENTS_1996, GMST_MINUS_ERA, NUTATION_1996, TIDES, XYS};
@@ -10,6 +12,12 @@ use crate::math::vector::linear_combination;
 use crate::time::{Epoch, JULIAN_CENTURY, JULIAN_DAY};
 
 pub(super) const ARC_SECOND: f64 = TWO_PI / 1296000.0;
+
+/// How many poles each thread keeps, a power of two.
+const KEPT: usize = 512;
+
+// The series has more than a thousand terms, and whoever follows many orbits past the same measurements asks for the same dates again and again.
+thread_local! { static POLES: RefCell<Vec<Option<((Conventions, Epoch), [f64; 3])>>> = const { RefCell::new(Vec::new()) }; }
 
 /// Edition of the IERS conventions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,8 +56,15 @@ impl Conventions {
 
     /// Coordinates X and Y of the pole, and s + XY/2.
     pub(super) fn pole(self, date: Epoch) -> [f64; 3] {
+        let place = ((date.0.seconds ^ date.0.attos.rotate_left(32)) as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) as usize >> (usize::BITS - KEPT.trailing_zeros());
+        if let Some((_, pole)) = POLES.with_borrow(|kept| kept.get(place).copied().flatten().filter(|(of, _)| *of == (self, date))) { return pole; }
         let a = Arguments::of(self.arguments(), date);
-        match self { Self::Iers1996 => pole_1996(&a), Self::Iers2003 => XYS_2003.value(&a), Self::Iers2010 => XYS.value(&a) }
+        let pole = match self { Self::Iers1996 => pole_1996(&a), Self::Iers2003 => XYS_2003.value(&a), Self::Iers2010 => XYS.value(&a) };
+        POLES.with_borrow_mut(|kept| {
+            kept.resize(KEPT, None);
+            kept[place] = Some(((self, date), pole));
+        });
+        pole
     }
 
     /// The same with time derivatives.
