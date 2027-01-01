@@ -4959,7 +4959,7 @@ try FrameTree $m "Convention::VectorOperator)" "Convention::FrameTransform)"
 try FrameTree $m "rate + rotation.apply(back.rate)" "rate + back.rate"
 try FrameTree $m "acceleration + rotation.apply(back.acceleration)" "acceleration"
 try FrameTree src/orbits/orbit.rs "self.extra_acceleration()?.scale(dt * dt / 2.0) + ahead" "ahead"
-try FrameTree src/orbits/orbit.rs "let ahead = self.kepler_shifted(dt)?.position;" "let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?.position;"
+try FrameTree src/orbits/orbit.rs "let ahead = reached(&self.kepler_shifted(dt)?)?;" "let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?.position;"
 CASES=
 m=src/math/vector.rs
 try FieldTime $m "if ARRAYS || n > 4 { low += sum; }" "if n > 4 { low += sum; }"
@@ -7509,6 +7509,7 @@ CASES="4000 32 NUMERICAL"
 one 1515 PropagatorEvent src/propagator/integrated.rs "norm_sq() > FAR * FAR" "norm_sq() > f64::INFINITY"
 CASES="6000 21 MEAN"
 one 5327 PropagatorEvent src/propagator/integrated.rs "const TILTED: f64 = 1.0e6;" "const TILTED: f64 = f64::INFINITY;"
+one 2496 PropagatorEvent src/dsst.rs "e2 >= 0.9 || e2.sqrt() + reach >= 1.0" "e2 >= 0.9"
 CASES=$WAY
 try PropagatorEvent $m "effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, self.forward)" "effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, true)"
 try PropagatorEvent $m "self.detectors[k].interval.at(view, self.target >= s.date)" "self.detectors[k].interval.at(view, true)"
@@ -7645,7 +7646,7 @@ try PropagatorEvent src/propagation/observed.rs "self.inner.gives_state(own)" "f
 # an engine that starts by an eclipse, on an orbit into the Earth: one case
 # a step that ends on no ellipse, and would be rejected: one case
 CASES="1500 7 MEAN"
-try PropagatorData src/dsst.rs "y[1] * y[1] + y[2] * y[2] >= 0.9" "false"
+try PropagatorData src/dsst.rs "e2 >= 0.9 || e2.sqrt() + reach >= 1.0" "false"
 unset CASES
 CASES="100 0 NAVIGATION,SBAS,STORED"
 try Propagator src/propagator/common.rs "filter(|(of, _)| *of == key)" "filter(|(of, _)| of.0 == key.0)"
@@ -9654,6 +9655,12 @@ try Signal $m "Some(guesses.map_or(date, |g| g[1]))" "Some(guesses.map_or(receiv
 try Signal $m "guesses.map(|g| g[0]))?])" "guesses.map(|g| g[1]))?])"
 try Signal $m "(received.position - emitter(&received.date)?).norm() * -PER_METRE" "-(received.position - emitter(&received.date)?).norm() * PER_METRE * 0.5"
 try Signal $m "mover(&guess.shifted_by(shift(delay)))?.distance(there)" "there.distance(mover(&guess.shifted_by(shift(delay)))?)"
+CASES=6000
+# a relay with elements for which Kepler's equation has no solution
+try Signal src/orbits/orbit.rs "{ orbit.angle_alone(Anomaly::Eccentric)?; }" "{}"
+CASES=60
+# a relay whose own leg is known although the emitter has no position
+try Signal src/ffi/signals.rs "tree.position(self.frame, to, date, p) })" "tree.position(self.frame, to, date, p) }).filter(|p| !p.x.is_nan())"
 CASES=1000
 try Signal src/propagation/field/laws.rs "Triple::fixed(self.position), Triple::ZERO)?.1)" "Triple::fixed(self.position), Triple::ZERO)?.1.scale(T::ONE + f64::EPSILON))"
 try Signal src/frames/tree/field_states.rs "Ok(self.position_velocity(from, to, &orbit.at, place.position, place.velocity)?.1)
@@ -9914,5 +9921,8 @@ one 959 PropagatorMatrices src/events/flying.rs "if !attitude.is_defined(p, v) {
 CASES="8000 61 NUMERICAL"
 # the velocity from a kept orbit so far outside of it that the elements give no acceleration
 one 1248 Propagator src/propagator/formula.rs "        there.motion().ok_or(Error::Model(date))?;" ""
+CASES="64 0 NUMERICAL"
+# a propagator from a builder that starts above a pole
+one 49 PropagatorBuilder src/builders/named.rs "    fn first(&self, from: &State) -> Option<Path> { Numerical::first_of((self.variables, self.forces.forces().mu), from) }" ""
 unset CASES
 exit $missed

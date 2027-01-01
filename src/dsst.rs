@@ -330,7 +330,25 @@ pub type State = [f64; 7];
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind { Mean, Osculating }
 
-struct Motion<'a, 's> { averaged: Averaged<'a>, start: Epoch, short: Option<Rc<RefCell<Terms<'a>>>>, parameters: &'s [Parameter] }
+struct Motion<'a, 's> {
+    averaged: Averaged<'a>, start: Epoch, short: Option<Rc<RefCell<Terms<'a>>>>, parameters: &'s [Parameter],
+    /// What the points of a step had in common.
+    seen: Points,
+}
+
+/// The least and the greatest time at points of a step, and rate of both components of the eccentricity there.
+struct Points([[f64; 2]; 3]);
+
+impl Points {
+    const NONE: Self = Self([[f64::INFINITY, f64::NEG_INFINITY]; 3]);
+    fn add(&mut self, now: [f64; 3]) { for ([low, high], x) in self.0.iter_mut().zip(now) { (*low, *high) = (low.min(x), high.max(x)); } }
+    /// How far the eccentricity can get at the other points from where it is at the start: the weights of the slopes add up to less than 1, but without their signs to 29.4 for the last point.
+    fn reach(&self) -> f64 {
+        let [time, x, y] = self.0;
+        let far = |[low, high]: [f64; 2]| low.abs().max(high.abs()) + 30.0 * (high - low);
+        1.1 * (time[1] - time[0]) * far(x).hypot(far(y))
+    }
+}
 
 /// The elements and the mass, and then perhaps by rows how the elements change with those at the start, and by columns how they change with the parameters.
 impl<const N: usize> Problem<N> for Motion<'_, '_> {
@@ -339,6 +357,7 @@ impl<const N: usize> Problem<N> for Motion<'_, '_> {
         let (date, state) = (self.start.shifted(t), first(y));
         let mut slope = [0.0; N];
         slope[..6].copy_from_slice(&self.averaged.rates(date, &state));
+        self.seen.add([t, slope[1], slope[2]]);
         if let Some(change) = matrix(y) {
             let partials = self.averaged.partials(date, &state, self.parameters);
             slope[7..FIXED].copy_from_slice(multiply(&partials.elements, &change).as_flattened());
@@ -350,8 +369,11 @@ impl<const N: usize> Problem<N> for Motion<'_, '_> {
     }
     /// The quadrature depends on where a force acts for the first time.
     fn every_point(&self) -> bool { self.averaged.surface.iter().any(Surface::undecided) }
-    /// Close to a parabola, some point of the step may not be on an ellipse.
-    fn doubts(&mut self, y: &[f64; N]) -> bool { y[1] * y[1] + y[2] * y[2] >= 0.9 }
+    /// Close to a parabola, or where the step is much too long, some point of it may not be on an ellipse.
+    fn doubts(&mut self, y: &[f64; N]) -> bool {
+        let (e2, reach) = (y[1] * y[1] + y[2] * y[2], std::mem::replace(&mut self.seen, Points::NONE).reach());
+        e2 >= 0.9 || e2.sqrt() + reach >= 1.0
+    }
     fn stepped(&mut self, step: &mut Step<N>) {
         if self.short.is_none() { return; }
         let points = points_of(step, self.averaged.forces.grid, self);
@@ -466,7 +488,7 @@ impl<'a, const N: usize> Mean<'a, N> {
         // changes start from none
         let mut all = std::array::from_fn(|i| if (7..FIXED).contains(&i) && (i - 7) % 7 == 0 { 1.0 } else { 0.0 });
         all[..7].copy_from_slice(&first.state(mass));
-        Ok(Self { motion: Motion { averaged, start: date, short: None, parameters }, state: all })
+        Ok(Self { motion: Motion { averaged, start: date, short: None, parameters, seen: Points::NONE }, state: all })
     }
 
     pub fn state(&self) -> &[f64; N] { &self.state }
@@ -510,7 +532,7 @@ impl<'a, const N: usize> Mean<'a, N> {
     pub fn walk(self, end: Epoch, steps: &Steps<7>, see: impl FnMut(&mut Seen<'_, 'a, N>) -> bool) -> Result<(), Failure> {
         let Motion { averaged, start, parameters, .. } = self.motion;
         let averaged = averaged.again(start, &first(&self.state), false).ok_or(Failure::Singular)?;
-        let mut walk = Walk { motion: Motion { averaged, start, short: None, parameters }, see, begun: false, stopped: false };
+        let mut walk = Walk { motion: Motion { averaged, start, short: None, parameters, seen: Points::NONE }, see, begun: false, stopped: false };
         match integrate(&mut walk, &self.state, end.since(start), &wide(steps), &[], |_, _, _| ()) { Err(e) if !walk.stopped => Err(e), _ => Ok(()) }
     }
 }

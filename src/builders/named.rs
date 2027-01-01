@@ -8,7 +8,7 @@ use crate::forces::{Force, More, COEFFICIENT};
 use crate::parameters::Driver;
 use crate::propagation::{Forces, Gravity, Maneuvers, Scheme, Sunlight, Variables};
 use crate::math::matrix::Matrix6;
-use crate::propagator::{Arrived, Dynamics, Error as Failure, Harvester, Leg, Numerical, State, Wanted};
+use crate::propagator::{Arrived, Dynamics, Error as Failure, Harvester, Leg, Numerical, Path, State, Wanted};
 use crate::tides::{OceanTides, SolidTides, Tides};
 
 pub(super) const CENTRE: &str = "central attraction coefficient";
@@ -146,6 +146,7 @@ impl<'a> Dynamics<'a> for Own<'a> {
     fn variables(&self) -> Option<Variables> { Some(self.variables) }
     fn first_matrix(&self, from: &State, first: &Matrix6) -> Result<Matrix6, Failure> { Numerical::first_matrix_of(self.variables, from, first) }
     fn first_column(&self, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Failure> { Numerical::first_column_of(self.variables, from, first) }
+    fn first(&self, from: &State) -> Option<Path> { Numerical::first_of((self.variables, self.forces.forces().mu), from) }
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Failure> { leg.by(&self.forces.forces(), self.variables, &self.steps) }
 }
 
