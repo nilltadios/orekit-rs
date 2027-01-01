@@ -2,7 +2,7 @@
 use crate::errors::Error;
 use super::shooting::Lu;
 use crate::analytical::flight::{Flight, State as Place, Theory};
-use crate::events::{fly, Scene, Watch, Watching};
+use crate::events::{fly, Halt, Scene, Watch, Watching};
 use crate::math::matrix::{inverse, multiply, Matrix6, IDENTITY};
 use crate::math::Vector3;
 use crate::orbits::Orbit;
@@ -31,8 +31,8 @@ pub struct Corrected { pub velocities: Option<[Vector3; 2]>, pub iterations: u32
 pub enum Lost {
     /// The model has no elements for a state, or no derivatives.
     Refused(Error),
-    /// The propagation fails at this date.
-    At(Epoch),
+    /// The propagation fails.
+    At(Halt),
     Singular,
 }
 

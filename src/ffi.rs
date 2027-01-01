@@ -289,7 +289,7 @@ pub unsafe extern "C" fn orekit_rs_tles_from_states(ctx: &Context, n: usize, epo
         let made = std::str::from_utf8(text).ok().filter(|s| s.is_ascii()).and_then(|s| {
             let template = Tle::parse(&s[..69], &s[69..], utc).ok()?;
             let t = Tle::from_state(&template, epoch, Vector3::new(x, y, z), Vector3::new(vx, vy, vz), utc, Tle::SEARCH).ok()?;
-            Some((t.lines(s)?.concat(), [t.mean_motion, t.e, t.i, t.pa, t.raan, t.mean_anomaly]))
+            Some((t.lines(s).ok()?.concat(), [t.mean_motion, t.e, t.i, t.pa, t.raan, t.mean_anomaly]))
         });
         match made {
             Some((s, e)) => { text.copy_from_slice(s.as_bytes()); *state = e; }

@@ -310,7 +310,7 @@ pub fn integrate<T: Scalar, P: Problem<T>>(problem: &mut P, method: &Method, mos
         let gone = started.and_then(|()| walk(&mut events, from, end_of_step, &mut search, &mut Vec::new()));
         let Search { part, new, failed, .. } = search;
         if let Some(why) = failed { return Err(why); }
-        match gone.map_err(|Lost(at)| Error::told(format!("no event was found near {} s after the start", at.0.value())))? {
+        match gone.map_err(|lost| lost.error())? {
             Some((Action::Stop, (_, stop))) => {
                 problem.step(&part.part(part.from.clone(), stop.clone()), forward, true)?;
                 return Ok(stop);

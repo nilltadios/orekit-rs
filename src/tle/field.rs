@@ -2,6 +2,7 @@
 use super::deep::{cubics, sky, Sky, STEP, THDT, ZEL, ZES, ZNL, ZNS};
 use super::model::{A3OVK2, CK2, CK4, EARTH_RADIUS, MAX_E, XKE};
 use super::{Tle, TooEccentric, MU};
+use crate::errors::Error;
 use crate::coordinates::{FieldPlace, Triple};
 use crate::math::gradient::{Gradient, Real};
 use crate::math::matrix::Matrix6;
@@ -22,17 +23,17 @@ impl<T: Scalar> FieldTle<T> {
     }
 
     /// Reads both lines. Nothing has derivatives, but the mean motion can have another last digit than that of [`Tle::parse`].
-    pub fn parse(line1: &str, line2: &str, utc: &Utc) -> Result<Self, String> {
+    pub fn parse(line1: &str, line2: &str, utc: &Utc) -> Result<Self, Error> {
         let tle = Tle::parse(line1, line2, utc)?;
         let mean_motion = T::from(PI) * Tle::turns(line2)? / 43200.0;
         let [e, i, pa, raan, mean_anomaly, bstar] = [tle.e, tle.i, tle.pa, tle.raan, tle.mean_anomaly, tle.bstar].map(T::from);
         Ok(Self { at: tle.epoch.into(), mean_motion, e, i, pa, raan, mean_anomaly, bstar })
     }
 
-    /// The elements that the lines of a set say, which is how `FieldTLE` takes one without derivatives. `None` if they do not fit in lines.
-    pub fn of(tle: &Tle, utc: &Utc) -> Option<Self> {
+    /// The elements that the lines of a set say, which is how `FieldTLE` takes one without derivatives. An error if they do not fit in lines.
+    pub fn of(tle: &Tle, utc: &Utc) -> Result<Self, Error> {
         let [first, second] = tle.lines("1 00000U 00001A   00001.00000000  .00000000  00000-0  00000-0 0    03")?;
-        Self::parse(&first, &second, utc).ok()
+        Self::parse(&first, &second, utc)
     }
 
     /// Semi-major axis (m) that goes with the mean motion.
@@ -51,17 +52,17 @@ impl<T: Scalar> FieldTle<T> {
     }
 
     /// Both lines, as [`Tle::lines`] writes them. Only the values can be in them.
-    pub fn lines(&self, other: &Tle, revolution: i32, first: &str, utc: &Utc) -> Option<[String; 2]> { self.plain(other, revolution, utc).written(first, |x, unit| x / PI * unit) }
+    pub fn lines(&self, other: &Tle, revolution: i32, first: &str, utc: &Utc) -> Result<[String; 2], Error> { self.plain(other, revolution, utc).written(first, |x, unit| x / PI * unit) }
 }
 
 impl super::Tle {
     /// Derivatives of position and velocity in TEME at the epoch by the mean motion, the eccentricity, the inclination, the argument of the perigee, the node and the mean anomaly (`getJacobianWrtParameters`).
-    pub fn by_elements(&self, utc: &Utc) -> Option<Matrix6> {
+    pub fn by_elements(&self, utc: &Utc) -> Result<Matrix6, Error> {
         let of = |i, x| Gradient::<6>::variable(i, x);
         let tle = FieldTle { at: self.epoch.into(), mean_motion: of(0, self.mean_motion), e: of(1, self.e), i: of(2, self.i), pa: of(3, self.pa), raan: of(4, self.raan), mean_anomaly: of(5, self.mean_anomaly), bstar: self.bstar.into() };
         let (at, bstar) = (tle.at, tle.bstar);
-        let there = FieldSgp4::new(tle.normalized(), utc).at(&at, bstar).ok()?;
-        Some(std::array::from_fn(|i| if i < 3 { there.position.0[i].d } else { there.velocity.0[i - 3].d }))
+        let there = FieldSgp4::new(tle.normalized(), utc).at(&at, bstar)?;
+        Ok(std::array::from_fn(|i| if i < 3 { there.position.0[i].d } else { there.velocity.0[i - 3].d }))
     }
 }
 

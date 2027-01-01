@@ -116,7 +116,7 @@ pub(super) fn follow<D: Model>(flight: &mut Flight<D>, initial: &State, end: f64
         first = if adaptive { k[6] } else { flight.slope(to.0, &y) };
         if flight.empty { return Err(Failure::Singular); }
         let mut arc = Arc { model: flight.dynamics, from, to, k: &k };
-        let lost = |Lost(time)| Failure::Event(time);
+        let lost = |lost: Lost<f64>| Failure::Event(lost.at(), lost.error());
         if path.ends.is_empty() {
             for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut arc).map_err(lost)?; }
         }

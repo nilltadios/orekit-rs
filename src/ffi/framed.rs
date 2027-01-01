@@ -1,13 +1,14 @@
 //! Attitude laws in any frame of a tree. They arrive as a list of integers, see [`Reader`].
 use super::attitudes::lof;
 use super::bodies::center;
+use super::errors::{forget, note};
 use super::events::Reader;
 use super::field_tree::{field_tree, given};
 use super::gnss_attitudes::block;
 use super::fields::{for_kind, Numbers, Results, Row};
 use super::interpolation::Row as State;
 use super::tree::Growing;
-use crate::attitude::{Aligned, Blending, Direction, Event, FieldSky, Following, Framed, Ground, Look, Mark, Motion, Moving, Refused, Relative, Relay, Sky, Switching, Table, Target, TorqueFree, Transition};
+use crate::attitude::{Aligned, Blending, Direction, Event, FieldSky, Following, Framed, Ground, Look, Mark, Motion, Moving, Relative, Relay, Sky, Switching, Table, Target, TorqueFree, Transition};
 use crate::bodies::Ephemeris;
 use crate::dsst::{Kind, Term};
 use crate::ellipsoid::Ellipsoid;
@@ -26,7 +27,7 @@ use super::slice;
 use std::sync::{Arc, Mutex};
 
 /// What the laws are read with.
-pub(super) struct Laws<'r> { tree: &'r mut Tree<'static>, frames: &'r [Frame], ephemeris: Option<&'static Ephemeris>, pub(super) refused: Option<Refused>,
+pub(super) struct Laws<'r> { tree: &'r mut Tree<'static>, frames: &'r [Frame], ephemeris: Option<&'static Ephemeris>, pub(super) refused: Option<Error>,
     /// Whether that law is inside something of the user, where nobody else can see it.
     hidden: bool }
 
@@ -106,7 +107,7 @@ impl<'r> Laws<'r> {
             7 => Framed::Aligned(Box::new(Aligned { inertial: self.frame(c)?, ground: self.frame(c)?, ellipsoid: ellipsoid(c)?, axes: [c.vector()?, c.vector()?],
                 looks: [self.look(c)?, self.look(c)?], sun: self.mark(c)? })),
             8 => {
-                let table = Table::new(c.list(|c| Some((c.date()?, motion(c)?)))?, size(c)?, size(c)?)?;
+                let table = Table::new(c.list(|c| Some((c.date()?, motion(c)?)))?, size(c)?, size(c)?).ok()?;
                 Framed::Table(table, match c.int()? {
                     0 => Relative::To(self.frame(c)?),
                     1 => Relative::ToLocal(self.frame(c)?, lof(number(c)?, number(c)?)?),
@@ -116,13 +117,13 @@ impl<'r> Laws<'r> {
                         Relative::Own(Arc::new(move |sky, satellite, date, to, offset| {
                             let angle = { let mut turned = turned.lock().ok()?; *turned += 1; if *turned == last || last < 0 && date.since(at).abs() < 1e-9 { return None; } 1e-8 * f64::from(*turned) };
                             let turn = Motion::still(Rotation::from_axis_angle(Vector3::PLUS_K, angle, Convention::VectorOperator));
-                            Some(offset.after(turn).after(base.motion(sky, satellite, date, to)?))
+                            Ok(offset.after(turn).after(base.motion(sky, satellite, date, to)?))
                         }))
                     }
                     // the same without a memory, relative to another law
                     _ => {
                         let base = self.inner(c)?;
-                        Relative::Own(Arc::new(move |sky, satellite, date, to, offset| Some(offset.after(base.motion(sky, satellite, date, to)?))))
+                        Relative::Own(Arc::new(move |sky, satellite, date, to, offset| Ok(offset.after(base.motion(sky, satellite, date, to)?))))
                     }
                 })
             }
@@ -130,7 +131,7 @@ impl<'r> Laws<'r> {
             10 => {
                 let (frame, start, motion) = (self.frame(c)?, c.date()?, motion(c)?);
                 let mut axis = || Some((c.double()?, c.vector()?));
-                Framed::Free(frame, TorqueFree::new(start, motion, [axis()?, axis()?, axis()?])?)
+                Framed::Free(frame, TorqueFree::new(start, motion, [axis()?, axis()?, axis()?]).ok()?)
             }
             11 => Framed::Frozen(Box::new(self.law(c)?)),
             12 => Framed::Modified(Box::new(self.law(c)?)),
@@ -146,7 +147,7 @@ impl<'r> Laws<'r> {
         c.int()?;
         let n = size(c)?;
         let laws = (0..n).map(|_| self.law(c)).collect::<Option<_>>()?;
-        let switching = Switching::new(laws, size(c)?, c.flag()?)?;
+        let switching = Switching::new(laws, size(c)?, c.flag()?).ok()?;
         let n = size(c)?;
         Some((Framed::Switching(switching), (0..n).map(|_| self.happening(c)).collect::<Option<_>>()?))
     }
@@ -158,7 +159,7 @@ impl<'r> Laws<'r> {
         let transition = if c.flag()? {
             let duration = c.double()?;
             let blend = match size(c)? {
-                0 => Blending::Own(Arc::new(|sky, _, [(start, a), _], from, date, to| Some(sky.turned(a, from, to, start)?.shifted(date.since(start))))),
+                0 => Blending::Own(Arc::new(|sky, _, [(start, a), _], from, date, to| Ok(sky.turned(a, from, to, start)?.shifted(date.since(start))))),
                 n => Blending::Conditions(n),
             };
             Some(Transition { duration, blend, path: if c.flag()? { let Mark::Moving(path) = self.mark(c)? else { return None }; Some(path) } else { None } })
@@ -178,9 +179,9 @@ impl Happening {
             line.change(self.date, past, future);
             return Some(Framed::Switching(line));
         };
-        let attitude = (law.date(self.date), law.motion(sky, satellite, self.date, self.frame)?);
+        let attitude = (law.date(self.date), law.motion(sky, satellite, self.date, self.frame).ok()?);
         let Framed::Switching(mut line) = law else { return None };
-        line.turn(sky, &*at(self.date)?, &Event { date: self.date, frame: self.frame, attitude, threshold: self.threshold }, past, future, transition)?;
+        line.turn(sky, &*at(self.date)?, &Event { date: self.date, frame: self.frame, attitude, threshold: self.threshold }, past, future, transition).ok()?;
         Some(Framed::Switching(line))
     }
 }
@@ -231,17 +232,21 @@ pub unsafe extern "C" fn orekit_rs_framed_attitudes(growing: &mut Growing, ephem
         let Some(next) = happening.tell(law, &sky, &satellite, &at) else { return 3 };
         law = next;
     }
-    for (((&[wants, to], &date), out), dated) in asked.iter().zip(dates).zip(out).zip(dated) {
+    forget();
+    for (i, (((&[wants, to], &date), out), dated)) in asked.iter().zip(dates).zip(out).zip(dated).enumerate() {
         let to = growing.frames[to as usize];
-        let mut put = |numbers: Option<&[f64]>| { *out = [0.0; 11]; if let Some(numbers) = numbers { out[0] = 1.0; out[1..=numbers.len()].copy_from_slice(numbers); } };
+        let mut put = |numbers: Result<Vec<f64>, Error>| {
+            *out = [0.0; 11];
+            match numbers { Ok(numbers) => { out[0] = 1.0; out[1..=numbers.len()].copy_from_slice(&numbers); } Err(why) => note(i, why) }
+        };
         let vectors = |v: &[Vector3]| v.iter().flat_map(|v| [v.x, v.y, v.z]).collect::<Vec<_>>();
         *dated = law.date(date);
         match (wants, &law) {
-            (0, law) => put(law.motion(&sky, &satellite, date, to).map(Motion::to_array).as_ref().map(|a| &a[..])),
-            (1, law) => put(law.rotation(&sky, &satellite, date, to).map(|q| [q.q0, q.q1, q.q2, q.q3]).as_ref().map(|a| &a[..])),
-            (2, Framed::Ground(law)) => put(law.target(&sky, &satellite, date, to).map(|s| vectors(&[s.position, s.velocity, s.acceleration])).as_deref()),
-            (4, Framed::Ground(law)) => put(law.yaw(&sky, &satellite, date, to).as_ref().map(slice::from_ref)),
-            (_, Framed::Ground(law)) => put(law.target_place(&sky, &satellite, date, to).map(|p| vectors(&[p])).as_deref()),
+            (0, law) => put(law.motion(&sky, &satellite, date, to).map(|m| m.to_array().to_vec())),
+            (1, law) => put(law.rotation(&sky, &satellite, date, to).map(|q| vec![q.q0, q.q1, q.q2, q.q3])),
+            (2, Framed::Ground(law)) => put(law.target(&sky, &satellite, date, to).map(|s| vectors(&[s.position, s.velocity, s.acceleration]))),
+            (4, Framed::Ground(law)) => put(law.yaw(&sky, &satellite, date, to).map(|yaw| vec![yaw])),
+            (_, Framed::Ground(law)) => put(law.target_place(&sky, &satellite, date, to).map(|p| vectors(&[p]))),
             _ => return 2,
         }
     }
@@ -355,7 +360,7 @@ pub unsafe extern "C" fn orekit_rs_relayed_attitudes(growing: &mut Growing, ephe
             transition: (c.conditions > 0).then(|| Transition { duration: c.duration, blend: Blending::Conditions(c.conditions as usize), path: None }),
             then: [Action::Continue, Action::Stop, Action::ResetDerivatives][c.then as usize],
         }).collect();
-        let Some(law) = Following::new(laws.to_vec(), 0, relays, sky, plain) else { return 1 };
+        let Ok(law) = Following::new(laws.to_vec(), 0, relays, sky, plain) else { return 1 };
         let tree = field_tree::<T>(growing);
         let mut x = Numbers(unsafe { slice::from_raw_parts(place, 6 * T::SIZE) });
         let (place, frame) = (FieldPlace::new(x.vector::<T>(), x.vector()), growing.frames[source as usize]);

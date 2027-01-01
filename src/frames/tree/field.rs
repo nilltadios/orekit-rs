@@ -128,7 +128,7 @@ impl Seen<'_> {
         let stamped = match self.way {
             Route::Origin => return tree.transform_boxed::<FieldTransform<T>>(self.from, self.to, date).map(|t| boxed(|| t.apply_fixed([Vector3::ZERO; 3]))),
             Route::Orbit(orbit, start) => tree.orbit_place_at_boxed(&*tree.field_orbit(orbit, start)?, self.from, date, self.to)?,
-            Route::Elements(tle) => { let orbit = tree.on_elements(tle, self.from, date)?; tree.moved(boxed_ok(|| orbit.stamped())?, self.from, self.to)? }
+            Route::Elements(tle) => { let orbit = tree.on_elements(tle, date)?; tree.moved(boxed_ok(|| orbit.stamped())?, self.from, self.to)? }
             Route::Plain => return Err(tree.unknown(self.from)),
         };
         Ok(boxed(|| stamped.place))
@@ -137,7 +137,7 @@ impl Seen<'_> {
         match self.way {
             Route::Origin => tree.transform_boxed::<FieldStaticTransform<T>>(self.from, self.to, date).map(|t| apart(|| t.position_fixed(Vector3::ZERO))),
             Route::Orbit(orbit, start) => tree.orbit_position_at(&*tree.field_orbit(orbit, start)?, self.from, date, self.to),
-            Route::Elements(tle) => tree.orbit_position_at(&*tree.on_elements(tle, self.from, date)?, self.from, date, self.to),
+            Route::Elements(tle) => tree.orbit_position_at(&*tree.on_elements(tle, date)?, self.from, date, self.to),
             Route::Plain => Err(tree.unknown(self.from)),
         }
     }
@@ -170,7 +170,7 @@ pub struct FieldTree<'t, T> {
     /// The orbits that frames follow, by where the plain one is.
     orbits: RefCell<HashMap<*const Orbit, Result<Rc<FieldOrbit<T>>, Error>>>,
     /// The same for two-line elements.
-    models: RefCell<HashMap<*const Tle, Option<Rc<FieldSgp4<T>>>>>,
+    models: RefCell<HashMap<*const Tle, Result<Rc<FieldSgp4<T>>, Error>>>,
     peers: RefCell<HashMap<Frame, FieldKept<T>>>,
 }
 
@@ -273,10 +273,10 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
     }
 
     /// Where two-line elements that frames follow are at a date.
-    fn on_elements(&self, tle: &'t Tle, teme: Frame, date: &FieldEpoch<T>) -> Result<Box<FieldOrbit<T>>, Error> {
+    fn on_elements(&self, tle: &'t Tle, date: &FieldEpoch<T>) -> Result<Box<FieldOrbit<T>>, Error> {
         let utc = self.tree.utc();
         let model = self.models.borrow_mut().entry(std::ptr::from_ref(tle)).or_insert_with(|| FieldTle::of(tle, utc).map(|tle| Rc::new(FieldSgp4::new(tle, utc)))).clone();
-        let model = model.ok_or_else(|| self.undefined(teme))?;
+        let model = model?;
         boxed_ok(|| osculating(&model, date, T::from(tle.bstar)))
     }
 

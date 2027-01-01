@@ -37,7 +37,7 @@ pub trait Dynamics<'a>: Send {
     /// `whole` if that state has all numbers that are integrated.
     fn begins(&mut self, _from: &State, _whole: bool) {}
     /// Where the satellite is at first, as the law sees it.
-    fn first(&self, from: &State) -> Option<Path> { from.path.without_rates() }
+    fn first(&self, from: &State) -> Result<Path, Error> { from.path.without_rates() }
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error>;
     /// What is told of the state after a propagation to a date from wherever the satellite is.
     fn told(&self, _world: World<'a>, state: State) -> Result<State, Error> { Ok(state) }
@@ -118,11 +118,11 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
         self.dynamics.begins(&from, numbers.is_ok());
         numbers?;
         // the law must turn the satellite from the first moment on, even if nothing else asks how
-        let path = self.dynamics.first(&from).ok_or_else(|| nowhere(from.date))?;
+        let path = self.dynamics.first(&from)?;
         if self.common.still.get() { self.common.rotation_alone(from.date, path)?; } else { self.common.attitude_alone(from.date, path)?; }
         self.common.fault.set(None);
         let gone = self.dynamics.go(Leg { common: &self.common, from, target, steps, watch: watch.as_mut(), keep, ahead });
-        if let (true, Some(why @ (Failure::Singular | Failure::NoAttitude | Failure::NoForce))) = (D::NUMERICAL, self.common.fault.take()) { self.common.still.set(why != Failure::NoForce); }
+        if let (true, Some(why @ (Failure::Singular | Failure::NoAttitude | Failure::NoForce | Failure::Because(_)))) = (D::NUMERICAL, self.common.fault.take()) { self.common.still.set(why != Failure::NoForce); }
         let (end, kept) = gone?;
         self.kept = kept;
         let heard = watch.map_or(Ok(()), |mut w| w.finish(&end));
@@ -190,7 +190,7 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
         let _ = self.prepare();
         let (variables, integrated) = (self.dynamics.variables(), self.common.integrated.clone());
         Some(Box::new(move |state| {
-            let mut y = numbers(state, variables)?.to_vec();
+            let mut y = numbers(state, variables).ok()?.to_vec();
             // without a central body, and for the mass, Orekit gives no rates
             let mut slope = vec![0.0; 7];
             if let Some(variables) = variables {
@@ -226,7 +226,7 @@ const TILTED: f64 = 1.0e6;
 /// The same without any further numbers, and without rates where these are not known.
 pub(super) fn alone(common: &Common, about: Option<(Variables, f64)>, date: Epoch, y: &[f64; 7], slope: Option<&[f64; 7]>, turned: Turned) -> Result<State, Error> {
     if y[6] <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [y[6].into()])); }
-    let path = path(about, y, slope).ok_or_else(|| nowhere(date))?;
+    let path = path(about, y, slope)?;
     let attitude = match turned { Turned::Whole => common.attitude_alone(date, path)?, Turned::Still => Motion::still(common.rotation_alone(date, path)?), Turned::Not => {
             // Orekit asks the law all the same, which can fail that far away or tilted because there is no acceleration for such an orbit
             let tilted = matches!(about, Some((Variables::Equinoctial(_), _))) && (y[3].abs() > TILTED || y[4].abs() > TILTED);
@@ -271,8 +271,8 @@ impl<'a> Integrated<'a, Numerical<'a>> {
 /// What a numerical propagator says of its start and its matrices, whoever owns its forces.
 impl<'a> Numerical<'a> {
     /// By the elements that are integrated: only Cartesian ones keep a satellite exactly above a pole.
-    pub(crate) fn first_of(about: (Variables, f64), from: &State) -> Option<Path> {
-        numbers(from, Some(about.0)).and_then(|y| path(Some(about), &y, None)).or_else(|| from.path.without_rates())
+    pub(crate) fn first_of(about: (Variables, f64), from: &State) -> Result<Path, Error> {
+        numbers(from, Some(about.0)).and_then(|y| path(Some(about), &y, None)).or_else(|_| from.path.without_rates())
     }
     pub(crate) fn harvester_of(variables: Variables, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Ok(Box::new(Numerically { name: wanted.name.as_str().into(), names: wanted.names(), variables: Some(variables) })) }
     pub(crate) fn first_matrix_of(variables: Variables, from: &State, first: &Matrix6) -> Result<Matrix6, Error> { matrix_by_place(from, Some(variables), first) }
@@ -289,7 +289,7 @@ impl<'a> Dynamics<'a> for Numerical<'a> {
     fn first_matrix(&self, from: &State, first: &Matrix6) -> Result<Matrix6, Error> { Self::first_matrix_of(self.variables, from, first) }
     fn first_column(&self, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Error> { Self::first_column_of(self.variables, from, first) }
 
-    fn first(&self, from: &State) -> Option<Path> { Self::first_of((self.variables, self.forces.mu), from) }
+    fn first(&self, from: &State) -> Result<Path, Error> { Self::first_of((self.variables, self.forces.mu), from) }
 
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> { leg.by(&self.forces, self.variables, &self.steps) }
 }
@@ -299,13 +299,13 @@ impl<'a> Leg<'_, 'a, '_> {
     pub(crate) fn by(self, forces: &Forces, variables: Variables, steps: &Scheme<7>) -> Result<Arrived<'a>, Error> {
         let leg = self;
         let (common, from) = (leg.common, leg.from.clone());
-        let y = numbers(&from, Some(variables)).ok_or_else(|| nowhere(from.date))?;
+        let y = numbers(&from, Some(variables))?;
         // the law also has a say where forces look at it, and where it changes to another one by itself
         let matters = matches!(common.law, Law::Joined(_)) || forces.more.is_some_and(|m| m.oriented() || m.burns()) || forces.maneuvers.is_some_and(|m| m.follow_the_satellite() || m.impulses.iter().any(|i| i.own));
         // Orekit then differentiates the law, which is known for those that come with the forces alone
         let matrices = common.integrated.iter().any(|e| matches!(e, Companion::Matrix(_)));
         if matters && matrices && !follows(&common.law, forces) { return Err(Failure::NoDerivatives.into()); }
-        let plan = if matters { Some(Guidance::new(vec![common.law.clone()], 0, Vec::new()).ok_or_else(|| no_attitude(from.date))?) } else { None };
+        let plan = if matters { Some(Guidance::new(vec![common.law.clone()], 0, Vec::new())?) } else { None };
         let still = forces.maneuvers.filter(|m| leg.ahead && !m.impulses.is_empty()).map(|m| Maneuvers { impulses: Vec::new(), ..m.clone() });
         let forces = &Forces { maneuvers: still.as_ref().or(forces.maneuvers), ..*forces };
         let own = Scene { earth: common.world.earth, grids: None, ellipsoid: Ellipsoid::WGS84, ephemeris: common.world.ephemeris, others: Fleet::Tle(&[]), attitude: Attitude::Fixed(Rotation::IDENTITY), magnetic: [None; 2] };

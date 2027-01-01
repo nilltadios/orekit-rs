@@ -1,6 +1,7 @@
 //! Locating sign changes of functions of the state, following Hipparchus's `DetectorBasedEventState` for integration
 //! steps and Orekit's `EventState` for analytical motion, so that events fall on the same instants. Both follow the
 //! same steps and differ only in how they count time, which is what [`Clock`] describes.
+use crate::errors::{Error, Hipparchus, Message, Orekit, Part};
 use crate::math::roots::bracket_root;
 use crate::math::scalar::Scalar;
 use crate::time::{Epoch, FieldEpoch};
@@ -53,6 +54,9 @@ pub(crate) trait Clock: Copy + PartialEq {
     fn bracket(a: Self, b: Self, f: impl FnMut(Self) -> Self::Value, accuracy: Self::Span, calls: u32) -> Option<[(Self, Self::Value); 2]>;
     /// Whether a state of this time is one for an event at another time.
     fn serves(self, event: Self) -> bool;
+    /// The message where no root is found, and the time in it.
+    const NO_ROOT: Message;
+    fn part(self) -> Part;
 }
 
 impl Clock for f64 {
@@ -66,6 +70,8 @@ impl Clock for f64 {
     fn shifted(self, dt: f64) -> Self { self + dt }
     fn next(self, forward: bool) -> Self { if forward { self.next_up() } else { self.next_down() } }
     fn bracket(a: Self, b: Self, f: impl FnMut(Self) -> f64, accuracy: f64, calls: u32) -> Option<[(Self, f64); 2]> { bracket_root(f, a.min(b), a.max(b), accuracy, calls).map(|(a, b)| [a, b]) }
+    const NO_ROOT: Message = Message::Hipparchus(Hipparchus::FindRoot);
+    fn part(self) -> Part { self.into() }
     fn serves(self, event: Self) -> bool { (self - event).abs() <= self.abs().next_up() - self.abs() }
 }
 
@@ -80,6 +86,8 @@ impl Clock for Epoch {
     fn shifted(self, dt: f64) -> Self { Epoch::shifted(self, dt) }
     fn next(self, forward: bool) -> Self { Epoch::shifted(self, if forward { f64::EPSILON / 2.0 } else { -f64::EPSILON / 2.0 }) }
     fn bracket(a: Self, b: Self, f: impl FnMut(Self) -> f64, accuracy: f64, calls: u32) -> Option<[(Self, f64); 2]> { bracket_dates(b.since(a), |x| Epoch::shifted(a, x), |x| Epoch::shifted(b, x), f, accuracy, calls) }
+    const NO_ROOT: Message = Message::Orekit(Orekit::FindRoot);
+    fn part(self) -> Part { self.into() }
     fn serves(self, event: Self) -> bool { self == event }
 }
 
@@ -102,6 +110,8 @@ impl<T: Scalar> Clock for FieldEpoch<T> {
     fn since(self, other: Self) -> T { FieldEpoch::since(&self, &other) }
     fn shifted(self, dt: T) -> Self { self.shifted_by(dt) }
     fn next(self, forward: bool) -> Self { FieldEpoch::shifted(&self, if forward { f64::EPSILON / 2.0 } else { -f64::EPSILON / 2.0 }) }
+    const NO_ROOT: Message = Message::Orekit(Orekit::FindRoot);
+    fn part(self) -> Part { self.date.into() }
     fn serves(self, event: Self) -> bool { self == event }
     fn bracket(a: Self, b: Self, f: impl FnMut(Self) -> f64, accuracy: T, calls: u32) -> Option<[(Self, f64); 2]> {
         bracket_dates(Clock::since(b, a).value(), |x| FieldEpoch::shifted(&a, x), |x| FieldEpoch::shifted(&b, x), f, accuracy.value(), calls)
@@ -133,8 +143,46 @@ pub(crate) trait Track {
     fn respond(&mut self, _event: usize, _at: &At<Self::Time, Self::State>, _increasing: bool, action: Action) -> Action { action }
 }
 
-/// No root could be found before this time.
-pub(crate) struct Lost<T>(pub T);
+/// Why the search for events ends, and where.
+pub(crate) struct Lost<T>(Box<(T, Why<T>)>);
+
+enum Why<T> {
+    /// What was asked on the way has no answer, and knows why.
+    Asked,
+    /// Something that Orekit takes for a mistake of its own.
+    Internal,
+    /// Orekit would go on for ever.
+    Endless,
+    /// No root between two times with these values; the last one asked for comes last.
+    NoRoot([(T, f64); 3]),
+}
+
+impl<T: Clock> Lost<T> {
+    #[cold]
+    fn new(at: T, why: Why<T>) -> Self { Self(Box::new((at, why))) }
+    #[cold]
+    pub fn asked(at: T) -> Self { Self::new(at, Why::Asked) }
+    #[cold]
+    fn internal(at: T) -> Self { Self::new(at, Why::Internal) }
+    #[cold]
+    fn endless(at: T) -> Self { Self::new(at, Why::Endless) }
+
+    pub fn at(&self) -> T { self.0.0 }
+
+    /// Whether no root was found where there had to be one, which then counts more than what the function failed for.
+    pub fn is_root(&self) -> bool { matches!(self.0.1, Why::NoRoot(_)) }
+
+    /// The error, which says little if what was asked on the way knows more.
+    #[cold]
+    pub fn error(&self) -> Error {
+        match &self.0.1 {
+            Why::Asked => Error::told("something that was asked on the way has no answer"),
+            Why::Internal => Error::new(Hipparchus::InternalError, ["https://github.com/Hipparchus-Math/hipparchus/issues".into()]),
+            Why::Endless => Error::endless("one event comes before another again and again"),
+            Why::NoRoot([a, b, last]) => Error::new(T::NO_ROOT, ["an event detector".into(), a.0.part(), a.1.into(), b.0.part(), b.1.into(), last.0.part(), last.1.into()]),
+        }
+    }
+}
 
 /// The next time to check on the way from `t` to `end`, or `None` if it is `end` itself.
 pub(crate) fn next_check<T: Clock>(t: T, end: T, max_check: f64) -> Option<T> {
@@ -208,7 +256,7 @@ impl<T: Clock> EventState<T> {
         let mut calls = 0;
         while T::is_zero(g0) {
             calls += 1;
-            if calls > PATIENCE { return Err(Lost(start.0)); }
+            if calls > PATIENCE { return Err(Lost::endless(start.0)); }
             let half = self.t0.shifted(self.threshold * if self.forward { 0.5 } else { -0.5 });
             self.t0 = if half == self.t0 { half.next(self.forward) } else { half };
             g0 = self.g_at(i, self.t0, track);
@@ -221,7 +269,7 @@ impl<T: Clock> EventState<T> {
     fn search<S: Clone>(&mut self, i: usize, from: &At<T, S>, to: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<bool, Lost<T>> {
         self.pending = None;
         if T::seconds(to.0.since(self.t0)).abs() < self.event.threshold { return Ok(false); }
-        let Some(g0) = self.g0 else { return Err(Lost(from.0)) };
+        let Some(g0) = self.g0 else { return Err(Lost::internal(from.0)) };
         let mut a = (self.t0, g0);
         let mut last = from.clone();
         loop {
@@ -233,9 +281,17 @@ impl<T: Clock> EventState<T> {
             } else { a = b; }
             if next.is_none() { return Ok(false); }
             // At an apside the interval may be zero and the shift may round away (F335).
-            if here.0 == last.0 { return Err(Lost(last.0)); }
+            if here.0 == last.0 { return Err(Lost::endless(last.0)); }
             last = here;
         }
+    }
+
+    /// The error for no root between two times, with the last one that was asked for.
+    #[cold]
+    fn no_root(&self, a: (T, T::Value), b: (T, T::Value)) -> Lost<T> {
+        let seen = |(t, g): (T, T::Value)| (t, T::number(g));
+        let last = self.last.map_or((a.0, f64::NAN), |(t, g, _)| seen((t, g)));
+        Lost::new(b.0, Why::NoRoot(if self.forward { [seen(a), seen(b), last] } else { [seen(b), seen(a), last] }))
     }
 
     /// Locates a crossing between `a` and `b`, of whose values only the signs count; false if the function only touches zero.
@@ -243,7 +299,7 @@ impl<T: Clock> EventState<T> {
         let positive = |g: T::Value| T::number(g) > 0.0;
         // the reference gives up as well if the function is not a number here
         let (ga, gb) = (T::number(a.1), T::number(b.1));
-        if !(ga == 0.0 || gb == 0.0 || ga > 0.0 && gb < 0.0 || ga < 0.0 && gb > 0.0) { return Err(Lost(b.0)); }
+        if !(ga == 0.0 || gb == 0.0 || ga > 0.0 && gb < 0.0 || ga < 0.0 && gb > 0.0) { return Err(if track.is_lost() { Lost::asked(b.0) } else { Lost::internal(b.0) }); }
         // nothing is after the root yet
         let (mut at, mut before, mut after) = (a, a, None);
         if a.0.is_at(b.0) {
@@ -264,7 +320,7 @@ impl<T: Clock> EventState<T> {
         }
         // Without a step the reference counts zero at the start as after the root.
         while after.map_or_else(|| self.before(a.0, b.0), |(t, g)| (T::is_zero(g) || positive(g) == self.positive) && self.before(t, b.0)) {
-            if track.is_lost() { return Err(Lost(at.0)); }
+            if track.is_lost() { return Err(Lost::asked(at.0)); }
             let mut next;
             if T::number(at.1) == 0.0 {
                 before = at;
@@ -272,7 +328,8 @@ impl<T: Clock> EventState<T> {
                 next = (t, self.g_at(i, t, track));
             } else {
                 let (accuracy, calls) = (self.threshold, self.event.max_calls);
-                let [left, right] = T::bracket(at.0, b.0, |t| self.g_at(i, t, track), accuracy, calls).ok_or(Lost(b.0))?;
+                let found = T::bracket(at.0, b.0, |t| self.g_at(i, t, track), accuracy, calls);
+                let Some([left, right]) = found.filter(|_| !track.is_lost()) else { return Err(self.no_root(at, b)) };
                 (before, next) = if self.forward { (left, right) } else { (right, left) };
             }
             if before.0 == next.0 {
@@ -284,7 +341,7 @@ impl<T: Clock> EventState<T> {
         }
         let Some(after) = after.filter(|&(_, g)| T::number(g) != 0.0 && positive(g) != self.positive) else { return Ok(false) };
         // here too the reference gives up
-        if T::number(before.1).is_nan() { return Err(Lost(before.0)); }
+        if T::number(before.1).is_nan() { return Err(if track.is_lost() { Lost::asked(before.0) } else { Lost::internal(before.0) }); }
         self.pending = Some(Pending { t: before.0, stop: if T::is_zero(before.1) { before.0 } else { after.0 }, after, increasing: !self.positive });
         Ok(true)
     }
@@ -292,12 +349,12 @@ impl<T: Clock> EventState<T> {
     /// Moves past a state reached by another event; true if this event turns out to come first.
     fn advance<S: Clone>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<bool, Lost<T>> {
         // an event that was passed unseen makes the reference give up
-        if self.pending.is_some_and(|p| self.before(p.t, at.0)) { return Err(Lost(at.0)); }
+        if self.pending.is_some_and(|p| self.before(p.t, at.0)) { return Err(Lost::internal(at.0)); }
         let mut first = false;
         if !self.earliest.is_some_and(|e| self.before(at.0, e)) {
             let g = self.sign(i, at, track);
             if (T::number(g) > 0.0) == self.positive { self.g0 = Some(g); } else {
-                let Some(g0) = self.g0 else { return Err(Lost(at.0)) };
+                let Some(g0) = self.g0 else { return Err(Lost::internal(at.0)) };
                 let old = self.pending.map(|p| p.t);
                 first = self.locate(i, (self.t0, g0), (at.0, g), track)? && old != self.pending.map(|p| p.t);
             }
@@ -353,10 +410,10 @@ pub(crate) fn walk<T: Clock, S: Clone>(states: &mut [EventState<T>], mut from: A
     let whole = track.looks_back().then(|| from.clone());
     for i in 0..states.len() { if states[i].search(i, &from, &to, track)? { push(&mut queue, i, states); } }
     // a function may have failed without an event to show it
-    if track.is_lost() { return Err(Lost(to.0)); }
+    if track.is_lost() { return Err(Lost::asked(to.0)); }
     loop {
         'events: while !queue.is_empty() {
-            if track.is_lost() { return Err(Lost(from.0)); }
+            if track.is_lost() { return Err(Lost::asked(from.0)); }
             let current = take(&mut queue, 0, states);
             let pending = states[current].pending.unwrap();
             let at = track.at(pending.t);
@@ -366,13 +423,13 @@ pub(crate) fn walk<T: Clock, S: Clone>(states: &mut [EventState<T>], mut from: A
                     push(&mut queue, i, states);
                     push(&mut queue, current, states);
                     turns += 1;
-                    if turns > TURNS { return Err(Lost(at.0)); }
+                    if turns > TURNS { return Err(Lost::endless(at.0)); }
                     continue 'events;
                 }
             }
             turns = 0;
             // a step without length has only the state at its end, which Orekit refuses for an event at another time
-            if !at.0.serves(pending.t) { track.give_up(&at); return Err(Lost(at.0)); }
+            if !at.0.serves(pending.t) { track.give_up(&at); return Err(Lost::internal(at.0)); }
             let s = &mut states[current];
             let increasing = pending.increasing == s.forward;
             occurred.push(Occurrence { event: current, t: at.0, increasing });
@@ -384,7 +441,7 @@ pub(crate) fn walk<T: Clock, S: Clone>(states: &mut [EventState<T>], mut from: A
                 Action::ResetWhen { increasing: wanted } if wanted == increasing => return Ok(Some((Action::ResetDerivatives, at))),
                 Action::LookAgain => {
                     again += 1;
-                    if again > TURNS { return Err(Lost(at.0)); }
+                    if again > TURNS { return Err(Lost::endless(at.0)); }
                     from = at;
                     queue.clear();
                     let start = whole.as_ref().unwrap_or(&from);

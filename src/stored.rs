@@ -4,6 +4,7 @@
 //! `J2DifferentialEffect`.
 use crate::attitude::Motion;
 use crate::covariance::{self, Representation};
+use crate::errors::Error;
 use crate::interpolation::{Found, Interpolator, Path, States};
 use crate::math::fast::{sin_cos, tan};
 use crate::math::matrix::Matrix6;
@@ -162,9 +163,9 @@ pub struct J2Effect { date: Epoch, before: bool, perigee_rate: f64, node_rate: f
 impl J2Effect {
     /// From the orbits without and with the change, at one date. `before`: whether the effect applies to earlier dates too.
     /// `radius` (m), `mu`
-    /// and `j2` belong to the gravity field. `None` for an orbit without a plane.
-    pub fn new(date: Epoch, without: &Orbit, with: &Orbit, before: bool, [radius, mu, j2]: [f64; 3]) -> Option<Self> {
-        let ([a0, e0, i0], [a1, e1, i1]) = (without.shape().ok()?, with.shape().ok()?);
+    /// and `j2` belong to the gravity field. An error for an orbit without a plane.
+    pub fn new(date: Epoch, without: &Orbit, with: &Orbit, before: bool, [radius, mu, j2]: [f64; 3]) -> Result<Self, Error> {
+        let ([a0, e0, i0], [a1, e1, i1]) = (without.shape()?, with.shape()?);
         let open = 1.0 - e0 * e0;
         let ratio = radius / (a0 * open);
         let (sin, cos) = sin_cos(i0);
@@ -172,14 +173,14 @@ impl J2Effect {
         let perigee = 0.75 * c * (4.0 - 5.0 * sin * sin);
         let node = -1.5 * c * cos;
         let change = |by_a: f64, by_e: f64, by_i: f64| by_a * (a1 - a0) + by_e * (e1 - e0) + by_i * (i1 - i0);
-        Some(Self { date, before,
+        Ok(Self { date, before,
             perigee_rate: change(-3.5 * perigee / a0, 4.0 * perigee * e0 / open, -7.5 * c * sin * cos),
             node_rate: change(-3.5 * node / a0, 4.0 * node * e0 / open, -node * tan(i0)) })
     }
 
     /// From an orbit and a direct effect, such as an impulse, which is seen a millisecond later.
-    pub fn of(date: Epoch, orbit: &Orbit, effect: impl FnOnce(Epoch, Orbit) -> Option<Orbit>, before: bool, field: [f64; 3]) -> Option<Self> {
-        let with = effect(date.shifted(0.001), orbit.shifted(0.001).ok()?)?.shifted(-0.001).ok()?;
+    pub fn of(date: Epoch, orbit: &Orbit, effect: impl FnOnce(Epoch, Orbit) -> Result<Orbit, Error>, before: bool, field: [f64; 3]) -> Result<Self, Error> {
+        let with = effect(date.shifted(0.001), orbit.shifted(0.001)?)?.shifted(-0.001)?;
         Self::new(date, orbit, &with, before, field)
     }
 
@@ -189,13 +190,13 @@ impl J2Effect {
     /// The orbit with the effect, on which only the central body then acts.
     pub fn apply(&self, date: Epoch, orbit: &Orbit) -> Option<Orbit> {
         if date <= self.date && !self.before { return Some(*orbit); }
-        let o = orbit.convert(Variables::Equinoctial(Anomaly::True)).ok()?;
+        let o = orbit.convert(Variables::Equinoctial(Anomaly::True))?;
         let [a, ex, ey, hx, hy, _] = o.values;
         let dt = date.since(self.date);
         let along = (self.perigee_rate + self.node_rate) * dt;
         let ((s, c), (sn, cn)) = (sin_cos(along), sin_cos(self.node_rate * dt));
-        let longitude = o.angle(Anomaly::True).ok()?.0 + along;
-        Orbit::new(Variables::Equinoctial(Anomaly::True), [a, ex * c - ey * s, ex * s + ey * c, hx * cn - hy * sn, hx * sn + hy * cn, longitude], o.mu).ok()?.convert(orbit.variables).ok()
+        let longitude = o.angle(Anomaly::True)?.0 + along;
+        Orbit::new(Variables::Equinoctial(Anomaly::True), [a, ex * c - ey * s, ex * s + ey * c, hx * cn - hy * sn, hx * sn + hy * cn, longitude], o.mu)?.convert(orbit.variables)
     }
 }
 

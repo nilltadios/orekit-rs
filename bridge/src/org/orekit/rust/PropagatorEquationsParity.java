@@ -34,7 +34,7 @@ public final class PropagatorEquationsParity {
             AbsoluteDate from = what == 3 && r.nextInt(3) > 0 ? at.shiftedBy(3 * span + 1) : at.shiftedBy(r.nextDouble(-1, 1) * span);
             s.order("integrates " + count + " " + name + " by " + what + (what == 2 || what == 4 ? " from " + need : ""), 14, RustEvents.code(what, code(name), code(need), count, x, from), () -> {
                 if (s.p instanceof AbstractIntegratedPropagator a) {
-                    try { a.addAdditionalDerivativesProvider(equations(s, k, what, name, need, count, x, from)); s.log.mark(1); } catch (OrekitException e) { s.refused++; s.log.mark(-1); }
+                    try { a.addAdditionalDerivativesProvider(equations(s, k, what, name, need, count, x, from)); s.log.mark(1); } catch (OrekitException e) { s.refused++; s.log.failed(e); }
                 } else s.log.mark(-1);
                 for (String m : s.p.getManagedAdditionalData()) m.chars().forEach(s.log::mark);
             });

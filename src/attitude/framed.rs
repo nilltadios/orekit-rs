@@ -35,12 +35,12 @@ pub use sky::{Mark, Sky};
 pub use switching::{Blender, Blending, Event, Switching, Transition};
 
 use super::{celestial, spinning, Motion, State, Table, TorqueFree};
+use crate::errors::{Error, Hipparchus};
 use crate::frames::{Frame, FullTransform, Mover, Path, StaticTransform, Tree};
 use crate::gnss::attitude::Steering;
 use crate::lof::Lof;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::Epoch;
-use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// A satellite, or anything else that moves in some frame.
@@ -91,7 +91,7 @@ pub enum Relative {
 }
 
 /// Makes the attitude in a frame at a date, given that of the table.
-pub type Builder = Arc<dyn Fn(&Sky<'_>, &Moving<'_>, Epoch, Frame, Motion) -> Option<Motion> + Send + Sync>;
+pub type Builder = Arc<dyn Fn(&Sky<'_>, &Moving<'_>, Epoch, Frame, Motion) -> Result<Motion, Error> + Send + Sync>;
 
 impl Framed {
     /// A constant rotation from the axes of any frame (`FrameAlignedProvider`). As in Orekit this makes a frame.
@@ -106,7 +106,7 @@ impl Framed {
     }
 
     /// Whether Orekit makes the law.
-    pub fn check(&self, tree: &Tree<'_>) -> Result<(), Refused> {
+    pub fn check(&self, tree: &Tree<'_>) -> Result<(), Error> {
         match self {
             Self::Local { inertial, .. } | Self::Table(_, Relative::ToLocal(inertial, _)) => still(tree, *inertial),
             Self::Aligned(law) => still(tree, law.inertial),
@@ -140,16 +140,16 @@ impl Framed {
         }
     }
 
-    /// The attitude relative to a frame, with the rate and the acceleration as seen from it; `None` where Orekit has none.
-    pub fn motion(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<Motion> {
-        Some(match self {
+    /// The attitude relative to a frame, with the rate and the acceleration as seen from it.
+    pub fn motion(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Result<Motion, Error> {
+        Ok(match self {
             Self::Along(frame) => sky.change::<FullTransform>(to, *frame, date)?.turn,
             Self::Turning(frame, start, motion) => {
                 let elapsed = date.since(*start);
                 sky.turned(motion.shifted(elapsed), *frame, to, start.shifted(elapsed))?
             }
             Self::Local { inertial, axes, offset } => sky.local(*axes, satellite, *inertial, date, to)?.turned(*offset),
-            Self::Spinning { axis, .. } if axis.norm() == 0.0 => return None,
+            Self::Spinning { axis, .. } if axis.norm() == 0.0 => return Err(Hipparchus::ZeroNormForRotationAxis.into()),
             Self::Spinning { base, start, axis, rate } => spinning(base.motion(sky, satellite, date, to)?, *axis, *rate, date.since(*start)),
             Self::Ground(law) => law.motion(sky, satellite, date, to)?,
             Self::Celestial { frame, body, sky: phase, pointing, phasing } => {
@@ -171,7 +171,7 @@ impl Framed {
                 let motion = steering.seen(date, &|date| sky.state(satellite, date, *inertial), &|date| sky.mark(sun, date, *inertial), &|date| sky.mark_place(sun, date, *inertial))?;
                 sky.turned(motion, *inertial, to, date)?
             }
-            Self::Joined(laws) => return joined(laws, date)?.motion(sky, satellite, date, to),
+            Self::Joined(laws) => return joined(laws, date).ok_or_else(super::no_law)?.motion(sky, satellite, date, to),
             Self::Switching(laws) => return laws.motion(sky, satellite, date, to),
             Self::Free(frame, body) => sky.turned(body.at(date), *frame, to, date)?,
             Self::Frozen(base) => Motion::still(base.rotation(sky, satellite, date, to)?),
@@ -181,16 +181,16 @@ impl Framed {
 
     /// The rotation as Orekit computes it alone, which it does for forces and most events. Many laws then round in another way, and some leave something out:
     /// yaw compensation and steering their turn (F320 in docs/UPSTREAM-FINDINGS.md), and a constant rate has another rotation (F454).
-    pub fn rotation(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<Rotation> {
+    pub fn rotation(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Result<Rotation, Error> {
         let next = |a: Rotation, b: Rotation| a.compose(b, Convention::FrameTransform);
-        Some(match self {
+        Ok(match self {
             Self::Along(frame) => sky.axes(to, *frame, date)?,
             Self::Turning(frame, start, motion) => next(motion.shifted(date.since(*start)).rotation, sky.axes(*frame, to, date)?),
             Self::Local { inertial, axes, offset } => {
                 let s = sky.along(*axes, satellite, *inertial, date)?;
                 next(next(sky.axes(to, *inertial, date)?, axes.rotation(s.position, s.velocity)), *offset)
             }
-            Self::Spinning { axis, .. } if axis.norm() == 0.0 => return None,
+            Self::Spinning { axis, .. } if axis.norm() == 0.0 => return Err(Hipparchus::ZeroNormForRotationAxis.into()),
             Self::Spinning { base, start, axis, rate } => {
                 let turn = Rotation::from_axis_angle(*axis, rate * date.since(*start), Convention::FrameTransform);
                 next(base.rotation(sky, satellite, date, to)?, turn)
@@ -202,7 +202,7 @@ impl Framed {
                 if to == *frame { rotation } else { next(sky.axes(to, *frame, date)?, rotation) }
             }
             Self::Aligned(law) => law.rotation(sky, satellite, date, to)?,
-            Self::Joined(laws) => return joined(laws, date)?.rotation(sky, satellite, date, to),
+            Self::Joined(laws) => return joined(laws, date).ok_or_else(super::no_law)?.rotation(sky, satellite, date, to),
             Self::Switching(laws) => return laws.rotation(sky, satellite, date, to),
             Self::Frozen(base) => return base.rotation(sky, satellite, date, to),
             Self::Table(..) | Self::Free(..) | Self::Navigation { .. } | Self::Modified(_) => self.motion(sky, satellite, date, to)?.rotation,
@@ -216,33 +216,16 @@ fn joined(laws: &[(Epoch, Framed)], date: Epoch) -> Option<&Framed> {
     laws.iter().rfind(|l| l.0 <= date.max(first)).map(|l| &l.1)
 }
 
-/// Why there is no such law.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Refused {
-    /// A frame that must be inertial is not.
-    Frame(crate::errors::Error),
-    /// The phasing axis of yaw steering is the one that points at the ground.
-    Phasing,
-}
-
-impl fmt::Display for Refused {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self { Self::Frame(e) => e.fmt(f), Self::Phasing => f.write_str("the phasing axis must not be along Z") }
-    }
-}
-
-impl std::error::Error for Refused {}
-
 /// An error for a frame that is not inertial.
-fn still(tree: &Tree<'_>, frame: Frame) -> Result<(), Refused> {
-    if tree.is_inertial(frame) { Ok(()) } else { Err(Refused::Frame(tree.turning(frame))) }
+fn still(tree: &Tree<'_>, frame: Frame) -> Result<(), Error> {
+    if tree.is_inertial(frame) { Ok(()) } else { Err(tree.turning(frame)) }
 }
 
 /// A rotation that was found: two directions along one line give none, and Orekit fails there.
-fn found(rotation: Rotation) -> Option<Rotation> { (!rotation.q0.is_nan()).then_some(rotation) }
-fn certain(motion: Motion) -> Option<Motion> { found(motion.rotation).map(|_| motion) }
+fn found(rotation: Rotation) -> Result<Rotation, Error> { if rotation.q0.is_nan() { Err(super::no_axes()) } else { Ok(rotation) } }
+fn certain(motion: Motion) -> Result<Motion, Error> { found(motion.rotation).map(|_| motion) }
 
 /// The rotation alone of a law that works in an inertial frame first.
-fn seen_from(sky: &Sky<'_>, rotation: Rotation, own: Frame, to: Frame, date: Epoch) -> Option<Rotation> {
-    if to == own { Some(rotation) } else { Some(rotation.compose(sky.axes(to, own, date)?, Convention::VectorOperator)) }
+fn seen_from(sky: &Sky<'_>, rotation: Rotation, own: Frame, to: Frame, date: Epoch) -> Result<Rotation, Error> {
+    if to == own { Ok(rotation) } else { Ok(rotation.compose(sky.axes(to, own, date)?, Convention::VectorOperator)) }
 }

@@ -320,7 +320,7 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
             begun = true;
             let gone = gone.and_then(|()| walk(&mut states, ends[0], ends[1], &mut course, &mut Vec::new()));
             let Course { from: last, new, failed, .. } = course;
-            if let Some(why) = failed.or_else(|| watch.look.broken().map(no_event)) { return Err(why); }
+            if let Some(why) = failed.or_else(|| watch.look.why()) { return Err(why); }
             let mut show = |ends: [&State; 2]| match &mut steps { Some(handler) => handler.step(&Leg { by: self, ends, forward }), None => Ok(()) };
             let (end, place) = match gone.map_err(|lost| watch.lost(lost))? {
                 None if to.date != target => return Err(never_there(target)),
@@ -364,7 +364,7 @@ impl<F: Formula> Course<'_, '_, '_, '_, F> {
         }
         let [(_, here), _] = &self.recent;
         // in Orekit an orbit that far away can have no velocity either, because its derivatives overflow
-        let missing = |s: &State| s.position().x.is_nan() || s.velocity().x.is_nan() || s.position().norm_sq() > 1.0e60 && s.motion().is_none();
+        let missing = |s: &State| s.position().x.is_nan() || s.velocity().x.is_nan() || s.position().norm_sq() > 1.0e60 && s.motion().is_err();
         if missing(here) { self.failed = Some(nowhere(date)); return None; }
         Some(act(self.watch, here))
     }
@@ -382,7 +382,7 @@ impl<F: Formula> Track for Course<'_, '_, '_, '_, F> {
         // without a state nothing is left to look for
         Some(self.with(at, |w, s| w.look.interval_at(event, s)).unwrap_or(f64::INFINITY))
     }
-    fn is_lost(&self) -> bool { self.failed.is_some() || self.watch.look.broken().is_some() }
+    fn is_lost(&self) -> bool { self.failed.is_some() || self.watch.look.broken() }
     fn give_up(&mut self, at: &At<Epoch, Option<usize>>) { if let Some(here) = self.with(at, |_, s| s.clone()) { self.failed = self.show(&here).err(); } }
     /// The handler of steps sees the way up to an event before that is told.
     fn respond(&mut self, event: usize, at: &At<Epoch, Option<usize>>, increasing: bool, _: Action) -> Action {
@@ -486,7 +486,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
         if let Some(there) = self.formula.aside(date, frame, true) { return there; }
         let there = self.propagate(date)?;
         // Orekit asks for the acceleration too
-        there.motion().ok_or_else(|| nowhere(date))?;
+        there.motion()?;
         Ok(there.position_velocity_in(self.common.world.tree, frame))
     }
 
@@ -560,7 +560,7 @@ impl Formula for Flight {
     fn start(&self) -> Epoch { self.start }
     fn at(&self, date: Epoch, site: Site, memory: &mut ResonanceCursor) -> Result<Point, Error> {
         let to_inertial = || site.from_ground(date);
-        let placed = self.place(date, memory, ToInertial::Whole(&to_inertial)).ok_or_else(|| nowhere(date))?;
+        let placed = self.place(date, memory, ToInertial::Whole(&to_inertial))?;
         Ok(Point { facing: placed.facing.map(Path::Orbit), ..Point::new(Path::Orbit(placed.state.orbit), placed.state.mass) })
     }
     fn reset(&mut self, state: &State, world: World) -> (Adopted, Result<(), Error>) {
@@ -627,7 +627,7 @@ impl<M> Fixed<M> {
         let change = if self.ground == world.ground { site.from_ground(date) } else { world.tree.transform::<FullTransform>(self.ground, frame, date) };
         let [p, v, a] = change.apply([s.position, s.velocity, s.acceleration]);
         if p.x.is_nan() { return Err(nowhere(date)); }
-        Ok(Point::new(Path::Orbit(Orbit::from_motion(Variables::Cartesian, p, v, a, mu).ok().ok_or_else(|| nowhere(date))?), self.mass))
+        Ok(Point::new(Path::Orbit(Orbit::from_motion(Variables::Cartesian, p, v, a, mu)?), self.mass))
     }
 }
 

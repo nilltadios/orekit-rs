@@ -1,8 +1,9 @@
 //! The state of a satellite as every propagator gives it.
 use crate::attitude::{self, Motion};
+use crate::errors::{Error, Orekit};
 use crate::frames::{Frame, Tree};
 use crate::math::Vector3;
-use crate::orbits::Orbit;
+use crate::orbits::{smooth::no_hyperbola, Orbit};
 use crate::propagation::Variables;
 use crate::time::Epoch;
 use std::sync::Arc;
@@ -61,8 +62,8 @@ impl State {
         let [p, v, _] = tree.state(self.frame, frame, self.date, [self.position(), self.velocity(), Vector3::ZERO]);
         (p, v)
     }
-    /// Position, velocity and acceleration; `None` for an orbit whose elements give no acceleration.
-    pub fn motion(&self) -> Option<attitude::State> { self.path.motion() }
+    /// Position, velocity and acceleration; an error for an orbit whose elements give no acceleration.
+    pub fn motion(&self) -> Result<attitude::State, Error> { self.path.motion() }
 
     /// Position in another frame. In the last digits it is not that of [`Self::position`]: Orekit computes it from the elements of the orbit alone here.
     pub fn position_in(&self, tree: &Tree, frame: Frame) -> Vector3 {
@@ -71,16 +72,16 @@ impl State {
     }
 
     /// Position, velocity and acceleration in another frame.
-    pub fn motion_in(&self, tree: &Tree, frame: Frame) -> Option<attitude::State> {
+    pub fn motion_in(&self, tree: &Tree, frame: Frame) -> Result<attitude::State, Error> {
         let attitude::State { position, velocity, acceleration } = self.motion()?;
         let [position, velocity, acceleration] = tree.state(self.frame, frame, self.date, [position, velocity, acceleration]);
-        Some(attitude::State { position, velocity, acceleration })
+        Ok(attitude::State { position, velocity, acceleration })
     }
 
     pub fn attitude_in(&self, tree: &Tree, frame: Frame) -> Motion { tree.attitude(self.attitude, self.frame, frame, self.date) }
 
     /// The orbit in another inertial frame, see [`Tree::orbit`].
-    pub fn orbit_in(&self, tree: &Tree, frame: Frame) -> Result<Orbit, crate::errors::Error> { tree.orbit(self.orbit().ok_or(crate::errors::Orekit::UndefinedOrbit)?, self.frame, frame, self.date) }
+    pub fn orbit_in(&self, tree: &Tree, frame: Frame) -> Result<Orbit, Error> { tree.orbit(self.orbit().ok_or(Orekit::UndefinedOrbit)?, self.frame, frame, self.date) }
 
     /// Position, velocity and mass, as the functions for many satellites give them.
     pub fn row(&self) -> [f64; 7] { let (p, v) = (self.position(), self.velocity()); [p.x, p.y, p.z, v.x, v.y, v.z, self.mass] }
@@ -88,9 +89,9 @@ impl State {
     /// Whether its numbers can be shifted: Orekit fails where there are more rates than numbers.
     pub(crate) fn numbers_shift(&self) -> bool { self.rates.0.iter().all(|(name, rates)| self.data.get(name).is_none_or(|x| x.len() >= rates.len())) }
 
-    /// The state a little later or earlier, without any model: the counterpart of `shiftedBy`. `None` where numbers have more rates than there are of them.
-    pub fn shifted(&self, dt: f64) -> Option<Self> {
-        if !self.numbers_shift() { return None; }
+    /// The state a little later or earlier, without any model: the counterpart of `shiftedBy`. An error where numbers have more rates than there are of them.
+    pub fn shifted(&self, dt: f64) -> Result<Self, Error> {
+        if !self.numbers_shift() { return Err(Error::unchecked("numbers of a state have more rates than there are of them")); }
         let path = match &self.path {
             Path::Orbit(orbit) => Path::Orbit(orbit.later(dt)?),
             Path::Free(s) => Path::Free(attitude::State {
@@ -103,29 +104,31 @@ impl State {
             let rates = self.rates.get(name).unwrap_or_default();
             for (x, rate) in values.iter_mut().zip(rates) { *x += dt * rate; }
         }
-        Some(Self { date: self.date.shifted(dt), path, attitude: self.attitude.shifted(dt), mass: self.mass + dt * self.mass_rate, data, ..self.clone() })
+        Ok(Self { date: self.date.shifted(dt), path, attitude: self.attitude.shifted(dt), mass: self.mass + dt * self.mass_rate, data, ..self.clone() })
     }
 }
 
 impl Orbit {
     /// The shifted orbit. Orekit fails where it finds no anomaly of a hyperbola for its rate.
-    pub(crate) fn later(&self, dt: f64) -> Option<Self> {
-        self.shifted(dt).ok().filter(|o| !o.forced || !matches!(o.variables, Variables::Keplerian(_)) || o.values[0] >= 0.0 || o.values[5].is_finite())
+    pub(crate) fn later(&self, dt: f64) -> Result<Self, Error> {
+        let later = self.shifted(dt)?;
+        let found = !later.forced || !matches!(later.variables, Variables::Keplerian(_)) || later.values[0] >= 0.0 || later.values[5].is_finite();
+        if found { Ok(later) } else { Err(no_hyperbola()) }
     }
 }
 
 impl Path {
     pub fn position(&self) -> Vector3 { match self { Self::Orbit(o) => o.position, Self::Free(s) => s.position } }
     /// What a law sees that is given an orbit alone and not the propagator: Orekit then shifts the orbit by nothing.
-    pub(super) fn alone(&self) -> Option<Self> { Some(match self { Self::Orbit(o) => Self::Orbit(o.shifted(0.0).ok()?), free => *free }) }
+    pub(super) fn alone(&self) -> Result<Self, Error> { Ok(match self { Self::Orbit(o) => Self::Orbit(o.shifted(0.0)?), free => *free }) }
     /// What an integration sees that begins there and knows no rates yet.
-    pub(super) fn without_rates(&self) -> Option<Self> {
-        Some(match self { Self::Orbit(o) => Self::Orbit(Orbit::new(o.variables, o.values, o.mu).ok()?), Self::Free(s) => Self::Free(attitude::State { acceleration: Vector3::ZERO, ..*s }) })
+    pub(super) fn without_rates(&self) -> Result<Self, Error> {
+        Ok(match self { Self::Orbit(o) => Self::Orbit(Orbit::new(o.variables, o.values, o.mu)?), Self::Free(s) => Self::Free(attitude::State { acceleration: Vector3::ZERO, ..*s }) })
     }
-    pub(super) fn motion(&self) -> Option<attitude::State> {
+    pub(super) fn motion(&self) -> Result<attitude::State, Error> {
         match self {
-            Self::Orbit(o) => Some(attitude::State { position: o.position, velocity: o.velocity, acceleration: o.acceleration().ok()? }),
-            Self::Free(s) => Some(*s),
+            Self::Orbit(o) => Ok(attitude::State { position: o.position, velocity: o.velocity, acceleration: o.acceleration()? }),
+            Self::Free(s) => Ok(*s),
         }
     }
 }

@@ -1,4 +1,5 @@
 //! Navigation satellites that go on from another state: Orekit's `GNSSPropagator.buildOrbitalElements`.
+use crate::orbits::smooth::no_hyperbola;
 use crate::orbits::wrong_conic;
 use crate::errors::{Error, Hipparchus};
 use super::partials::{fixed_by, turn, Frozen, Inertial};
@@ -40,7 +41,7 @@ impl Orbiting {
     pub(crate) fn orbit_of(&self, (p, v): (Vector3, Vector3)) -> Option<Orbit> { self.moving_as([p, v, Vector3::ZERO]) }
 
     /// The orbit at a date with its own acceleration, which the corrections of the message cause and Orekit's orbit has.
-    pub(crate) fn whole_orbit_at(&self, date: Epoch, to_inertial: &FullTransform) -> Option<Orbit> {
+    pub(crate) fn whole_orbit_at(&self, date: Epoch, to_inertial: &FullTransform) -> Result<Orbit, Error> {
         self.moving_as(self.whole_motion_at(date, to_inertial))
     }
 
@@ -52,9 +53,11 @@ impl Orbiting {
 
     fn moving_as(&self, [p, v, a]: [Vector3; 3]) -> Option<Orbit> {
         // Orekit computes the rate of the anomaly from the mean one, which has no solution for some extreme hyperbolas
-        Orbit::from_motion(Variables::Keplerian(Anomaly::Eccentric), p, v, a, self.mu).ok().filter(|o| {
+        Orbit::from_motion(Variables::Keplerian(Anomaly::Eccentric), p, v, a, self.mu).and_then(|o| {
             let [a, e, ..] = o.values;
-            a > 0.0 || o.angle(Anomaly::Mean).ok().is_some_and(|(m, _)| !convert_anomaly(Anomaly::Mean, m, e, Anomaly::Eccentric).is_nan())
+            if a > 0.0 { return Ok(o); }
+            let m = o.angle(Anomaly::Mean)?.0;
+            if convert_anomaly(Anomaly::Mean, m, e, Anomaly::Eccentric).is_nan() { Err(no_hyperbola()) } else { Ok(o) }
         })
     }
 

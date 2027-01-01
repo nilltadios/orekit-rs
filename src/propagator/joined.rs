@@ -72,7 +72,7 @@ impl J2Effect {
     pub fn on_states<'a>(self) -> Effect<'a> {
         Arc::new(move |state: State| {
             if state.date <= self.date() && !self.before() { return Ok(state); }
-            let orbit = self.apply(state.date, state.orbit().ok_or(Orekit::UndefinedOrbit)?).ok_or_else(|| nowhere(state.date))?;
+            let orbit = self.apply(state.date, state.orbit().ok_or(Orekit::UndefinedOrbit)?)?;
             Ok(State::new(state.date, state.frame, Path::Orbit(orbit), state.attitude, state.mass))
         })
     }

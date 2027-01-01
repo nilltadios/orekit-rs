@@ -1,9 +1,10 @@
 //! Laws that look at the ground of a body that turns in any frame.
-use super::{found, seen_from, still, Framed, Mark, Motion, Moving, Refused, Sky, State};
+use super::{found, seen_from, still, Framed, Mark, Motion, Moving, Sky, State};
 use crate::attitude::moving::{meets, middle, over_ground, sight_shifts, towards_centre};
 use crate::attitude::{central, facing, steered, Target};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::errors::{Error, Hipparchus};
 use crate::frames::{Chain, Frame, FullTransform, StaticTransform, Tree};
 use crate::coordinates::Triple;
 use crate::math::hermite::Hermite;
@@ -46,18 +47,18 @@ impl Ground {
 
     pub(super) fn inertial(&self) -> Frame { let (Self::Looking { inertial, .. } | Self::Sight { inertial, .. } | Self::Compensated { inertial, .. } | Self::Steered { inertial, .. }) = self; *inertial }
 
-    pub(super) fn check(&self, tree: &Tree<'_>) -> Result<(), Refused> {
+    pub(super) fn check(&self, tree: &Tree<'_>) -> Result<(), Error> {
         match self {
             Self::Looking { .. } => {}
             Self::Sight { by, .. } => by.check(tree)?,
             Self::Compensated { base, .. } | Self::Steered { base, .. } => base.check(tree)?,
         }
         still(tree, self.inertial())?;
-        match self { Self::Steered { phasing, .. } if Vector3::PLUS_K.cross(*phasing) == Vector3::ZERO => Err(Refused::Phasing), _ => Ok(()) }
+        match self { Self::Steered { phasing, .. } if Vector3::PLUS_K.cross(*phasing) == Vector3::ZERO => Err(Hipparchus::CannotNormalizeAZeroNormVector.into()), _ => Ok(()) }
     }
 
     /// What the satellite looks at, as it moves in a frame (`getTargetPV`).
-    pub fn target(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<State> {
+    pub fn target(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Result<State, Error> {
         match self {
             Self::Looking { body, target: Target::Point(p), .. } => sky.moved(State::fixed(*p), *body, to, date),
             Self::Looking { body, target: Target::Centre(e), .. } => sky.moved(towards_centre(e, sky.state(satellite, date, *body)?), *body, to, date),
@@ -77,39 +78,39 @@ impl Ground {
                     table.add(at.since(date), &[[p.x, p.y, p.z]]);
                 }
                 let target = middle(&table);
-                Some(if to == *body { target } else { back?.apply(target.parts()).into() })
+                Ok(if to == *body { target } else { back.expect("the second of three").apply(target.parts()).into() })
             }
             Self::Compensated { base, .. } | Self::Steered { base, .. } => base.target(sky, satellite, date, to),
         }
     }
 
     /// Its position, computed alone (`getTargetPosition`).
-    pub fn target_place(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<Vector3> {
+    pub fn target_place(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Result<Vector3, Error> {
         match self {
             Self::Looking { body, target: Target::Point(p), .. } => sky.moved_place(*p, *body, to, date),
             Self::Looking { body, target: Target::Centre(e), .. } => sky.moved_place(central(e, sky.place(satellite, date, *body)?), *body, to, date),
             Self::Looking { body, target: Target::Nadir(e), .. } => {
                 let p = sky.place(satellite, date, to)?;
-                Some(foot(e, p, there(sky.change(to, *body, date)?, to == *body)))
+                Ok(foot(e, p, there(sky.change(to, *body, date)?, to == *body)))
             }
             Self::Sight { body, ellipsoid, by, axis, .. } => {
                 let satellite_axes = facing_from(by, sky, satellite, date, to)?;
                 let to_body = sky.change::<StaticTransform>(to, *body, date)?;
                 let p = sight(ellipsoid, *axis, satellite_axes, &to_body)?;
-                Some(if to == *body { p } else { to_body.inverse().position(p) })
+                Ok(if to == *body { p } else { to_body.inverse().position(p) })
             }
             Self::Compensated { base, .. } | Self::Steered { base, .. } => base.target_place(sky, satellite, date, to),
         }
     }
 
-    /// How far a law turns about Z from the one that it compensates (`getYawAngle`), in radians. None for other laws.
-    pub fn yaw(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<f64> {
-        let Self::Compensated { base, .. } = self else { return None };
+    /// How far a law turns about Z from the one that it compensates (`getYawAngle`), in radians. An error for other laws.
+    pub fn yaw(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Result<f64, Error> {
+        let Self::Compensated { base, .. } = self else { return Err(Error::refused("only a law that compensates the turn of the body has this angle")) };
         let from = base.motion(sky, satellite, date, to)?.rotation;
-        Some(-self.motion(sky, satellite, date, to)?.rotation.compose(from.revert(), Convention::VectorOperator).apply(Vector3::PLUS_I).alpha())
+        Ok(-self.motion(sky, satellite, date, to)?.rotation.compose(from.revert(), Convention::VectorOperator).apply(Vector3::PLUS_I).alpha())
     }
 
-    pub(super) fn motion(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<Motion> {
+    pub(super) fn motion(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Result<Motion, Error> {
         match self {
             Self::Looking { inertial, .. } => {
                 let s = sky.state(satellite, date, *inertial)?;
@@ -130,7 +131,7 @@ impl Ground {
         }
     }
 
-    pub(super) fn rotation(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<Rotation> {
+    pub(super) fn rotation(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Result<Rotation, Error> {
         if let Self::Sight { by, .. } = self { return by.rotation(sky, satellite, date, to); }
         let own = self.inertial();
         let State { position: p, velocity, .. } = sky.state(satellite, date, own)?;
@@ -153,17 +154,17 @@ fn foot(ellipsoid: &Ellipsoid, p: Vector3, to_body: Option<StaticTransform>) -> 
 }
 
 /// The same as it moves.
-fn below(ellipsoid: &Ellipsoid, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame, body: Frame) -> Option<State> {
+fn below(ellipsoid: &Ellipsoid, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame, body: Frame) -> Result<State, Error> {
     let s = sky.state(satellite, date, to)?;
     if s.acceleration == Vector3::ZERO { return below_nearby(ellipsoid, sky, satellite, date, to, body); }
     let change = sky.moving_change(to, body, date)?;
     let FieldGeodetic { latitude, longitude, .. } = ellipsoid.field_geodetic(change.position(Triple(s.numbers())));
     let p = ellipsoid.field_position(&FieldGeodetic::normalized(latitude, longitude, Second { v: 0.0, d: 0.0, dd: 0.0 }));
-    Some(change.inverse().position(p).0.into())
+    Ok(change.inverse().position(p).0.into())
 }
 
 /// The same from positions at five dates, for a satellite whose acceleration is not known.
-fn below_nearby(ellipsoid: &Ellipsoid, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame, body: Frame) -> Option<State> {
+fn below_nearby(ellipsoid: &Ellipsoid, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame, body: Frame) -> Result<State, Error> {
     const STEP: f64 = 0.01;
     let change = sky.change::<FullTransform>(to, body, date)?;
     let mut table = Hermite::<5, 3>::new();
@@ -172,17 +173,17 @@ fn below_nearby(ellipsoid: &Ellipsoid, sky: &Sky<'_>, satellite: &Moving<'_>, da
         let p = foot(ellipsoid, sky.state(satellite, at, to)?.position, there(if dt == 0.0 { change } else { change.shifted(dt) }.into(), to == body));
         table.add(at.since(date), &[[p.x, p.y, p.z]]);
     }
-    Some(middle(&table))
+    Ok(middle(&table))
 }
 
 /// The change from a frame to the satellite with the axes of a law.
-fn facing_from(law: &Framed, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, from: Frame) -> Option<StaticTransform> {
+fn facing_from(law: &Framed, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, from: Frame) -> Result<StaticTransform, Error> {
     let translation = -sky.place(satellite, date, from)?;
-    Some(StaticTransform { translation, rotation: law.rotation(sky, satellite, date, from)? })
+    Ok(StaticTransform { translation, rotation: law.rotation(sky, satellite, date, from)? })
 }
 
 /// Where an axis of the satellite meets the ellipsoid.
 fn sight(ellipsoid: &Ellipsoid, axis: Vector3, to_satellite: StaticTransform, to_body: &StaticTransform) -> Option<Vector3> {
     let t = to_satellite.inverse().then(to_body);
-    meets(ellipsoid, t.rotation.apply(axis), t.position(Vector3::ZERO))
+    meets(ellipsoid, t.rotation.apply(axis), t.position(Vector3::ZERO)).ok()
 }

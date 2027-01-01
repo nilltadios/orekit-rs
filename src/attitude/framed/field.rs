@@ -140,7 +140,7 @@ impl Framed {
                 done(if to == *frame { turn } else { combined(turned(tree, to, *frame, at)?, turn) })
             }
             Self::Table(table, relative) => {
-                let offset = table.field_at(at).ok_or_else(|| between_samples("attitudes"))?;
+                let offset = table.field_at(at).ok().ok_or_else(|| between_samples("attitudes"))?;
                 match relative {
                     Relative::To(frame) => done(offset.after(turned(tree, to, *frame, at)?)),
                     Relative::ToLocal(inertial, lof) => {
@@ -210,7 +210,7 @@ impl Switching {
         let anchor = boxed(|| FieldAttitude::fixed(slew.anchor.0, slew.frame, &slew.anchor.1));
         let ends = if slew.forward { [anchor, there] } else { [there, anchor] };
         let [first, second] = [ends[0].in_frame(tree, to).map(Box::new)?, ends[1].in_frame(tree, to).map(Box::new)?];
-        apart(|| Ok(FieldAttitude { frame: to, stamped: field_between(&[first.stamped, second.stamped], conditions, at).ok_or_else(|| between_samples("attitudes"))?.at(*at) }))
+        apart(|| Ok(FieldAttitude { frame: to, stamped: field_between(&[first.stamped, second.stamped], conditions, at).ok().ok_or_else(|| between_samples("attitudes"))?.at(*at) }))
     }
 }
 

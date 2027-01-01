@@ -1,6 +1,8 @@
 //! What laws look at: frames, bodies and the satellite, none of which there need be.
 use super::{Moving, Motion, State};
+use crate::attitude::{no_axes, no_body};
 use crate::bodies::{BodyAxes, BodyFrame, Center, Ephemeris};
+use crate::errors::Error;
 use crate::frames::{FieldProvider, FieldStaticTransform, FieldTree, Frame, FullTransform, Level, Mover, Path, StaticTransform, Track, Tree};
 use crate::lof::Lof;
 use crate::math::scalar::Derivative2;
@@ -42,58 +44,71 @@ impl<'s> Sky<'s> {
     pub fn give(&mut self, frame: Frame, provider: impl FieldProvider<Derivative2<f64>> + 's) { self.moving.give(frame, provider); }
 
     /// The change from one frame to another, if both are defined.
-    pub(super) fn change<T: Level>(&self, from: Frame, to: Frame, date: Epoch) -> Option<T> { Some(self.tree.transform::<T>(from, to, date)).filter(|t| !t.is_undefined()) }
-
-    /// Its rotation, computed alone.
-    pub(super) fn axes(&self, from: Frame, to: Frame, date: Epoch) -> Option<Rotation> { Some(self.change::<StaticTransform>(from, to, date)?.rotation) }
-
-    /// The change at a date that moves on.
-    pub(super) fn moving_change(&self, from: Frame, to: Frame, date: Epoch) -> Option<FieldStaticTransform<Second>> {
-        let date = FieldEpoch::from(date).shifted_by(Second { v: 0.0, d: 1.0, dd: 0.0 });
-        self.moving.transform(from, to, &date).ok()
+    pub(super) fn change<T: Level>(&self, from: Frame, to: Frame, date: Epoch) -> Result<T, Error> {
+        let change = self.tree.transform::<T>(from, to, date);
+        if change.is_undefined() { Err(undefined()) } else { Ok(change) }
     }
 
-    pub(super) fn state(&self, mover: &Moving<'_>, date: Epoch, to: Frame) -> Option<State> { known(mover.state(self.tree, to, date)) }
+    /// Its rotation, computed alone.
+    pub(super) fn axes(&self, from: Frame, to: Frame, date: Epoch) -> Result<Rotation, Error> { Ok(self.change::<StaticTransform>(from, to, date)?.rotation) }
+
+    /// The change at a date that moves on.
+    pub(super) fn moving_change(&self, from: Frame, to: Frame, date: Epoch) -> Result<FieldStaticTransform<Second>, Error> {
+        let date = FieldEpoch::from(date).shifted_by(Second { v: 0.0, d: 1.0, dd: 0.0 });
+        self.moving.transform(from, to, &date)
+    }
+
+    pub(super) fn state(&self, mover: &Moving<'_>, date: Epoch, to: Frame) -> Result<State, Error> { known(mover.state(self.tree, to, date)) }
 
     /// The position alone.
-    pub(super) fn place(&self, mover: &Moving<'_>, date: Epoch, to: Frame) -> Option<Vector3> { Some(mover.position(self.tree, to, date)).filter(|p| !p.x.is_nan()) }
+    pub(super) fn place(&self, mover: &Moving<'_>, date: Epoch, to: Frame) -> Result<Vector3, Error> {
+        let p = mover.position(self.tree, to, date);
+        if p.x.is_nan() { Err(nowhere()) } else { Ok(p) }
+    }
 
-    pub(super) fn mark(&self, mark: &Mark, date: Epoch, to: Frame) -> Option<State> { self.looking(mark, |mover| self.state(mover, date, to)) }
-    pub(super) fn mark_place(&self, mark: &Mark, date: Epoch, to: Frame) -> Option<Vector3> { self.looking(mark, |mover| self.place(mover, date, to)) }
+    pub(super) fn mark(&self, mark: &Mark, date: Epoch, to: Frame) -> Result<State, Error> { self.looking(mark, |mover| self.state(mover, date, to)) }
+    pub(super) fn mark_place(&self, mark: &Mark, date: Epoch, to: Frame) -> Result<Vector3, Error> { self.looking(mark, |mover| self.place(mover, date, to)) }
 
-    fn looking<R>(&self, mark: &Mark, ask: impl FnOnce(&Moving<'_>) -> Option<R>) -> Option<R> {
+    fn looking<R>(&self, mark: &Mark, ask: impl FnOnce(&Moving<'_>) -> Result<R, Error>) -> Result<R, Error> {
         match mark {
-            Mark::Body(center, frame) => ask(&Mover { frame: *frame, path: Track { ephemeris: self.ephemeris?, center: *center } }),
+            Mark::Body(center, frame) => ask(&Mover { frame: *frame, path: Track { ephemeris: self.ephemeris.ok_or_else(no_body)?, center: *center } }),
             Mark::Moving(mover) => ask(&**mover),
         }
     }
 
     /// Something given in one frame as it is in another; in the same one it stays as it is.
-    pub(super) fn moved(&self, state: State, from: Frame, to: Frame, date: Epoch) -> Option<State> {
-        if from == to { Some(state) } else { Some(self.change::<FullTransform>(from, to, date)?.apply(state.parts()).into()) }
+    pub(super) fn moved(&self, state: State, from: Frame, to: Frame, date: Epoch) -> Result<State, Error> {
+        if from == to { Ok(state) } else { Ok(self.change::<FullTransform>(from, to, date)?.apply(state.parts()).into()) }
     }
 
     /// The position alone.
-    pub(super) fn moved_place(&self, place: Vector3, from: Frame, to: Frame, date: Epoch) -> Option<Vector3> {
-        if from == to { Some(place) } else { Some(self.change::<StaticTransform>(from, to, date)?.position(place)) }
+    pub(super) fn moved_place(&self, place: Vector3, from: Frame, to: Frame, date: Epoch) -> Result<Vector3, Error> {
+        if from == to { Ok(place) } else { Ok(self.change::<StaticTransform>(from, to, date)?.position(place)) }
     }
 
     /// An attitude relative to one frame as that relative to another (`Attitude.withReferenceFrame`).
-    pub fn turned(&self, attitude: Motion, from: Frame, to: Frame, date: Epoch) -> Option<Motion> {
-        if from == to { Some(attitude) } else { Some(attitude.relative_to(self.change::<FullTransform>(to, from, date)?.turn)) }
+    pub fn turned(&self, attitude: Motion, from: Frame, to: Frame, date: Epoch) -> Result<Motion, Error> {
+        if from == to { Ok(attitude) } else { Ok(attitude.relative_to(self.change::<FullTransform>(to, from, date)?.turn)) }
     }
 
     /// The satellite in an inertial frame, if it has these axes: Orekit fails for one that has not, as straight up.
-    pub(super) fn along(&self, axes: Lof, satellite: &Moving<'_>, inertial: Frame, date: Epoch) -> Option<State> {
-        self.state(satellite, date, inertial).filter(|s| axes.is_defined(s.position, s.velocity))
+    pub(super) fn along(&self, axes: Lof, satellite: &Moving<'_>, inertial: Frame, date: Epoch) -> Result<State, Error> {
+        let s = self.state(satellite, date, inertial)?;
+        if axes.is_defined(s.position, s.velocity) { Ok(s) } else { Err(no_axes()) }
     }
 
     /// The turn from a frame to local axes that are defined in an inertial one.
-    pub(super) fn local(&self, axes: Lof, satellite: &Moving<'_>, inertial: Frame, date: Epoch, to: Frame) -> Option<Motion> {
+    pub(super) fn local(&self, axes: Lof, satellite: &Moving<'_>, inertial: Frame, date: Epoch, to: Frame) -> Result<Motion, Error> {
         let s = self.along(axes, satellite, inertial, date)?;
-        let axes = Some(axes.motion(s.position, s.velocity, s.acceleration)).filter(|m| !m.rotation.q0.is_nan())?;
-        Some(axes.after(self.change::<FullTransform>(to, inertial, date)?.turn))
+        let axes = super::certain(axes.motion(s.position, s.velocity, s.acceleration))?;
+        Ok(axes.after(self.change::<FullTransform>(to, inertial, date)?.turn))
     }
 }
 
-fn known(state: [Vector3; 3]) -> Option<State> { if state[0].x.is_nan() { None } else { Some(state.into()) } }
+#[cold]
+fn undefined() -> Error { Error::told("there is no change from one frame to the other") }
+
+#[cold]
+fn nowhere() -> Error { Error::told("something is nowhere at this date") }
+
+fn known(state: [Vector3; 3]) -> Result<State, Error> { if state[0].x.is_nan() { Err(nowhere()) } else { Ok(state.into()) } }

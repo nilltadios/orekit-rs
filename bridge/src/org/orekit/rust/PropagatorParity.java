@@ -78,6 +78,14 @@ public final class PropagatorParity {
     static final class Log {
         final Longs all = new Longs();
         void mark(long what) { all.add(what); }
+        /** What failed, by the place where it is marked. */
+        final TreeMap<Integer, String> errors = new TreeMap<>();
+        void failed(Throwable e) {
+            // states that are not numbers are refused by the port alone
+            errors.put(all.size(), Script.NOT_NUMBERS.equals(e.getMessage()) ? RustErrors.line(new IllegalStateException()) : RustErrors.line(e));
+            mark(-1);
+        }
+        void cut(int size) { all.cut(size); errors.tailMap(size, true).clear(); }
         void numbers(double... x) { for (double d : x) all.add(Double.doubleToRawLongBits(d)); }
         void vectors(Vector3D... v) { for (Vector3D x : v) numbers(x.toArray()); }
         void date(AbsoluteDate d) { all.add(d.getSeconds()); all.add(d.getAttoSeconds()); }
@@ -235,10 +243,10 @@ public final class PropagatorParity {
                 // methods that run away from their end (F459)
                 if (e instanceof LocalizedException x && x.getSpecifier() == LocalizedCoreFormats.MAX_COUNT_EXCEEDED) throw new ManeuverParity.Endless();
                 // what handlers saw stays
-                if (number != 8 && number != 11 && !data) log.all.cut(before);
+                if (number != 8 && number != 11 && !data) log.cut(before);
                 // handlers that heard of a beginning which the port refuses stay at work in Orekit, so that others which join them hear of it too
-                else if (log.lost >= 0) { log.all.cut(log.lost); stopped = true; }
-                log.mark(-1);
+                else if (log.lost >= 0) { log.cut(log.lost); stopped = true; }
+                log.failed(e);
                 refused++;
                 // Orekit goes on after a state that is not a number, and the port does not
                 if (ends && NOT_NUMBERS.equals(e.getMessage())) p = null;
@@ -421,9 +429,10 @@ public final class PropagatorParity {
                 log.vectors(pv.getPosition(), pv.getVelocity(), pv.getAcceleration());
                 log.numbers(RustGuidance.numbers(here.getAttitude().withReferenceFrame(other).getOrientation()));
                 SpacecraftState there;
+                RuntimeException why = null;
                 // rates with fewer numbers than what they change
-                try { there = here.shiftedBy(dt); there.getPVCoordinates(); } catch (ArrayIndexOutOfBoundsException | OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { there = null; }
-                if (there == null) log.mark(-1); else { log.mark(1); log.state(there); }
+                try { there = here.shiftedBy(dt); there.getPVCoordinates(); } catch (ArrayIndexOutOfBoundsException | OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { there = null; why = e; }
+                if (there == null) log.failed(why); else { log.mark(1); log.state(there); }
             });
         }
         void reset(Start s) { order("reset " + s.what, 3, s.code, () -> { SpacecraftState x = s.java.apply(latest); if (x != null) { restart(x); log.mark(1); } }); }
@@ -445,7 +454,7 @@ public final class PropagatorParity {
                 int number = (int) code.get(done)[0];
                 String call = (number < 0 ? "builder" : CALLS[number]) + " (" + of + ")";
                 synchronized (n) { long[] all = n.all.computeIfAbsent(call, k -> new long[2]); all[0]++; if (refused > no) all[1]++; }
-                if (stopped) { log.all.cut(from.getLast()); break; }
+                if (stopped) { log.cut(from.getLast()); break; }
                 done++;
                 if (p == null) break;
             }
@@ -454,6 +463,7 @@ public final class PropagatorParity {
             before = System.nanoTime();
             long[] got = world.rust(orders);
             long rust = System.nanoTime() - before;
+            Map<Integer, String> errors = RustErrors.noted(world.ctx);
             synchronized (n) { n.calls += done; n.orekit += orekit; n.rust += rust; }
             synchronized (n) { n.values += want.length; n.cases++; if (stopped) n.stopped++; n.refused += refused; n.events += events; n.harvested += harvested; }
             if (got == null) return "Rust does not understand the orders " + story;
@@ -463,6 +473,10 @@ public final class PropagatorParity {
                 while (k + 1 < from.size() && from.get(k + 1) <= i) k++;
                 if (EventParity.ONE >= 0) for (int j = Math.max(Integer.getInteger("before", 0) > 0 ? 0 : from.get(k), i - Integer.getInteger("before", 60)); j < Math.max(want.length, got.length) && j < i + Integer.getInteger("after", 45); j++) System.out.println("  " + (j - from.get(k)) + ": " + text(want, j) + " " + text(got, j));
                 return (method == null ? "" : "by " + method + ": ") + story.subList(0, k + 1) + ", number " + (i - from.get(k)) + ": java=" + text(want, i) + " rust=" + text(got, i) + " (" + want.length + " and " + got.length + " numbers)";
+            }
+            for (var e : log.errors.entrySet()) {
+                String other = RustErrors.difference(e.getValue(), errors.get(e.getKey()));
+                if (other != null) return (method == null ? "" : "by " + method + ": ") + story.subList(0, 1 + (int) from.stream().filter(k -> k > 0 && k <= e.getKey()).count()) + ": " + other;
             }
             return null;
         }
@@ -1127,6 +1141,7 @@ public final class PropagatorParity {
                         n.bad == 0 ? "" : "  first: " + n.first + "\n");
                     if (focus == Focus.EQUATIONS || focus == Focus.MATRICES) System.out.println("INFO calls, and those refused by both: " + n.all.entrySet().stream().map(c -> c.getKey() + " " + c.getValue()[0] + "/" + c.getValue()[1]).collect(java.util.stream.Collectors.joining(", ")));
                 }
+                System.out.println("     " + RustErrors.compared());
                 if (told != null) System.out.println("     " + told.get());
             }
         });

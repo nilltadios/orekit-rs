@@ -171,7 +171,7 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
             let Course { from: last, new, failed, .. } = course;
             if let Some(why) = failed { return Err(why); }
             let mut show = |ends: [&FieldState<T>; 2]| match &mut steps { Some(steps) => steps.step(&Leg { by: self, ends, forward }), None => Ok(()) };
-            let end = match gone.map_err(|Lost(at)| Error::told(format!("no event was found near {:?}", at.date)))? {
+            let end = match gone.map_err(|lost| lost.error())? {
                 None => {
                     show([&last, &to])?;
                     // the date of the state can have other derivatives than the target: Orekit then tries for ever to reach that

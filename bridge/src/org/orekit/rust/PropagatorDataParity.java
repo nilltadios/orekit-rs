@@ -29,7 +29,7 @@ public final class PropagatorDataParity {
         double x = r.nextDouble(-20, 20);
         AbsoluteDate from = what == 3 && r.nextInt(3) > 0 ? at.shiftedBy(3 * span + 1) : at.shiftedBy(r.nextDouble(-1, 1) * span);
         s.order("computes " + (what == 5 ? "changes" : name + " by " + what + (what == 1 ? " from " + need : "")), 12, RustEvents.code(what, code(name), code(need), x, from), () -> {
-            try { s.p.addAdditionalDataProvider(what == 5 ? change(x) : numbers(s, k, what, name, need, x, from)); s.log.mark(1); } catch (OrekitException e) { s.refused++; s.log.mark(-1); }
+            try { s.p.addAdditionalDataProvider(what == 5 ? change(x) : numbers(s, k, what, name, need, x, from)); s.log.mark(1); } catch (OrekitException e) { s.refused++; s.log.failed(e); }
             for (String n : s.p.getManagedAdditionalData()) n.chars().forEach(s.log::mark);
         });
     }

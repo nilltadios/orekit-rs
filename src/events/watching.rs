@@ -1,14 +1,14 @@
 //! Detectors in numerical propagation.
 use super::live::Live;
 use super::varied::{Path, Sieve, Varying};
-use super::scene::{Frame, Place, Scene, Sky, View};
+use super::scene::{Broken, Frame, Place, Scene, Sky, View};
 use super::{Change, Detector, Effect};
 use crate::analytical::flight;
+use crate::errors::Error;
 use crate::math::{Rotation, Vector3};
 use crate::orbits::Orbit;
 use crate::propagation::{Action, Event, Seen, State};
 use crate::time::Epoch;
-use std::cell::Cell;
 
 /// What to watch while one satellite is propagated. Times are in seconds from the start.
 pub struct Watching<'a> {
@@ -36,9 +36,9 @@ pub struct Watching<'a> {
     zeros: Option<(usize, Vec<usize>)>,
     /// The latest dates.
     skies: [[Sky; 2]; 3], oldest: usize,
-    broken: Cell<Option<Epoch>>,
+    broken: Broken,
     /// The same while looking for signs, which is of no consequence.
-    ignored: Cell<Option<Epoch>>,
+    ignored: Broken,
     /// The attitude of the state that is shown next, if it is not that of the scene.
     pub(crate) turned: Option<Rotation>,
     /// Its position, if it is another one without the velocity.
@@ -52,7 +52,7 @@ impl<'a> Watching<'a> {
     pub fn new(scene: &'a Scene<'a>, rough: Option<&'a Scene<'a>>, detectors: &'a [Detector]) -> Result<Self, &'static str> {
         for d in detectors { d.measure.check(false)?; }
         Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, end: f64::INFINITY, own: Frame::Gcrf, seen: None, orbits: true, stopping: false, live: Vec::new(), sieves: Vec::new(), zeros: None,
-            skies: [Epoch::J2000; 3].map(|d| [Sky::new(d), Sky::new(d)]), oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), turned: None, alone: None })
+            skies: [Epoch::J2000; 3].map(|d| [Sky::new(d), Sky::new(d)]), oldest: 0, broken: Broken::new(), ignored: Broken::new(), turned: None, alone: None })
     }
 
     /// Prepares for a satellite in another frame or without a central body, which then has no orbit.
@@ -78,7 +78,7 @@ impl<'a> Watching<'a> {
         self.sieves = self.detectors.iter().map(|d| Sieve::around(&d.measure, forward)).collect();
         self.found.clear();
         self.increased.clear();
-        self.broken.set(None);
+        self.broken.take();
     }
 
     /// Whether a detector sees an attitude without rate.
@@ -86,6 +86,8 @@ impl<'a> Watching<'a> {
     pub(crate) fn len(&self) -> usize { self.detectors.len() }
     /// Whether a detector met something that Orekit refuses.
     pub(crate) fn broken(&self) -> bool { self.broken.get().is_some() }
+    /// And what that was.
+    pub(crate) fn why(&self) -> Option<&Error> { self.broken.get().map(|b| &b.1) }
 
     pub(crate) fn events(&self) -> impl Iterator<Item = Event> + '_ {
         self.detectors.iter().map(|d| Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls, action: Action::Continue })
@@ -113,7 +115,8 @@ impl<'a> Watching<'a> {
         if let Some((limit, counts)) = &mut self.zeros {
             counts[k] = if g == 0.0 { counts[k] + 1 } else { 0 };
             if counts[k] >= *limit {
-                self.broken.set(Some(self.start.shifted(t)));
+                let date = self.start.shifted(t);
+                self.broken.get_or_init(|| (date, Error::refused("a detector is zero again and again")));
                 return f64::NAN;
             }
         }
@@ -151,7 +154,7 @@ impl<'a> Watching<'a> {
     pub(crate) fn sign(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> Option<f64> {
         let rough = Some(self.rough?);
         let frozen = self.frozen(k);
-        self.ignored.set(None);
+        self.ignored.take();
         let (view, live) = self.view(self.start.shifted(t), y, a, rough);
         let g = live[k].value(&View { frozen, ..view });
         if g.abs() > 0.0 && self.ignored.get().is_none() {

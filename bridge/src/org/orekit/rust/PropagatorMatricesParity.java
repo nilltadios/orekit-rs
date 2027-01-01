@@ -121,7 +121,7 @@ public final class PropagatorMatricesParity {
 
     /** Whether something is done; what fails counts as such. */
     private static void attempt(Script s, Runnable run) {
-        try { run.run(); s.log.mark(1); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) { if (EventParity.ONE >= 0) e.printStackTrace(System.out); s.stopped |= s.unseen(e); s.log.mark(-1); }
+        try { run.run(); s.log.mark(1); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) { if (EventParity.ONE >= 0) e.printStackTrace(System.out); s.stopped |= s.unseen(e); s.log.failed(e); }
     }
 
     /** What all harvesters say of the latest state. */

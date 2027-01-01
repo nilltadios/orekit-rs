@@ -1,14 +1,14 @@
 //! Detectors that look at whole states, for all propagators behind one interface.
 use super::live::Live;
-use super::scene::{Frame, Place, Scene, Sky, View};
+use super::scene::{Broken, Frame, Place, Scene, Sky, View};
 use super::{Detector, Effect};
 use crate::analytical::flight;
 use crate::attitude::Attitude;
+use crate::errors::Error;
 use crate::orbits::Orbit;
 use crate::propagation::{Action, Event};
 use crate::propagator::{Path, State};
 use crate::time::Epoch;
-use std::cell::Cell;
 
 /// Detectors at work during one propagation, with what they remember.
 pub(crate) struct Lookout<'c> {
@@ -23,7 +23,7 @@ pub(crate) struct Lookout<'c> {
     /// The latest dates.
     skies: [Sky; 3], oldest: usize,
     /// Where a detector had no value.
-    broken: Cell<Option<Epoch>>,
+    broken: Broken,
 }
 
 impl<'c> Lookout<'c> {
@@ -35,7 +35,7 @@ impl<'c> Lookout<'c> {
             if matches!(own, Frame::Of(_)) && d.measure.glides() { return Err("extrema of latitude, longitude and angular separation need GCRF"); }
         }
         if matches!(own, Frame::Of(_)) && scene.ephemeris.is_none() { return Err("another frame than GCRF needs an ephemeris"); }
-        Ok(Self { scene, detectors, live: Vec::new(), own, forward, target: if forward { Epoch::FUTURE_INFINITY } else { Epoch::PAST_INFINITY }, skies: [Epoch::J2000; 3].map(Sky::new), oldest: 0, broken: Cell::new(None) })
+        Ok(Self { scene, detectors, live: Vec::new(), own, forward, target: if forward { Epoch::FUTURE_INFINITY } else { Epoch::PAST_INFINITY }, skies: [Epoch::J2000; 3].map(Sky::new), oldest: 0, broken: Broken::new() })
     }
 
     /// Prepares the next detector.
@@ -68,13 +68,15 @@ impl<'c> Lookout<'c> {
     pub fn turns(&self, k: usize) -> Option<bool> { let m = &self.detectors[k].measure; m.turns().then(|| !m.frozen()) }
     /// Whether Orekit shows it an attitude with its rate, even if it does not look at that.
     pub fn sees_rates(&self, k: usize) -> bool { !self.detectors[k].measure.frozen() }
-    pub fn broken(&self) -> Option<Epoch> { self.broken.get() }
+    pub fn broken(&self) -> bool { self.broken.get().is_some() }
+    /// Why it had none.
+    pub fn why(&self) -> Option<Error> { self.broken.get().map(|b| b.1.clone()) }
 
     pub fn value(&mut self, k: usize, s: &State) -> f64 {
         self.see(s.date);
         let mut live = std::mem::take(&mut self.live);
         // Orekit shifts the numbers with the orbit
-        let g = self.look(s, |view| if self.detectors[k].measure.shifts() && !s.numbers_shift() { view.fail() } else { live[k].value(view) });
+        let g = self.look(s, |view| if self.detectors[k].measure.shifts() && !s.numbers_shift() { view.fails(Error::refused("the numbers of the state cannot be shifted")) } else { live[k].value(view) });
         self.live = live;
         g
     }
@@ -87,7 +89,7 @@ impl<'c> Lookout<'c> {
     }
 
     /// The state and the direction that the handler of the innermost filtered detector is told; `None` if the state cannot be shifted.
-    pub fn told(&self, k: usize, s: &State, increasing: bool) -> Option<(State, bool)> { self.live[k].told_as(s.clone(), increasing, &State::shifted) }
+    pub fn told(&self, k: usize, s: &State, increasing: bool) -> Result<(State, bool), Error> { self.live[k].told_as(s.clone(), increasing, &State::shifted) }
 
     /// After an event that changed the motion, which goes on from this date.
     pub fn restart(&mut self, date: Epoch) { for l in &mut self.live { l.restart(self.target >= date); } }
@@ -96,20 +98,20 @@ impl<'c> Lookout<'c> {
     pub fn fits(&self, law: &Attitude) -> bool { !matches!((self.own, law), (Frame::Of(_), Attitude::Nadir(_) | Attitude::Centre(_))) }
 
     /// The state after an event with the same attitude, further numbers and rates, of which nobody asks for the rates.
-    pub fn changed(&self, effect: &Effect, s: &State) -> Option<State> {
+    pub fn changed(&self, effect: &Effect, s: &State) -> Result<State, Error> {
         let (path, mass) = self.look(s, |view| match &s.path {
             Path::Orbit(orbit) => effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, self.forward).map(|new| (Path::Orbit(new.orbit), new.mass)),
             Path::Free(free) => {
                 let mut new = *free;
                 let mass = match effect {
-                    Effect::Restart => return Some((s.path, s.mass)),
+                    Effect::Restart => return Ok((s.path, s.mass)),
                     Effect::Add { position, velocity, mass } => { (new.position, new.velocity) = (new.position + *position, new.velocity + *velocity); s.mass + mass }
-                    Effect::Impulse { attitude, .. } => { let (kick, mass) = effect.kick(view.turned_by(*attitude, || Some(view.at))?, view, None, s.mass, self.forward)?; new.velocity = new.velocity + kick; mass }
+                    Effect::Impulse { attitude, .. } => { let (kick, mass) = effect.kick(view.turned_by(*attitude, || Ok(view.at))?, view, None, s.mass, self.forward)?; new.velocity = new.velocity + kick; mass }
                 };
-                Some((Path::Free(new), mass))
+                Ok((Path::Free(new), mass))
             }
         })?;
-        Some(State { path, mass, ..s.clone() })
+        Ok(State { path, mass, ..s.clone() })
     }
 }
 

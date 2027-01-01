@@ -3,6 +3,7 @@ mod field;
 pub use field::FieldTorqueFree;
 
 use super::Motion;
+use crate::errors::Error;
 use crate::math::elliptic::{complete, Elliptic};
 use crate::math::fast::{acos, atan2};
 use crate::math::{Convention, Rotation, Vector3};
@@ -51,8 +52,8 @@ fn zxz(phi: f64, theta: f64, psi: f64) -> Rotation {
 }
 
 impl TorqueFree {
-    /// From an attitude, whose rate counts, and the moments about the principal axes. `None` where Orekit fails too.
-    pub fn new(start: Epoch, motion: Motion, inertia: [Inertia; 3]) -> Option<Self> {
+    /// From an attitude, whose rate counts, and the moments about the principal axes. An error where Orekit fails too.
+    pub fn new(start: Epoch, motion: Motion, inertia: [Inertia; 3]) -> Result<Self, Error> {
         let [(i1, a1), (i2, a2), (i3, a3)] = inertia;
         let (n1, n2, n3) = (a1.normalize(), a2.normalize(), a3.normalize());
         let n3 = if a1.cross(a2).dot(a3) > 0.0 { n3 } else { -n3 };
@@ -95,15 +96,15 @@ impl TorqueFree {
             let t = jacobi.arccn(rate.x / amplitudes[0]);
             if rate.y >= 0.0 { -t / time_scale } else { t / time_scale }
         };
-        if !period.is_finite() || !reference.is_finite() { return None; }
+        if !period.is_finite() || !reference.is_finite() { return Err(Error::told("the satellite turns in no period")); }
         let slope = m2.sqrt() / i3;
         let mut problem = Quadrature { jacobi: &jacobi, time_scale, reference, b: slope * i32 * i31, c: i1 * i32, d: i3 * i21, steps: Vec::new() };
         // as in Orekit, the absolute tolerance is negative for a negative period
         let limits = Steps { min: (1.0e-6 * period).abs(), max: (1.0e-2 * period).abs(), absolute: [slope * period * 1.0e-13], relative: [1.0e-13] };
-        integrate(&mut problem, &[0.0], period, &limits, &[], |_, _, _| ()).ok()?;
+        integrate(&mut problem, &[0.0], period, &limits, &[], |_, _, _| ())?;
         let steps = problem.steps;
-        let per_period = steps.last()?.y1[0];
-        Some(Self { start, given: Arc::new((motion, inertia)), reference: start.shifted(reference), moments, amplitudes, jacobi, time_scale, period, slope, to_aligned, to_body, steps, per_period })
+        let per_period = steps.last().ok_or_else(|| Error::unchecked("there is no step"))?.y1[0];
+        Ok(Self { start, given: Arc::new((motion, inertia)), reference: start.shifted(reference), moments, amplitudes, jacobi, time_scale, period, slope, to_aligned, to_body, steps, per_period })
     }
 
     /// The integral some seconds after the start, in the first period.

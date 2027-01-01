@@ -30,7 +30,7 @@ impl Interval {
         let lookout = Lookout::new(scene, &[], own, true, forward).map_err(Error::refused)?;
         let limit = lookout.look(state, |view| self.at(view, forward));
         // near the horizon of a station nobody asks for the orbit
-        if lookout.broken().is_some() || limit.is_nan() && state.orbit().is_none() { Err(Orekit::UndefinedOrbit.into()) } else { Ok(limit) }
+        if lookout.broken() || limit.is_nan() && state.orbit().is_none() { Err(Orekit::UndefinedOrbit.into()) } else { Ok(limit) }
     }
 
     /// Always half of the shortest time between two of these dates (`getDatesDetectionConstantInterval`).

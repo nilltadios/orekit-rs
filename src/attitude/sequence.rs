@@ -1,7 +1,8 @@
 //! Attitude laws that follow each other when something happens (`AttitudesSequence`), for a satellite that moves by formula.
 use super::table::between;
 use super::Motion;
-use crate::events::{Detector, Fleet, Measure, Response, Scene, Search};
+use crate::errors::{Error, Orekit};
+use crate::events::{Detector, Fleet, Halt, Measure, Response, Scene, Search};
 use crate::time::Epoch;
 
 /// From one law, given by its number, to another when an event occurs.
@@ -28,14 +29,24 @@ pub struct Sequence<'a> {
     pub dates: &'a dyn Fn(usize, Epoch) -> Epoch,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Failed {
     /// A switch depends on the attitude, or its duration makes no sense.
     Switch(usize),
-    /// The propagation broke down before this date.
-    Lost(Epoch),
-    /// A transition from or to this date is shorter than the accuracy of its event.
-    TooShort(Epoch),
+    /// The propagation broke down.
+    Lost(Halt),
+    /// A transition from or to this date is shorter than the accuracy of its event; both follow.
+    TooShort(Epoch, [f64; 2]),
+}
+
+impl From<Failed> for Error {
+    fn from(why: Failed) -> Self {
+        match why {
+            Failed::Switch(_) => Self::refused("a switch depends on the attitude, or its duration makes no sense"),
+            Failed::Lost(halt) => halt.why,
+            Failed::TooShort(_, [window, threshold]) => Self::new(Orekit::TooShortTransitionTimeForAttitudesSwitch, [window.into(), threshold.into()]),
+        }
+    }
 }
 
 /// What holds between two dates.
@@ -54,7 +65,7 @@ impl Timeline {
     fn phase(&self, date: Epoch) -> Phase { self.later.iter().rev().find(|p| p.0 <= date).map_or(self.first, |p| p.1) }
 
     /// The attitude at a date, given that by each law at any date.
-    pub fn at(&self, date: Epoch, mut law: impl FnMut(usize, Epoch) -> Option<Motion>) -> Option<Motion> {
+    pub fn at(&self, date: Epoch, mut law: impl FnMut(usize, Epoch) -> Result<Motion, Error>) -> Result<Motion, Error> {
         match self.phase(date) {
             Phase::Law(k) => law(k, date),
             Phase::Turn { laws, range, .. } if date < range[0] => law(laws[0], date),
@@ -95,7 +106,8 @@ impl Sequence<'_> {
             let dates = [(self.dates)(s.past, start), (self.dates)(s.future, end)];
             // on the side of the event it holds from or up to the date of the attitude
             let range = if forward { [dates[0], end] } else { [start, dates[1]] };
-            if range[1].since(range[0]) < s.detector.threshold { return Err(Failed::TooShort(date)); }
+            let window = range[1].since(range[0]);
+            if window < s.detector.threshold { return Err(Failed::TooShort(date, [window, s.detector.threshold])); }
             let turn = Phase::Turn { laws: [s.past, s.future], asked: [start, end], dates, range, conditions: s.conditions };
             if forward { line.later.extend([(start, turn), (end, Phase::Law(s.future))]); } else {
                 line.later.splice(..0, [(start, turn), (end, line.first)]);

@@ -1,6 +1,7 @@
 //! Detectors at work: measures together with what they remember during one propagation.
 use super::scene::{Frame, Place, Sky, View};
 use super::{Interval, Measure, Turn};
+use crate::errors::Error;
 use crate::magnetic::{Field, FieldWork};
 use crate::analytical::flight::State;
 use crate::math::{fast, roots, Vector3};
@@ -225,7 +226,7 @@ impl<'a> Live<'a> {
                 let Some(mut used) = known.map(|p| p.1) else { return f64::NAN };
                 let mut delta = used.delta(raw, s.date);
                 while delta.abs() >= 3.5 {
-                    let Some(date) = used.handover(s, turn, delta) else { return s.fail() };
+                    let Some(date) = used.handover(s, turn, delta) else { return s.fails(Error::told("the date where the angle jumps is not found")) };
                     used = Unrolled::new(s, turn, delta);
                     delta = used.delta(raw, s.date);
                     let k = spans.partition_point(|p| p.0.is_none_or(|t| if self.forward { t < date } else { date < t }));
@@ -237,10 +238,11 @@ impl<'a> Live<'a> {
             (Measure::Magnetic { model, below, limit }, Memory::Magnetic(known, work)) => {
                 let year = Scale::Utc(&s.scene.earth.utc).to_date_time(s.date).date.year;
                 if known.as_ref().is_none_or(|k| k.0 != year) {
-                    let Some(field) = s.scene.magnetic.get(*model).copied().flatten().and_then(|m| m.at(year.into()).ok()) else { return s.fail() };
+                    let Some(model) = s.scene.magnetic.get(*model).copied().flatten() else { return s.fails(Error::refused("there is no such model of the magnetic field")) };
+                    let field = match model.at(year.into()) { Ok(field) => field, Err(why) => return s.fails(why) };
                     *known = Some((year, field));
                 }
-                let Some((_, field)) = known else { return s.fail() };
+                let (_, field) = known.as_ref().expect("just found");
                 let mut point = s.scene.ellipsoid.geodetic(s.position(Frame::Itrf));
                 if *below { point.altitude = 0.0; }
                 field.at(&point, work).total - limit
@@ -271,13 +273,13 @@ impl<'a> Live<'a> {
 
     /// The state from which that handler makes a new one. If the date is shifted, so is the state, and the propagation goes on from there.
     pub fn told_state(&self, state: State, increasing: bool) -> Option<State> {
-        Some(self.told_as(state, increasing, &|s, dt| Some(State { date: s.date.shifted(dt), orbit: s.orbit.shifted(dt).ok()?, ..*s }))?.0)
+        Some(self.told_as(state, increasing, &|s, dt| Some(State { date: s.date.shifted(dt), orbit: s.orbit.shifted(dt)?, ..*s }))?.0)
     }
     /// The same for any states that can be shifted, with the direction.
-    pub fn told_as<S>(&self, state: S, increasing: bool, shifted: &dyn Fn(&S, f64) -> Option<S>) -> Option<(S, bool)> {
+    pub fn told_as<S>(&self, state: S, increasing: bool, shifted: &dyn Fn(&S, f64) -> Result<S, Error>) -> Result<(S, bool), Error> {
         let (dt, increasing) = self.passed_on(increasing);
         let state = match dt { Some(dt) => shifted(&state, dt)?, None => state };
-        match self.inner() { Some(p) => p.told_as(state, increasing, shifted), None => Some((state, increasing)) }
+        match self.inner() { Some(p) => p.told_as(state, increasing, shifted), None => Ok((state, increasing)) }
     }
 
     /// The detector whose handler is asked by the one of this filter.
@@ -328,13 +330,13 @@ impl View<'_> {
         let date = self.date.shifted(dt);
         let sky = Sky::new(date);
         if let Some(orbit) = self.whole {
-            let moved = orbit.later(dt);
-            let at = moved.as_ref().map_or_else(|| { self.fail(); Place::NOWHERE }, Place::from);
+            let moved = orbit.later(dt).map_err(|why| self.fails(why)).ok();
+            let at = moved.as_ref().map_or(Place::NOWHERE, Place::from);
             return look(&View { sky: &sky, date, at, whole: moved.as_ref().filter(|o| o.is_whole()), ..*self });
         }
         let orbit = self.at.orbit.map(|k| k.shifted(self.mu, dt));
-        let moved = match orbit { Some(k) => Some(k.position_velocity(self.mu)), None => cartesian::shifted(self.at.p, self.at.v, self.mu, dt).ok() };
-        let (p, v) = moved.unwrap_or_else(|| { let nan = self.fail(); let nan = Vector3::new(nan, nan, nan); (nan, nan) });
+        let moved = match orbit { Some(k) => Ok(k.position_velocity(self.mu)), None => cartesian::shifted(self.at.p, self.at.v, self.mu, dt) };
+        let (p, v) = moved.unwrap_or_else(|why| { let nan = self.fails(why); let nan = Vector3::new(nan, nan, nan); (nan, nan) });
         look(&View { sky: &sky, date, at: Place { p, v, a: orbit.map(|k| k.a), orbit, paired: None }, alone: None, ..*self })
     }
 }
@@ -362,7 +364,7 @@ impl Interval {
                 // both come from the Keplerian elements, whose axis may be rounded differently from that of other elements
                 let kepler = s.whole.map(|o| o.convert(Variables::Keplerian(Anomaly::Mean)));
                 let (mean, n) = match kepler {
-                    Some(o) => o.and_then(|o| Ok((o.angle(Anomaly::Mean)?.0, mean_motion(o.values[0], s.mu)))).ok().unwrap_or_else(|| (s.fail(), f64::NAN)),
+                    Some(o) => o.and_then(|o| Ok((o.angle(Anomaly::Mean)?.0, mean_motion(o.values[0], s.mu)))).unwrap_or_else(|why| (s.fails(why), f64::NAN)),
                     None => (s.angle(super::Angle::Anomaly, Anomaly::Mean), s.mean_motion()),
                 };
                 let peri = || if forward { (TAU - fast::normalize_angle(mean, PI)) / n } else { since_periapsis(mean, n) };

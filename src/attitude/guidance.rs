@@ -3,8 +3,9 @@
 use super::law::{Around, Law};
 use super::framed::{Framed, Moving, Sky};
 use super::table::between;
-use super::{Motion, State};
+use super::{no_body, no_law, Motion, State};
 use crate::bodies::{Body, Ephemeris, Moment};
+use crate::errors::{Error, Orekit};
 use crate::events::{Detector, Response, Scene, Watching};
 use crate::forces::corners;
 use crate::frames::{on_orbit, Frame, Mover, Spin};
@@ -23,7 +24,7 @@ pub type Dated = (Epoch, Motion);
 pub enum Duration {
     Fixed(f64),
     /// Asked from the date, state, mass (kg) and attitude at the event. As in Orekit, this is only possible forward.
-    Asked(Arc<dyn Fn(Epoch, State, f64, Motion) -> Option<f64> + Send + Sync>),
+    Asked(Arc<dyn Fn(Epoch, State, f64, Motion) -> Result<f64, Error> + Send + Sync>),
 }
 
 /// The attitudes on the way from one law to the next.
@@ -32,11 +33,11 @@ pub enum Blend {
     /// Interpolation that matches the rotations at both ends (1), the rates too (2), or the accelerations too (3): `TanyginTransitionModel`.
     Conditions(usize),
     /// Of one's own, from both ends, the date and the state then.
-    Own(Arc<dyn Fn([Dated; 2], Epoch, State) -> Option<Motion> + Send + Sync>),
+    Own(Arc<dyn Fn([Dated; 2], Epoch, State) -> Result<Motion, Error> + Send + Sync>),
 }
 
 /// Where another path is at a date.
-pub type Path = Arc<dyn Fn(Epoch) -> Option<State> + Send + Sync>;
+pub type Path = Arc<dyn Fn(Epoch) -> Result<State, Error> + Send + Sync>;
 
 /// A transition, which starts at the event forward and ends there backward.
 #[derive(Clone)]
@@ -82,12 +83,15 @@ pub struct Guidance {
 }
 
 impl Guidance {
-    /// `None` if a change makes no sense.
-    pub fn new(laws: Vec<Law>, first: usize, changes: Vec<Change>) -> Option<Self> {
+    /// An error if a change makes no sense.
+    pub fn new(laws: Vec<Law>, first: usize, changes: Vec<Change>) -> Result<Self, Error> {
         let known = |k: usize| k < laws.len();
-        if !known(first) || changes.iter().any(|c| !known(c.past) || !known(c.future)) { return None; }
+        if !known(first) || changes.iter().any(|c| !known(c.past) || !known(c.future)) { return Err(no_law()); }
         let usable = |t: &Turning| !matches!(t.duration, Duration::Fixed(d) if !(d > 0.0 && d.is_finite())) && !matches!(t.blend, Blend::Conditions(n) if !(1..=3).contains(&n));
-        if !changes.iter().filter_map(|c| c.turning.as_ref()).all(usable) { return None; }
+        if !changes.iter().filter_map(|c| c.turning.as_ref()).all(usable) {
+            let fixed = |t: &Turning| if let Duration::Fixed(d) = t.duration { d } else { f64::NAN };
+            return Err(Error::new(Orekit::NotStrictlyPositive, [changes.iter().filter_map(|c| c.turning.as_ref()).find(|t| !usable(t)).map_or(f64::NAN, fixed).into()]));
+        }
         let mut detectors: Vec<Detector> = changes.iter().map(|c| c.detector.clone()).collect();
         for (d, c) in detectors.iter_mut().zip(&changes) { if c.turning.is_none() { d.response = Response::Restart; } }
         // Orekit restarts where one of several laws follows the other by itself, but not if they are part of a sequence
@@ -98,9 +102,9 @@ impl Guidance {
                 _ => Vec::new(),
             };
             dates.dedup();
-            if !dates.is_empty() { detectors.push(Detector { response: Response::Restart, ..corners(&dates)? }); }
+            if !dates.is_empty() { detectors.push(Detector { response: Response::Restart, ..corners(&dates).ok_or_else(no_law)? }); }
         }
-        Some(Self { laws, first, changes, detectors, told: None, engines: Vec::new(), impulses: Vec::new() })
+        Ok(Self { laws, first, changes, detectors, told: None, engines: Vec::new(), impulses: Vec::new() })
     }
 
     /// The same, telling the attitudes that it finds.
@@ -168,15 +172,15 @@ pub(crate) enum Course {
 }
 
 impl Course {
-    fn state(&self) -> Option<State> { match self { Self::Orbit(orbit) => state(orbit), Self::Straight(s) => Some(*s) } }
+    fn state(&self) -> Result<State, Error> { match self { Self::Orbit(orbit) => state(orbit), Self::Straight(s) => Ok(*s) } }
 
     /// The state later, with the acceleration on the way.
-    fn later(&self, dt: f64) -> Option<State> { match self { Self::Orbit(orbit) => state(&orbit.shifted_by(dt).ok()?), Self::Straight(s) => Some(s.after(dt)) } }
+    fn later(&self, dt: f64) -> Result<State, Error> { match self { Self::Orbit(orbit) => state(&orbit.shifted_by(dt)?), Self::Straight(s) => Ok(s.after(dt)) } }
 
     /// Position and velocity later, and the position alone.
-    fn passing(&self, dt: f64) -> Option<([Vector3; 2], Vector3)> {
-        Some(match self {
-            Self::Orbit(orbit) => { let there = orbit.shifted(dt).ok()?; ([there.position, there.velocity], there.position_alone()) }
+    fn passing(&self, dt: f64) -> Result<([Vector3; 2], Vector3), Error> {
+        Ok(match self {
+            Self::Orbit(orbit) => { let there = orbit.shifted(dt)?; ([there.position, there.velocity], there.position_alone()) }
             Self::Straight(s) => { let there = s.after(dt); ([there.position, there.velocity], there.position) }
         })
     }
@@ -197,12 +201,12 @@ enum From<'x> { Course(&'x Course, Epoch), Path(&'x Path) }
 /// What is around a satellite at one date.
 struct Here<'x, 'y, 'a> { world: &'x mut World<'y>, sky: Option<&'x (Sky<'a>, Frame)>, date: Epoch, from: From<'x>, earth: Option<Spin> }
 
-pub(super) fn state(orbit: &Orbit) -> Option<State> { Some(State { position: orbit.position, velocity: orbit.velocity, acceleration: orbit.acceleration().ok()? }) }
+pub(super) fn state(orbit: &Orbit) -> Result<State, Error> { Ok(State { position: orbit.position, velocity: orbit.velocity, acceleration: orbit.acceleration()? }) }
 
 impl Around for Here<'_, '_, '_> {
-    fn satellite(&mut self) -> Option<State> {
+    fn satellite(&mut self) -> Result<State, Error> {
         // Orekit moves the orbit to the date first
-        if let From::Course(Course::Orbit(orbit), _) = self.from && !orbit.moves_to(self.date) { return None; }
+        if let From::Course(Course::Orbit(orbit), _) = self.from && !orbit.moves_to(self.date) { return Err(no_date()); }
         match self.from {
             From::Course(course, start) if start == self.date => course.state(),
             From::Course(course, start) => course.later(self.date.since(start)),
@@ -218,13 +222,20 @@ impl Around for Here<'_, '_, '_> {
         Some((sky, satellite, *frame))
     }
     fn earth(&mut self) -> Spin { *self.earth.get_or_insert_with(|| (self.world.earth)(self.date)) }
-    fn body(&mut self, body: Body) -> Option<State> {
+    fn body(&mut self, body: Body) -> Result<State, Error> {
         // no body is anywhere at a date that is no number
-        if self.date.0.is_nan() { return None; }
-        let [position, velocity, acceleration] = self.world.ephemeris?.motion(body, Moment::new(self.date));
-        Some(State { position, velocity, acceleration })
+        if self.date.0.is_nan() { return Err(no_date()); }
+        let [position, velocity, acceleration] = self.world.ephemeris.ok_or_else(no_body)?.motion(body, Moment::new(self.date));
+        Ok(State { position, velocity, acceleration })
     }
 }
+
+/// Nothing is anywhere at a date that is no number, for which Orekit has no message.
+#[cold]
+fn no_date() -> Error { Error::unchecked("the date is not a number") }
+
+#[cold]
+fn no_detector() -> Error { Error::refused("a detector does not work with this propagation") }
 
 /// The guidance of one propagation.
 pub(crate) struct Guide<'a> { plan: &'a Guidance, line: Timeline, forward: bool, sky: Option<(Sky<'a>, Frame)>, pub watching: Watching<'a>,
@@ -232,21 +243,21 @@ pub(crate) struct Guide<'a> { plan: &'a Guidance, line: Timeline, forward: bool,
     pub remembers: bool }
 
 impl<'a> Guide<'a> {
-    /// `None` if a detector, a change or a law cannot be used. `seen` is for motion without a central body.
-    pub fn new(plan: &'a Guidance, scene: &'a Scene<'a>, sky: Option<(Sky<'a>, Frame)>, seen: Option<Seen<'a>>, mu: f64, start: Epoch, forward: bool) -> Option<Self> {
-        if plan.changes.iter().any(|c| matches!(c.ahead(forward), Some(Duration::Asked(_)))) { return None; }
-        if !plan.all().all(|law| law.fits(sky.as_ref().map(|s| s.0.tree))) { return None; }
-        let mut watching = Watching::new(scene, None, &plan.detectors).ok()?;
-        if let Some(seen) = seen { watching.within(seen, false).ok()?; }
+    /// An error if a detector, a change or a law cannot be used. `seen` is for motion without a central body.
+    pub fn new(plan: &'a Guidance, scene: &'a Scene<'a>, sky: Option<(Sky<'a>, Frame)>, seen: Option<Seen<'a>>, mu: f64, start: Epoch, forward: bool) -> Result<Self, Error> {
+        if plan.changes.iter().any(|c| matches!(c.ahead(forward), Some(Duration::Asked(_)))) { return Err(Error::new(Orekit::BackwardPropagationNotSupportedByTransitionModel, ["".into()])); }
+        if !plan.all().all(|law| law.fits(sky.as_ref().map(|s| s.0.tree))) { return Err(Error::refused("a law needs frames that there are not, or others than these")); }
+        let mut watching = Watching::new(scene, None, &plan.detectors).map_err(|_| no_detector())?;
+        if let Some(seen) = seen { watching.within(seen, false).map_err(|_| no_detector())?; }
         watching.begin(mu, start, forward);
         let remembers = sky.as_ref().is_some_and(|s| s.0.tree.remembers()) || plan.all().any(Law::remembers);
-        Some(Self { plan, line: Timeline(vec![(None, Phase::Law(plan.first))]), forward, sky, watching, remembers })
+        Ok(Self { plan, line: Timeline(vec![(None, Phase::Law(plan.first))]), forward, sky, watching, remembers })
     }
 
     fn here<'x, 'y>(&'x self, world: &'x mut World<'y>, date: Epoch, from: From<'x>, earth: Option<Spin>) -> Here<'x, 'y, 'a> { Here { world, sky: self.sky.as_ref(), date, from, earth } }
 
     /// The attitude by which an impulse is given, if it has a law of its own.
-    pub fn for_impulse(&self, impulse: usize, date: Epoch, course: &Course, world: &mut World) -> Option<Option<Rotation>> {
+    pub fn for_impulse(&self, impulse: usize, date: Epoch, course: &Course, world: &mut World) -> Option<Result<Rotation, Error>> {
         let law = &self.plan.impulses.iter().find(|l| l.0 == impulse)?.1;
         Some(law.rotation(date, &mut self.here(world, date, From::Course(course, date), None)))
     }
@@ -255,7 +266,7 @@ impl<'a> Guide<'a> {
     pub fn engines(&self) -> impl Iterator<Item = usize> + 'a { self.plan.engines.iter().map(|l| l.0) }
 
     /// The attitude by which the engine with this place among them pushes.
-    pub fn for_engine(&self, k: usize, date: Epoch, course: &Course, world: &mut World) -> Option<Rotation> {
+    pub fn for_engine(&self, k: usize, date: Epoch, course: &Course, world: &mut World) -> Result<Rotation, Error> {
         self.plan.engines[k].1.rotation(date, &mut self.here(world, date, From::Course(course, date), None))
     }
 
@@ -272,28 +283,28 @@ impl<'a> Guide<'a> {
         }])
     }
 
-    /// The attitude with its rate; `None` where Orekit has none.
-    pub fn motion(&self, date: Epoch, course: &Course, world: &mut World) -> Option<Motion> {
+    /// The attitude with its rate;
+    pub fn motion(&self, date: Epoch, course: &Course, world: &mut World) -> Result<Motion, Error> {
         let from = From::Course(course, date);
         let turn = match self.law(date) { Ok(law) => return law.motion(date, &mut self.here(world, date, from, None)), Err(turn) => turn };
         let other = &self.plan.laws[turn.other];
         let there = match turn.seen {
             Some(motion) => motion,
-            None => other.motion(turn.date, &mut self.here(world, turn.date, from, Some(turn.earth)))?,
+            None => other.motion(turn.date, &mut self.here(world, turn.date, from, Ok(turn.earth)))?,
         };
         let there = (other.date(turn.date), there);
         let ends = if self.forward { [turn.anchor, there] } else { [there, turn.anchor] };
-        match &self.plan.changes[turn.change].turning.as_ref()?.blend {
+        match &self.plan.changes[turn.change].turning.as_ref().expect("only with a transition").blend {
             Blend::Conditions(n) => between(&ends, *n, date),
             Blend::Own(blend) => blend(ends, date, course.state()?),
         }
     }
 
     /// The rotation alone, which can differ: see [`Law::rotation`]. In a transition it is that of the whole attitude, also where rounding puts the date just outside.
-    pub fn rotation(&self, date: Epoch, course: &Course, world: &mut World) -> Option<Rotation> {
+    pub fn rotation(&self, date: Epoch, course: &Course, world: &mut World) -> Result<Rotation, Error> {
         match self.line.at(date) {
             Phase::Law(k) => self.plan.laws[*k].rotation(date, &mut self.here(world, date, From::Course(course, date), None)),
-            Phase::Turn(_) => Some(self.motion(date, course, world)?.rotation),
+            Phase::Turn(_) => Ok(self.motion(date, course, world)?.rotation),
         }
     }
 
@@ -308,7 +319,7 @@ impl<'a> Guide<'a> {
             return self.watching.value(k, date, y, a);
         };
         // backward the event ends the transition, so what counts is the state where it starts
-        let Some(([p, v], alone)) = course.passing(-d) else { return f64::NAN };
+        let Ok(([p, v], alone)) = course.passing(-d) else { return f64::NAN };
         self.watching.turned = Some(attitude.shifted(-d).rotation);
         self.watching.alone = Some(alone);
         let g = self.watching.value(k, date.shifted(-d), &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], None);
@@ -316,27 +327,28 @@ impl<'a> Guide<'a> {
         g
     }
 
-    /// Notes event `k`, `t` seconds after the start, and says what to do; `None` where Orekit fails.
+    /// Notes event `k`, `t` seconds after the start, and says what to do.
     #[allow(clippy::too_many_arguments)]
-    pub fn respond(&mut self, k: usize, t: f64, date: Epoch, course: &Course, mass: f64, attitude: Motion, increasing: bool, world: &mut World) -> Option<Action> {
+    pub fn respond(&mut self, k: usize, t: f64, date: Epoch, course: &Course, mass: f64, attitude: Motion, increasing: bool, world: &mut World) -> Result<Action, Error> {
         let action = self.watching.respond(k, t, increasing);
-        let Some(change) = self.plan.changes.get(k) else { return Some(action) };
+        let Some(change) = self.plan.changes.get(k) else { return Ok(action) };
         let (now, next) = if self.forward { (change.past, change.future) } else { (change.future, change.past) };
-        if !(if increasing { change.increasing } else { change.decreasing }) || !self.line.is_law(date, now) { return Some(action); }
-        let Some(turning) = change.turning.as_ref().filter(|_| now != next) else { self.add(Phase::Law(next), date); return Some(action) };
+        if !(if increasing { change.increasing } else { change.decreasing }) || !self.line.is_law(date, now) { return Ok(action); }
+        let Some(turning) = change.turning.as_ref().filter(|_| now != next) else { self.add(Phase::Law(next), date); return Ok(action) };
         let duration = match &turning.duration { Duration::Fixed(d) => *d, Duration::Asked(ask) => ask(date, course.state()?, mass, attitude)? };
-        if !(duration > 0.0 && duration.is_finite()) { return None; }
+        if !(duration > 0.0 && duration.is_finite()) { return Err(Error::told("the transition has no duration")); }
         let other = date.shifted(if self.forward { duration } else { -duration });
         let earth = (world.earth)(other);
         let from = match &turning.path { Some(path) => From::Path(path), None => From::Course(course, date) };
         // Orekit asks for this attitude in any case, and there may be none
-        let there = self.plan.laws[next].motion(other, &mut self.here(world, other, from, Some(earth)))?;
+        let there = self.plan.laws[next].motion(other, &mut self.here(world, other, from, Ok(earth)))?;
         let anchor = (self.plan.laws[now].date(date), attitude);
         let range = if self.forward { [anchor.0, other] } else { [other, anchor.0] };
-        if range[1].since(range[0]) < change.detector.threshold { return None; }
+        let window = range[1].since(range[0]);
+        if window < change.detector.threshold { return Err(Error::new(Orekit::TooShortTransitionTimeForAttitudesSwitch, [window.into(), change.detector.threshold.into()])); }
         self.add(Phase::Turn(Rc::new(Turn { change: k, anchor, other: next, date: other, earth, seen: turning.path.is_some().then_some(there), range })), date);
         self.add(Phase::Law(next), other);
-        Some(action)
+        Ok(action)
     }
 
     fn add(&mut self, phase: Phase, date: Epoch) { if self.forward { self.line.add_after(phase, date); } else { self.line.add_before(phase, date); } }
@@ -379,7 +391,7 @@ mod tests {
             detector: Detector { measure: Measure::Date(at(0.0)), interval: Interval::Constant(60.0), threshold: 1e-6, max_calls: 100, response: Response::Continue },
             increasing: true, decreasing: false, past: 0, future, turning: Some(Turning { duration: Duration::Fixed(seconds), blend: Blend::Conditions(2), path: None }),
         };
-        let made = |change| Guidance::new(vec![law(), law()], 0, vec![change]).is_some();
+        let made = |change| Guidance::new(vec![law(), law()], 0, vec![change]).is_ok();
         assert!(made(change(1, 30.0)));
         assert!(!made(change(2, 30.0)) && !made(change(1, 0.0)) && !made(change(1, f64::NAN)));
     }

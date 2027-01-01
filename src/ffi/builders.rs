@@ -30,7 +30,7 @@ impl Log {
         self.vectors(&[orbit.position, orbit.velocity]);
     }
     /// 1 and what `tell` writes, or -1.
-    fn outcome<T, E>(&self, result: Result<T, E>, tell: impl FnOnce(&Self, T)) { match result { Ok(x) => { self.mark(1); tell(self, x); } Err(_) => self.mark(-1) } }
+    fn outcome<T, E: Into<Error>>(&self, result: Result<T, E>, tell: impl FnOnce(&Self, T)) { match result { Ok(x) => { self.mark(1); tell(self, x); } Err(why) => self.failed(why) } }
 }
 
 impl Log {

@@ -26,7 +26,7 @@ impl<'a> Integrated<'a, FromMessage> {
     }
 }
 
-fn orbit(date: Epoch, p: Vector3, v: Vector3, a: Vector3) -> Result<Orbit, Error> { Orbit::from_motion(Variables::Cartesian, p, v, a, MU).ok().ok_or_else(|| nowhere(date)) }
+fn orbit(date: Epoch, p: Vector3, v: Vector3, a: Vector3) -> Result<Orbit, Error> { Orbit::from_motion(Variables::Cartesian, p, v, a, MU) }
 
 impl<'a> Dynamics<'a> for FromMessage {
     fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or_else(|| Orekit::UndefinedOrbit.into()) }

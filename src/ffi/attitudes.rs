@@ -64,7 +64,7 @@ impl Law {
 
     /// `None` if the law is not understood; what Orekit refuses is not a number.
     fn at(&self, ctx: &Context, date: Epoch, satellite: State, body: State) -> Option<Motion> {
-        Some(self.law(Body::Sun)?.motion(date, &mut Given { ctx, date, satellite, body }).unwrap_or_else(|| Motion::from_slice(&NOTHING)))
+        Some(self.law(Body::Sun)?.motion(date, &mut Given { ctx, date, satellite, body }).ok().unwrap_or_else(|| Motion::from_slice(&NOTHING)))
     }
 
     /// The numbers in their order, but `choice[2]` and the ellipsoid.
@@ -107,7 +107,7 @@ pub unsafe extern "C" fn orekit_rs_attitude_motions(ctx: &Context, law: &Law, n:
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_attitude_torque_free(start: &Epoch, motion: &[f64; 10], inertia: &[[f64; 4]; 3], n: usize, epochs: *const Epoch, out: *mut [f64; 10]) -> i32 {
     let (epochs, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(out, n)) };
-    let Some(law) = TorqueFree::new(*start, Motion::from_slice(motion), inertia.map(|[i, x, y, z]| (i, Vector3::new(x, y, z)))) else { return 1 };
+    let Ok(law) = TorqueFree::new(*start, Motion::from_slice(motion), inertia.map(|[i, x, y, z]| (i, Vector3::new(x, y, z)))) else { return 1 };
     for (&date, o) in epochs.iter().zip(out) { *o = law.at(date).to_array(); }
     0
 }
@@ -125,11 +125,11 @@ pub unsafe extern "C" fn orekit_rs_attitude_tables(tables: usize, starts: *const
     let rows: usize = lengths.iter().sum();
     let (epochs, motions) = unsafe { (slice::from_raw_parts(epochs, rows), slice::from_raw_parts(motions, rows)) };
     let mut rows = epochs.iter().zip(motions).map(|(&d, m)| (d, Motion::from_slice(m)));
-    let tables = starts.iter().zip(lengths).map(|(&start, &length)| Some((start, Table::new(rows.by_ref().take(length).collect(), samples, conditions)?)));
+    let tables = starts.iter().zip(lengths).map(|(&start, &length)| Some((start, Table::new(rows.by_ref().take(length).collect(), samples, conditions).ok()?)));
     let Some(tables) = tables.collect::<Option<Vec<_>>>() else { return 1 };
     let (dates, states, out) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n)) };
     for ((&date, s), o) in dates.iter().zip(states).zip(out) {
-        let Some(offset) = Table::of_many(&tables, date) else { *o = NOTHING; continue };
+        let Ok(offset) = Table::of_many(&tables, date) else { *o = NOTHING; continue };
         *o = match law {
             None => offset,
             Some(law) => {

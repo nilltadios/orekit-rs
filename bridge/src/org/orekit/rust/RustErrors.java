@@ -21,6 +21,7 @@ public final class RustErrors {
 
     private static final MethodHandle LAST = Native.bind("orekit_rs_last_error", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle TEXT = Native.bind("orekit_rs_error_text", FunctionDescriptor.of(JAVA_LONG, JAVA_BOOLEAN, JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
+    private static final MethodHandle NOTED = Native.bind("orekit_rs_noted", FunctionDescriptor.of(ADDRESS, ADDRESS));
     private static final long ROOM = 20000;
 
     private RustErrors() { }
@@ -129,6 +130,32 @@ public final class RustErrors {
             if (same || own) COMPARED.merge(same ? w.split("!")[1] : "(" + got.substring(1) + ")", 1, Integer::sum);
             return java.util.regex.Matcher.quoteReplacement(same || own ? w : got);
         });
+    }
+
+    /** The errors of the last call on this thread that notes several of them, by their places in its answer, as lines; they are forgotten then. */
+    static Map<Integer, String> noted(RustContext c) {
+        Map<Integer, String> all = new TreeMap<>();
+        try {
+            for (String line : new String(RustCcsds.take((MemorySegment) NOTED.invokeExact(handle(c))), StandardCharsets.UTF_8).split("\n")) {
+                String[] parts = line.split("\\|", 2);
+                if (parts.length == 2) all.put(Integer.parseInt(parts[0]), parts[1]);
+            }
+        } catch (Throwable t) { throw new IllegalStateException(t); }
+        return all;
+    }
+
+    private static String name(String line) { return line.split("!")[1]; }
+
+    /** What a detector or another thing of Java without a name of its own is called is not compared. */
+    private static String nameless(String line) { return line.replaceAll("[\\w.$/]+@[0-9a-f]+", "an event detector"); }
+
+    /** What is different between two lines with errors at the same place, both as {@link #line} makes them; {@code null} if nothing is. */
+    static String difference(String java, String rust) {
+        String none = rust == null ? "no error is kept yet" : name(rust).equals("TOLD") ? "not compared yet" : null;
+        boolean same = rust != null && nameless(java).equals(rust), own = rust != null && name(java).equals("UNCHECKED") && List.of("UNCHECKED", "REFUSED").contains(name(rust));
+        if (none == null && !same && !own) return "other error" + "\n    Orekit " + java + "\n    Rust   " + rust;
+        COMPARED.merge(none != null ? none : same ? name(java) : "(" + name(rust) + ")", 1, Integer::sum);
+        return null;
     }
 
     /** What was compared since the last time, for a report. */

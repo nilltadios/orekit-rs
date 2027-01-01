@@ -251,8 +251,8 @@ pub fn propagate_free_watching<'a>(free: &'a Free<'a>, start: Epoch, state: &Sta
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let mut motion = Motion::free(free, start, end >= start, state, watching)?;
     let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
-    if motion.lost() { return Err(Failure::Singular); }
-    if let Ok(o) = &outcome { motion.tell_end(end, o).ok_or(Failure::Singular)?; }
+    if motion.lost() { return Err(motion.why()); }
+    if let Ok(o) = &outcome { if motion.tell_end(end, o).is_none() { return Err(motion.why()); } }
     if let (Ok(o), Some(w)) = (&outcome, motion.watching) { w.end(o.t); }
     outcome
 }
@@ -293,7 +293,7 @@ pub fn propagate_free_watching_with_epoch<'a>(free: &'a Free<'a>, start: Epoch, 
     let mut variation = EpochVariation::new(Motion::free(free, start, end >= start, state, watching)?);
     let outcome = integrate(&mut variation, &y, end.since(start), &limits, &wanted, |i, y, _| output(i, y));
     let motion = variation.motion;
-    if motion.lost() { return Err(Failure::Singular); }
+    if motion.lost() { return Err(motion.why()); }
     if let (Ok(o), Some(w)) = (&outcome, motion.watching) { w.end(o.t); }
     outcome
 }

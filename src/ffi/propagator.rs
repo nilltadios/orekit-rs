@@ -1,6 +1,7 @@
 //! Any propagator behind the interface of `propagator`, driven by a list of orders like those that Java gives to Orekit's. What comes out is one list of numbers, in the order in which
 //! it happened: states, calls of handlers, and errors as -1 where Orekit throws.
 use crate::errors::{Error, Orekit};
+use super::errors::{forget, note};
 use super::events::{Reader, Watcher};
 use super::guidance::{law, Reading};
 use super::tree::Growing;
@@ -36,6 +37,10 @@ pub(super) struct Log(Arc<Mutex<Vec<i64>>>, Arc<AtomicI64>);
 impl Log {
     pub fn put(&self, all: impl IntoIterator<Item = i64>) { self.0.lock().unwrap().extend(all); }
     pub fn mark(&self, what: i64) { self.put([what]); }
+    /// Writes -1, and notes why.
+    pub fn failed(&self, why: impl Into<Error>) { note(self.0.lock().unwrap().len(), why); self.mark(-1); }
+    /// Writes 1 for what is done, otherwise that it failed.
+    fn done<T>(&self, result: Result<T, Error>) { match result { Ok(_) => self.mark(1), Err(why) => self.failed(why) } }
     pub fn numbers(&self, all: &[f64]) { self.put(all.iter().map(|x| x.to_bits() as i64)); }
     pub fn vectors(&self, all: &[Vector3]) { for v in all { self.numbers(&[v.x, v.y, v.z]); } }
     pub fn date(&self, date: Epoch) { self.put([date.0.seconds, date.0.attos]); }
@@ -51,13 +56,13 @@ impl Log {
     }
     /// What a harvester reads in a state.
     fn matrices(&self, harvester: &dyn Harvester, state: &State) {
-        match harvester.matrix(state) { Ok(Some(m)) => { self.mark(1); self.numbers(m.as_flattened()); } Ok(None) => self.mark(0), Err(_) => self.mark(-1) }
-        match harvester.columns(state) { Ok(Some(c)) => { self.mark(c.len() as i64); self.numbers(c.as_flattened()); } Ok(None) => self.mark(0), Err(_) => self.mark(-1) }
+        match harvester.matrix(state) { Ok(Some(m)) => { self.mark(1); self.numbers(m.as_flattened()); } Ok(None) => self.mark(0), Err(why) => self.failed(why) }
+        match harvester.columns(state) { Ok(Some(c)) => { self.mark(c.len() as i64); self.numbers(c.as_flattened()); } Ok(None) => self.mark(0), Err(why) => self.failed(why) }
     }
     fn names<'a>(&self, p: &(dyn Propagator<'a> + 'a)) { for name in p.provided().iter().map(Provided::name).chain(p.integrated().into_iter().map(|e| e.0)) { self.put(name.encode_utf16().map(i64::from)); } }
     pub(super) fn state(&self, s: &State) {
         self.path(s);
-        match s.motion() { Some(m) => self.vectors(&[m.position, m.velocity, m.acceleration]), None => self.numbers(&[f64::NAN; 9]) }
+        match s.motion() { Ok(m) => self.vectors(&[m.position, m.velocity, m.acceleration]), Err(_) => self.numbers(&[f64::NAN; 9]) }
         self.numbers(&s.attitude.to_array());
         self.numbers(&[s.mass, s.mass_rate]);
         self.named(&s.data);
@@ -72,9 +77,9 @@ impl Log {
             _ => 0.0,
         };
         if angle.is_nan() { return Err(nowhere(s.date)); }
-        if s.motion().is_none() {
+        if let Err(why) = s.motion() {
             self.path(s);
-            return Err(Error::told("no position"));
+            return Err(why);
         }
         self.state(s);
         Ok(())
@@ -92,9 +97,9 @@ impl Log {
     }
     /// Writes a state, and gives it back if all of it can be found: Orekit says only here that it cannot find the acceleration of an orbit, or the place on it.
     pub fn result(&self, result: Result<State, Error>) -> Option<State> {
-        let state = result.ok().filter(|s| s.motion().is_some());
-        match &state { Some(s) => { self.mark(1); self.state(s); } None => self.mark(-1) }
-        state
+        let state = result.and_then(|s| { s.motion()?; Ok(s) });
+        match &state { Ok(s) => { self.mark(1); self.state(s); } Err(why) => self.failed(why.clone()) }
+        state.ok()
     }
 }
 
@@ -187,7 +192,7 @@ impl Equations for Rated {
         let some = |all: &[f64]| (0..count).map(|i| x * all.get(i).copied().unwrap_or(i as f64)).collect::<Vec<_>>();
         let own = |s: &State| s.data.get(&self.name).map(some).ok_or_else(no_start);
         Ok(match self.what {
-            0 => { let m = s.motion().ok_or_else(no_start)?; some(&[m.position.norm(), s.mass, m.velocity.x, m.acceleration.z, s.mass_rate]).into() }
+            0 => { let m = s.motion()?; some(&[m.position.norm(), s.mass, m.velocity.x, m.acceleration.z, s.mass_rate]).into() }
             1 => own(s)?.into(),
             2 => some(s.rates.get(&self.need).ok_or_else(no_start)?).into(),
             3 => if s.date > self.from { return Err(Error::told("enough")) } else { own(s)?.into() },
@@ -519,7 +524,7 @@ impl<'a> Orders<'a> {
     #[allow(clippy::type_complexity)]
     fn followed(&mut self, log: &Log) -> Option<Option<Box<dyn Propagator<'a> + 'a>>> {
         let made = if self.c.peek() == Some(15) { self.c.int(); self.built(log)? } else { self.propagator()? };
-        let mut p = match made { Ok(p) => p, Err(_) => { log.mark(-1); return Some(None) } };
+        let mut p = match made { Ok(p) => p, Err(why) => { log.failed(why); return Some(None) } };
         let (mut latest, mut extras) = (None, 0);
         let mut harvesters: Vec<Box<dyn Harvester + 'a>> = Vec::new();
         let mut ways: Vec<Box<dyn Bounded<'a> + 'a>> = Vec::new();
@@ -530,10 +535,10 @@ impl<'a> Orders<'a> {
             match order {
                 0 => { let target = self.c.date()?; let r = p.propagate(target); latest = log.result(r).or(latest); }
                 1 => { let (start, target) = (self.c.date()?, self.c.date()?); let r = p.run(start, target, Along::default()); latest = log.result(r).or(latest); }
-                2 => match p.initial() { Some(s) if s.position().x.is_nan() => log.mark(-1), Some(s) => latest = log.result(Ok(s)).or(latest), None => log.mark(0) },
-                3 => if let Some(s) = self.state(&latest)? { let done = s.and_then(|s| p.reset(&s)); log.mark(if done.is_ok() { 1 } else { -1 }); },
-                4 => { let (date, frame) = (self.c.date()?, self.frame()?); match p.position(date, frame) { Ok(p) => log.vectors(&[p]), Err(_) => log.mark(-1) } }
-                5 => { let (date, frame) = (self.c.date()?, self.frame()?); match p.position_velocity(date, frame) { Ok((p, v)) => log.vectors(&[p, v]), Err(_) => log.mark(-1) } }
+                2 => match p.initial() { Some(s) if s.position().x.is_nan() => log.failed(Error::refused("a position that is not a number")), Some(s) => latest = log.result(Ok(s)).or(latest), None => log.mark(0) },
+                3 => if let Some(s) = self.state(&latest)? { let done = s.and_then(|s| p.reset(&s)); log.done(done); },
+                4 => { let (date, frame) = (self.c.date()?, self.frame()?); match p.position(date, frame) { Ok(p) => log.vectors(&[p]), Err(why) => log.failed(why) } }
+                5 => { let (date, frame) = (self.c.date()?, self.frame()?); match p.position_velocity(date, frame) { Ok((p, v)) => log.vectors(&[p, v]), Err(why) => log.failed(why) } }
                 6 => p.set_law(self.law()?),
                 // what the last propagation leaves takes the place of the propagator
                 7 => {
@@ -554,11 +559,11 @@ impl<'a> Orders<'a> {
                     None => log.mark(-1),
                 },
                 // all of these one after the other take its place
-                18 => match Analytical::joined(self.world, std::mem::take(&mut ways)) { Ok(all) => { log.mark(1); log.1.store(extras, Ordering::Relaxed); p = Box::new(all); } Err(_) => log.mark(-1) },
+                18 => match Analytical::joined(self.world, std::mem::take(&mut ways)) { Ok(all) => { log.mark(1); log.1.store(extras, Ordering::Relaxed); p = Box::new(all); } Err(why) => log.failed(why) },
                 // something more for each state from now on, or less
-                12 => { let new = self.provided(log, extras)?; extras += 1; log.mark(if p.provide(new).is_ok() { 1 } else { -1 }); log.names(&*p); }
+                12 => { let new = self.provided(log, extras)?; extras += 1; log.done(p.provide(new)); log.names(&*p); }
                 // the same for what is integrated
-                14 => { let new = self.equations(log, extras)?; extras += 1; log.mark(if p.integrate(Arc::new(new)).is_ok() { 1 } else { -1 }); log.names(&*p); }
+                14 => { let new = self.equations(log, extras)?; extras += 1; log.done(p.integrate(Arc::new(new))); log.names(&*p); }
                 // matrices from now on
                 15 => match p.matrices(self.wanted()?) {
                     Ok(h) => {
@@ -566,15 +571,15 @@ impl<'a> Orders<'a> {
                         for name in h.names() { log.put(name.encode_utf16().map(i64::from)); }
                         harvesters.push(h);
                     }
-                    Err(_) => log.mark(-1),
+                    Err(why) => log.failed(why),
                 },
                 // reads all of them in the latest state, perhaps with that as their reference
                 16 => {
                     let how = self.c.int()?;
                     let Some(state) = &latest else { continue };
                     for h in &mut harvesters {
-                        if how > 1 { log.mark(if h.renew(state).is_ok() { 1 } else { -1 }); }
-                        if how > 0 { log.mark(if h.refer_to(state).is_ok() { 1 } else { -1 }); }
+                        if how > 1 { log.done(h.renew(state)); }
+                        if how > 0 { log.done(h.refer_to(state)); }
                         log.matrices(&**h, state);
                     }
                 }
@@ -601,24 +606,25 @@ impl<'a> Orders<'a> {
                 10 => {
                     let (frame, dt) = (self.frame()?, self.c.double()?);
                     let Some(s) = &latest else { continue };
-                    let Some(m) = s.motion_in(self.world.tree, frame) else { log.mark(-1); continue };
+                    let m = match s.motion_in(self.world.tree, frame) { Ok(m) => m, Err(why) => { log.failed(why); continue } };
                     log.vectors(&[m.position, m.velocity, m.acceleration]);
                     log.numbers(&s.attitude_in(self.world.tree, frame).to_array());
                     // Orekit fails for an orbit whose acceleration cannot be found
-                    match s.shifted(dt).filter(|s| s.motion().is_some() || s.position().x.is_nan()) { Some(s) => { log.mark(1); log.state(&s); } None => log.mark(-1) }
+                    let later = s.shifted(dt).and_then(|s| if s.position().x.is_nan() { Ok(s) } else { s.motion().map(|_| s) });
+                    match later { Ok(s) => { log.mark(1); log.state(&s); } Err(why) => log.failed(why) }
                 }
                 // the shortest gap of dates, and an interval at the latest state
                 19 => {
                     let (forward, gap, interval) = (self.c.flag()?, shortest_gap(&self.c.list(Reader::date)?), self.c.interval(9)?);
                     let Some(s) = &latest else { log.numbers(&[gap]); continue };
                     let scene = Scene { earth: self.world.earth, grids: None, ellipsoid: self.ellipsoid, ephemeris: self.world.ephemeris, others: Fleet::Tle(&[]), attitude: Attitude::Fixed(Rotation::IDENTITY), magnetic: [None; 2] };
-                    match interval.at_state(&scene, self.world.tree, s, forward) { Ok(x) => log.numbers(&[gap, x]), Err(_) => log.mark(-1) }
+                    match interval.at_state(&scene, self.world.tree, s, forward) { Ok(x) => log.numbers(&[gap, x]), Err(why) => log.failed(why) }
                 }
                 // with handlers, which stay for the next time
                 8 => {
                     let start = if self.c.flag()? { Some(self.c.date()?) } else { None };
                     let target = self.c.date()?;
-                    for _ in 0..self.c.int()? { let change = self.change()?; if company.change(change).is_err() { log.mark(-1); } }
+                    for _ in 0..self.c.int()? { let change = self.change()?; if let Err(why) = company.change(change) { log.failed(why); } }
                     company.plan.clear();
                     for _ in 0..self.c.int()? { let call = self.c.int()?; company.plan.push((call, self.change()?)); }
                     company.calls = 0;
@@ -657,6 +663,7 @@ pub(super) unsafe fn with_orders<T>(ctx: &Context, tree: &Growing, ephemeris: Op
 /// `orders` must point to `len` numbers and `out` to `room`; addresses among the orders must be those of what they stand for.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_propagator(ctx: &Context, tree: &Growing, ephemeris: Option<&Ephemeris>, ground: i32, orders: *const i64, len: usize, out: *mut i64, room: usize) -> i64 {
+    forget();
     let log = Log::default();
     if unsafe { with_orders(ctx, tree, ephemeris, ground, slice::from_raw_parts(orders, len), |orders| orders.run(&log)) }.is_none() { return -1; }
     let log = log.0.lock().unwrap();
@@ -724,10 +731,11 @@ pub unsafe extern "C" fn orekit_rs_propagators_together(ctx: &Context, tree: &Gr
     let mut handlers: Vec<Stops> = stops.iter().map(|_| Stops).collect();
     let members = all.iter_mut().zip(&detectors).zip(&mut handlers).zip(stops).map(|(((p, detectors), handler), stop)|
         Member { events: if *stop == dates[0] { None } else { Some((&scene, detectors, handler)) }, ..Member::of(&mut **p) }).collect();
+    forget();
     let log = Log::default();
     let watcher = Onlooker { log: log.clone(), parts: parts.to_vec() };
     let ends = if every == 0.0 { propagate_together(members, dates[0], dates[1], &mut { watcher }) } else { propagate_together(members, dates[0], dates[1], &mut EveryTogether::new(every, watcher)) };
-    match ends { Ok(ends) => { log.mark(1); for s in &ends { log.state(s); } } Err(_) => log.mark(-1) }
+    match ends { Ok(ends) => { log.mark(1); for s in &ends { log.state(s); } } Err(why) => log.failed(why) }
     let log = log.0.lock().unwrap();
     let n = log.len().min(room);
     unsafe { std::ptr::copy_nonoverlapping(log.as_ptr(), out, n); }

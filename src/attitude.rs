@@ -8,7 +8,7 @@ mod moving;
 mod sequence;
 mod table;
 pub use crate::ccsds::Motion;
-pub use framed::{Aligned, Blender, Blending, Builder, Event, FieldSky, Following, Framed, Ground, Look, Mark, Moving, Refused, Relative, Relay, Seen, Sky, Switching, Transition};
+pub use framed::{Aligned, Blender, Blending, Builder, Event, FieldSky, Following, Framed, Ground, Look, Mark, Moving, Relative, Relay, Seen, Sky, Switching, Transition};
 pub use free::{FieldTorqueFree, Inertia, TorqueFree};
 pub use guidance::{Blend, Change, Dated, Duration, Guidance, Listener, Path, Turning};
 pub(crate) use guidance::{Course, Guide, World};
@@ -20,10 +20,22 @@ pub use sequence::{Failed, Sequence, Switch, Timeline};
 pub use table::Table;
 
 use crate::ellipsoid::Ellipsoid;
+use crate::errors::{Error, Hipparchus};
 use crate::lof::{from_axes, Lof};
 use crate::geodetic;
 use crate::math::gradient::{Real, Triple};
 use crate::math::{Convention, Rotation, Vector3};
+
+/// Two directions along one line, or one without a length, give no axes: Hipparchus fails at the vector that is across both.
+#[cold]
+pub(crate) fn no_axes() -> Error { Hipparchus::CannotNormalizeAZeroNormVector.into() }
+
+#[cold]
+pub(crate) fn no_body() -> Error { Error::refused("the law looks at a body, and there is no ephemeris") }
+
+/// Orekit has no message of its own for laws of which there are none.
+#[cold]
+pub(crate) fn no_law() -> Error { Error::unchecked("there are no laws to choose from") }
 
 /// How the satellite is oriented.
 #[derive(Clone, Copy, Debug, PartialEq)]

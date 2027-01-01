@@ -30,10 +30,11 @@ pub struct Relay<'d, T: Scalar> {
 pub struct Following<'s, T: Scalar> { law: RefCell<Framed>, sky: FieldSky<'s, T>, plain: Sky<'s>, relays: Vec<Relay<'s, T>> }
 
 impl<'s, T: Scalar> Following<'s, T> {
-    /// The law with the number `first` holds until something happens. The laws are asked with `sky`, and where a transition begins with `plain`. `None` if there is no such law.
-    pub fn new(laws: Vec<Framed>, first: usize, relays: Vec<Relay<'s, T>>, sky: FieldSky<'s, T>, plain: Sky<'s>) -> Option<Self> {
+    /// The law with the number `first` holds until something happens. The laws are asked with `sky`, and where a transition begins with `plain`. An error if there is no such law.
+    pub fn new(laws: Vec<Framed>, first: usize, relays: Vec<Relay<'s, T>>, sky: FieldSky<'s, T>, plain: Sky<'s>) -> Result<Self, Error> {
         let known = relays.iter().all(|r| r.laws.iter().all(|&k| k < laws.len()));
-        Some(Self { law: RefCell::new(Framed::Switching(Switching::new(laws, first, true).filter(|_| known)?)), sky, plain, relays })
+        if !known { return Err(crate::attitude::no_law()); }
+        Ok(Self { law: RefCell::new(Framed::Switching(Switching::new(laws, first, true)?)), sky, plain, relays })
     }
 
     fn change<R>(&self, act: impl FnOnce(&mut Switching) -> R) -> R {
@@ -74,7 +75,7 @@ impl<T: Scalar> FieldLaw<T> for Following<'_, T> {
                     let coasting = move |date: Epoch| { let dt = date.since(state.date); [crate::math::Vector3::combine([1.0, dt, 0.5 * dt * dt], [p, v, a]), crate::math::Vector3::combine([1.0, dt], [v, a]), a] };
                     turn(&Mover { frame: state.frame, path: coasting })
                 }
-            }.ok_or_else(|| Error::told("no attitude to turn to"))?;
+            }?;
         }
         Ok(relay.then)
     }

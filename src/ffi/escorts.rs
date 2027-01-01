@@ -92,7 +92,7 @@ pub unsafe extern "C" fn orekit_rs_escort_flight(ctx: &Context, flights: &mut Ve
         // nothing after a stop
         let past = if to >= from { date > flown.end.date } else { date < flown.end.date };
         if past { return None; }
-        let state = flight.at(date, &mut ResonanceCursor::default(), &|frame| frame.from_earth(&ctx.earth, date))?;
+        let state = flight.at(date, &mut ResonanceCursor::default(), &|frame| frame.from_earth(&ctx.earth, date)).ok()?;
         Target::of(&state.orbit, date)
     }).collect();
     unsafe { escorts.write(&all, &targets) };

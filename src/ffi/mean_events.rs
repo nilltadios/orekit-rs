@@ -77,7 +77,7 @@ pub unsafe extern "C" fn orekit_rs_propagate_mean_events(ctx: &Context, set: &Se
         match done {
             Ok(end) => (job.end, job.state) = end,
             Err(failure) => {
-                let since = match failure { Failure::NotANumber(t) | Failure::Unnoticed(t) | Failure::Event(t) => t, _ => 0.0 };
+                let since = match failure { Failure::NotANumber(t) | Failure::Unnoticed(t) | Failure::Event(t, _) => t, _ => 0.0 };
                 rows.push(event(0, job.start.shifted(since), -1));
                 job.state = [f64::NAN; 7];
                 row.fill([f64::NAN; 7]);

@@ -64,7 +64,7 @@ impl AttitudeSegment {
     pub fn stop(&self) -> Epoch { self.points[self.points.len() - 1].0 }
 
     /// The attitudes in between; `None` if there are too few of them.
-    pub fn table(&self) -> Option<Table> { Table::new(self.points.clone(), usize::try_from(self.samples).ok()?, self.conditions) }
+    pub fn table(&self) -> Option<Table> { Table::new(self.points.clone(), usize::try_from(self.samples).ok()?, self.conditions).ok() }
 }
 
 impl AttitudeFile {
@@ -96,6 +96,6 @@ impl AttitudeFile {
         for s in segments.iter().filter(started) { if found.is_none_or(|f| !last(f, s)) { found = Some(s); } }
         if found.is_none() { for s in segments { if found.is_none_or(|f| !last(s, f)) { found = Some(s); } } }
         let segment = found?;
-        Some((segment.frame, segment.table()?.at(date)?))
+        Some((segment.frame, segment.table()?.at(date).ok()?))
     }
 }

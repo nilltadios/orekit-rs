@@ -35,7 +35,7 @@ pub unsafe extern "C" fn orekit_rs_motion(what: i32, a: *const f64, b: *const f6
         2 => motion(a).after(motion(b).revert()).to_array().to_vec(),
         3 => motion(a).revert().to_array().to_vec(),
         4 => { let Some(m) = Motion::turning(state(read(a, 9)), state(read(b, 9))) else { return 1 }; m.to_array().to_vec() }
-        5 => { let Some(m) = Motion::aligning(both(a), both(b), t).filter(|m| !m.rotation.q0.is_nan()) else { return 1 }; m.to_array().to_vec() }
+        5 => { let Some(m) = Motion::aligning(both(a), both(b), t).ok().filter(|m| !m.rotation.q0.is_nan()) else { return 1 }; m.to_array().to_vec() }
         6 => { let s = motion(a).apply(state(read(b, 9))); flat([s.position, s.velocity, s.acceleration].map(|v| [v.x, v.y, v.z])) }
         7 => flat(motion(a).modified_rodrigues(t)),
         8 => { let v = read(a, 9); Motion::from_modified_rodrigues(std::array::from_fn(|i| std::array::from_fn(|j| v[3 * i + j]))).to_array().to_vec() }

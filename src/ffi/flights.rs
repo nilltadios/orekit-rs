@@ -108,12 +108,12 @@ impl EffectRow {
         let (state, before) = (self.state.read()?, self.before != 0);
         let impulse = || {
             let elements = if self.elements < 0 { None } else { Some(Variables::from_ids(self.elements, Anomaly::Mean as i32)?) };
-            Impulse::new(state.date, &state.orbit, elements, self.delta_v, self.isp).map(SmallEffect::Impulse)
+            Impulse::new(state.date, &state.orbit, elements, self.delta_v, self.isp).ok().map(SmallEffect::Impulse)
         };
         match self.kind {
             0 => impulse(),
-            1 => J2Effect::new(state.date, &state.orbit, &self.other.read()?.orbit, before, self.field).map(SmallEffect::Drift),
-            _ => impulse()?.drift(&state, before, self.field).map(SmallEffect::Drift),
+            1 => J2Effect::new(state.date, &state.orbit, &self.other.read()?.orbit, before, self.field).ok().map(SmallEffect::Drift),
+            _ => impulse()?.drift(&state, before, self.field).ok().map(SmallEffect::Drift),
         }
     }
 }

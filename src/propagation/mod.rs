@@ -307,6 +307,8 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, /// Takes the place of the force
     unasked: Option<&'a dyn Fn(Epoch, [f64; 6]) -> bool>, tried: bool,
     /// What came first.
     fault: Option<Fault>,
+    /// The first error of something that was asked on the way, such as a law.
+    reason: Option<Error>,
     /// Whether that will only happen at the state after the last one, for which what is beside the motion is still asked.
     foreseen: bool,
     /// The slope of the state that is shown next, for these laws, or at the latest event for engines, and the attitude at the latest event.
@@ -334,16 +336,16 @@ impl<'a, 'w> Motion<'a, 'w> {
         if forces.from_earth.is_some() && forces.seen.is_none() { return Err(Failure::Frame("the Earth attracts itself")); }
         let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
         let mut motion = Self { forces, free: None, variables, start, forward, end: if forward { f64::INFINITY } else { f64::NEG_INFINITY }, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, underivable: false, blind: false, margins: NO_MARGINS, lowest: f64::INFINITY, ends: None, cut: false,
-            guide: None, scene: laws.map(|l| l.1), guided_from: usize::MAX, aside: None, unasked: None, tried: false, fault: None, foreseen: false, slope: [0.0; 7], met: Rotation::IDENTITY };
+            guide: None, scene: laws.map(|l| l.1), guided_from: usize::MAX, aside: None, unasked: None, tried: false, fault: None, reason: None, foreseen: false, slope: [0.0; 7], met: Rotation::IDENTITY };
         if let Some(more) = forces.more {
             motion.more = more.events();
-            motion.watchers = more.watching().map_err(|_| Failure::Singular)?;
-            if let Some(seen) = forces.seen { for w in motion.watchers.iter_mut().flatten() { w.within(seen, orbits).map_err(|_| Failure::Singular)?; } }
+            motion.watchers = more.watching().map_err(unwatched)?;
+            if let Some(seen) = forces.seen { for w in motion.watchers.iter_mut().flatten() { w.within(seen, orbits).map_err(unwatched)?; } }
             motion.burns |= more.burns();
         }
         if let Some((plan, scene)) = laws {
             motion.guided_from = Problem::events(&motion).len();
-            motion.guide = Some(Guide::new(plan, scene, forces.more.and_then(More::sky), forces.seen.filter(|_| !orbits), forces.mu, start, forward).ok_or(Failure::Singular)?);
+            motion.guide = Some(Guide::new(plan, scene, forces.more.and_then(More::sky), forces.seen.filter(|_| !orbits), forces.mu, start, forward)?);
         }
         if motion.guide.is_none() && forces.maneuvers.is_some_and(Maneuvers::follow_the_satellite) { return Err(Failure::NoAttitude); }
         Ok(motion)
@@ -352,7 +354,7 @@ impl<'a, 'w> Motion<'a, 'w> {
     /// Lets a law turn the satellite for impulses alone.
     fn turned_by(&mut self, (plan, scene): (&'a Guidance, &'a Scene<'a>)) -> Result<(), Failure> {
         self.scene = Some(scene);
-        self.aside = Some(Guide::new(plan, scene, self.forces.more.and_then(More::sky), self.forces.seen.filter(|_| self.free.is_some()), self.forces.mu, self.start, self.forward).ok_or(Failure::Singular)?);
+        self.aside = Some(Guide::new(plan, scene, self.forces.more.and_then(More::sky), self.forces.seen.filter(|_| self.free.is_some()), self.forces.mu, self.start, self.forward)?);
         Ok(())
     }
     /// Tells when it is to end, which only matters where an event leads to a state beyond that.
@@ -396,6 +398,7 @@ impl<'a, 'w> Motion<'a, 'w> {
     fn lost(&self) -> bool { self.left_range || self.guide.as_ref().is_some_and(|g| g.watching.broken()) || self.watchers.iter().flatten().any(Watching::broken) || self.watching.as_ref().is_some_and(|w| w.broken()) }
     /// Why, if somebody looks: there is no state, or there is one and only a force or one of its detectors has no value there.
     fn why(&self) -> Failure {
+        if let (false, Some(reason)) = (self.underivable, &self.reason) { return Failure::Because(reason.clone()); }
         match self.fault {
             _ if self.underivable => Failure::NoDerivatives,
             Some(Fault::State) => Failure::Singular,
@@ -403,37 +406,51 @@ impl<'a, 'w> Motion<'a, 'w> {
             _ => Failure::NoForce,
         }
     }
+    /// Nothing can go on, for a reason that is known.
+    #[cold]
+    fn leaves(&mut self, why: Error) { self.left_range = true; self.reason.get_or_insert(why); }
     fn ends(&mut self, fault: Fault) { self.left_range = true; if self.fault != Some(Fault::Force) { self.fault = Some(fault); } }
 }
+
+#[cold]
+fn unwatched<E>(_: E) -> Failure { Failure::Because(Error::refused("a detector does not work with this propagation")) }
+
+/// The error for a mass that is used up.
+#[cold]
+pub(crate) fn no_mass(mass: f64) -> Error { Error::new(Orekit::NotPositiveSpacecraftMass, [mass.into()]) }
 
 /// Speeds from about here on have products that are infinite, and then a law that no force asks can fail at numbers too.
 const IMMENSE: f64 = 1e60;
 
 impl<'a> Motion<'a, '_> {
     /// The same as a reason to give no result.
-    fn failure(&self) -> Option<Failure> { if self.underivable { Some(Failure::NoDerivatives) } else if self.lost() { Some(Failure::Singular) } else { None } }
+    fn failure(&self) -> Option<Failure> { if self.underivable { Some(Failure::NoDerivatives) } else if self.lost() { Some(self.why()) } else { None } }
     /// Whether engines have detectors that start and stop them.
     fn has_watchers(&self) -> bool { self.watchers.iter().any(Option::is_some) }
 
     /// The state as an orbit, whose elements change at these rates, or else as if only the central body acted.
-    fn orbit(&self, y: &State, slope: Option<&State>) -> Option<Orbit> {
+    fn orbit(&mut self, y: &State, slope: Option<&State>) -> Option<Orbit> {
         let (first, mu) = (|y: &State| std::array::from_fn(|i| y[i]), self.forces.mu);
-        match slope { Some(slope) => Orbit::with_rates(self.variables, first(y), first(slope), mu).ok(), None => Orbit::new(self.variables, first(y), mu).ok() }
+        let orbit = match slope { Some(slope) => Orbit::with_rates(self.variables, first(y), first(slope), mu), None => Orbit::new(self.variables, first(y), mu) };
+        match orbit { Ok(orbit) => Some(orbit), Err(why) => { self.reason.get_or_insert(why); None } }
     }
     /// Lets the laws that guide the satellite, if there are any, look at a state.
-    fn guided<T>(&mut self, y: &State, slope: Option<&State>, look: impl FnOnce(&mut Guide<'a>, &Course, &mut World) -> Option<T>) -> Option<T> {
+    fn guided<T>(&mut self, y: &State, slope: Option<&State>, look: impl FnOnce(&mut Guide<'a>, &Course, &mut World) -> Result<T, Error>) -> Option<T> {
         let course = if self.free.is_some() {
             Course::Straight(attitude::State { position: Vector3::new(y[0], y[1], y[2]), velocity: Vector3::new(y[3], y[4], y[5]), acceleration: slope.map_or(Vector3::ZERO, |s| Vector3::new(s[3], s[4], s[5])) })
         } else { Course::Orbit(self.orbit(y, slope)?) };
-        self.guided_on(&course, look)
+        match self.guided_on(&course, look)? {
+            Ok(seen) => Some(seen),
+            Err(why) => { self.reason.get_or_insert(why); None }
+        }
     }
-    fn guided_on<T>(&mut self, course: &Course, look: impl FnOnce(&mut Guide<'a>, &Course, &mut World) -> Option<T>) -> Option<T> {
+    fn guided_on<T>(&mut self, course: &Course, look: impl FnOnce(&mut Guide<'a>, &Course, &mut World) -> Result<T, Error>) -> Option<Result<T, Error>> {
         let (forces, work, scene) = (self.forces, &mut self.work, self.scene?);
-        look(self.guide.as_mut()?, course, &mut World { earth: &mut |date| forces.to_earth_fixed(scene.earth, date, work), ephemeris: scene.ephemeris })
+        Some(look(self.guide.as_mut()?, course, &mut World { earth: &mut |date| forces.to_earth_fixed(scene.earth, date, work), ephemeris: scene.ephemeris }))
     }
     /// Whether the law gives an attitude also to elements that are no numbers.
     fn turns_nowhere(&mut self, date: Epoch, y: &State) -> bool {
-        self.guided_on(&Course::Orbit(Orbit::unseen(self.variables, std::array::from_fn(|i| y[i]), self.forces.mu)), |guide, orbit, world| guide.rotation(date, orbit, world)).is_some()
+        self.guided_on(&Course::Orbit(Orbit::unseen(self.variables, std::array::from_fn(|i| y[i]), self.forces.mu)), |guide, orbit, world| guide.rotation(date, orbit, world)).is_some_and(|q| q.is_ok())
     }
     /// Whether there is no orbit with these elements, which some of them can tell even if others are no numbers.
     fn refused(&self, y: &State) -> bool { self.free.is_none() && Orbit::new(self.variables, std::array::from_fn(|i| y[i]), self.forces.mu).ok().is_none() }
@@ -452,7 +469,7 @@ impl<'a> Motion<'a, '_> {
             Ok(k) => self.watching.as_ref().is_none_or(|w| w.frozen(k)),
             Err(event) => self.plane(event).is_some() || match self.source(event) { Source::More(_, i, k) => self.watchers[i].as_ref().is_none_or(|w| w.frozen(k)), _ => true },
         };
-        let Some(q) = self.guided(y, Some(&slope), |guide, orbit, world| if frozen { guide.rotation(date, orbit, world) } else { Some(guide.motion(date, orbit, world)?.rotation) }) else { return false };
+        let Some(q) = self.guided(y, Some(&slope), |guide, orbit, world| if frozen { guide.rotation(date, orbit, world) } else { Ok(guide.motion(date, orbit, world)?.rotation) }) else { return false };
         for w in self.watching.iter_mut().map(|w| &mut **w).chain(self.watchers.iter_mut().flatten()) { w.turned = Some(q); }
         true
     }
@@ -492,7 +509,7 @@ impl<'a> Motion<'a, '_> {
         // what was wrong first counts
         if self.left_range { return [f64::NAN; 7]; }
         let date = self.start.shifted(t);
-        if self.burns && y[6] <= 0.0 { self.ends(Fault::State); return [f64::NAN; 7]; }
+        if self.burns && y[6] <= 0.0 { self.reason.get_or_insert_with(|| no_mass(y[6])); self.ends(Fault::State); return [f64::NAN; 7]; }
         // nearly always all numbers are ordinary ones, which a single look tells
         let odd = !y.iter().fold(true, |ordinary, y| ordinary & (y.abs() < IMMENSE));
         let none = odd && y.iter().any(|y| y.is_nan());
@@ -533,7 +550,7 @@ impl<'a> Motion<'a, '_> {
 
     fn element_rates(&mut self, date: Epoch, y: &State, along: &mut impl Along) -> State {
         self.margins = self.margins_with(y);
-        let Ok(at) = self.variables.response(y, self.forces.mu) else { self.left_range = true; return [f64::NAN; 7] };
+        let at = match self.variables.response(y, self.forces.mu) { Ok(at) => at, Err(why) => { self.leaves(why); return [f64::NAN; 7] } };
         let (p, v) = (at.position, at.velocity);
         self.passes(p.x, p.y, p.z);
         let rates = Rates { partials: &at.partials, sum: [0.0; 6] };
@@ -581,7 +598,7 @@ impl Problem<7> for Motion<'_, '_> {
         let source = self.source(event);
         if let Source::Burn(m, i) = source { return m.burn_switch(i, date); }
         if let Some((w, k, y, a)) = self.watcher(&source, y) { return y.map_or(f64::NAN, |y| w.switch(k, t, &y, a)); }
-        let Ok(y) = self.variables.to_cartesian(y, self.forces.mu) else { self.left_range = true; return f64::NAN };
+        let y = match self.variables.to_cartesian(y, self.forces.mu) { Ok(y) => y, Err(why) => { self.leaves(why); return f64::NAN } };
         if let Source::Impulse(m, i) = source { return m.impulse_switch(i, date, &y); }
         if let Source::More(more, i, k) = source {
             let force = &more.forces[i];
@@ -633,7 +650,7 @@ impl Problem<7> for Motion<'_, '_> {
             let response = self.guided(y, Some(&slope), |guide, orbit, world| {
                 let attitude = guide.motion(date, orbit, world)?;
                 let action = match turning { Some(k) => Some(guide.respond(k, event.t, date, orbit, y[6], attitude, event.increasing, world)?), None => None };
-                Some((attitude.rotation, action))
+                Ok((attitude.rotation, action))
             });
             // Orekit has the whole attitude there
             let Some((met, response)) = response else { self.ends(Fault::Force); return Action::Stop };
@@ -669,7 +686,7 @@ impl Problem<7> for Motion<'_, '_> {
                     let slope = self.slope;
                     match self.guided(y, Some(&slope), |guide, course, world| Some(guide.for_impulse(i, date, course, world))) {
                         Some(None) => {}
-                        Some(Some(Some(q))) => self.met = q,
+                        Some(Some(Ok(q))) => self.met = q,
                         _ => { self.left_range = true; return (event.t, [f64::NAN; 7]); }
                     }
                 }
@@ -760,12 +777,12 @@ impl<'a> Motion<'a, '_> {
     fn switch_law(&mut self, k: usize, date: Epoch, y: &State) -> Option<f64> {
         let (at, a) = self.cartesian(y)?;
         let (slope, attitude) = (self.slope, self.turn_law(k, date, y)?);
-        self.guided(y, Some(&slope), |guide, orbit, _| Some(guide.switch(k, date, &at, a, orbit, attitude)))
+        self.guided(y, Some(&slope), |guide, orbit, _| Ok(guide.switch(k, date, &at, a, orbit, attitude)))
     }
     /// The attitude that such an event is shown.
     fn turn_law(&mut self, k: usize, date: Epoch, y: &State) -> Option<attitude::Motion> {
         let slope = self.slope;
-        self.guided(y, Some(&slope), |guide, orbit, world| if guide.frozen(k) { Some(attitude::Motion::still(guide.rotation(date, orbit, world)?)) } else { guide.motion(date, orbit, world) })
+        self.guided(y, Some(&slope), |guide, orbit, world| if guide.frozen(k) { Ok(attitude::Motion::still(guide.rotation(date, orbit, world)?)) } else { guide.motion(date, orbit, world) })
     }
     /// Turns the satellite for any event; false if there is no attitude.
     fn turn_any(&mut self, event: usize, date: Epoch, y: &State) -> bool {
@@ -802,9 +819,9 @@ impl<'a> Motion<'a, '_> {
     }
     /// What detectors see of a state: its Cartesian form and the semi-major axis if that is integrated.
     fn cartesian(&mut self, y: &State) -> Option<(State, Option<f64>)> {
-        let cartesian = if y[6] <= 0.0 { None } else { self.variables.to_cartesian(y, self.forces.mu).ok() };
-        self.left_range |= cartesian.is_none();
-        Some((cartesian?, (self.variables != Variables::Cartesian).then_some(y[0])))
+        let cartesian = if y[6] <= 0.0 { Err(no_mass(y[6])) } else { self.variables.to_cartesian(y, self.forces.mu) };
+        let cartesian = match cartesian { Ok(y) => y, Err(why) => { self.leaves(why); return None } };
+        Some((cartesian, (self.variables != Variables::Cartesian).then_some(y[0])))
     }
     fn seen(&mut self, y: &State) -> Option<(&mut Watching<'a>, State, Option<f64>)> {
         let (y, a) = self.cartesian(y)?;
@@ -872,8 +889,8 @@ fn run<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &S
     (motion.recording, motion.ends) = (recording, ends.is_some().then(Vec::new));
     motion.begin(state);
     let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, output);
-    if motion.lost() { return Err(Failure::Singular); }
-    if let Ok(o) = &outcome { motion.tell_end(end, o).ok_or(Failure::Singular)?; }
+    if motion.lost() { return Err(motion.why()); }
+    if let Ok(o) = &outcome { if motion.tell_end(end, o).is_none() { return Err(motion.why()); } }
     let Motion { watching, recording, ends: finished, .. } = motion;
     if let (Ok(o), Some(w)) = (&outcome, watching) { w.end(o.t); }
     if let (Ok(o), Some(ends)) = (&outcome, ends) {

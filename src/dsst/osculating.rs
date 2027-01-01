@@ -29,9 +29,9 @@ impl Orbit {
     }
 
     /// The elements of an orbit; `None` if it has none.
-    pub fn of(orbit: &crate::orbits::Orbit) -> Option<Self> {
-        let orbit = orbit.convert(Variables::Equinoctial(Anomaly::Mean)).ok()?;
-        Some(Self(Equinoctial::new(orbit.values, orbit.variables.angle()?)))
+    pub fn of(orbit: &crate::orbits::Orbit) -> Result<Self, Error> {
+        let orbit = orbit.convert(Variables::Equinoctial(Anomaly::Mean))?;
+        Ok(Self(Equinoctial::new(orbit.values, orbit.variables.angle().unwrap_or(Anomaly::Mean))))
     }
 
     fn longitude(&self, kind: Anomaly) -> f64 { Equinoctial::convert(self.0.kind, self.0.longitude, self.0.ex, self.0.ey, kind) }

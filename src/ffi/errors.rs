@@ -1,17 +1,35 @@
 //! The errors and their texts, for the C interface. A function that fails keeps its error here with `keep`, and Java asks for it afterwards on the same thread.
+use super::ccsds::Text;
 use super::gnss_files::give;
 use super::{slice, Context};
 use crate::errors::{Error, Hipparchus, Language, Message, Orekit, Part};
 use crate::time::{Epoch, TimeOffset, Utc};
 use std::cell::RefCell;
 
-thread_local! { static LAST: RefCell<Option<Error>> = const { RefCell::new(None) }; }
+thread_local! {
+    static LAST: RefCell<Option<Error>> = const { RefCell::new(None) };
+    static NOTED: RefCell<Vec<(usize, Error)>> = const { RefCell::new(Vec::new()) };
+}
 
 /// Keeps an error for `orekit_rs_last_error`.
 pub(super) fn keep(error: impl Into<Error>) { LAST.set(Some(error.into())); }
 
 /// What was made, or null after an error, which is kept.
 pub(super) fn made<T>(read: Result<T, Error>) -> *mut T { read.map_or_else(|e| { keep(e); std::ptr::null_mut() }, |t| Box::into_raw(Box::new(t))) }
+
+/// Keeps one of several errors of a call for `orekit_rs_noted`, with its place in the answer.
+pub(super) fn note(place: usize, error: impl Into<Error>) { NOTED.with_borrow_mut(|all| all.push((place, error.into()))); }
+
+/// Forgets those of an earlier call.
+pub(super) fn forget() { NOTED.with_borrow_mut(Vec::clear); }
+
+/// The errors that the last call on this thread noted, which are forgotten then: a line for each with its place, a bar and what `line` gives. Dates are in UTC with a context. The text is freed with
+/// the functions for texts of `orekit_rs_calendar`.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_noted(ctx: Option<&Context>) -> *mut Text {
+    let all = NOTED.take();
+    Box::into_raw(Box::new(Ok(all.into_iter().map(|(place, error)| format!("{place}|{}\n", line(error, ctx.map(|c| &c.earth.utc)))).collect())))
+}
 
 /// The text of an error, which is kept for `orekit_rs_last_error`.
 pub(super) fn said(error: Error) -> String {

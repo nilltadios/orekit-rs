@@ -2,6 +2,7 @@
 use super::central;
 use crate::ccsds::Motion;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::frames::dual::Timed;
 use crate::frames::Spin;
 use crate::geodetic;
@@ -79,23 +80,23 @@ impl Motion {
         }
     }
 
-    /// The motion that takes the directions `u` to the directions `v`, all moving. `None` if no rate and acceleration do.
-    pub fn aligning(u: [State; 2], v: [State; 2], tolerance: f64) -> Option<Self> {
+    /// The motion that takes the directions `u` to the directions `v`, all moving. An error if no rate and acceleration do.
+    pub fn aligning(u: [State; 2], v: [State; 2], tolerance: f64) -> Result<Self, Error> {
         let rotation = Rotation::aligning(u.map(|u| u.position), v.map(|v| v.position));
         let axes = v.map(|v| v.position);
         let rate = turning(axes, from_fn(|i| rotation.apply(u[i].velocity) - v[i].velocity), tolerance)?;
         let acceleration = turning(axes, from_fn(|i| Vector3::combine([1.0, -2.0, -1.0, -1.0],
             [rotation.apply(u[i].acceleration), rate.cross(v[i].velocity), rate.cross(rate.cross(v[i].position)), v[i].acceleration])), tolerance)?;
-        Some(Self { rotation, rate, acceleration })
+        Ok(Self { rotation, rate, acceleration })
     }
 }
 
 /// The vector whose cross products with `v` are `c`.
-fn turning(v: [Vector3; 2], c: [Vector3; 2], tolerance: f64) -> Option<Vector3> {
+fn turning(v: [Vector3; 2], c: [Vector3; 2], tolerance: f64) -> Result<Vector3, Error> {
     let squares = v.map(Vector3::norm_sq);
     let sizes = squares.map(f64::sqrt);
     // Orekit goes on with directions that are not numbers
-    if sizes.iter().any(|s| s.is_nan()) { return Some(Vector3::new(f64::NAN, f64::NAN, f64::NAN)); }
+    if sizes.iter().any(|s| s.is_nan()) { return Ok(Vector3::new(f64::NAN, f64::NAN, f64::NAN)); }
     let threshold = tolerance * f64::max(sizes[0], sizes[1]);
     let [a, b] = v;
     let mut columns = [[0.0, -a.z, a.y, 0.0, -b.z, b.y], [a.z, 0.0, -a.x, b.z, 0.0, -b.x], [-a.y, a.x, 0.0, -b.y, b.x, 0.0]];
@@ -104,13 +105,21 @@ fn turning(v: [Vector3; 2], c: [Vector3; 2], tolerance: f64) -> Option<Vector3> 
         Vector3::new(found[0], found[1], found[2])
     } else {
         let wanted = c.map(Vector3::norm);
-        if wanted.iter().all(|&n| n <= threshold) { return Some(Vector3::ZERO); }
-        if (0..2).any(|i| sizes[i] <= threshold && wanted[i] >= threshold) { return None; }
-        if !(a.cross(b).norm() <= threshold && squares[0] > threshold) { return None; }
+        if wanted.iter().all(|&n| n <= threshold) { return Ok(Vector3::ZERO); }
+        if (0..2).any(|i| sizes[i] <= threshold && wanted[i] >= threshold) { return Err(too_large(wanted[usize::from(!(sizes[0] <= threshold && wanted[0] >= threshold))])); }
+        if !(a.cross(b).norm() <= threshold && squares[0] > threshold) { return Err(Hipparchus::SingularMatrix.into()); }
         a.cross(c[0]).scale(1.0 / squares[0])
     };
-    if (0..2).any(|i| found.cross(v[i]).distance(c[i]) > threshold) { None } else { Some(found) }
+    for i in 0..2 {
+        let off = found.cross(v[i]).distance(c[i]);
+        if off > threshold { return Err(too_large(off)); }
+    }
+    Ok(found)
 }
+
+/// Something that had to be zero.
+#[cold]
+fn too_large(size: f64) -> Error { Error::new(Hipparchus::NumberTooLarge, [size.into(), 0.into()]) }
 
 /// A point of the Earth, or one that depends on where the satellite is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -124,26 +133,26 @@ pub enum Target {
 }
 
 impl Target {
-    /// The rotation to Z towards the target and the velocity in the XZ plane, computed alone; `None` for a satellite at the target. `to_earth` leads to the Earth-fixed frame.
-    pub(super) fn pointing(&self, p: Vector3, v: Vector3, to_earth: Rotation) -> Option<Rotation> {
+    /// The rotation to Z towards the target and the velocity in the XZ plane, computed alone; an error for a satellite at the target. `to_earth` leads to the Earth-fixed frame.
+    pub(super) fn pointing(&self, p: Vector3, v: Vector3, to_earth: Rotation) -> Result<Rotation, Error> {
         let target = to_earth.apply_inverse(match self {
             Self::Point(target) => *target,
             Self::Centre(e) => central(e, to_earth.apply(p)),
             Self::Nadir(e) => e.below(to_earth.apply(p)),
         });
-        if (target - p).norm() == 0.0 { return None; }
+        if (target - p).norm() == 0.0 { return Err(Orekit::SatelliteCollidedWithTarget.into()); }
         let sight = (target - p).normalize();
         let side = sight.cross(v);
-        Some(super::pointing(target, p, v)).filter(|q| !q.q0.is_nan() || side.norm() != 0.0 && span([sight, side.normalize()]))
+        Some(super::pointing(target, p, v)).filter(|q| !q.q0.is_nan() || side.norm() != 0.0 && span([sight, side.normalize()])).ok_or_else(super::no_axes)
     }
 
     /// Where the target of a satellite is, in the inertial frame. `earth` leads to the Earth-fixed frame.
-    pub fn state(&self, satellite: State, earth: Spin) -> Option<State> {
+    pub fn state(&self, satellite: State, earth: Spin) -> Result<State, Error> {
         let turning = Motion::uniform(earth.rotation, earth.rate);
-        Some(match self {
+        Ok(match self {
             Self::Point(p) => turning.revert().apply(State::fixed(*p)),
             Self::Centre(e) => turning.revert().apply(towards_centre(e, turning.apply(satellite))),
-            Self::Nadir(_) if satellite.acceleration == Vector3::ZERO => return None,
+            Self::Nadir(_) if satellite.acceleration == Vector3::ZERO => return Err(Error::refused("the point below moves in a way that is only known for a satellite with an acceleration")),
             Self::Nadir(e) => {
                 let q = earth_quaternion(earth);
                 apply(revert(q), geodetic::moving_below(e, apply(q, satellite.numbers()))).into()
@@ -156,9 +165,9 @@ impl Target {
 pub fn sight_shifts() -> [TimeOffset; 3] { [TimeOffset::new(-1, 900_000_000_000_000_000), TimeOffset::new(0, 0), TimeOffset::new(0, 100_000_000_000_000_000)] }
 
 /// Where an axis of the satellite, `direction`, meets the ellipsoid (`LofOffsetPointing`), in the inertial frame. Everything is given for
-/// 0.1 s earlier, for the date itself and for 0.1 s later: the position, the rotation to the satellite and the Earth. `None` if it
+/// 0.1 s earlier, for the date itself and for 0.1 s later: the position, the rotation to the satellite and the Earth. An error if it
 /// looks past the Earth.
-pub fn seen(ellipsoid: &Ellipsoid, direction: Vector3, positions: [Vector3; 3], rotations: [Rotation; 3], earth: [Spin; 3]) -> Option<State> {
+pub fn seen(ellipsoid: &Ellipsoid, direction: Vector3, positions: [Vector3; 3], rotations: [Rotation; 3], earth: [Spin; 3]) -> Result<State, Error> {
     let mut table = Hermite::<3, 3>::new();
     for (i, dt) in sight_shifts().map(TimeOffset::to_f64).into_iter().enumerate() {
         let from = -rotations[i].apply(-positions[i]);
@@ -166,18 +175,18 @@ pub fn seen(ellipsoid: &Ellipsoid, direction: Vector3, positions: [Vector3; 3], 
         let p = meets(ellipsoid, turn.apply(direction), turn.apply(from))?;
         table.add(dt, &[[p.x, p.y, p.z]]);
     }
-    Some(Motion::uniform(earth[1].rotation, earth[1].rate).revert().apply(middle(&table)))
+    Ok(Motion::uniform(earth[1].rotation, earth[1].rate).revert().apply(middle(&table)))
 }
 
-/// The point of the ellipsoid that is seen in a direction, all in its frame. `None` if there is none.
-pub(super) fn meets(ellipsoid: &Ellipsoid, sight: Vector3, from: Vector3) -> Option<Vector3> {
+/// The point of the ellipsoid that is seen in a direction, all in its frame. An error if there is none.
+pub(super) fn meets(ellipsoid: &Ellipsoid, sight: Vector3, from: Vector3) -> Result<Vector3, Error> {
     let along = Vector3::combine([1.0, Ellipsoid::WGS84.radius], [from, sight]) - from;
     let size = along.norm_sq();
-    let p = ellipsoid.crossing(Vector3::combine([1.0, -from.dot(along) / size], [from, along]), along.scale(1.0 / size.sqrt()), from)?;
+    let p = ellipsoid.crossing(Vector3::combine([1.0, -from.dot(along) / size], [from, along]), along.scale(1.0 / size.sqrt()), from).ok_or(Orekit::AttitudePointingLawDoesNotPointToGround)?;
     let g = 1.0 - ellipsoid.flattening;
     let place = Geodetic::normalized(atan2(p.z, g * g * (p.x * p.x + p.y * p.y).sqrt()), atan2(p.y, p.x), 0.0);
     let p = ellipsoid.position(&place);
-    if (p - from).dot(sight) < 0.0 { None } else { Some(p) }
+    if (p - from).dot(sight) < 0.0 { Err(Orekit::AttitudePointingLawDoesNotPointToGround.into()) } else { Ok(p) }
 }
 
 /// How something moves at the date zero of a table of its positions.
@@ -205,10 +214,10 @@ const Y: State = State::fixed(Vector3::PLUS_J);
 const Z: State = State::fixed(Vector3::PLUS_K);
 
 /// Z towards a target, with the velocity of the satellite in the XZ plane.
-pub fn facing(satellite: State, target: State) -> Option<Motion> {
+pub fn facing(satellite: State, target: State) -> Result<Motion, Error> {
     let State { position: p, velocity: v, acceleration: a } = satellite;
     let sight = satellite.to(target);
-    if sight.position.norm() == 0.0 { return None; }
+    if sight.position.norm() == 0.0 { return Err(Orekit::SatelliteCollidedWithTarget.into()); }
     let r2 = p.norm_sq();
     let jerk = Vector3::combine([-3.0 * p.dot(v) / r2, -a.norm() / r2.sqrt()], [a, v]);
     let normal = sight.cross(State { position: v, velocity: a, acceleration: jerk }).normalize();
@@ -217,14 +226,14 @@ pub fn facing(satellite: State, target: State) -> Option<Motion> {
 
 /// The same with the velocity of the target relative to the ground in the XZ plane, so that images are not skewed. For a
 /// target that stays where it is, rounding alone decides how the satellite turns about Z, as in Orekit.
-pub fn compensated(satellite: State, target: State, earth: Spin) -> Option<Motion> {
+pub fn compensated(satellite: State, target: State, earth: Spin) -> Result<Motion, Error> {
     let from_earth = Motion::uniform(earth.rotation, earth.rate).revert();
     let sliding = from_earth.revert().apply(target);
     over_ground(satellite.to(target), sliding, from_earth)
 }
 
 /// The same for the way from the satellite to the target, the motion of the latter on the ground, and the turn from there.
-pub(super) fn over_ground(sight: State, sliding: State, from_earth: Motion) -> Option<Motion> {
+pub(super) fn over_ground(sight: State, sliding: State, from_earth: Motion) -> Result<Motion, Error> {
     let v = from_earth.rotation.apply(sliding.velocity);
     let a = Vector3::combine([1.0, -1.0], [from_earth.rotation.apply(sliding.acceleration), from_earth.rate.cross(v)]);
     let normal = sight.cross(State { position: v, velocity: a, acceleration: Vector3::ZERO }).normalize();
@@ -232,10 +241,10 @@ pub(super) fn over_ground(sight: State, sliding: State, from_earth: Motion) -> O
 }
 
 /// Turns the attitude `base` about Z until the Sun is in the plane of Z and `phasing`, a direction of the satellite.
-pub fn steered(base: Motion, satellite: State, sun: State, phasing: Vector3) -> Option<Motion> {
+pub fn steered(base: Motion, satellite: State, sun: State, phasing: Vector3) -> Result<Motion, Error> {
     let normal = Z.cross(base.apply(satellite.to(sun)));
     let phasing = State::fixed(Vector3::PLUS_K.cross(phasing).normalize());
-    Some(Motion::aligning([Z, normal.normalize()], [Z, phasing], TOLERANCE)?.after(base))
+    Ok(Motion::aligning([Z, normal.normalize()], [Z, phasing], TOLERANCE)?.after(base))
 }
 
 /// The direction `pointing` of the satellite towards a body, and `phasing` as close as possible to the inertial direction `sky`.
@@ -269,21 +278,21 @@ impl Direction {
     pub const ALL: [Self; 7] = [Self::Sun, Self::Earth, Self::Nadir, Self::North, Self::East, Self::Velocity, Self::Momentum];
 
     /// The direction at one date, computed alone. Orekit fails for one without a length.
-    pub(super) fn now(self, p: Vector3, v: Vector3, sun: Vector3, ellipsoid: &Ellipsoid, to_earth: Rotation) -> Option<Vector3> {
+    pub(super) fn now(self, p: Vector3, v: Vector3, sun: Vector3, ellipsoid: &Ellipsoid, to_earth: Rotation) -> Result<Vector3, Error> {
         self.at_once(p, v, || sun, |axis| to_earth.apply_inverse(axis(&ellipsoid.geodetic(to_earth.apply(p)))))
     }
 
     /// The same, given how to find the Sun and an axis at the place on the ground below.
-    pub(super) fn at_once(self, p: Vector3, v: Vector3, sun: impl FnOnce() -> Vector3, ground: impl FnOnce(fn(&Geodetic) -> Vector3) -> Vector3) -> Option<Vector3> {
-        let along = |v: Vector3| (v.norm() != 0.0).then(|| v.normalize());
+    pub(super) fn at_once(self, p: Vector3, v: Vector3, sun: impl FnOnce() -> Vector3, ground: impl FnOnce(fn(&Geodetic) -> Vector3) -> Vector3) -> Result<Vector3, Error> {
+        let along = |v: Vector3| if v.norm() == 0.0 { Err(super::no_axes()) } else { Ok(v.normalize()) };
         match self {
             Self::Sun => along(sun() - p),
             Self::Earth => along(-p),
             Self::Velocity => along(v),
             Self::Momentum => along(p.cross(v)),
-            Self::Nadir => Some(ground(|g| -g.zenith())),
-            Self::North => Some(ground(Geodetic::north)),
-            Self::East => Some(ground(Geodetic::east)),
+            Self::Nadir => Ok(ground(|g| -g.zenith())),
+            Self::North => Ok(ground(Geodetic::north)),
+            Self::East => Ok(ground(Geodetic::east)),
         }
     }
 

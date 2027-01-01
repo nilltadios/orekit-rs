@@ -51,13 +51,13 @@ impl<'a> Integrated<'a, Averaging<'a>> {
 const ELEMENTS: Variables = Variables::Equinoctial(Anomaly::Mean);
 
 impl<'a> Dynamics<'a> for Averaging<'a> {
-    fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or_else(|| Orekit::UndefinedOrbit.into()) }
+    fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or_else(|| Error::from(Orekit::UndefinedOrbit)) }
     fn variables(&self) -> Option<Variables> { Some(ELEMENTS) }
 
     fn begins(&mut self, from: &State, whole: bool) {
         // Orekit looks for the numbers when it has the mean elements, for which it asks the forces if it was given osculating ones
         if !whole && self.given == Kind::Mean { return; }
-        let Some(first) = from.orbit().and_then(Orbit::of) else { return };
+        let Some(Ok(first)) = from.orbit().map(Orbit::of) else { return };
         let mut equations = taken(&self.equations);
         self.make(&mut equations, from.date, &first, from.mass);
         put(&self.equations, equations);
@@ -67,7 +67,7 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
     fn looks(&mut self, from: &State) -> Result<(), Error> {
         if self.given == Kind::Mean { return Ok(()); }
         let orbit = from.orbit().ok_or(Orekit::UndefinedOrbit)?;
-        let first = Orbit::of(orbit).ok_or(Orekit::UndefinedOrbit)?;
+        let first = Orbit::of(orbit)?;
         let mut equations = taken(&self.equations);
         let mean = averaged(self.make(&mut equations, from.date, &first, from.mass), from.date, orbit, from.mass);
         put(&self.equations, equations);
@@ -80,8 +80,8 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
     }
 
     /// By equinoctial elements, which never keep a satellite exactly above a pole. Mean ones that are still to be found are not far from the osculating ones.
-    fn first(&self, from: &State) -> Option<Path> {
-        from.orbit().and_then(Orbit::of).and_then(|o| path(Some((ELEMENTS, self.forces.mu)), &o.state(from.mass), None)).or_else(|| from.path.without_rates())
+    fn first(&self, from: &State) -> Result<Path, Error> {
+        from.orbit().ok_or_else(|| Error::from(Orekit::UndefinedOrbit)).and_then(Orbit::of).and_then(|o| path(Some((ELEMENTS, self.forces.mu)), &o.state(from.mass), None)).or_else(|_| from.path.without_rates())
     }
 
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {
@@ -126,8 +126,8 @@ impl Averagely<'_> {
     /// The elements as the orbit itself gives them, whatever its variables.
     fn mean(state: &State) -> Result<dsst::State, Error> {
         let orbit = state.orbit().ok_or(Orekit::UndefinedOrbit)?;
-        let [a, ex, ey, hx, hy, _, mass] = Orbit::of(orbit).ok_or(Orekit::UndefinedOrbit)?.state(state.mass);
-        Ok([a, ex, ey, hx, hy, orbit.mean_longitude().ok().ok_or(Orekit::UndefinedOrbit)?, mass])
+        let [a, ex, ey, hx, hy, _, mass] = Orbit::of(orbit)?.state(state.mass);
+        Ok([a, ex, ey, hx, hy, orbit.mean_longitude()?, mass])
     }
 }
 
@@ -137,7 +137,7 @@ impl Harvester for Averagely<'_> {
 
     fn renew(&mut self, mean: &State) -> Result<(), Error> {
         if !self.osculating { return Ok(()); }
-        let first = mean.orbit().and_then(Orbit::of).ok_or(Orekit::UndefinedOrbit)?;
+        let first = Orbit::of(mean.orbit().ok_or(Orekit::UndefinedOrbit)?)?;
         let mut equations = self.equations.lock().unwrap_or_else(|e| e.into_inner());
         // even before the first propagation this decides how many terms count for other bodies
         let equations = made(&mut equations, self.forces, mean.date, &first, mean.mass);

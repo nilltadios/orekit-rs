@@ -55,7 +55,7 @@ public final class AttitudeFramesParity {
 
     private SplittableRandom r;
     private final Map<String, Count> counts = new TreeMap<>();
-    private final Count dates = new Count(), refusals = new Count();
+    private final Count dates = new Count(), refusals = new Count(), texts = new Count();
     private long refused, same, skipped;
     private World world;
     private RustFrameTree tree;
@@ -570,17 +570,16 @@ public final class AttitudeFramesParity {
         String error = "none", rustError = "none";
         List<Answer> answers = null;
         try { orekit = law.orekit.call(); } catch (OrekitException | OrekitIllegalArgumentException e) { error = e.getMessage(); }
-        catch (org.hipparchus.exception.MathRuntimeException e) { error = "a vector without direction"; }
+        catch (org.hipparchus.exception.MathRuntimeException e) { error = e.getMessage(); }
         catch (TooFar e) { far++; return true; }
         // between both dates of a start
         if (!turning.isEmpty()) for (AbsoluteDate d : turning) for (Wanted w : List.of(Wanted.ROTATION, Wanted.ATTITUDE)) { questions.add(new Question(w, d, questions.getFirst().frame())); asked.add(asked.getFirst()); }
         n = questions.size();
         try { answers = RustFramedAttitudes.ask(tree, world.ephemeris, law.rust, satellite.rust, questions); } catch (IllegalArgumentException e) { rustError = e.getMessage(); }
         if (!error.equals("none")) refused++;
-        // this error has no text of its own on the other side
-        if (error.startsWith("a vector") && !rustError.equals("none") && !rustError.contains("frame")) rustError = error;
         refusals.add(new double[] {0}, new double[] {error.equals(rustError) ? 0 : 1}, law.kind + ": Orekit says " + error + ", Rust " + rustError);
         if (orekit == null || answers == null) return true;
+        Map<Integer, String> noted = RustErrors.noted(world.context(IERSConventions.IERS_2010, false));
         for (int i = 0; i < n; i++) {
             Question q = questions.get(i);
             Answer a = answers.get(i);
@@ -597,7 +596,11 @@ public final class AttitudeFramesParity {
                     case TARGET_POSITION -> want = target((GroundPointing) orekit, "getTargetPosition", seen, q.date(), to);
                 }
             } catch (TooFar e) { far++; return !remembers; }
-            catch (RuntimeException e) { if (!expected(e)) throw e; }
+            catch (RuntimeException e) {
+                if (!expected(e)) throw e;
+                String other = a.values() == null ? RustErrors.difference(RustErrors.line(e), noted.get(i)) : null;
+                texts.add(new double[] {0}, new double[] {other == null ? 0 : 1}, law.kind + ": " + other);
+            }
             String what = q.wanted().name().toLowerCase().replace('_', ' ');
             counts.computeIfAbsent(what + " of " + law.kind, k -> new Count()).add(want, a.values(), q.date() + " in " + to + " by " + satellite.orekit.getClass().getSimpleName());
             if (want != null && q.wanted() == Wanted.ATTITUDE) dates.add(new double[] {date.getSeconds(), date.getAttoSeconds()}, new double[] {a.date().getSeconds(), a.date().getAttoSeconds()}, "date of " + law.kind);
@@ -687,6 +690,7 @@ public final class AttitudeFramesParity {
         counts.forEach((name, c) -> report(name, c, ""));
         report("dates of attitudes", dates, "");
         report("laws that cannot be made", refusals, ", " + refused + " are refused in Orekit");
+        report("errors of attitudes", texts, ", " + RustErrors.compared());
         System.out.printf("INFO %,d questions in the frame of the satellite's orbit; %,d left out after an error, since frames that remember dates were not asked for them in Orekit; %d laws left where Orekit looks centuries away%n", same, skipped, far);
         for (String wanted : List.of("attitude", "rotation")) for (String kind : List.of("the axes of a frame", "a rotation from a frame", "a constant rate", "local axes", "towards a body", "two axes along directions", "a table", "a table for local axes",
             "without torque", "a point on the ground", "the center of a body", "straight down", "where an axis of a law looks", "yaw compensation", "yaw steering", "spinning", "one after the other", "a table with a builder", "a navigation satellite", "a navigation satellite that spins", "laws that follow each other", "laws that follow each other at once", "without rates", "a modifier")) {

@@ -63,14 +63,14 @@ pub(super) fn law(c: &mut Reader, with: &mut Reading<'_>, depth: u32) -> Option<
         0 => attitudes::Law::read(c, with.ellipsoid)?.law(*Body::ALL.get(size(c)?)?)?,
         1 => {
             let rows = c.list(|c| Some((c.date()?, motion(c)?)))?;
-            let table = Table::new(rows, size(c)?, size(c)?)?;
+            let table = Table::new(rows, size(c)?, size(c)?).ok()?;
             Law::Table(table, if c.flag()? { Some(lof(i32::try_from(c.int()?).ok()?, i32::try_from(c.int()?).ok()?)?) } else { None })
         }
         2 => Law::Joined(c.list(|c| Some((c.date()?, law(c, with, depth - 1)?)))?),
         3 => {
             let (start, motion) = (c.date()?, motion(c)?);
             let mut axis = || Some((c.double()?, c.vector()?));
-            Law::Free(TorqueFree::new(start, motion, [axis()?, axis()?, axis()?])?)
+            Law::Free(TorqueFree::new(start, motion, [axis()?, axis()?, axis()?]).ok()?)
         }
         4 => Law::Spinning { base: Box::new(law(c, with, depth - 1)?), start: c.date()?, axis: c.vector()?, rate: c.double()? },
         5 => Law::Framed(Box::new(with.framed.as_mut()?.law(c)?)),
@@ -85,7 +85,7 @@ fn turning(c: &mut Reader) -> Option<Turning> {
             let mut numbers = state_numbers(state).to_vec();
             numbers.push(mass);
             numbers.extend(attitude.to_array());
-            Some(ask::<1>(f, &[date], &numbers)?[0])
+            Ok(ask::<1>(f, &[date], &numbers)?[0])
         })),
     };
     let blend = match function(c)? {
@@ -94,13 +94,13 @@ fn turning(c: &mut Reader) -> Option<Turning> {
             let mut numbers = a0.to_array().to_vec();
             numbers.extend(a1.to_array());
             numbers.extend(state_numbers(state));
-            Some(Motion::from_slice(&ask::<10>(f, &[d0, d1, date], &numbers)?))
+            Ok(Motion::from_slice(&ask::<10>(f, &[d0, d1, date], &numbers)?))
         })),
     };
     let path = function(c)?.map(|f| -> Path {
         Arc::new(move |date| {
             let [x, y, z, vx, vy, vz, ax, ay, az] = ask::<9>(f, &[date], &[])?;
-            Some(State { position: Vector3::new(x, y, z), velocity: Vector3::new(vx, vy, vz), acceleration: Vector3::new(ax, ay, az) })
+            Ok(State { position: Vector3::new(x, y, z), velocity: Vector3::new(vx, vy, vz), acceleration: Vector3::new(ax, ay, az) })
         })
     });
     Some(Turning { duration, blend, path })
@@ -119,7 +119,7 @@ pub(super) fn read<'a>(c: &mut Reader, ellipsoid: Ellipsoid, ephemeris: Option<&
     let first = size(c)?;
     let changes = c.list(|c| Some(Change { detector: c.detector()?, increasing: c.flag()?, decreasing: c.flag()?, past: size(c)?, future: size(c)?,
         turning: if c.flag()? { Some(turning(c)?) } else { None } }))?;
-    let mut guidance = Guidance::new(laws, first, changes)?;
+    let mut guidance = Guidance::new(laws, first, changes).ok()?;
     for (engine, law) in c.list(|c| Some((size(c)?, law(c, &mut with, 8)?)))? { guidance = guidance.with_engine(engine, law); }
     for (impulse, law) in c.list(|c| Some((size(c)?, law(c, &mut with, 8)?)))? { guidance = guidance.with_impulse(impulse, law); }
     if !output.0.is_null() { guidance = guidance.telling(Arc::new(move |k, motion| output.put(k, motion))); }

@@ -133,11 +133,11 @@ impl<'a> Common<'a> {
     }
 
     /// The attitude for a path that the law gets by itself.
-    pub fn attitude_alone(&self, date: Epoch, path: Path) -> Result<Motion, Error> { self.attitude(date, &path.alone().ok_or_else(|| nowhere(date))?) }
+    pub fn attitude_alone(&self, date: Epoch, path: Path) -> Result<Motion, Error> { self.attitude(date, &path.alone()?) }
     /// The same without its rate, which Orekit rounds in another way.
     pub fn rotation_alone(&self, date: Epoch, path: Path) -> Result<Rotation, Error> {
-        let path = path.alone().ok_or_else(|| nowhere(date))?;
-        let rotation = self.law.rotation(date, &mut Here { site: self.site(), date, path: &path }).ok_or_else(|| no_attitude(date))?;
+        let path = path.alone()?;
+        let rotation = self.law.rotation(date, &mut Here { site: self.site(), date, path: &path })?;
         // Orekit goes from the frame to itself there, which may change the sign of a zero
         Ok(if let Law::Turning(..) = self.law { rotation.compose(Rotation::IDENTITY, Convention::FrameTransform) } else { rotation })
     }
@@ -145,7 +145,7 @@ impl<'a> Common<'a> {
     pub fn fails_nowhere(&self, date: Epoch, about: Option<(Variables, f64)>, elements: [f64; 6]) -> bool {
         let none = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
         let path = about.map_or(Path::Free(attitude::State { position: none, velocity: none, acceleration: none }), |(variables, mu)| Path::Orbit(Orbit::unseen(variables, elements, mu)));
-        self.law.rotation(date, &mut Here { site: self.site(), date, path: &path }).is_none()
+        self.law.rotation(date, &mut Here { site: self.site(), date, path: &path }).is_err()
     }
     pub fn attitude(&self, date: Epoch, path: &Path) -> Result<Motion, Error> { attitude(&self.law, self.site(), date, path) }
 }
@@ -154,20 +154,20 @@ impl<'a> Common<'a> {
 pub(crate) fn placed(law: &Law, world: World, frame: Frame, date: Epoch, orbit: &Orbit, mass: f64) -> Result<State, Error> {
     let path = Path::Orbit(*orbit);
     let latest = Latest::default();
-    Ok(State::new(date, frame, path, attitude(law, Site { world, frame, latest: &latest }, date, &path.alone().ok_or_else(|| nowhere(date))?)?, mass))
+    Ok(State::new(date, frame, path, attitude(law, Site { world, frame, latest: &latest }, date, &path.alone()?)?, mass))
 }
 
 /// The attitude that a law gives in a frame to a satellite that is on this path at this date.
 pub(super) fn attitude(law: &Law, site: Site, date: Epoch, path: &Path) -> Result<Motion, Error> {
-    law.motion(date, &mut Here { site, date, path }).ok_or_else(|| no_attitude(date))
+    law.motion(date, &mut Here { site, date, path })
 }
 
 struct Here<'x, 'a> { site: Site<'x, 'a>, date: Epoch, path: &'x Path }
 
 impl Around for Here<'_, '_> {
-    fn satellite(&mut self) -> Option<attitude::State> {
+    fn satellite(&mut self) -> Result<attitude::State, Error> {
         // Orekit moves the orbit to the date first
-        if let Path::Orbit(orbit) = self.path && !orbit.moves_to(self.date) { return None; }
+        if let Path::Orbit(orbit) = self.path && !orbit.moves_to(self.date) { return Err(nowhere(self.date)); }
         self.path.motion()
     }
     fn earth(&mut self) -> Spin {
@@ -175,7 +175,7 @@ impl Around for Here<'_, '_> {
         latest(&kept.spin, (frame, self.date), || world.tree.transform::<Transform>(frame, world.ground, self.date).spin)
     }
     /// These laws do all their work in GCRF, and what comes out is turned into the frame of the satellite.
-    fn elsewhere(&mut self, law: &Law, date: Epoch) -> Option<Option<Motion>> {
+    fn elsewhere(&mut self, law: &Law, date: Epoch) -> Option<Result<Motion, Error>> {
         if self.site.frame == Tree::GCRF { return None; }
         let Self { site, date: now, path } = *self;
         let Site { world, frame, .. } = site;
@@ -183,15 +183,16 @@ impl Around for Here<'_, '_> {
             let s = path.motion()?;
             let [position, velocity, acceleration] = world.tree.state(frame, Tree::GCRF, now, [s.position, s.velocity, s.acceleration]);
             let there = Path::Free(attitude::State { position, velocity, acceleration });
-            Some(world.tree.attitude(law.motion(date, &mut Here { site: Site { frame: Tree::GCRF, ..site }, date: now, path: &there })?, Tree::GCRF, frame, now))
+            Ok(world.tree.attitude(law.motion(date, &mut Here { site: Site { frame: Tree::GCRF, ..site }, date: now, path: &there })?, Tree::GCRF, frame, now))
         };
         Some(seen())
     }
-    fn body(&mut self, body: Body) -> Option<attitude::State> {
+    fn body(&mut self, body: Body) -> Result<attitude::State, Error> {
         // no body is anywhere at a date that is no number
         let Site { world, frame, .. } = self.site;
-        let ephemeris = world.ephemeris.filter(|_| !self.date.0.is_nan())?;
+        let ephemeris = world.ephemeris.ok_or_else(attitude::no_body)?;
+        if self.date.0.is_nan() { return Err(nowhere(self.date)); }
         let [position, velocity, acceleration] = if frame == Tree::GCRF { ephemeris.motion(body, Moment::new(self.date)) } else { world.tree.center(ephemeris, body.into(), frame, self.date) };
-        Some(attitude::State { position, velocity, acceleration })
+        Ok(attitude::State { position, velocity, acceleration })
     }
 }

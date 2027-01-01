@@ -51,9 +51,9 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
 /// What is integrated for a state: position and velocity, or elements, and mass.
 pub(crate) fn numbers(state: &propagator::State, variables: Option<Variables>) -> Option<super::State> {
     let Some(variables) = variables else { let [x, y, z, vx, vy, vz, mass] = state.row(); return Some([x, y, z, vx, vy, vz, mass]) };
-    let orbit = state.orbit()?.convert(variables).ok()?;
+    let orbit = state.orbit().ok_or(Orekit::UndefinedOrbit)?.convert(variables)?;
     let [a, b, c, d, e, last] = orbit.values;
-    Some([a, b, c, d, e, match variables.angle() { Some(kind) => orbit.angle_alone(kind).ok()?, None => last }, state.mass])
+    Some([a, b, c, d, e, match variables.angle() { Some(kind) => orbit.angle_alone(kind)?, None => last }, state.mass])
 }
 
 /// A time of a step with its numbers and slopes, and whether these are interpolated.
@@ -88,7 +88,7 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
     fn show(&mut self, to: End<N>) {
         // what follows an event begins inside of the step, even of one too short to interpolate
         let from = std::mem::replace(&mut self.from, End { inside: true, ..to });
-        if self.inner.is_over() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }
+        if self.inner.is_over() || self.watch.as_ref().is_some_and(|w| w.look.broken()) { return; }
         let Some(step) = self.step.as_mut().filter(|_| self.failed.is_none()) else { return };
         let look = Look { show: self.show, start: self.start, forward: self.end > 0.0, ends: [from, to], states: Default::default(), within: RefCell::new((&mut self.inner, step)) };
         self.failed = self.handler.step(&look).err();
@@ -108,7 +108,7 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
     }
 
     /// Why a handler gave up, or a detector, if one did.
-    pub fn failed(&mut self) -> Option<Error> { self.failed.take().or_else(|| self.watch.as_ref()?.look.broken().map(no_event)) }
+    pub fn failed(&mut self) -> Option<Error> { self.failed.take().or_else(|| self.watch.as_ref()?.look.why()) }
 
     /// Detectors go on from another state.
     fn look_from(&mut self, t: f64) { if let Some(watch) = &mut self.watch { watch.look.restart(self.start.shifted(t)); } }
@@ -123,7 +123,7 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
     fn ask<T>(&mut self, event: usize, t: f64, y: &[f64; N], of: impl FnOnce(&mut Watch, &propagator::State) -> T) -> Option<T> {
         // nor once a force has none at the start of a step
         if self.inner.is_lost() { return None; }
-        let watch = self.watch.as_mut().filter(|w| self.failed.is_none() && w.look.broken().is_none())?;
+        let watch = self.watch.as_mut().filter(|w| self.failed.is_none() && !w.look.broken())?;
         let state = (self.show)(t, y, &self.slope, turned(watch, event)).and_then(|s| if s.velocity().x.is_nan() { Err(nowhere(s.date)) } else { Ok(s) });
         match state { Ok(state) => Some(of(watch, &state)), Err(why) => { self.failed = Some(why); None } }
     }
@@ -150,7 +150,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     const BESIDE: bool = P::BESIDE;
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
         // Orekit ends where a detector fails, and nothing after that may count
-        if self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return [f64::NAN; N]; }
+        if self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken()) { return [f64::NAN; N]; }
         let slope = self.inner.slope(t, y);
         // nothing begins where the forces fail at once
         if !std::mem::replace(&mut self.begun, true) && (!slope[..P::CONTROLLED].iter().any(|x| x.is_nan()) || self.inner.goes_on()) {
@@ -219,7 +219,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.inner.doubts(y) }
     fn may_refuse(&self) -> bool { self.inner.may_refuse() }
     fn whole(&self) -> bool { self.inner.whole() }
-    fn is_lost(&self) -> bool { self.inner.is_over() || self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) }
+    fn is_lost(&self) -> bool { self.inner.is_over() || self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken()) }
     /// Detectors look at the state at the end of each step, so there must be one, also where an event cuts the step before, and its attitude has a rate if one of them asks for that.
     fn stepped(&mut self, step: &mut Step<N>) {
         self.inner.stepped(step);
@@ -316,7 +316,7 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
             m.begin(y);
             Ok(m)
         }),
-    }.inspect_err(|why: &Failure| fault.set(Some(*why)))?;
+    }.inspect_err(|why: &Failure| fault.set(Some(why.clone())))?;
     // an engine that cannot tell whether it burns ends the propagation before the handlers hear of it
     if motion.lost() { return Err(no_event(start)); }
     motion.recording = keep.then(Recording::default);
@@ -332,7 +332,7 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
         }
     };
     if motion.lost() { fault.set(Some(motion.why())); return Err(motion.why().into()); }
-    let outcome = outcome.inspect_err(|why| fault.set(Some(*why)))?;
+    let outcome = outcome.inspect_err(|why| fault.set(Some(why.clone())))?;
     Ok((outcome, motion.recording, landed))
 }
 

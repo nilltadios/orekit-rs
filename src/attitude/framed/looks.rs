@@ -5,6 +5,8 @@ use crate::attitude::Direction;
 use crate::coordinates::Triple;
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Ellipsoid;
+use crate::attitude::no_axes;
+use crate::errors::Error;
 use crate::frames::{Frame, StaticTransform};
 use crate::math::second::Second;
 use crate::math::{Rotation, Vector3};
@@ -32,19 +34,19 @@ impl From<Direction> for Look { fn from(direction: Direction) -> Self { Self::At
 pub struct Aligned { pub inertial: Frame, pub ground: Frame, pub ellipsoid: Ellipsoid, pub axes: [Vector3; 2], pub looks: [Look; 2], pub sun: Mark }
 
 impl Aligned {
-    pub(super) fn motion(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<Motion> {
+    pub(super) fn motion(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Result<Motion, Error> {
         let s = sky.state(satellite, date, self.inertial)?;
         let [first, second] = self.looks;
         let directions = [self.moving(first, sky, s, date)?, self.moving(second, sky, s, date)?];
-        let motion = Some(along(self.axes, directions)).filter(|m| self.allows(m.rotation, directions.iter().any(|d| d[0].v.is_nan())))?;
+        let motion = Some(along(self.axes, directions)).filter(|m| self.allows(m.rotation, directions.iter().any(|d| d[0].v.is_nan()))).ok_or_else(no_axes)?;
         sky.turned(motion, self.inertial, to, date)
     }
 
-    pub(super) fn rotation(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<Rotation> {
+    pub(super) fn rotation(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Result<Rotation, Error> {
         let s = sky.state(satellite, date, self.inertial)?;
         let [first, second] = self.looks;
         let directions = [self.now(first, sky, s, date)?, self.now(second, sky, s, date)?];
-        let rotation = Some(Rotation::aligning(directions, self.axes)).filter(|q| self.allows(*q, directions.iter().any(|d| d.x.is_nan())))?;
+        let rotation = Some(Rotation::aligning(directions, self.axes)).filter(|q| self.allows(*q, directions.iter().any(|d| d.x.is_nan()))).ok_or_else(no_axes)?;
         seen_from(sky, rotation, self.inertial, to, date)
     }
 
@@ -52,14 +54,14 @@ impl Aligned {
     fn allows(&self, rotation: Rotation, nowhere: bool) -> bool { self.axes[0].cross(self.axes[1]) != Vector3::ZERO && (nowhere || !rotation.q0.is_nan()) }
 
     /// A direction as it moves. Orekit fails for something at the very place of the satellite, but goes on without numbers where there is nothing below it.
-    fn moving(&self, look: Look, sky: &Sky<'_>, s: State, date: Epoch) -> Option<[Second; 3]> {
+    fn moving(&self, look: Look, sky: &Sky<'_>, s: State, date: Epoch) -> Result<[Second; 3], Error> {
         // the change is applied also in the same frame, where it takes the sign from zeros: at the centre of the Earth they decide where east is
         let ground = |axis: fn(&FieldGeodetic<Second>) -> Triple<Second>| {
             let (place, seen) = (Triple(s.numbers()), |place| axis(&self.ellipsoid.field_geodetic(place)));
             // Orekit then changes nothing, not even the sign of a zero, which decides about the side of the Earth at its centre
-            if self.inertial == self.ground { return Some(seen(place).0); }
+            if self.inertial == self.ground { return Ok::<_, Error>(seen(place).0); }
             let change = sky.moving_change(self.inertial, self.ground, date)?;
-            Some(change.static_inverse().vector(seen(change.position(place))).0)
+            Ok(change.static_inverse().vector(seen(change.position(place))).0)
         };
         let direction = match look {
             Look::Point(p) => s.to(sky.moved(State::fixed(p), self.ground, self.inertial, date)?).direction(),
@@ -69,14 +71,17 @@ impl Aligned {
             Look::At(Direction::East) => ground(FieldGeodetic::east)?,
             Look::At(own) => own.own(s),
         };
-        (look.from_ground() || !direction[0].v.is_nan()).then_some(direction)
+        if look.from_ground() || !direction[0].v.is_nan() { Ok(direction) } else { Err(no_axes()) }
     }
 
     /// A direction computed alone.
-    fn now(&self, look: Look, sky: &Sky<'_>, s: State, date: Epoch) -> Option<Vector3> {
+    fn now(&self, look: Look, sky: &Sky<'_>, s: State, date: Epoch) -> Result<Vector3, Error> {
         let State { position: p, velocity, .. } = s;
         let direction = match look {
-            Look::Point(point) => return Some((sky.moved_place(point, self.ground, self.inertial, date)? - p).normalize()).filter(|d| !d.x.is_nan()),
+            Look::Point(point) => {
+                let direction = (sky.moved_place(point, self.ground, self.inertial, date)? - p).normalize();
+                return if direction.x.is_nan() { Err(no_axes()) } else { Ok(direction) };
+            }
             Look::At(direction) => direction,
         };
         let sun = if direction == Direction::Sun { sky.mark_place(&self.sun, date, self.inertial)? } else { Vector3::ZERO };
@@ -85,6 +90,6 @@ impl Aligned {
             let seen = |place| axis(&self.ellipsoid.geodetic(place));
             change.map_or_else(|| seen(p), |c| c.rotation.revert().apply(seen(c.position(p))))
         })?;
-        (look.from_ground() || !direction.x.is_nan()).then_some(direction)
+        if look.from_ground() || !direction.x.is_nan() { Ok(direction) } else { Err(no_axes()) }
     }
 }

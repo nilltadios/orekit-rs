@@ -1,8 +1,9 @@
 //! Finding the events of satellites that move by formula. Orekit's analytical propagators go from start to end in a
 //! single step, which the detectors check at intervals.
 use super::live::Live;
-use super::scene::{Fleet, Place, Scene, Sky, View};
+use super::scene::{Broken, Fleet, Place, Scene, Sky, View};
 use super::{Change, Detector, Interval, Measure, Response};
+use crate::errors::Error;
 use crate::frames::{Conventions, Earth, NutationGrid, TemeGrid};
 use crate::math::Vector3;
 use crate::orbits::Keplerian;
@@ -10,7 +11,6 @@ use crate::propagation::events::{next_check, walk, At, EventState, Lost, Track};
 use crate::propagation::{Action, Event, Occurrence};
 use crate::time::Epoch;
 use crate::tle::ResonanceCursor;
-use std::cell::Cell;
 use std::slice;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -31,8 +31,16 @@ pub struct Search<'a> {
 pub struct Found { pub satellite: usize, pub detector: usize, pub date: Epoch, pub change: Change }
 
 /// A propagation that could not be completed; `detector` is the first one it was for, `date` where it broke down.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Failed { pub satellite: usize, pub detector: usize, pub date: Epoch }
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failed { pub satellite: usize, pub detector: usize, pub date: Epoch, pub why: Error }
+
+/// Where the motion of one satellite breaks down, and why.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Halt { pub date: Epoch, pub why: Error }
+
+impl From<Halt> for Error { fn from(halt: Halt) -> Self { halt.why } }
+impl From<Lost<Epoch>> for Halt { #[cold] fn from(lost: Lost<Epoch>) -> Self { Self { date: lost.at(), why: lost.error() } } }
+impl From<&(Epoch, Error)> for Halt { #[cold] fn from((date, why): &(Epoch, Error)) -> Self { Self { date: *date, why: why.clone() } } }
 
 /// Dates that propagations have in common: those checked before anything happens. Each part of a sky is computed once, by
 /// the first thread that wants it.
@@ -86,15 +94,15 @@ struct Satellite<'a> {
     recent: [Option<Instant>; 4],
     oldest: usize,
     /// Where the motion model or a detector stopped working.
-    broken: Cell<Option<Epoch>>,
+    broken: Broken,
     /// The same while looking for signs, which is of no consequence.
-    ignored: Cell<Option<Epoch>>,
+    ignored: Broken,
 }
 
 impl<'a> Satellite<'a> {
     fn new(search: &'a Search<'a>, shared: &'a Shared, rough: Option<&'a Scene<'a>>) -> Self {
         Self { search, shared, rough, index: usize::MAX, cursor: ResonanceCursor::default(), places: vec![None; shared.dates.len()], restarts: Vec::new(),
-            recent: [const { None }; 4], oldest: 0, broken: Cell::new(None), ignored: Cell::new(None) }
+            recent: [const { None }; 4], oldest: 0, broken: Broken::new(), ignored: Broken::new() }
     }
 
     fn select(&mut self, index: usize) {
@@ -117,7 +125,7 @@ impl<'a> Satellite<'a> {
         let known = self.restarts.iter().rev().find(|r| if forward { r.0 <= date } else { date < r.0 });
         let place = match known { Some(from) => Fleet::Kepler { orbits: slice::from_ref(from), mu: fleet.mu() }.at(0, date, &mut self.cursor), None => fleet.at(self.index, date, &mut self.cursor) };
         place.unwrap_or_else(|| {
-            if self.broken.get().is_none() { self.broken.set(Some(date)); }
+            self.broken.get_or_init(|| (date, Error::told("there is no state at this date")));
             let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
             Place { p: nan, v: nan, a: None, orbit: None, paired: None }
         })
@@ -252,9 +260,9 @@ impl Search<'_> {
                 let last = detectors.min(first + share);
                 for first in (first..last).step_by(if self.together { detectors } else { 1 }) {
                     let before = found.len();
-                    if let Err(Lost(date)) = self.follow(&mut satellite, first..if self.together { last } else { first + 1 }, &mut found, &mut Vec::new()) {
+                    if let Err(Halt { date, why }) = self.follow(&mut satellite, first..if self.together { last } else { first + 1 }, &mut found, &mut Vec::new()) {
                         found.truncate(before);
-                        failed.push(Failed { satellite: satellite.index, detector: first, date });
+                        failed.push(Failed { satellite: satellite.index, detector: first, date, why });
                     }
                 }
             }
@@ -275,19 +283,19 @@ impl Search<'_> {
 
     /// What happens to the first satellite if everything is watched together, as the detectors themselves see it: with the date where the
     /// event is found and the change of the filtered measure. Fails with the date where that breaks down.
-    pub(crate) fn occurrences(&self) -> Result<Vec<Occurrence<Epoch>>, Epoch> {
+    pub(crate) fn occurrences(&self) -> Result<Vec<Occurrence<Epoch>>, Halt> {
         let shared = Shared::new(self);
         let mut satellite = Satellite::new(self, &shared, None);
         satellite.select(0);
         let mut occurred = Vec::new();
-        self.follow(&mut satellite, 0..self.detectors.len(), &mut Vec::new(), &mut occurred).map_err(|Lost(date)| date)?;
+        self.follow(&mut satellite, 0..self.detectors.len(), &mut Vec::new(), &mut occurred)?;
         Ok(occurred)
     }
 
     /// One propagation.
     fn follow<'a>(&'a self, satellite: &mut Satellite<'a>, detectors: std::ops::Range<usize>, found: &mut Vec<Found>, occurred: &mut Vec<Occurrence<Epoch>>)
-        -> Result<(), Lost<Epoch>> {
-        satellite.broken.set(None);
+        -> Result<(), Halt> {
+        satellite.broken.take();
         satellite.recent = [const { None }; 4];
         if !satellite.restarts.is_empty() { satellite.places.fill(None); }
         satellite.restarts.clear();
@@ -313,7 +321,7 @@ impl Search<'_> {
             }
         });
         let Flight { satellite, found, .. } = flight;
-        if let Some(date) = satellite.broken.get() { return Err(Lost(date)); }
+        if let Some(broken) = satellite.broken.get() { return Err(match &end { Err(lost) if lost.is_root() => Halt { date: lost.at(), why: lost.error() }, _ => broken.into() }); }
         if let (Some((_, (date, ()))), Some(&last)) = (end?, found.last()) { found.push(Found { date, change: Change::Stopped, ..last }); }
         Ok(())
     }

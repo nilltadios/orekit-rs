@@ -1,3 +1,4 @@
+use crate::errors::{Error, Orekit};
 use crate::math::fast::to_radians;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::f64::consts::PI;
@@ -27,40 +28,42 @@ struct Line<'a>(&'a str, u32);
 
 impl Line<'_> {
     fn raw(&self, start: usize, len: usize) -> String { self.0[start..start + len].trim().replace(' ', "0") }
-    fn err(&self, start: usize) -> String { format!("TLE line {}: bad field at column {}", self.1, start + 1) }
-    fn int(&self, start: usize, len: usize) -> Result<u32, String> {
+    /// Orekit has no error of its own for this.
+    fn err(&self, start: usize) -> Error { Error::unchecked(format!("TLE line {}: bad field at column {}", self.1, start + 1)) }
+    fn int(&self, start: usize, len: usize) -> Result<u32, Error> {
         let s = self.raw(start, len);
         if s.is_empty() { Ok(0) } else { s.parse().map_err(|_| self.err(start)) }
     }
-    fn float(&self, start: usize, len: usize) -> Result<f64, String> {
+    fn float(&self, start: usize, len: usize) -> Result<f64, Error> {
         let s = self.raw(start, len);
         if s.is_empty() { Ok(0.0) } else { s.parse().map_err(|_| self.err(start)) }
     }
     /// Sign, five digits with an implied leading point, then a signed exponent.
-    fn implied(&self, start: usize) -> Result<f64, String> {
+    fn implied(&self, start: usize) -> Result<f64, Error> {
         let s = self.0;
         let text = format!("{}.{}e{}", &s[start..start + 1], &s[start + 1..start + 6], &s[start + 6..start + 8]);
         text.replace(' ', "0").parse().map_err(|_| self.err(start))
     }
-    fn year(&self, start: usize) -> Result<i32, String> {
+    fn year(&self, start: usize) -> Result<i32, Error> {
         let y = 2000 + self.int(start, 2)? as i32;
         Ok(if y > 2056 { y - 100 } else { y })
     }
     /// Satellite number, with the "alpha-5" extension for numbers above 99999.
-    fn satellite(&self) -> Result<u32, String> {
+    fn satellite(&self) -> Result<u32, Error> {
         let c = self.0.as_bytes()[2];
         match b"ABCDEFGHJKLMNPQRSTUVWXYZ".iter().position(|&l| l == c) {
             Some(k) => Ok((k as u32 + 10) * 10000 + self.0[3..7].parse::<u32>().map_err(|_| self.err(2))?),
             None => self.int(2, 5),
         }
     }
-    fn check(&self) -> Result<(), String> {
+    /// Orekit looks at this only if it is asked whether the lines have the right form.
+    fn check(&self) -> Result<(), Error> {
         let s = self.0;
         if !s.is_ascii() || s.len() != 69 || s.as_bytes()[0] != b'0' + self.1 as u8 {
-            return Err(format!("TLE line {}: wrong length or line number", self.1));
+            return Err(Error::refused(format!("TLE line {}: wrong length or line number", self.1)));
         }
         let sum = checksum(s);
-        if s.as_bytes()[68] != b'0' + sum as u8 { return Err(format!("TLE line {}: checksum should be {sum}", self.1)); }
+        if s.as_bytes()[68] != b'0' + sum as u8 { return Err(Error::refused(format!("TLE line {}: checksum should be {sum}", self.1))); }
         Ok(())
     }
 }
@@ -88,22 +91,25 @@ fn fits(form: &str, line: &str) -> bool {
 
 impl Tle {
     /// Whether both lines have the form of two-line elements (`TLE.isFormatOK`). An error if they have, but a sum of digits at the end is wrong.
-    pub fn is_format_ok(line1: &str, line2: &str) -> Result<bool, String> {
+    pub fn is_format_ok(line1: &str, line2: &str) -> Result<bool, Error> {
         let lines = [line1, line2];
         if !lines.iter().zip(FORMS).all(|(line, forms)| forms.iter().any(|form| fits(form, line))) { return Ok(false); }
-        for (line, i) in lines.into_iter().zip(1..) { Line(line, i).check()?; }
+        for (line, i) in lines.into_iter().zip(1..) {
+            let (sum, last) = (checksum(line).to_string(), &line[68..]);
+            if last != sum { return Err(Error::new(Orekit::TleChecksumError, [i.into(), sum.into(), last.into(), line.into()])); }
+        }
         Ok(true)
     }
 
     /// The revolutions per day in the second line.
-    pub(super) fn turns(line2: &str) -> Result<f64, String> { Line(line2, 2).float(52, 11) }
+    pub(super) fn turns(line2: &str) -> Result<f64, Error> { Line(line2, 2).float(52, 11) }
 
-    pub fn parse(line1: &str, line2: &str, utc: &Utc) -> Result<Self, String> {
+    pub fn parse(line1: &str, line2: &str, utc: &Utc) -> Result<Self, Error> {
         let (l1, l2) = (Line(line1, 1), Line(line2, 2));
         l1.check()?;
         l2.check()?;
         let satellite = l1.satellite()?;
-        if satellite != l2.satellite()? { return Err("TLE lines refer to different satellites".into()); }
+        if satellite != l2.satellite()? { return Err(Error::new(Orekit::TleLinesDoNotReferToSameObject, [line1.into(), line2.into()])); }
         let new_year = Date { year: l1.year(18)? - 1, month: 12, day: 31 };
         let date = Date::from_j2000_day(new_year.j2000_day() + l1.int(20, 3)? as i32);
         // 1e-8 day is exactly 864 microseconds

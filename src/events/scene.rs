@@ -1,11 +1,11 @@
 //! What detectors look at: a satellite at one date, and the frames and bodies around it. Everything is computed when a
 //! detector first asks for it, and what depends on the date alone is shared by satellites at common dates.
-use crate::errors::Error;
 use super::moon;
 use crate::analytical::{BrouwerLyddane, EcksteinHechler, Model};
 use crate::attitude::Attitude;
 use crate::bodies::{Body, BodyAxes, BodyFrame, Center, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
+use crate::errors::{Error, Hipparchus};
 use crate::frames::dual::{Dual, DualRotation};
 use crate::frames::{gcrf_to_teme, teme_to_gcrf_static, Earth, EarthFrame, FullTransform, NutationGrid, Spin, StaticTransform, TemeGrid, Transform};
 use crate::geodetic;
@@ -289,8 +289,11 @@ pub(crate) struct View<'a> {
     /// Only signs are wanted, from frames that are interpolated: see [`Measure::sign`](super::Measure).
     pub rough: bool,
     /// Set when something could not be computed where Orekit throws an exception.
-    pub broken: &'a Cell<Option<Epoch>>,
+    pub broken: &'a Broken,
 }
+
+/// Where and why something could not go on. The first time counts.
+pub type Broken = std::cell::OnceCell<(Epoch, Error)>;
 
 impl<'a> View<'a> {
     fn frame(&self, f: Frame) -> Frame { match f { Frame::Own => self.own,
@@ -302,14 +305,16 @@ impl<'a> View<'a> {
         let seen = self.seen.filter(|seen| seen.in_tree())?;
         Some((seen, if seen.needs_earth() { *self.sky.itrf(self.scene) } else { Spin::IDENTITY }))
     }
-    fn nowhere(&self) -> Vector3 { self.fail(); NAN }
-    pub fn fail(&self) -> f64 {
-        if self.broken.get().is_none() { self.broken.set(Some(self.date)); }
+    fn nowhere(&self) -> Vector3 { self.fails(Error::told("there is no way from one frame to the other")); NAN }
+    pub fn fail(&self) -> f64 { self.fails(Error::told("a detector has no value here")) }
+    #[cold]
+    pub fn fails(&self, why: impl Into<Error>) -> f64 {
+        self.broken.get_or_init(|| (self.date, why.into()));
         f64::NAN
     }
 
     /// Ends the search if a value is not a number: Orekit finds no direction to a body in the origin. It goes on with a satellite whose position is not a number.
-    pub fn known(&self, g: f64) -> f64 { if g.is_nan() && !self.at.p.x.is_nan() { self.fail() } else { g } }
+    pub fn known(&self, g: f64) -> f64 { if g.is_nan() && !self.at.p.x.is_nan() { self.fails(Hipparchus::ZeroNorm) } else { g } }
 
     /// Position of the satellite in its own frame, as Orekit gives it without the velocity.
     pub fn here(&self) -> Vector3 { self.alone.unwrap_or(self.at.p) }
@@ -359,7 +364,7 @@ impl<'a> View<'a> {
     fn other(&self, k: usize) -> Place {
         let others = &self.scene.others;
         let place = (k < others.len()).then(|| others.at(k, self.date, &mut ResonanceCursor::default())).flatten();
-        place.unwrap_or_else(|| { self.fail(); Place { p: NAN, v: NAN, a: None, orbit: None, paired: None } })
+        place.unwrap_or_else(|| { self.fails(Error::told("another satellite is nowhere at this date")); Place { p: NAN, v: NAN, a: None, orbit: None, paired: None } })
     }
 
     pub fn object(&self, object: &Object, frame: Frame) -> Vector3 {
@@ -401,11 +406,11 @@ impl<'a> View<'a> {
         let turn = match self.own {
             Frame::Gcrf => None,
             Frame::Teme => Some(crate::frames::turning_to_teme(self.date)),
-            _ => return [Dual::constant(self.fail()); 3],
+            _ => return [Dual::constant(self.fails(Error::refused("angular separations change in GCRF and TEME only"))); 3],
         };
         match object {
             Provider::Body(b) => {
-                let Some(e) = self.scene.ephemeris else { return [Dual::constant(self.fail()); 3] };
+                let Some(e) = self.scene.ephemeris else { return [Dual::constant(self.fails(no_body())); 3] };
                 let p = e.differentiated(*b, Moment::new(self.date));
                 turn.map_or(p, |q| q.apply(p))
             }
@@ -497,7 +502,7 @@ impl<'a> View<'a> {
     /// Semi-major axis and eccentricity as given by the orbit itself.
     pub fn shape(&self) -> (f64, f64) {
         if let Some(whole) = self.whole {
-            return whole.shape().ok().map_or_else(|| (self.fail(), self.fail()), |[a, e, _]| (a, e));
+            return whole.shape().map_or_else(|why| { let none = self.fails(why); (none, none) }, |[a, e, _]| (a, e));
         }
         if let Some(k) = self.at.orbit { return (k.a, k.e); }
         let (p, v, a) = (self.at.p, self.at.v, self.a());
@@ -525,17 +530,17 @@ impl<'a> View<'a> {
         let Place { p, v, orbit, .. } = self.at;
         if let Some(whole) = self.whole {
             let elements = match angle { Angle::Anomaly => Variables::Keplerian(kind), Angle::Latitude => Variables::Circular(kind), Angle::Longitude => Variables::Equinoctial(kind) };
-            return whole.convert(elements).and_then(|o| o.angle_alone(kind)).ok().unwrap_or_else(|| self.fail());
+            return whole.convert(elements).and_then(|o| o.angle_alone(kind)).unwrap_or_else(|why| self.fails(why));
         }
         match (angle, orbit) {
-            (_, None) if is_fall(p, v) => None,
-            (Angle::Anomaly, Some(k)) => Some(k.angle(kind)),
-            (Angle::Anomaly, None) => Keplerian::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)).ok(),
-            (Angle::Latitude, Some(k)) => Some(Circular::from_keplerian(&k, kind).angle(kind)),
-            (Angle::Latitude, None) => Circular::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)).ok(),
-            (Angle::Longitude, Some(k)) => Some(Equinoctial::from_keplerian(&k, kind).angle(kind)),
-            (Angle::Longitude, None) => Equinoctial::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)).ok(),
-        }.unwrap_or_else(|| self.fail())
+            (_, None) if is_fall(p, v) => Err(Error::told("a fall along a straight line has no angles")),
+            (Angle::Anomaly, Some(k)) => Ok(k.angle(kind)),
+            (Angle::Anomaly, None) => Keplerian::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)).map_err(Error::from),
+            (Angle::Latitude, Some(k)) => Ok(Circular::from_keplerian(&k, kind).angle(kind)),
+            (Angle::Latitude, None) => Circular::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)).map_err(Error::from),
+            (Angle::Longitude, Some(k)) => Ok(Equinoctial::from_keplerian(&k, kind).angle(kind)),
+            (Angle::Longitude, None) => Equinoctial::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)).map_err(Error::from),
+        }.unwrap_or_else(|why| self.fails(why))
     }
 }
 

@@ -58,10 +58,10 @@ impl<'a> Kept<'a> {
 }
 
 /// Position, velocity and mass, or elements, as they are integrated, with what they are about. Without rates a satellite moves as if the central body alone acted.
-pub(super) fn path(about: Option<(Variables, f64)>, y: &[f64; 7], slope: Option<&[f64; 7]>) -> Option<Path> {
+pub(super) fn path(about: Option<(Variables, f64)>, y: &[f64; 7], slope: Option<&[f64; 7]>) -> Result<Path, Error> {
     let first = |x: &[f64; 7]| std::array::from_fn(|i| x[i]);
-    Some(match about {
-        Some((variables, mu)) => Path::Orbit(match slope { Some(slope) => Orbit::with_rates(variables, first(y), first(slope), mu), None => Orbit::new(variables, first(y), mu) }.ok()?),
+    Ok(match about {
+        Some((variables, mu)) => Path::Orbit(match slope { Some(slope) => Orbit::with_rates(variables, first(y), first(slope), mu), None => Orbit::new(variables, first(y), mu) }?),
         None => Path::Free(attitude::State { position: Vector3::new(y[0], y[1], y[2]), velocity: Vector3::new(y[3], y[4], y[5]), acceleration: slope.map_or(Vector3::ZERO, |s| Vector3::new(s[3], s[4], s[5])) }),
     })
 }
@@ -96,12 +96,12 @@ impl Formula for Kept<'_> {
         let (y, slope) = self.recording.at_from(date.since(self.start), near).ok_or_else(|| never_there(date))?;
         let y = match &self.short {
             // there must be a mean orbit too
-            Some(short) => path(self.about, &y, Some(&slope)).map(|_| short.add_to(self.dated(date, near), &y)).ok_or_else(|| nowhere(date))?,
+            Some(short) => path(self.about, &y, Some(&slope)).map(|_| short.add_to(self.dated(date, near), &y))?,
             None => y,
         };
         if y[6] <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [y[6].into()])); }
-        let path = path(self.about, &y, Some(&slope)).ok_or_else(|| nowhere(date))?;
-        Ok(Point { mass_rate: if self.steady { 0.0 } else { slope[6] }, facing: Some(path.alone().ok_or_else(|| nowhere(date))?), data: self.data.clone(), ..Point::new(path, y[6]) })
+        let path = path(self.about, &y, Some(&slope))?;
+        Ok(Point { mass_rate: if self.steady { 0.0 } else { slope[6] }, facing: Some(path.alone()?), data: self.data.clone(), ..Point::new(path, y[6]) })
     }
 }
 

@@ -17,7 +17,7 @@ use methods::Shape;
 #[derive(Clone, Copy, Debug)]
 pub struct Steps<const N: usize> { pub min: f64, pub max: f64, pub absolute: [f64; N], pub relative: [f64; N] }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Failure {
     /// The tolerances need a step below the minimum; holds both.
     StepTooSmall(f64, f64),
@@ -30,7 +30,9 @@ pub enum Failure {
     /// The same with steps of one length, with which Orekit goes on.
     Unnoticed(f64),
     /// An event before this time could not be located.
-    Event(f64),
+    Event(f64, Error),
+    /// Something that the integration asks has no answer, such as a law.
+    Because(Error),
     /// More parameters to differentiate for than can be taken.
     TooManyParameters,
     /// A force whose derivatives are not ported.
@@ -51,6 +53,11 @@ pub enum Failure {
     NoForce,
 }
 
+impl From<Error> for Failure {
+    #[cold]
+    fn from(why: Error) -> Self { Self::Because(why) }
+}
+
 impl From<Failure> for Error {
     #[cold]
     fn from(why: Failure) -> Self {
@@ -60,7 +67,7 @@ impl From<Failure> for Error {
             Failure::TooManySteps(length) => Self::refused(format!("steps of {length} s are too many")),
             Failure::NotANumber(t) => Self::new(Hipparchus::NanAppearingDuringIntegration, [t.into()]),
             Failure::Unnoticed(t) => Self::refused(format!("something is not a number {t} s after the start")),
-            Failure::Event(t) => Self::told(format!("an event could not be located before {t} s after the start")),
+            Failure::Event(_, why) | Failure::Because(why) => why,
             Failure::TooManyParameters => Self::refused("more parameters than derivatives can be taken for"),
             Failure::NoDerivatives => Self::refused("a force has no derivatives by this parameter, or none at all"),
             Failure::Inconsistent => Self::told("the start or the stop of an engine is selected together with the middle or the duration"),
@@ -414,7 +421,7 @@ struct Next<const N: usize> { t: f64, y: [f64; N], slope: [f64; N], until: f64, 
 fn settle<const N: usize, P: Problem<N>>(step: &mut Step<N>, problem: &mut P, (wanted, told): (&[f64], &mut usize), events: &mut [EventState<f64>], started: bool, occurred: &mut Vec<Occurrence>,
     changes: &mut Vec<(Occurrence, [f64; N])>) -> Result<Next<N>, Failure> {
     let mut next = Next { t: step.t1, y: step.y1, slope: step.k[12], until: step.t1, stop: false, restarted: false };
-    let lost = |Lost(t): Lost<f64>| Failure::Event(t);
+    let lost = |lost: Lost<f64>| Failure::Event(lost.at(), lost.error());
     if !started {
         let from = (step.t0, (step.y0, Place::Start));
         for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut Stretch { step, problem, wanted, told }).map_err(lost)?; }

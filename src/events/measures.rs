@@ -1,4 +1,5 @@
 //! What detectors measure. Each function has the sign and the rounding of the detector of Orekit named beside it.
+use crate::errors::Hipparchus;
 use crate::frames::dual::Dual;
 use crate::lof::Axis;
 use crate::math::vector::linear_combination;
@@ -90,7 +91,7 @@ fn separation_rate(s: &View, beacon: &super::Provider, observer: &super::Provide
     let b = relative(s.moving(beacon));
     let norm = |[x, y, z]: [Dual; 3]| (x.square() + y.square() + z.square()).sqrt();
     let product = norm(a) * norm(b);
-    if product.v == 0.0 { return s.fail(); }
+    if product.v == 0.0 { return s.fails(Hipparchus::ZeroNorm); }
     let dot = Dual {
         v: linear_combination(a.map(|x| x.v), b.map(|x| x.v)),
         d: linear_combination([a[0].v, a[0].d, a[1].v, a[1].d, a[2].v, a[2].d],
@@ -218,7 +219,7 @@ impl Measure {
                 (p - s.here()).dot(v - s.at.v)
             }
             Self::DirectView(object, limit) =>
-                s.scene.ellipsoid.lowest_between(s.position(Frame::Itrf), s.object(object, Frame::Itrf)).map_or_else(|_| s.fail(), |g| g.altitude) - limit,
+                s.scene.ellipsoid.lowest_between(s.position(Frame::Itrf), s.object(object, Frame::Itrf)).map_or_else(|why| s.fails(why), |g| g.altitude) - limit,
             Self::InView { object, radius, wholly, field } => {
                 let sight = s.attitude().apply(s.object(object, Frame::Own) - s.here());
                 let radius = asin(radius / sight.norm());

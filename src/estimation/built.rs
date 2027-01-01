@@ -46,7 +46,7 @@ impl<'a> Ready<'a> {
         if state.date == tle.epoch { return self.at_start(); }
         let (orbit, utc) = (state.orbit().ok_or(Unfit::Stuck)?, &self.propagator.world().earth.utc);
         let there = Tle::from_orbit(tle, state.date, Some(orbit.semi_major_axis()), orbit.position, orbit.velocity, utc, Tle::SEARCH).map_err(|_| Unfit::Stuck)?;
-        there.by_elements(utc).ok_or(Unfit::Stuck).map(Some)
+        there.by_elements(utc).map_err(|_| Unfit::Stuck).map(Some)
     }
 }
 

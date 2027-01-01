@@ -33,7 +33,7 @@ pub(crate) use lookout::Lookout;
 pub use measures::{Field, Mask, Refraction};
 pub use polygon::Polygon;
 pub use scene::{Angle, Fleet, Frame, Object, Provider, Scene};
-pub use search::{Failed, Found, Search};
+pub use search::{Failed, Halt, Found, Search};
 pub use watching::Watching;
 pub use zone::{Cap, Footprint, Zone};
 pub(crate) use varied::Path;

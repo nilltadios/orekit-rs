@@ -2,6 +2,7 @@
 //! midnight of the orbit that would need a faster turn than the satellites can make, and each type has its own way out.
 //! As in Orekit, the models remember the turns they have seen, so that an attitude can depend on the dates asked for before.
 use crate::attitude::{Motion, State};
+use crate::errors::{Error, Hipparchus};
 use crate::frames::dual::Timed;
 use crate::lof::{keplerian_jerk, Axes, Lof};
 use crate::math::fast::{acos, atan, atan2, cos, normalize_angle, sin, tan, to_radians};
@@ -68,12 +69,12 @@ impl Block {
     /// Seconds after a turn in which the satellite may still be on its way to the usual attitude.
     fn margin(self) -> f64 { if matches!(self, Self::GpsIIA { .. } | Self::GpsIIF { .. } | Self::GpsIIR { .. }) { 1800.0 } else { 0.0 } }
 
-    /// `None` where Orekit fails. `turn` is the known turn at this date, and is found or improved here.
-    fn yaw(self, s: &Scene, turn: &mut Option<Turn>) -> Option<Yaw> {
+    /// An error where Orekit fails. `turn` is the known turn at this date, and is found or improved here.
+    fn yaw(self, s: &Scene, turn: &mut Option<Turn>) -> Result<Yaw, Error> {
         // how far (rad) satellites are from noon when they start to turn at noon and at midnight, there by default as far as at noon
         let (noon, night, rate) = match self {
-            Self::Generic => return Some(Yaw::Usual),
-            Self::BeidouGeo => return Some(Yaw::Still),
+            Self::Generic => return Ok(Yaw::Usual),
+            Self::BeidouGeo => return Ok(Yaw::Still),
             Self::BeidouMeo => return s.far_from_sun(),
             Self::GpsIIA { rate, .. } | Self::GpsIIF { rate, .. } => (atan(s.rate / rate), Some(to_radians(180.0 - 13.25)), rate),
             Self::GpsIIR { rate } => (atan(s.rate / rate), None, rate),
@@ -81,10 +82,10 @@ impl Block {
             Self::Galileo { rate } => (to_radians(15.0), None, rate),
         };
         let steepest = atan(s.rate / rate);
-        if matches!(self, Self::Galileo { .. }) && !(s.beta.v.abs() < steepest) { return Some(Yaw::Usual); }
+        if matches!(self, Self::Galileo { .. }) && !(s.beta.v.abs() < steepest) { return Ok(Yaw::Usual); }
         let limits = (night.map_or(-cos(noon), cos), cos(noon));
         let inside = |turn: &Option<Turn>| turn.is_some_and(|t| t.holds(s.date));
-        if !(s.cos < limits.0 || s.cos > limits.1 || inside(turn)) { return Some(Yaw::Usual); }
+        if !(s.cos < limits.0 || s.cos > limits.1 || inside(turn)) { return Ok(Yaw::Usual); }
 
         let sunny = s.cos > 0.0;
         let half = match self {
@@ -92,13 +93,13 @@ impl Block {
             Self::Galileo { .. } => s.along_orbit(noon)?,
             Self::GpsIIR { .. } => s.half_of_steep(noon)?,
             _ if sunny => s.half_of_steep(noon)?,
-            _ => s.along_orbit(night? - PI)?,
+            _ => s.along_orbit(night.unwrap_or(noon) - PI)?,
         };
         let turn = s.estimate(turn, half, self.margin());
-        if !turn.holds(s.date) { return Some(Yaw::Usual); }
+        if !turn.holds(s.date) { return Ok(Yaw::Usual); }
         // with the Sun close to the plane of the orbit, its side is the one where the turn started
         let beta = if s.beta.v.abs() < to_radians(0.07) { s.beta_at(turn.start)? } else { s.beta.v };
-        if matches!(self, Self::Galileo { .. }) { return Some(Yaw::Turning(s.smooth(beta, steepest, noon))); }
+        if matches!(self, Self::Galileo { .. }) { return Ok(Yaw::Turning(s.smooth(beta, steepest, noon))); }
 
         let half = 0.5 * turn.duration * s.rate;
         let (first, last) = (yaw(beta, half.copysign(s.cos)), yaw(beta, half.copysign(-s.cos)));
@@ -113,9 +114,9 @@ impl Block {
         let angle = first + slope * s.date.since(turn.start);
         if matches!(self, Self::Glonass { .. }) {
             let over = !sunny && (last / angle < 0.0 || last / angle > 1.0);
-            return Some(Yaw::Turning(if over { Second { v: last, d: 0.0, dd: 0.0 } } else { Second { v: angle, d: slope, dd: 0.0 } }));
+            return Ok(Yaw::Turning(if over { Second { v: last, d: 0.0, dd: 0.0 } } else { Second { v: angle, d: slope, dd: 0.0 } }));
         }
-        Some(if s.still_turning(turn, angle, slope)? { Yaw::Turning(Second { v: angle, d: slope, dd: 0.0 }) } else { Yaw::Usual })
+        Ok(if s.still_turning(turn, angle, slope)? { Yaw::Turning(Second { v: angle, d: slope, dd: 0.0 }) } else { Yaw::Usual })
     }
 }
 
@@ -218,14 +219,18 @@ impl<T: Last> Turns<T> {
     }
 }
 
+/// Where a satellite would reach the usual yaw again is not found.
+#[cold]
+fn no_yaw() -> Error { Error::told("the end of a turn of the satellite is not found") }
+
 /// The Sun and the satellite at a date.
 struct Scene<'a> {
-    date: Epoch, satellite: &'a dyn Fn(Epoch) -> Option<State>,
+    date: Epoch, satellite: &'a dyn Fn(Epoch) -> Result<State, Error>,
     /// The position of the Sun alone, whose last bits can differ from that of its motion.
-    sun: &'a dyn Fn(Epoch) -> Option<Vector3>,
+    sun: &'a dyn Fn(Epoch) -> Result<Vector3, Error>,
     /// Asked for the Sun once more, as Orekit does together with the satellite for all yaw angles that do not come from a turn. It
     /// can be elsewhere by then, since some frames remember the dates that they were asked for.
-    again: Option<&'a dyn Fn(Epoch) -> Option<State>>,
+    again: Option<&'a dyn Fn(Epoch) -> Result<State, Error>>,
     here: State, light: State,
     /// Cosine of the angle between both.
     cos: f64,
@@ -236,11 +241,11 @@ struct Scene<'a> {
 }
 
 impl<'a> Scene<'a> {
-    fn new(date: Epoch, satellite: &'a dyn Fn(Epoch) -> Option<State>, light: State, sun: &'a dyn Fn(Epoch) -> Option<Vector3>, again: Option<&'a dyn Fn(Epoch) -> Option<State>>) -> Option<Self> {
+    fn new(date: Epoch, satellite: &'a dyn Fn(Epoch) -> Result<State, Error>, light: State, sun: &'a dyn Fn(Epoch) -> Result<Vector3, Error>, again: Option<&'a dyn Fn(Epoch) -> Result<State, Error>>) -> Result<Self, Error> {
         let here = satellite(date)?;
         let State { position: p, velocity: v, acceleration: a } = here;
         let momentum = p.cross(v);
-        if momentum.norm() == 0.0 || light.position.norm() == 0.0 { return None; }
+        if momentum.norm() == 0.0 || light.position.norm() == 0.0 { return Err(Hipparchus::ZeroNorm.into()); }
         let moving = |s: State| Triple(Second::vector(s.position, s.velocity, s.acceleration));
         let (to_sun, to_satellite) = (moving(light), moving(here));
         let normal = to_satellite.cross(Triple(Second::vector(v, a, keplerian_jerk(p, v, a))));
@@ -249,36 +254,36 @@ impl<'a> Scene<'a> {
         let beta = Second { v: beta.v + 0.5 * PI, ..beta };
         let delta = ((if cos.v <= 0.0 { -cos } else { cos }) / beta.sin_cos().1).acos();
         let delta = Timed::copysign(delta, -delta.d);
-        Some(Self { date, satellite, sun, again, here, light, cos: cos.v, beta, delta, rate: momentum.scale(1.0 / p.norm_sq()).norm() })
+        Ok(Self { date, satellite, sun, again, here, light, cos: cos.v, beta, delta, rate: momentum.scale(1.0 / p.norm_sq()).norm() })
     }
 
-    fn beta_at(&self, date: Epoch) -> Option<f64> {
+    fn beta_at(&self, date: Epoch) -> Result<f64, Error> {
         let State { position: p, velocity: v, .. } = (self.satellite)(date)?;
         let (sun, momentum) = ((self.sun)(date)?, p.cross(v));
         // Orekit throws an exception for the angle from a vector without length
-        if sun.norm() * momentum.norm() == 0.0 { return None; }
-        Some(0.5 * PI - sun.angle(momentum))
+        if sun.norm() * momentum.norm() == 0.0 { return Err(Hipparchus::ZeroNorm.into()); }
+        Ok(0.5 * PI - sun.angle(momentum))
     }
 
     /// The angle along the orbit from noon or midnight, for the angle between the satellite and there.
-    fn along_orbit(&self, angle: f64) -> Option<f64> { Some(acos(cos(angle) / cos(self.beta_at(self.date)?))) }
+    fn along_orbit(&self, angle: f64) -> Result<f64, Error> { Ok(acos(cos(angle) / cos(self.beta_at(self.date)?))) }
 
     /// Half of a turn that starts when the usual yaw gets too fast.
-    fn half_of_steep(&self, noon: f64) -> Option<f64> {
+    fn half_of_steep(&self, noon: f64) -> Result<f64, Error> {
         let beta = self.beta_at(self.date)?.abs();
-        Some(beta * (noon / beta - 1.0).sqrt())
+        Ok(beta * (noon / beta - 1.0).sqrt())
     }
 
-    fn glonass_noon(&self, rate: f64) -> Option<f64> {
+    fn glonass_noon(&self, rate: f64) -> Result<f64, Error> {
         let steepest = atan(self.rate / rate);
         let beta = self.beta_at(self.date)?;
-        if !(beta.abs() < steepest) { return Some(steepest); }
+        if !(beta.abs() < steepest) { return Ok(steepest); }
         let excess = |end: f64| {
             let along = self.rate * end / rate;
             end - 0.5 * (yaw(beta, along) - yaw(beta, -along)).abs()
         };
-        let [a, b] = surround(excess, to_radians(75.0), [0.0, PI], 1.0, u32::MAX)?;
-        Some(self.rate * solve(excess, a, b, 1.0e-8, 50)? / rate)
+        let [a, b] = surround(excess, to_radians(75.0), [0.0, PI], 1.0, u32::MAX).ok_or_else(no_yaw)?;
+        Ok(self.rate * solve(excess, a, b, 1.0e-8, 50).ok_or_else(no_yaw)? / rate)
     }
 
     fn estimate<'t>(&self, turn: &'t mut Option<Turn>, half: f64, margin: f64) -> &'t mut Turn {
@@ -292,13 +297,13 @@ impl<'a> Scene<'a> {
     }
 
     /// Whether a satellite with this yaw and yaw rate has yet to reach the usual yaw. Also finds when it does.
-    fn still_turning(&self, turn: &mut Turn, angle: f64, slope: f64) -> Option<bool> {
+    fn still_turning(&self, turn: &mut Turn, angle: f64, slope: f64) -> Result<bool, Error> {
         let end = turn.end.since(self.date);
         let lost = Cell::new(false);
         // the rate at which it gets closer, zero where both agree or are opposite
         let approach = |dt: f64| {
             let date = self.date.shifted(dt);
-            let (Some(light), Some(State { position: p, velocity: v, .. })) = ((self.sun)(date), (self.satellite)(date)) else { lost.set(true); return f64::NAN };
+            let (Ok(light), Ok(State { position: p, velocity: v, .. })) = ((self.sun)(date), (self.satellite)(date)) else { lost.set(true); return f64::NAN };
             let aside = p.cross(light.cross(p));
             // with the Sun exactly above or below there is no yaw to reach, which is an error in Orekit
             if aside == Vector3::ZERO { lost.set(true); }
@@ -310,15 +315,15 @@ impl<'a> Scene<'a> {
         };
         let around = 2.0 * PI / slope.abs();
         let from = turn.start.since(self.date).min(end - 60.0);
-        let mut found = surround(approach, end, [from, (from + around).max(end + 60.0)], around / 100.0, 100)?;
+        let mut found = surround(approach, end, [from, (from + around).max(end + 60.0)], around / 100.0, 100).ok_or_else(no_yaw)?;
         if approach(found[0]) <= 0.0 {
-            found = surround(approach, 0.5 * (found[0] + found[1] + around), [found[1], found[1] + around], around / 100.0, 100)?;
+            found = surround(approach, 0.5 * (found[0] + found[1] + around), [found[1], found[1] + around], around / 100.0, 100).ok_or_else(no_yaw)?;
         }
-        let dt = solve(approach, found[0], found[1], 1.0e-3, 100)?;
+        let dt = solve(approach, found[0], found[1], 1.0e-3, 100).ok_or_else(no_yaw)?;
         // Orekit stops at the first date for which there is no state or no yaw
-        if lost.get() { return None; }
+        if lost.get() { return Err(no_yaw()); }
         turn.set_end(self.date.shifted(dt), self.date);
-        Some(dt > 0.0)
+        Ok(dt > 0.0)
     }
 
     /// The turn of a Galileo satellite, which follows a Sun that keeps away from the plane of the orbit.
@@ -332,23 +337,23 @@ impl<'a> Scene<'a> {
     }
 
     /// Satellites that turn only while the Sun is far from the plane of the orbit, and change when their yaw is that of the orbit.
-    fn far_from_sun(&self) -> Option<Yaw> {
+    fn far_from_sun(&self) -> Result<Yaw, Error> {
         let (to_still, to_usual) = (to_radians(4.1), to_radians(3.9));
         let beta = self.beta_at(self.date)?;
         let change = beta - self.beta_at(self.date.shifted(-(2.0 * PI / self.rate)))?;
         let from_midnight = self.along_orbit(PI - acos(self.cos))?;
         let from_midnight = if self.here.velocity.dot(self.light.position) >= 0.0 { from_midnight } else { -from_midnight };
-        if beta.abs() <= to_still - change.abs() { return Some(Yaw::Still); }
-        if beta.abs() > to_usual + change.abs() { return Some(Yaw::Usual); }
+        if beta.abs() <= to_still - change.abs() { return Ok(Yaw::Still); }
+        if beta.abs() > to_usual + change.abs() { return Ok(Yaw::Usual); }
         let closing = beta * change <= 0.0;
-        if closing && beta.abs() >= to_still { return Some(Yaw::Usual); }
-        if !closing && beta.abs() <= to_usual { return Some(Yaw::Still); }
+        if closing && beta.abs() >= to_still { return Ok(Yaw::Usual); }
+        if !closing && beta.abs() <= to_usual { return Ok(Yaw::Still); }
         let since = normalize_angle(from_midnight - 0.5 * PI, PI) / self.rate;
         let then = self.beta_at(self.date.shifted(-since))?.abs();
-        Some(if then <= if closing { to_still } else { to_usual } { Yaw::Still } else { Yaw::Usual })
+        Ok(if then <= if closing { to_still } else { to_usual } { Yaw::Still } else { Yaw::Usual })
     }
 
-    fn attitude(&self, yaw: Yaw) -> Option<Motion> {
+    fn attitude(&self, yaw: Yaw) -> Result<Motion, Error> {
         let State { position: p, velocity: v, acceleration: a } = self.here;
         match yaw {
             Yaw::Usual => {
@@ -357,7 +362,7 @@ impl<'a> Scene<'a> {
             }
             Yaw::Still => {
                 let s = if self.again.is_some() { (self.satellite)(self.date)? } else { self.here };
-                Some(Lof { axes: Axes::LvlhCcsds, inertial: false }.motion(s.position, s.velocity, s.acceleration))
+                Ok(Lof { axes: Axes::LvlhCcsds, inertial: false }.motion(s.position, s.velocity, s.acceleration))
             }
             Yaw::Turning(yaw) => {
                 let r2 = p.norm_sq();
@@ -379,23 +384,23 @@ pub struct Steering { block: Block, turns: Turns<Turn> }
 impl Steering {
     pub fn new(block: Block) -> Self { Self { block, turns: Turns::default() } }
 
-    /// Attitude relative to the inertial frame in which `satellite` and `sun` give the states around a date. `None` where they give
+    /// Attitude relative to the inertial frame in which `satellite` and `sun` give the states around a date. An error where they give
     /// none, and where Orekit finds no attitude.
-    pub fn attitude(&mut self, date: Epoch, satellite: &dyn Fn(Epoch) -> Option<State>, sun: &dyn Fn(Epoch) -> Option<State>) -> Option<Motion> {
-        self.follow(date, Scene::new(date, satellite, sun(date)?, &|date| Some(sun(date)?.position), None)?)
+    pub fn attitude(&mut self, date: Epoch, satellite: &dyn Fn(Epoch) -> Result<State, Error>, sun: &dyn Fn(Epoch) -> Result<State, Error>) -> Result<Motion, Error> {
+        self.follow(date, Scene::new(date, satellite, sun(date)?, &|date| Ok(sun(date)?.position), None)?)
     }
 
     /// The same where the position of the Sun is also computed alone, as in frames that are not aligned with GCRF.
-    pub(crate) fn seen(&mut self, date: Epoch, satellite: &dyn Fn(Epoch) -> Option<State>, sun: &dyn Fn(Epoch) -> Option<State>, sun_place: &dyn Fn(Epoch) -> Option<Vector3>) -> Option<Motion> {
+    pub(crate) fn seen(&mut self, date: Epoch, satellite: &dyn Fn(Epoch) -> Result<State, Error>, sun: &dyn Fn(Epoch) -> Result<State, Error>, sun_place: &dyn Fn(Epoch) -> Result<Vector3, Error>) -> Result<Motion, Error> {
         self.follow(date, Scene::new(date, satellite, sun(date)?, sun_place, Some(sun))?)
     }
 
-    fn follow(&mut self, date: Epoch, scene: Scene<'_>) -> Option<Motion> {
+    fn follow(&mut self, date: Epoch, scene: Scene<'_>) -> Result<Motion, Error> {
         let known = self.turns.from(date).filter(|&i| self.turns.nodes[i].turn.holds(date));
         let mut turn = known.map(|i| self.turns.nodes[i].turn);
         let motion = self.block.yaw(&scene, &mut turn).and_then(|yaw| scene.attitude(yaw));
         if let Some(turn) = turn {
-            if let Some(i) = known { self.turns.nodes[i].turn = turn; } else if motion.is_some() { self.turns.insert(turn); }
+            if let Some(i) = known { self.turns.nodes[i].turn = turn; } else if motion.is_ok() { self.turns.insert(turn); }
         }
         motion
     }
@@ -408,16 +413,16 @@ mod tests {
     const RATE: f64 = 1.4585e-4;
 
     /// A circular orbit whose plane is `beta` away from the Sun, at noon at the date zero.
-    fn orbit(beta: f64) -> impl Fn(Epoch) -> Option<State> {
+    fn orbit(beta: f64) -> impl Fn(Epoch) -> Result<State, Error> {
         let (toward, across) = (Vector3::new(beta.cos(), 0.0, -beta.sin()), Vector3::PLUS_J);
         move |date| {
             let (s, c) = (RATE * date.since(Epoch::J2000)).sin_cos();
             let r = 26_560e3;
             let p = Vector3::combine([r * c, r * s], [toward, across]);
-            Some(State { position: p, velocity: Vector3::combine([-r * RATE * s, r * RATE * c], [toward, across]), acceleration: p.scale(-RATE * RATE) })
+            Ok(State { position: p, velocity: Vector3::combine([-r * RATE * s, r * RATE * c], [toward, across]), acceleration: p.scale(-RATE * RATE) })
         }
     }
-    fn sun(_: Epoch) -> Option<State> { Some(State::fixed(Vector3::new(1.5e11, 0.0, 0.0))) }
+    fn sun(_: Epoch) -> Result<State, Error> { Ok(State::fixed(Vector3::new(1.5e11, 0.0, 0.0))) }
 
     #[test]
     fn all_types_look_down_and_turn_no_faster_than_they_can() {

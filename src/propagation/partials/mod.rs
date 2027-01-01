@@ -410,7 +410,7 @@ pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: V
     if !forces.differentiable() || !still { return Err(Failure::NoDerivatives); }
     if timed(parameters) {
         if watching.is_some() { return Err(Failure::NoDerivatives); }
-        let first = Beginning::of_cartesian(variables.jacobian(state, forces.mu).ok().ok_or(Failure::Singular)?, first, parameters.len());
+        let first = Beginning::of_cartesian(variables.jacobian(state, forces.mu)?, first, parameters.len());
         let mut output = output;
         return propagate_from_partials(forces, variables, start, state, &first, parameters, end, steps, wanted, |i, y, t| output(i, y, Tangent(t)), |y, t| last(y, Tangent(t)));
     }

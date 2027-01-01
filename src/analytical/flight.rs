@@ -147,7 +147,7 @@ impl Flight {
     /// Only the models that can refuse an orbit can lack the state at the start.
     fn starts_nowhere(&self) -> bool {
         let refuses = matches!(self.theory, Theory::BrouwerLyddane(..) | Theory::EcksteinHechler(_));
-        refuses && self.undisturbed(self.initial_date(), &mut ResonanceCursor::default(), ToInertial::Moving(&|_| unreachable!())).is_none()
+        refuses && self.undisturbed(self.initial_date(), &mut ResonanceCursor::default(), ToInertial::Moving(&|_| unreachable!())).is_err()
     }
 
     /// Whether the states are in TEME.
@@ -255,24 +255,24 @@ impl Flight {
         for (&date, out) in dates.iter().zip(out) { *out = self.at(date, &mut cursor, &|f| f.from_earth(earth, date)).map_or([f64::NAN; 7], |s| s.row()); }
     }
 
-    /// The state at a date; `None` where Orekit's model stops working. `to_inertial` gives the way from the Earth-fixed frame, which
+    /// The state at a date; an error where Orekit's model stops working. `to_inertial` gives the way from the Earth-fixed frame, which
     /// only navigation satellites need: see [`Inertial::from_earth`].
-    pub fn at(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: &dyn Fn(Inertial) -> Spin) -> Option<State> { self.place(date, cursor, ToInertial::Moving(to_inertial)).map(|p| p.state) }
+    pub fn at(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: &dyn Fn(Inertial) -> Spin) -> Result<State, Error> { self.place(date, cursor, ToInertial::Moving(to_inertial)).map(|p| p.state) }
 
-    pub(crate) fn place(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: ToInertial) -> Option<Placed> {
+    pub(crate) fn place(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: ToInertial) -> Result<Placed, Error> {
         // the cursor holds for one satellite only
         let plain = if let Theory::Joined(parts) = &self.theory { parts.at(date).place(date, &mut ResonanceCursor::default(), to_inertial).map(|p| p.state) } else { self.undisturbed(date, cursor, to_inertial) }?;
-        let Some(effects) = &self.effects else { return Some(Placed { state: plain, facing: None }) };
-        if self.stuck { return None; }
+        let Some(effects) = &self.effects else { return Ok(Placed { state: plain, facing: None }) };
+        if self.stuck { return Err(stuck()); }
         let state = effects.iter().try_fold(plain, |s, e| e.apply(&s))?;
-        Some(Placed { state, facing: Some(plain.orbit) })
+        Ok(Placed { state, facing: Some(plain.orbit) })
     }
 
     /// The orbit that the attitude follows, which knows nothing of the small effects.
-    pub(crate) fn faced(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: ToInertial) -> Option<Orbit> {
-        if self.stuck { return None; }
-        if let Theory::Joined(parts) = &self.theory { return Some(parts.at(date).place(date, &mut ResonanceCursor::default(), to_inertial)?.state.orbit); }
-        Some(self.undisturbed(date, cursor, to_inertial)?.orbit)
+    pub(crate) fn faced(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: ToInertial) -> Result<Orbit, Error> {
+        if self.stuck { return Err(stuck()); }
+        if let Theory::Joined(parts) = &self.theory { return Ok(parts.at(date).place(date, &mut ResonanceCursor::default(), to_inertial)?.state.orbit); }
+        Ok(self.undisturbed(date, cursor, to_inertial)?.orbit)
     }
 
     /// Whether the orbits have the acceleration of Orekit's. For the theories with zonal terms and navigation satellites it follows from their formulas, which here give the velocity only.
@@ -280,39 +280,40 @@ impl Flight {
         match &self.theory { Theory::Kepler(_) | Theory::Tle(_) => true, Theory::Joined(parts) => parts.all().all(Flight::accelerates), _ => false }
     }
 
-    fn undisturbed(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: ToInertial) -> Option<State> {
+    fn undisturbed(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: ToInertial) -> Result<State, Error> {
         let leg = self.legs.at(date);
         let cartesian = |p, v, mu| Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, mu);
         let orbit = match (&leg.path, &self.theory) {
-            (Path::Kepler(start, orbit), _) => orbit.shifted(date.since(*start)).ok(),
+            (Path::Kepler(start, orbit), _) => orbit.shifted(date.since(*start)),
             (Path::BrouwerLyddane(model), Theory::BrouwerLyddane(field, _)) => {
                 let dt = date.since(model.start());
                 if let ToInertial::Whole(_) = to_inertial {
                     let [elements, rates] = model.drifting(dt);
-                    Orbit::with_rates(Variables::Keplerian(Anomaly::Mean), elements, rates, field.mu).ok().filter(|_| !elements[0].is_nan())
+                    Orbit::with_rates(Variables::Keplerian(Anomaly::Mean), elements, rates, field.mu).and_then(|o| if elements[0].is_nan() { Err(stuck()) } else { Ok(o) })
                 } else {
                     let k = model.osculating(dt);
-                    Orbit::new(Variables::Keplerian(k.kind), k.elements(), field.mu).ok().filter(|_| !k.a.is_nan())
+                    Orbit::new(Variables::Keplerian(k.kind), k.elements(), field.mu).and_then(|o| if k.a.is_nan() { Err(stuck()) } else { Ok(o) })
                 }
             }
             (Path::EcksteinHechler(model), Theory::EcksteinHechler(field)) => if let ToInertial::Whole(_) = to_inertial {
                 let s = model.motion(date.since(model.start()));
-                Orbit::from_motion(Variables::Cartesian, s.position, s.velocity, s.acceleration, field.mu).ok().filter(|_| !s.position.x.is_nan())
+                Orbit::from_motion(Variables::Cartesian, s.position, s.velocity, s.acceleration, field.mu).and_then(|o| if s.position.x.is_nan() { Err(stuck()) } else { Ok(o) })
             } else {
                 let [[x, y, z, vx, vy, vz]] = model.states(Lanes([date.since(model.start())]));
-                if x.is_nan() { None } else { cartesian(Vector3::new(x, y, z), Vector3::new(vx, vy, vz), field.mu).ok() }
+                if x.is_nan() { Err(stuck()) } else { cartesian(Vector3::new(x, y, z), Vector3::new(vx, vy, vz), field.mu) }
             }
             (_, Theory::Tle(model)) => {
-                let (p, v) = model.at_minutes(date.since(model.tle().epoch) / 60.0, cursor).ok()?;
-                cartesian(p, v, MU).ok()
+                let (p, v) = model.at_minutes(date.since(model.tle().epoch) / 60.0, cursor)?;
+                cartesian(p, v, MU)
             }
             (_, Theory::Navigation(satellite, frame)) => match to_inertial {
                 ToInertial::Moving(f) => satellite.orbit_at(date, &f(*frame)),
                 ToInertial::Whole(f) => satellite.whole_orbit_at(date, &f()),
             },
-            _ => None,
+            // each theory has its own legs
+            _ => Err(stuck()),
         }?;
-        Some(State { date, orbit, mass: leg.mass })
+        Ok(State { date, orbit, mass: leg.mass })
     }
 }
 
@@ -320,6 +321,10 @@ impl State {
     /// Position, velocity and mass.
     pub fn row(&self) -> [f64; 7] { let (p, v) = (self.orbit.position, self.orbit.velocity); [p.x, p.y, p.z, v.x, v.y, v.z, self.mass] }
 }
+
+/// A theory whose numbers are none any more, with which Orekit goes on.
+#[cold]
+fn stuck() -> Error { Error::refused("the model gives no orbit at this date") }
 
 /// The orbit with its mean angle and another central attraction.
 fn mean_angle(orbit: &Orbit, mu: f64) -> Result<Orbit, Error> {
@@ -341,14 +346,14 @@ fn circular(orbit: &Orbit) -> Result<Circular, Error> {
 impl Orbit {
     /// The orbit after an impulse, in its variables and with its angles within half a turn of the old ones. Orekit does the latter to the
     /// anomaly of a hyperbola too, though it is not periodic.
-    pub(crate) fn after_impulse(&self, delta_v: Vector3) -> Option<Self> {
-        let new = Self::from_motion(Variables::Cartesian, self.position, self.velocity + delta_v, Vector3::ZERO, self.mu).ok()?.convert(self.variables).ok()?;
-        let Some(kind) = new.variables.angle() else { return Some(new) };
+    pub(crate) fn after_impulse(&self, delta_v: Vector3) -> Result<Self, Error> {
+        let new = Self::from_motion(Variables::Cartesian, self.position, self.velocity + delta_v, Vector3::ZERO, self.mu)?.convert(self.variables)?;
+        let Some(kind) = new.variables.angle() else { return Ok(new) };
         let mut values = new.values;
         let turning = match new.variables { Variables::Keplerian(_) => 3..5, Variables::Circular(_) => 4..5, _ => 5..5 };
         for i in turning { values[i] = normalize_angle(values[i], self.values[i]); }
-        values[5] = normalize_angle(values[5], self.angle_alone(kind).ok()?);
-        Self::with_rates(new.variables, values, new.rates, new.mu).ok()
+        values[5] = normalize_angle(values[5], self.angle_alone(kind)?);
+        Self::with_rates(new.variables, values, new.rates, new.mu)
     }
 }
 

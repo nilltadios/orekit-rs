@@ -140,7 +140,7 @@ pub trait Propagator<'a>: Send {
     fn position_velocity(&mut self, date: Epoch, frame: Frame) -> Result<(Vector3, Vector3), Error> {
         let there = self.propagate(date)?;
         // Orekit asks for the acceleration too
-        there.motion().ok_or_else(|| nowhere(date))?;
+        there.motion()?;
         Ok(there.position_velocity_in(self.world().tree, frame))
     }
 }
@@ -155,7 +155,7 @@ pub trait Bounded<'a>: Propagator<'a> {
 
 /// Where a model gives no position.
 #[cold]
-pub(crate) fn nowhere(date: Epoch) -> Error { Error::told(format!("the model gives no state at {date:?}")) }
+pub(crate) fn nowhere(date: Epoch) -> Error { Error::refused(format!("there is no state with numbers at {date:?}")) }
 
 /// Where the law does not say how the satellite is turned.
 #[cold]

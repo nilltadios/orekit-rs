@@ -384,7 +384,7 @@ impl<'a> PropagatorBuilder<'a> {
     pub(crate) fn by_numbers(&self) -> Option<Option<Matrix6>> {
         Some(match &self.start {
             Start::Orbit(_) => None,
-            Start::Tle(f) => Some(f.tle(&self.world.earth.utc).by_elements(&self.world.earth.utc)?),
+            Start::Tle(f) => Some(f.tle(&self.world.earth.utc).by_elements(&self.world.earth.utc).ok()?),
             Start::Message(f, ..) => Some(f.jacobians(self.world.earth)?.0),
         })
     }

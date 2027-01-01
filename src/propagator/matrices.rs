@@ -1,5 +1,5 @@
 //! State transition matrices of all propagators: the counterpart of `Propagator.setupMatricesComputation` and `MatricesHarvester`.
-use crate::errors::{Error, Orekit};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::analytical::flight::no_matrices;
 use super::formula::Formula;
 use super::provided::Provider;
@@ -94,7 +94,7 @@ impl Numerically {
     fn turning(&self, state: &State) -> Result<Matrix6, Error> {
         let (Path::Orbit(orbit), Some(variables)) = (&state.path, self.variables) else { return Ok(IDENTITY) };
         if orbit.variables == Variables::Cartesian { return Ok(IDENTITY); }
-        orbit.jacobian(variables).ok().ok_or_else(|| nowhere(state.date))
+        orbit.jacobian(variables)
     }
 }
 
@@ -116,7 +116,7 @@ impl Harvester for Numerically {
 pub(super) fn matrix_by_place(state: &State, variables: Option<Variables>, first: &Matrix6) -> Result<Matrix6, Error> {
     let Path::Orbit(orbit) = &state.path else { return Ok(*first) };
     let mut rows = *first;
-    if !solve(&mut turned(orbit, variables, state)?, &mut rows, f64::MIN_POSITIVE) { return Err(nowhere(state.date)); }
+    if !solve(&mut turned(orbit, variables, state)?, &mut rows, f64::MIN_POSITIVE) { return Err(Hipparchus::SingularMatrix.into()); }
     Ok(rows)
 }
 
@@ -124,13 +124,13 @@ pub(super) fn matrix_by_place(state: &State, variables: Option<Variables>, first
 pub(super) fn column_by_place(state: &State, variables: Option<Variables>, first: &[f64; 6]) -> Result<[f64; 6], Error> {
     let Path::Orbit(orbit) = &state.path else { return Err(Orekit::UndefinedOrbit.into()) };
     let mut column = [0.0; 6];
-    if !least_squares(&mut turned(orbit, variables, state)?, &mut first.clone(), &mut column, f64::MIN_POSITIVE) { return Err(nowhere(state.date)); }
+    if !least_squares(&mut turned(orbit, variables, state)?, &mut first.clone(), &mut column, f64::MIN_POSITIVE) { return Err(Hipparchus::SingularMatrix.into()); }
     Ok(column)
 }
 
 /// The columns of the matrix by which elements change with position and velocity.
 fn turned(orbit: &crate::orbits::Orbit, variables: Option<Variables>, state: &State) -> Result<Matrix6, Error> {
-    let rows = orbit.jacobian(variables.unwrap_or(Variables::Cartesian)).ok().ok_or_else(|| nowhere(state.date))?;
+    let rows = orbit.jacobian(variables.unwrap_or(Variables::Cartesian))?;
     Ok(std::array::from_fn(|j| std::array::from_fn(|i| rows[i][j])))
 }
 

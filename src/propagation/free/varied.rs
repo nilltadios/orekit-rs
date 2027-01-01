@@ -55,7 +55,7 @@ pub(in crate::propagation) fn has_rates(shape: crate::ellipsoid::Ellipsoid, stat
     use crate::attitude::{Motion, Target, facing};
     use crate::coordinates::{FieldPlace, FieldTurn};
     use crate::lof::Number;
-    if Target::Centre(shape).state(state, spin).and_then(|at| facing(state, at)).is_none() { return false; }
+    if Target::Centre(shape).state(state, spin).and_then(|at| facing(state, at)).ok().is_none() { return false; }
 
     let satellite = FieldPlace::<Gradient<0>>::fixed([state.position, state.velocity, state.acceleration]);
     let turn = FieldTurn::fixed(&Motion::uniform(spin.rotation, spin.rate));

@@ -300,9 +300,9 @@ fn turning(forces: &Forces, law: &Attitude, earth: &Earth, date: Epoch, s: Movin
         Attitude::Nadir(e) => {
             // Orekit takes the Earth from a date with derivatives for the point right below
             let spin = Spin { rotation: earth.turning_to_itrf(false, date).now(), ..forces.to_earth_fixed(earth, date, work) };
-            facing(s, Target::Nadir(*e).state(s, spin)?)?
+            facing(s, Target::Nadir(*e).state(s, spin).ok()?).ok()?
         }
-        Attitude::Centre(e) => facing(s, Target::Centre(*e).state(s, forces.to_earth_fixed(earth, date, work))?)?,
+        Attitude::Centre(e) => facing(s, Target::Centre(*e).state(s, forces.to_earth_fixed(earth, date, work)).ok()?).ok()?,
     })
 }
 

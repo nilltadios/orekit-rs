@@ -1,7 +1,8 @@
 //! Laws that follow each other when something happens, asked in any frame (`AttitudesSequence`, `AttitudesSwitcher`).
 use super::{Framed, Moving, Motion, Sky};
 use crate::attitude::table::between;
-use crate::attitude::Dated;
+use crate::attitude::{no_law, Dated};
+use crate::errors::{Error, Orekit};
 use crate::frames::{Frame, Mover, Path};
 use crate::time::{Epoch, Timeline};
 use std::sync::Arc;
@@ -43,15 +44,17 @@ pub enum Blending {
 }
 
 /// Makes the attitude at a date in the last frame, given those at both ends in the first one; see [`Sky::turned`].
-pub type Blender = Arc<dyn Fn(&Sky<'_>, &Moving<'_>, [Dated; 2], Frame, Epoch, Frame) -> Option<Motion> + Send + Sync>;
+pub type Blender = Arc<dyn Fn(&Sky<'_>, &Moving<'_>, [Dated; 2], Frame, Epoch, Frame) -> Result<Motion, Error> + Send + Sync>;
 
 /// What happens to a satellite: when, the frame of its state, its attitude there with the date for which it counts, and the accuracy of the date (s).
 #[derive(Clone, Copy)]
 pub struct Event { pub date: Epoch, pub frame: Frame, pub attitude: Dated, pub threshold: f64 }
 
 impl Switching {
-    /// Laws of which the one with the number `first` holds until something happens, in a propagation forward or backward. `None` if there is no such law.
-    pub fn new(laws: Vec<Framed>, first: usize, forward: bool) -> Option<Self> { (first < laws.len()).then(|| Self { laws, forward, line: Timeline::always(Phase::Law(first)) }) }
+    /// Laws of which the one with the number `first` holds until something happens, in a propagation forward or backward.
+    pub fn new(laws: Vec<Framed>, first: usize, forward: bool) -> Result<Self, Error> {
+        if first < laws.len() { Ok(Self { laws, forward, line: Timeline::always(Phase::Law(first)) }) } else { Err(no_law()) }
+    }
 
     pub fn laws(&self) -> &[Framed] { &self.laws }
 
@@ -90,22 +93,23 @@ impl Switching {
         next.is_some()
     }
 
-    /// Lets a transition from one law to another begin at an event or, backward, end there. Whether it does: the law on this side must hold. `None` where Orekit fails: there may be no
+    /// Lets a transition from one law to another begin at an event or, backward, end there. Whether it does: the law on this side must hold. An error where Orekit fails: there may be no
     /// attitude on the other side, or the transition is shorter than the accuracy of the event. The satellite is the one that goes on from the state at the event.
-    pub fn turn(&mut self, sky: &Sky<'_>, satellite: &Moving<'_>, event: &Event, past: usize, future: usize, transition: &Transition) -> Option<bool> {
+    pub fn turn(&mut self, sky: &Sky<'_>, satellite: &Moving<'_>, event: &Event, past: usize, future: usize, transition: &Transition) -> Result<bool, Error> {
         let Transition { duration, blend, path } = transition;
         let usable = *duration > 0.0 && duration.is_finite() && !matches!(blend, Blending::Conditions(n) if !(1..=3).contains(n));
-        if !usable { return None; }
-        let Some(next) = self.next(event.date, past, future) else { return Some(false) };
-        if past == future { return Some(self.change(event.date, past, future)); }
+        if !usable { return Err(Error::new(Orekit::NotStrictlyPositive, [(*duration).into()])); }
+        let Some(next) = self.next(event.date, past, future) else { return Ok(false) };
+        if past == future { return Ok(self.change(event.date, past, future)); }
         let date = event.date.shifted(if self.forward { *duration } else { -duration });
         let there = self.laws[next].motion(sky, path.as_deref().map_or(satellite, |path| path), date, event.frame)?;
         let range = if self.forward { [event.attitude.0, date] } else { [date, event.attitude.0] };
-        if range[1].since(range[0]) < event.threshold { return None; }
+        let window = range[1].since(range[0]);
+        if window < event.threshold { return Err(Error::new(Orekit::TooShortTransitionTimeForAttitudesSwitch, [window.into(), event.threshold.into()])); }
         let slew = Slew { laws: [past, future], frame: event.frame, anchor: event.attitude, date, seen: path.is_some().then_some(there), range, forward: self.forward, blend: blend.clone() };
         self.put(event.date, Phase::Slew(Arc::new(slew)));
         self.put(date, Phase::Law(next));
-        Some(true)
+        Ok(true)
     }
 
     /// The law that decides at a date, if it is one.
@@ -120,7 +124,7 @@ impl Switching {
 
     pub(super) fn date(&self, date: Epoch) -> Epoch { self.law(date).map_or(date, |law| law.date(date)) }
 
-    pub(super) fn motion(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<Motion> {
+    pub(super) fn motion(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Result<Motion, Error> {
         let slew = match self.law(date) { Ok(law) => return law.motion(sky, satellite, date, to), Err(slew) => slew };
         let other = &self.laws[slew.laws[usize::from(slew.forward)]];
         let there = match slew.seen { Some(motion) => motion, None => other.motion(sky, satellite, slew.date, slew.frame)? };
@@ -136,7 +140,7 @@ impl Switching {
     }
 
     /// The rotation alone; in a transition Orekit takes that of the whole attitude, also where rounding puts the date just outside, so that one of the laws decides.
-    pub(super) fn rotation(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<crate::math::Rotation> {
-        match self.phase(date) { Phase::Law(k) => self.laws[*k].rotation(sky, satellite, date, to), Phase::Slew(_) => Some(self.motion(sky, satellite, date, to)?.rotation) }
+    pub(super) fn rotation(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Result<crate::math::Rotation, Error> {
+        match self.phase(date) { Phase::Law(k) => self.laws[*k].rotation(sky, satellite, date, to), Phase::Slew(_) => Ok(self.motion(sky, satellite, date, to)?.rotation) }
     }
 }

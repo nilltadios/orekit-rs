@@ -4,6 +4,7 @@ use super::fields::{for_kind, Numbers, Results, Row};
 use super::tree::Growing;
 use super::Context;
 use crate::coordinates::FieldPlace;
+use crate::errors::Error;
 use crate::frames::Frame;
 use crate::orbits::field::FieldOrbit;
 use crate::propagation::field::FieldPath;
@@ -19,7 +20,7 @@ const RESULTS: usize = 11;
 
 const LINES: usize = 138;
 
-fn write(lines: Option<[String; 2]>, out: &mut [u8]) { if let Some(lines) = lines { out.copy_from_slice(lines.concat().as_bytes()); } else { out.fill(0); } }
+fn write(lines: Result<[String; 2], Error>, out: &mut [u8]) { if let Ok(lines) = lines { out.copy_from_slice(lines.concat().as_bytes()); } else { out.fill(0); } }
 
 /// For `n` satellites the results above, and both lines for the elements and for the state, or zeros. `teme` is the frame of the states.
 /// # Safety

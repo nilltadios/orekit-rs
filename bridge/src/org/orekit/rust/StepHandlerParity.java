@@ -98,7 +98,7 @@ public final class StepHandlerParity {
     static void go(PropagatorParity.Script s, Company company, List<Change> first, SortedMap<Integer, List<Change>> plan, AbsoluteDate start, AbsoluteDate target) {
         s.log.mark(1008);
         // a normalizer that is still at work after a failure can fail once more when it is removed
-        for (Change c : first) try { company.change(c); } catch (OrekitException e) { s.log.mark(-1); }
+        for (Change c : first) try { company.change(c); } catch (OrekitException e) { s.log.failed(e); }
         company.plan = plan;
         company.calls = 0;
         boolean[] over = new boolean[1];
