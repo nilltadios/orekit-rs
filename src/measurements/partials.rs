@@ -577,7 +577,9 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
         Kind::Range { two_way: false } => {
             let time = signal.first()?;
             let sent = date.later(-time);
-            one((station.clock.offset(date.fixed())? - clock.offset(sent.fixed())? + time) * C, sent)
+            // the clock of the sender is asked first, as in Orekit, here and below
+            let ahead = clock.offset(sent.fixed())?;
+            one((station.clock.offset(date.fixed())? - ahead + time) * C, sent)
         }
         Kind::Range { two_way: true } => {
             let [up, down] = signal.return_trip(date, None, |d| station.at(d))?;
@@ -586,7 +588,8 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
         Kind::RangeRate { two_way: false } => {
             let emission = date.later(-signal.first()?);
             let there = orbit.at(date.later(-signal.from(emission, true)?))?;
-            let drift = station.clock.rate(date.fixed())? - clock.rate(Moment::still(satellite.stamp(emission.date)))?;
+            let ahead = clock.rate(Moment::still(satellite.stamp(emission.date)))?;
+            let drift = station.clock.rate(date.fixed())? - ahead;
             one((receiver_velocity - there.v).dot((receiver - there.p).normalize()) + drift * C, emission)
         }
         Kind::RangeRate { two_way: true } => {
@@ -636,7 +639,8 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
             let [up, down] = signal.return_trip(date, None, |d| emitter.at(d))?;
             let date = Moment { date: handed_on(date.date, measured.date), ..date };
             let transit = date.later(-down);
-            relay((down + up + station.clock.offset(date.fixed())? - emitter.clock.offset(transit.later(-up).fixed())?) * C, date, transit, up)
+            let ahead = emitter.clock.offset(transit.later(-up).fixed())?;
+            relay((down + up + station.clock.offset(date.fixed())? - ahead) * C, date, transit, up)
         }
         Kind::BistaticRangeRate { emitter } => {
             let emitter = place(&emitter, other);
@@ -668,7 +672,8 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
         }
         Kind::Phase { wavelength, ambiguity } => {
             let time = Signal { receiver: station.in_own_frame(date), ..signal }.from(orbit.date, false)?;
-            let cycles = (time + station.clock.offset(measured)? - clock.offset(orbit.date)?) * (C / wavelength) + unknowns.number(order.ambiguity, ambiguity);
+            let ahead = clock.offset(orbit.date)?;
+            let cycles = (time + station.clock.offset(measured)? - ahead) * (C / wavelength) + unknowns.number(order.ambiguity, ambiguity);
             let step = date.date.since(satellite.date) - time.v;
             Ok(([cycles, Gradient::ZERO], Passage::new(step, [satellite.date.shifted(step), date.date], true)))
         }
