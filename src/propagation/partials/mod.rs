@@ -15,7 +15,7 @@ use forces::Partials;
 
 use super::{integrate, Action, Event, Failure, Forces, Maneuvers, Motion, Occurrence, Outcome, Problem, Seen, Source, State, Steps, Sunlight, Variables, Work};
 use crate::bodies::{Body, Moment};
-use crate::errors::{Error, Hipparchus};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::events::{Limit, Path, Watching};
 use crate::forces::{Force, Ground, More, Satellite};
 use crate::frames::dual::Timed;
@@ -344,6 +344,7 @@ impl Problem<49> for EpochVariation<'_, '_> {
         // in the position rows too. The next stage then has no position and NRLMSISE00.densu throws
         // before the error estimate (distinct from an infinity at the last stage, F290).
         if matches!(self.motion.forces.drag.as_ref().map(|d| &d.atmosphere), Some(crate::atmosphere::Atmosphere::Nrlmsise00(_) | crate::atmosphere::Atmosphere::Nrlmsise00By(..))) && y[3..6].iter().any(|v| v.is_infinite()) {
+            self.motion.leaves(Orekit::InfiniteNrlmsise00Density.into());
             return [f64::NAN; 49];
         }
         self.partials.reset();

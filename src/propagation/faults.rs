@@ -1,5 +1,6 @@
 //! Why forces have no value somewhere. They give numbers that are none then, and only who needs the reason asks for it here.
 use super::{Forces, State, Work};
+use crate::atmosphere::Atmosphere;
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::errors::{Error, Hipparchus, Orekit};
 use crate::forces::{Force, Ground, Satellite};
@@ -15,15 +16,23 @@ impl Forces<'_> {
     #[cold]
     pub(crate) fn fault(&self, date: Epoch, y: &State, work: &mut Work) -> Option<Error> {
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
-        if p.x.is_nan() || v.x.is_nan() { return None; }
         let moment = Moment::new(date);
         let missing = |ephemeris: &Ephemeris, body: Body| ephemeris.fault(body, moment);
+        let lost = p.x.is_nan() || v.x.is_nan();
         if let Some((ephemeris, bodies)) = self.bodies && let Some(why) = bodies.iter().find_map(|(body, _)| missing(ephemeris, *body)) { return Some(why); }
         if let Some((light, ephemeris, earth)) = &self.sunlight {
             if let Some(why) = missing(ephemeris, Body::Sun) { return Some(why); }
-            let sun = self.place_of(ephemeris, Body::Sun, date);
-            let [p, sun] = self.shaded(earth, date, [p, sun], work);
-            if light.angles(p, sun).earth.is_nan() { return Some(inside()); }
+            if !lost {
+                let sun = self.place_of(ephemeris, Body::Sun, date);
+                let [p, sun] = self.shaded(earth, date, [p, sun], work);
+                if light.angles(p, sun).earth.is_nan() { return Some(inside()); }
+            }
+        }
+        if lost {
+            // only one model of the air does not go on with such a place
+            let ends = |air: &Atmosphere| p.x.is_nan() && matches!(air, Atmosphere::Nrlmsise00(_) | Atmosphere::Nrlmsise00By(..));
+            let more = || self.more.iter().flat_map(|more| more.forces.iter()).any(|force| matches!(force, Force::Air { atmosphere, .. } if ends(atmosphere)));
+            return (self.drag.as_ref().is_some_and(|drag| ends(&drag.atmosphere)) || more()).then(|| Orekit::InfiniteNrlmsise00Density.into());
         }
         if let Some(drag) = &self.drag {
             let ground = self.ground(drag.earth, [true, false, true], date, work);

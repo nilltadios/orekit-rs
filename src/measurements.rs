@@ -263,6 +263,16 @@ impl<'a> Observer<'a> {
         Err([Body::Sun, Body::EarthMoon, Body::Moon].into_iter().find_map(|body| ephemeris.fault(body, Moment::new(date))).unwrap_or_else(|| Error::refused("a station moved by tides is nowhere")))
     }
 
+    /// An error for a place whose coordinate `x` is no number because the tides that move it there are not known.
+    #[inline]
+    fn exists(&self, earth: &Earth, date: Epoch, x: f64) -> Result<(), Error> { if x.is_nan() && self.moves.is_some() { self.known_at(earth, date).map(|_| ()) } else { Ok(()) } }
+
+    /// Position and velocity in GCRF, or that error.
+    fn seen(&self, earth: &Earth, date: Epoch) -> Result<(Vector3, Vector3), Error> {
+        let there = self.at(earth, date);
+        self.exists(earth, date, there.0.x).map(|_| there)
+    }
+
     /// How far it is moved from its `origin` at a date.
     fn moved(&self, earth: &Earth, date: Epoch, origin: Vector3) -> Vector3 { self.moves.map_or(Vector3::ZERO, |m| displacement(m, earth, self.shift(), &self.ellipsoid, origin, date)) }
 
@@ -438,10 +448,11 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
     let measured = date;
     // the station that sends a signal has a clock then, but maybe not now
     let date = if let Kind::OneWay(_) = kind { measured } else { observer.clock.correct(date)? };
-    let (receiver, receiver_velocity) = observer.at(earth, date);
+    // for one-way signals Orekit first asks where the station is at another date
+    let (receiver, receiver_velocity) = if let Kind::OneWay(_) = kind { observer.at(earth, date) } else { observer.seen(earth, date)? };
     let signal = Signal { satellite, date, receiver };
     let one = |x: f64| Ok([x, 0.0]);
-    let place = |o: &Observer, d: Epoch| Ok(o.at(earth, d).0);
+    let place = |o: &Observer, d: Epoch| Ok(o.seen(earth, d)?.0);
     let station = |d: Epoch| place(observer, d);
     match kind {
         Kind::Range { two_way: false } => {
@@ -466,7 +477,7 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
             let [up, down] = signal.return_trip(satellite.stamp(transit), Some(transit.shifted(-up)), true, station)?;
             let transit = date.shifted(-down);
             let (p, v) = satellite.at(transit)?;
-            let (q, w) = observer.at(earth, transit.shifted(-up));
+            let (q, w) = observer.seen(earth, transit.shifted(-up))?;
             one(((receiver - p).normalize().dot(receiver_velocity - v) + (q - p).normalize().dot(w - v)) / 2.0)
         }
         Kind::AzimuthElevation { near } => {
@@ -499,13 +510,13 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
             let place = |d: Epoch| place(&emitter, d);
             let [up, down] = signal.return_trip(date, None, false, place)?;
             let again = handed_on(date, measured);
-            let (receiver, receiver_velocity) = if again == date { (receiver, receiver_velocity) } else { observer.at(earth, again) };
+            let (receiver, receiver_velocity) = if again == date { (receiver, receiver_velocity) } else { observer.seen(earth, again)? };
             let (date, signal) = (again, Signal { date: again, receiver, ..signal });
             let transit = date.shifted(-down);
             let [up, down] = signal.return_trip(transit, Some(transit.shifted(-up)), false, place)?;
             let transit = date.shifted(-down);
             let (p, v) = satellite.at(transit)?;
-            let (q, w) = emitter.at(earth, transit.shifted(-up));
+            let (q, w) = emitter.seen(earth, transit.shifted(-up))?;
             one((receiver - p).normalize().dot(receiver_velocity - v) + (q - p).normalize().dot(w - v))
         }
         Kind::ArrivalTime { second } => {
@@ -517,7 +528,7 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
             let there = sent.shifted(time);
             let (p, v) = satellite.at(sent)?;
             let rate = |(q, w): (Vector3, Vector3)| (q - p).normalize().dot(w - v);
-            let change = rate((receiver, receiver_velocity)) - rate(second.at(earth, there));
+            let change = rate((receiver, receiver_velocity)) - rate(second.seen(earth, there)?);
             // Orekit takes the station where the signal arrives first for the station itself (F188 in docs/UPSTREAM-FINDINGS.md)
             let change = if later([observer, &second], date, sent, there)? > 0.0 { -change } else { change };
             one(change * (-frequency / C))
@@ -528,7 +539,7 @@ pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satel
             one((time + observer.clock.offset(measured)? - sent) * (C / wavelength) + ambiguity)
         }
         Kind::OneWay(kind) => {
-            one(kind.value(oneway::way(satellite, measured, &observer.clock, |d| Ok(observer.at(earth, d)))?, kind.ambiguity()))
+            one(kind.value(oneway::way(satellite, measured, &observer.clock, |d| observer.seen(earth, d))?, kind.ambiguity()))
         }
     }
 }

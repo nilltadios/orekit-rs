@@ -195,7 +195,7 @@ public final class BuiltEstimationParity {
             List<double[]> out = new ArrayList<>();
             var found = estimator.estimate();
             out.add(new double[] {estimator.getIterationsCount()});
-            for (var p : found) { var s = p.getInitialState(); if (builders.getFirst() instanceof GNSSPropagatorBuilder<?> && s.getPVCoordinates().getVelocity().isNaN()) throw new NullPointerException("velocity that is not a number"); out.add(PropagationParity.values(s.getPVCoordinates())); out.add(new double[] {s.getMass()}); }
+            for (var p : found) { var s = p.getInitialState(); if (builders.getFirst() instanceof GNSSPropagatorBuilder<?> && s.getPVCoordinates().getVelocity().isNaN()) throw new NullPointerException(STILL); out.add(PropagationParity.values(s.getPVCoordinates())); out.add(new double[] {s.getMass()}); }
             out.add(new double[] {estimator.getOptimum().getRMS()});
             double[] point = estimator.getOptimum().getPoint().toArray();
             int k = 0;
@@ -203,7 +203,7 @@ public final class BuiltEstimationParity {
                 for (var d : list.getDrivers()) out.add(new double[] {Math.clamp(d.getReferenceValue() + d.getScale() * point[k++], d.getMinValue(), d.getMaxValue())});
             double[][] covariance;
             RustErrors.Error why = null;
-            try { covariance = estimator.getPhysicalCovariances(1e-11).getData(); } catch (OrekitException e) { why = RustErrors.why(e); covariance = new double[k][k]; for (double[] row : covariance) Arrays.fill(row, Double.NaN); }
+            try { covariance = estimator.getPhysicalCovariances(1e-11).getData(); } catch (OrekitException e) { why = why(e); covariance = new double[k][k]; for (double[] row : covariance) Arrays.fill(row, Double.NaN); }
             out.add(EstimationParity.join(covariance));
             var estimated = tried.stream().filter(x -> Arrays.equals(x.getKey(), EstimationParity.join(point, new double[] {estimator.getOptimum().getCost()}))).findFirst().orElseThrow().getValue();
             for (var m : all) {
@@ -226,7 +226,7 @@ public final class BuiltEstimationParity {
     static double[] failed(RuntimeException e) {
         synchronized (WHY) { WHY.merge(e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage()).replaceAll("[-+0-9.,E]{3,}", "#"), 1, Integer::sum); }
         if (EventParity.ONE >= 0) e.printStackTrace(System.out);
-        return EstimationParity.because(RustErrors.why(e), new double[] {Double.NaN});
+        return EstimationParity.because(why(e), new double[] {Double.NaN});
     }
 
     static double[] rust(World w, Case c, Method method, double threshold) {
@@ -242,6 +242,11 @@ public final class BuiltEstimationParity {
             return EstimationParity.because(why, EstimationParity.join(new double[] {iterations}, found, out.toArray(JAVA_DOUBLE)));
         } catch (Throwable t) { throw RustTroposphere.wrap(t); }
     }
+
+    private static final String STILL = "velocity that is not a number";
+
+    /** What Orekit says, or nothing where it goes on and only the port ends. */
+    static RustErrors.Error why(RuntimeException e) { return STILL.equals(e.getMessage()) ? null : RustErrors.why(e); }
 
     /** How much is known at first, and what comes to it. */
     record Unsure(double[][] covariance, double[][] noise, Growing growing) { }
@@ -298,11 +303,11 @@ public final class BuiltEstimationParity {
                 step.apply(given.get(i));
                 SpacecraftState s = last[0].getCorrectedSpacecraftStates()[0];
                 // with an eccentricity of 1 the propagator of a message has no velocity (F303), and the port ends there
-                if (builder instanceof GNSSPropagatorBuilder<?> && s.getPVCoordinates().getVelocity().isNaN()) throw new NullPointerException("velocity that is not a number");
+                if (builder instanceof GNSSPropagatorBuilder<?> && s.getPVCoordinates().getVelocity().isNaN()) throw new NullPointerException(STILL);
                 out[i] = EstimationParity.join(PropagationParity.values(s.getPVCoordinates()), new double[] {s.getMass()}, estimator.getPhysicalEstimatedState().toArray(), EstimationParity.join(estimator.getPhysicalEstimatedCovarianceMatrix().getData()),
                     EstimationParity.six(last[0].getPredictedMeasurement().getEstimatedValue()), EstimationParity.six(last[0].getCorrectedMeasurement().getEstimatedValue()), EstimationParity.matrices(last[0]));
             }
-        } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) { failed(e); EstimationParity.because(RustErrors.why(e), out); }
+        } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) { failed(e); EstimationParity.because(why(e), out); }
         return out;
     }
 

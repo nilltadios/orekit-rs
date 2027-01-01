@@ -194,7 +194,12 @@ pub(super) fn search<W: Way>(way: W, unknowns: Vec<Guess>, start: Epoch, measure
         let (columns, residuals) = (std::mem::take(&mut evaluation.columns), evaluation.residuals.clone());
         let mut equations = match known { Some(known) => known.and(&columns, &residuals), None => Known { columns, residuals } };
         let mut step = vec![0.0; point.len()];
-        if !least_squares(&mut equations.columns, &mut equations.residuals, &mut step, SINGULAR) { return Err(Hipparchus::UnableToSolveSingularProblem.into()); }
+        if !least_squares(&mut equations.columns, &mut equations.residuals, &mut step, SINGULAR) {
+            // then it holds what Hipparchus compares with the limit, which passes if it is no number: the next evaluation tells what is wrong
+            let known = equations.residuals.len().min(step.len());
+            if step[..known].iter().any(|d| d.abs() <= SINGULAR) { return Err(Hipparchus::UnableToSolveSingularProblem.into()); }
+            step.fill(f64::NAN);
+        }
         previous = Some(evaluation);
         for (p, d) in point.iter_mut().zip(step) { *p += d; }
     }

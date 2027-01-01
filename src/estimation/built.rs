@@ -5,9 +5,10 @@ use super::filter::{add, Matrices, Matrix};
 use super::mean::scaled;
 use super::several::{about, no_measurements, no_parts, other_size, Numbers};
 use super::{no_derivatives, no_start, rounded, singular, Errors, Estimates, Filtered, Guess, Measurement, Noise, Observation, Quantity, Spread};
+use crate::analytical::not_found;
 use crate::builders::PropagatorBuilder;
 use crate::covariance::Place;
-use crate::errors::{Error, Orekit};
+use crate::errors::{self, Error, Orekit};
 use crate::frames::{Earth, Tree};
 use crate::math::matrix::{by_transposed, dot, dot_in_pieces, identity, inverse, multiply, product, solve, transposed, Matrix6, IDENTITY};
 use crate::math::Vector3;
@@ -280,6 +281,11 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
 
     fn ready(&mut self) -> Result<Ready<'a>, Error> { let made = self.build()?; Ready::new(&self.builder, made) }
 
+    /// The state at a date. Orekit goes on with one that is no number, for which it then finds no two-line elements.
+    fn reached(&self, propagator: &mut (dyn Propagator<'a> + 'a), date: Epoch) -> Result<State, Error> {
+        propagator.propagate(date).map_err(|why| if self.builder.elements().is_some() && why.is(errors::Own::Refused) { not_found("TLE", Tle::SEARCH.limit) } else { why })
+    }
+
     fn normalized(&self, name: &str) -> f64 { self.builder.parameter(name).map_or(f64::NAN, |d| d.normalized()) }
 
     /// Gives the parameters other normalized values, which come back as they are then.
@@ -324,7 +330,7 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
     /// Corrects all by a measurement.
     pub fn update(&mut self, m: &Measurement) -> Result<Vec<Filtered>, Error> {
         let mut ready = match self.ready.take() { Some(ready) => ready, None => self.ready()? };
-        let predicted = ready.propagator.propagate(m.date())?;
+        let predicted = self.reached(&mut *ready.propagator, m.date())?;
         self.check(m, &predicted)?;
         self.take(&predicted)?;
         let angle = self.builder.angle();
@@ -402,7 +408,7 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
             self.settle(point, true)?;
             let mut propagator = self.build()?;
             let first = propagator.initial().ok_or_else(no_start)?;
-            let there = propagator.propagate(m.date())?;
+            let there = self.reached(&mut *propagator, m.date())?;
             self.check(m, &there)?;
             self.take(&there)?;
             for (k, (_, name)) in self.six.iter().enumerate() {
