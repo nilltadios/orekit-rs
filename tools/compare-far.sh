@@ -76,12 +76,12 @@ left() { # what is still to do: the last state of each line counts
 }
 [ $# -gt 0 ] || set -- usual seeds long
 plan "$@" > /dev/null || exit 2
-run() { tr '\n' '\0' | JAVA_GB=${FAR_GB:-3} JAVA_OPTS="${JAVA_OPTS:--Xmx1g} -Dorekit.count=true" JAVA_LIMIT=${JAVA_LIMIT:-7200} xargs -0 -r -P"$1" -I{} bash -c 'one "$1"' _ {}; }
+run() { tr '\n' '\0' | JAVA_GB=${FAR_GB:-3} JAVA_OPTS="${JAVA_OPTS:--Xmx1g} -Dorekit.count=true" JAVA_LIMIT=${JAVA_LIMIT:-7200} xargs -0 -r -P"$1" -I{} bash -c 'one "$1"' _ {} 7>&-; }
 # these write to the same folder, so that there is never more than one of them: one after the other, beside the others
 files='^Data(|Places|Set)Parity'
 left "$@" | grep -E "$files" | run 1 & beside=$!
 left "$@" | grep -vE "$files" | run "$workers"; ended=$?
 wait $beside; beside=$?
 [ $ended -lt 124 ] && [ $beside -lt 124 ] || { echo "stopped; call it again to go on" >&2; exit 2; }
-left "$@" | tr '\n' '\0' | JAVA_GB=10 JAVA_OPTS="-Xmx4g -Dorekit.count=true" JAVA_LIMIT=${JAVA_LIMIT:-14400} xargs -0 -r -P1 -I{} bash -c 'one "$1"' _ {}
+left "$@" | tr '\n' '\0' | JAVA_GB=10 JAVA_OPTS="-Xmx4g -Dorekit.count=true" JAVA_LIMIT=${JAVA_LIMIT:-14400} xargs -0 -r -P1 -I{} bash -c 'one "$1"' _ {} 7>&-
 plan "$@" | awk -F'\t' 'NR == FNR { last[$5] = $2; next } { all++; if (last[$0] == "PASS") good++; else print (last[$0] == "" ? "NOT RUN" : last[$0]), $0 } END { printf "%d of %d runs have passed\n", good, all; exit good != all }' "$FAR/results.tsv" -
