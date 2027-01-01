@@ -234,7 +234,7 @@ mod tests {
     #[test]
     fn plain_numbers_from_a_second_on_stay() {
         let mut bits = 1u64;
-        let mut check = |t: f64| for t in [t, -t] { assert_eq!(TimeOffset::from_f64(t).to_f64().to_bits(), t.to_bits(), "{t:e}"); };
+        let check = |t: f64| for t in [t, -t] { assert_eq!(TimeOffset::from_f64(t).to_f64().to_bits(), t.to_bits(), "{t:e}"); };
         for power in 0..50 {
             let start = f64::from(power).exp2();
             for k in 0..64 { check(f64::from_bits(start.to_bits() + k)); check(f64::from_bits((2.0 * start).to_bits() - 1 - k)); }
