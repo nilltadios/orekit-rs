@@ -221,7 +221,7 @@ public final class PartialsParity {
         return new RustTides(field.getAe(), field.getMu(), c.has("solid") ? new RustTides.Solid(true, true) : null, c.has("ocean") ? new RustTides.Ocean(w.oceanFile, 10, 8, true) : null);
     }
 
-    static boolean differ(double x, double y) { return Double.doubleToLongBits(x) != Double.doubleToLongBits(y); }
+    static boolean differ(double x, double y) { Counted.values(1); return Double.doubleToLongBits(x) != Double.doubleToLongBits(y); }
 
     static void compare(World w, Case c, int drawn, double longest) throws Exception {
         int sats = drawn + 1;

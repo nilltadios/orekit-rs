@@ -25,6 +25,7 @@ public final class MathParity {
 
     /** Same bits, or both NaN. */
     static boolean same(double a, double b) {
+        Counted.values(1);
         return Double.doubleToRawLongBits(a) == Double.doubleToRawLongBits(b) || Double.isNaN(a) && Double.isNaN(b);
     }
 

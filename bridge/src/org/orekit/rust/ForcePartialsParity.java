@@ -45,6 +45,7 @@ public final class ForcePartialsParity {
 
     /** Not the sign of zeros, which are counted: where the derivatives of a force are zero, those of Orekit are often negative zeros. */
     static boolean differ(double x, double y) {
+        Counted.values(1);
         if (x == 0 && y == 0 && 1 / x != 1 / y) SIGNS.increment();
         return x != y && !(Double.isNaN(x) && Double.isNaN(y));
     }

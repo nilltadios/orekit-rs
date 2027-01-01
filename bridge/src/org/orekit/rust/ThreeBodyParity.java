@@ -59,6 +59,7 @@ public final class ThreeBodyParity {
         long bad = 0, refused = 0;
         String first = "";
         for (Case c : cases) {
+            Counted.values(c.orekit.length);
             if (c.orekit.length == 1) refused++;
             boolean same = c.orekit.length == c.rust.length;
             for (int j = 0; j < c.orekit.length; j++) if (!same || Double.doubleToLongBits(c.orekit[j]) != Double.doubleToLongBits(c.rust[j])) {

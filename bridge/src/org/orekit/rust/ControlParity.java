@@ -156,7 +156,7 @@ public final class ControlParity {
         return v;
     }
 
-    static boolean differ(double x, double y) { return Double.doubleToLongBits(x) != Double.doubleToLongBits(y); }
+    static boolean differ(double x, double y) { Counted.values(1); return Double.doubleToLongBits(x) != Double.doubleToLongBits(y); }
     static int differ(double[] x, double[] y) { return x.length != y.length ? Math.max(x.length, y.length) : (int) IntStream.range(0, x.length).filter(i -> differ(x[i], y[i])).count(); }
     static double[] none() { double[] v = new double[14]; Arrays.fill(v, Double.NaN); return v; }
 
