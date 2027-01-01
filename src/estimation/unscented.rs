@@ -75,7 +75,7 @@ const ZERO: f64 = 1e-15;
 impl Filter<'_> {
     /// Like [`Filter::update`], by a spread of orbits.
     pub fn update_unscented(&mut self, m: &Measurement, spread: &Spread) -> Result<Vec<Filtered>, Unfit> {
-        self.places.have(&[*m])?;
+        self.check(m)?;
         // each orbit of the spread would move the dates of burns
         if self.places.sought.iter().flat_map(|s| s.model.parameters).any(|p| matches!(p, Parameter::Timing(..))) { return Err(Unfit::Propagation(Failure::NoDerivatives)); }
         let mut points = spread.points(&self.point, &self.covariance).ok_or(Unfit::Negative)?;

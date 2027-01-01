@@ -158,6 +158,8 @@ public final class MeanEstimationParity {
             if (apart && j >= size - names.size() && k < size - names.size()) covariance[j][k] = covariance[k][j] = 0;
             noise[j][k] = noise[k][j] = i % 5 == 0 ? 0 : 1e-6 * covariance[j][k];
         }
+        // matrices with fewer rows than there are unknowns, which Orekit fills with zeros
+        if (size > 6 && !apart && i % 4 == 1) for (int j = 0; j < size; j++) covariance[j][size - 1] = covariance[size - 1][j] = noise[j][size - 1] = noise[size - 1][j] = 0;
         double[] local = sigma.clone();
         for (int j = 0; j < 6; j++) local[j] = error * (j < 3 ? e[0] : Math.sqrt(set.mu() / e[0]));
         var guess = new Job(new Mean(truth.date(), e, truth.mass()), truth.date(), tolerances, real.area(), area, real.dragArea(), drag, real.values());
@@ -199,7 +201,8 @@ public final class MeanEstimationParity {
         var builder = builder(c.guess, c.scale, c.kind, set, models);
         for (var d : builder.getPropagationParametersDrivers().getDrivers()) d.setSelected(c.parameters.contains(d.getName()));
         int orbit = 6 + c.parameters.size(), all6 = c.covariance.length;
-        var provider = EstimationParity.provider(c.apart ? part(c.covariance, 0, orbit) : c.covariance, c.apart ? part(c.noise, 0, orbit) : c.noise, c.growing, orbit);
+        int rows = c.apart ? orbit : (int) IntStream.range(0, all6).filter(j -> c.covariance[j][j] != 0).count();
+        var provider = EstimationParity.provider(part(c.covariance, 0, rows), part(c.noise, 0, rows), c.growing, orbit);
         var ofNumbers = c.apart ? EstimationParity.provider(part(c.covariance, orbit, all6), part(c.noise, orbit, all6), null, 0) : null;
         List<ObservedMeasurement<?>> all = new ArrayList<>(c.plans.stream().<ObservedMeasurement<?>>map(c.java).toList()), given = List.copyOf(all);
         var seen = new ParameterDriversList();

@@ -132,7 +132,8 @@ public final class RustCcsds implements AutoCloseable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
             byte[] lines = changes.getBytes(StandardCharsets.UTF_8);
-            handle = (MemorySegment) NEW.invokeExact(context.handle, kind.ordinal(), mu, mass, date(arena, mission), gm == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, gm), arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
+            MemorySegment known = gm == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, gm);
+            handle = (MemorySegment) NEW.invokeExact(context.handle, kind.ordinal(), mu, mass, date(arena, mission), known, arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
                 units.ordinal(), arena.allocateFrom(JAVA_BYTE, lines), (long) lines.length, message, message.byteSize(), length, RustReading.handle(how));
             if (handle.address() == 0) error = new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
         } catch (Throwable t) { throw new IllegalStateException(t); }

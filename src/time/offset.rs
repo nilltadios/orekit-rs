@@ -71,6 +71,14 @@ impl TimeOffset {
     /// The product, or nothing where Orekit has an error: for a negative factor, and where the product could be too large, which depends on the parts of both factors.
     pub fn times(self, p: i64) -> Option<Self> { if p < 0 { None } else { self.mul_checked(p) } }
 
+    /// The sum of times that are each taken so often, which may be a negative number here. `None` where [`Self::times`] is.
+    pub fn sum_of(products: &[(i64, Self)]) -> Option<Self> {
+        let each = |&(p, t): &(i64, Self)| if p < 0 { Some(-t.times(p.wrapping_neg())?) } else { t.times(p) };
+        let mut all = products.iter().map(each);
+        let first = all.next().unwrap_or(Some(Self::new(0, 0)))?;
+        all.try_fold(first, |sum, t| Some(sum + t?))
+    }
+
     /// The same for a factor of any sign, of which only the size counts.
     pub(crate) fn mul_checked(self, p: i64) -> Option<Self> {
         const SPLIT: u64 = 1_000_000_000;

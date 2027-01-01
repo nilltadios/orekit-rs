@@ -47,6 +47,10 @@ fn answer(ctx: &Context, name: &str, q: &[&str], out: &mut Lines) -> Option<()> 
             if a.cmp(&b) != order && (a.is_finite() || b.seconds != a.seconds) { out.text("another order"); }
         }
         "product" => if let Some(t) = offset(0)?.times(long(2)?) { out.date(Epoch(t)); },
+        "products" => {
+            let all: Option<Vec<_>> = (0..q.len() / 3).map(|i| Some((long(3 * i)?, offset(3 * i + 1)?))).collect();
+            if let Some(t) = TimeOffset::sum_of(&all?) { out.date(Epoch(t)); }
+        }
         "calendar" | "week" | "day of year" => {
             let (year, a) = (whole(0)?, whole(1)?);
             let date = match name { "calendar" => Date::new(year, a, whole(2)?), "week" => Date::from_week(year, a, whole(2)?), _ => Date::from_day_of_year(year, a) };

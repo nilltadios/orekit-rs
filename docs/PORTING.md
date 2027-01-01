@@ -975,6 +975,8 @@ These were differences too until they were repaired. They show how rare an input
 | NRLMSISE-00 with variations that are off, and an activity near the largest number | 6 of 1,200 values of one of 60 settings (`MsisSettingsParity 60`), once the comparison had made-up activity | zero times infinity, which Orekit does not compute for a variation that is off |
 | zeros of a measurement for a date whose derivatives are all zero (C6) | 4 of 12,600 values, all from one orbit in the plane of the equator | a change to the same frame, which Orekit computes in full |
 | slopes that are not finite in steps that are much too long (F290) | by reading Hipparchus; comparisons then had single cases among thousands | the port left out slopes that count for nothing |
+| filters with a covariance or noise that has not a row and a column for each unknown | by asking why no comparison reaches `KalmanEstimatorUtil.checkDimension`: all comparisons gave matrices of the right size | the port used the part that fits, where Orekit refuses the matrix |
+| a CDM in XML whose `relativeMetadataData` holds nothing but blanks | one damaged message of `CcsdsParity`, which had passed with other random numbers | such an element is read like a value, and the port had no rule for it at this place |
 | infinite times, products of times, and the first day that can be counted (H6 to H8) | by reading both sources; 40,497 questions of `CalendarParity` had not shown them | other checks than in Orekit |
 | chains of more than some 250 frames that ask each other | by thinking of it; no comparison has such chains by itself | the stack was full, and the process ended |
 

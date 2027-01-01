@@ -114,6 +114,15 @@ public final class CalendarParity {
             long factor = below(6) == 0 ? below(3) - 1 : r.nextLong() >>> below(2) >> below(63);
             ask("order", () -> { AbsoluteDate x = new AbsoluteDate(a), y = new AbsoluteDate(b); return all(a.compareTo(b), x.isBefore(y), x.isAfter(y), a.equals(b)); }, a, b);
             ask("product", () -> all(a.multiply(factor)), a, factor);
+            TimeOffset[] t = new TimeOffset[5];
+            long[] f = new long[5];
+            // mostly small enough for the whole sum
+            for (int k = 0; k < 5; k++) { t[k] = below(8) == 0 ? any() : time(1 << below(20)); f[k] = below(8) == 0 ? r.nextLong() >> below(64) : below(2001) - 1000; }
+            ask("products", () -> all(new TimeOffset(f[0], t[0])), f[0], t[0]);
+            ask("products", () -> all(new TimeOffset(f[0], t[0], f[1], t[1])), f[0], t[0], f[1], t[1]);
+            ask("products", () -> all(new TimeOffset(f[0], t[0], f[1], t[1], f[2], t[2])), f[0], t[0], f[1], t[1], f[2], t[2]);
+            ask("products", () -> all(new TimeOffset(f[0], t[0], f[1], t[1], f[2], t[2], f[3], t[3])), f[0], t[0], f[1], t[1], f[2], t[2], f[3], t[3]);
+            ask("products", () -> all(new TimeOffset(f[0], t[0], f[1], t[1], f[2], t[2], f[3], t[3], f[4], t[4])), f[0], t[0], f[1], t[1], f[2], t[2], f[3], t[3], f[4], t[4]);
         }
     }
 

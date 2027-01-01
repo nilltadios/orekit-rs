@@ -1020,6 +1020,9 @@ public final class CcsdsParity {
         Kind.OPM, List.of(List.of("Z_DOT", "X_DDOT = 0.001", "Y_DDOT = -0.002", "Z_DDOT = 0.003"), List.of("Z_DOT", "Z_DDOT = 0.003"), List.of("Z_DOT", "X_DDOT = 0.001", "Y_DDOT = NaN", "Z_DDOT = NaN"),
             List.of("ECCENTRICITY", "TRUE_ANOMALY = 41.5"), List.of("ECCENTRICITY", "MEAN_ANOMALY = 42.5"), List.of("ECCENTRICITY", "MEAN_ANOMALY = 42.5", "TRUE_ANOMALY = 41.5")));
 
+    /** Entries of which a message may have none. */
+    static final Map<Kind, List<String>> LACKING = Map.of(Kind.APM, List.of("Q_?\\w+", "EULER\\w+|[XYZ]_ANGLE"), Kind.CDM, List.of("ALT_COV_TYPE", "C[XYZ]_[XYZ]"), Kind.OEM, List.of("OBJECT_ID", "OBJECT_\\w+"));
+
     /** All entries of the examples by kind, format and block. */
     static final Map<String, List<String>> ENTRIES = new HashMap<>();
     static final Map<String, List<List<String>>> BLOCKS = new HashMap<>();
@@ -1385,6 +1388,10 @@ public final class CcsdsParity {
                 together(x, at, all);
                 belonging.add(new Input(f.kind, f.name, String.join("\n", x).getBytes(StandardCharsets.UTF_8)));
                 break;
+            }
+            for (String lacking : LACKING.getOrDefault(f.kind, List.of())) {
+                List<String> x = lines.stream().filter(l -> !key(l).matches(lacking)).toList();
+                if (x.size() < lines.size()) belonging.add(new Input(f.kind, f.name, String.join("\n", x).getBytes(StandardCharsets.UTF_8)));
             }
             for (int at = 0; at < lines.size(); at++) {
                 String block = blocks.get(at), l = lines.get(at);
