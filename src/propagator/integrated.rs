@@ -173,7 +173,7 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
         if [TimeOffset::NEG_INFINITY, TimeOffset::POS_INFINITY].contains(&start.0) {
             // which is noticed once the equations have begun
             if self.common.integrated.is_empty() { self.common.begin(); } else { self.leg(start, Along::default(), true)?; }
-            return Err(Orekit::CannotStartPropagationFromInfinity.into());
+            return Err(Error::refused("an integration that first goes to a date without end; Orekit sets out for it"));
         }
         if first != start { self.leg(start, Along::default(), true)?; }
         self.leg(target, along, false)

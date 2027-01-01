@@ -6,7 +6,8 @@ use super::provided::Provider;
 use super::{Path, State, no_numbers, nowhere, unknown_numbers};
 use crate::analytical::flight::{Flight, Theory};
 use crate::frames::Earth;
-use crate::gnss::partials::{matrices_of, PARAMETERS};
+use crate::gnss::partials::{matrices_of, Inertial, PARAMETERS};
+use crate::tle::ResonanceCursor;
 use crate::time::Epoch;
 use crate::math::matrix::{dot, least_squares, multiply, solve, Matrix6, IDENTITY};
 use crate::propagation::Parameter;
@@ -160,10 +161,7 @@ impl<'a> Followed<'a> {
             _ => self.rows::<7>(date, |f, earth, dates, out| f.matrices_with_drag(earth, dates, out).unwrap_or(Err(no_matrices()))),
         };
         // nothing is left if it cannot go there
-        let Some((matrix, all)) = rows else {
-            (self.matrix, self.parameters) = ([[0.0; 6]; 6], vec![[0.0; 6]; self.columns.len()]);
-            return Err(nowhere(date));
-        };
+        let (matrix, all) = rows.inspect_err(|_| (self.matrix, self.parameters) = ([[0.0; 6]; 6], vec![[0.0; 6]; self.columns.len()]))?;
         (self.date, self.matrix) = (date, matrix);
         self.parameters = self.columns.iter().map(|&k| all[k]).collect();
         Ok(())
@@ -171,8 +169,10 @@ impl<'a> Followed<'a> {
 
     /// The matrix at a date and a column for each parameter that the model gives then, if it can go there. They may be no numbers all the same.
     #[allow(clippy::type_complexity)]
-    fn rows<const N: usize>(&self, date: Epoch, of: impl Fn(&Flight, &Earth, &[Epoch], &mut [[[f64; N]; 6]]) -> Result<(), Error>) -> Option<(Matrix6, Vec<[f64; 6]>)> {
-        let ask = |dates: &[Epoch], out: &mut [[[f64; N]; 6]]| of(&self.flight, self.earth, dates, out).ok();
+    fn rows<const N: usize>(&self, date: Epoch, of: impl Fn(&Flight, &Earth, &[Epoch], &mut [[[f64; N]; 6]]) -> Result<(), Error>) -> Result<(Matrix6, Vec<[f64; 6]>), Error> {
+        let ask = |dates: &[Epoch], out: &mut [[[f64; N]; 6]]| of(&self.flight, self.earth, dates, out);
+        // the plain model fails for the same reason
+        let why = |date| self.flight.at(date, &mut ResonanceCursor::default(), &|from: Inertial| from.from_earth(self.earth, date)).err().unwrap_or_else(|| nowhere(date));
         // where the model cannot go, it gives no numbers, forgets all and stays where it was, for which it then gives zeros
         let nothing = |rows: &[[f64; N]; 6]| rows.as_flattened().iter().all(|x| *x == 0.0);
         let (start, mut out) = (Formula::start(&self.flight), [[[0.0; N]; 6]; 3]);
@@ -180,20 +180,25 @@ impl<'a> Followed<'a> {
             ask(&[date], &mut out[..1])?;
             if out[0][0][0].is_nan() {
                 ask(&[date, start], &mut out[..2])?;
-                if nothing(&out[1]) { return None; }
+                if nothing(&out[1]) { return Err(why(date)); }
             }
             out[0]
         } else {
             // it gives the identity for its own first date unless it comes from another one
-            let found = [1.0, -1.0].into_iter().find(|dt| ask(&[start.shifted(*dt), start], &mut out[..2]).is_some() && !nothing(&out[1]))?;
-            let there = start.shifted(found);
+            let mut there = start.shifted(1.0);
+            ask(&[there, start], &mut out[..2])?;
+            if nothing(&out[1]) {
+                there = start.shifted(-1.0);
+                ask(&[there, start], &mut out[..2])?;
+                if nothing(&out[1]) { return Err(why(there)); }
+            }
             if out[1][0][0].is_nan() {
                 ask(&[there, start, there], &mut out)?;
-                if nothing(&out[2]) { return None; }
+                if nothing(&out[2]) { return Err(why(start)); }
             }
             out[1]
         };
-        Some((std::array::from_fn(|i| std::array::from_fn(|j| rows[i][j])), (6..N).map(|k| rows.map(|row| row[k])).collect()))
+        Ok((std::array::from_fn(|i| std::array::from_fn(|j| rows[i][j])), (6..N).map(|k| rows.map(|row| row[k])).collect()))
     }
 }
 

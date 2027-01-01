@@ -1,11 +1,11 @@
 //! Propagation of mean elements (`DSSTPropagator`).
-use crate::errors::{Error, Orekit};
+use crate::errors::{Error, Hipparchus, Orekit};
 use super::integrated::{state, with_equations, Arrived, Dynamics, Integrated, Leg};
 use super::matrices::{self, Harvester, Wanted};
 use super::kept::{path, Kept};
 use super::{Path, State, World, no_numbers, no_start, nowhere};
 use crate::attitude::Law;
-use crate::dsst::{self, averaged, made, travel, Averaged, ChangingTerms, Kind, Orbit, Partials, Way};
+use crate::dsst::{self, averaged, high_enough, made, travel, Averaged, ChangingTerms, Kind, Orbit, Partials, Way};
 use crate::frames::Tree;
 use crate::math::matrix::Matrix6;
 use crate::orbits::Anomaly;
@@ -67,11 +67,12 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
     fn looks(&mut self, from: &State) -> Result<(), Error> {
         if self.given == Kind::Mean { return Ok(()); }
         let orbit = from.orbit().ok_or(Orekit::UndefinedOrbit)?;
+        high_enough(orbit)?;
         let first = Orbit::of(orbit)?;
         let mut equations = taken(&self.equations);
         let mean = averaged(self.make(&mut equations, from.date, &first, from.mass), from.date, orbit, from.mass);
         put(&self.equations, equations);
-        mean.map(|_| ()).ok().ok_or_else(|| nowhere(from.date))
+        mean.map(|_| ())
     }
 
     fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> {
@@ -152,7 +153,7 @@ impl Harvester for Averagely<'_> {
         self.reference = Reference::Unknown;
         let here = Self::mean(mean)?;
         let (new, whole) = match &self.terms {
-            Some((start, _)) if start.is_some_and(|start| mean.date < start) => return Err(nowhere(mean.date)),
+            Some((start, _)) if start.is_some_and(|start| mean.date < start) => return Err(Hipparchus::EmptyInterpolationSample.into()),
             Some((_, terms)) => {
                 // Orekit takes the terms by the Earth's gravity for the pairs in use now, which another orbit may have changed since (F405)
                 let now = self.equations.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(Averaged::angles);

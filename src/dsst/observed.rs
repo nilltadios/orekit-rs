@@ -1,7 +1,7 @@
 //! Mean elements on their way with a handler of steps, as Orekit shows them (`DSSTPropagator`).
 use crate::errors::Error;
 use super::course::Course;
-use super::osculating::{converted, Slots, Terms, SEARCH};
+use super::osculating::{converted, high_enough, Slots, Terms, SEARCH};
 use super::{Auxiliary, Averaged, Forces, Motion, Orbit, Partials, State};
 use crate::propagation::{observed::{carry, Freight, Landed, Pace, Turned}, Parameter, Recording, Scheme};
 use crate::propagator::{self, StepHandler, Watch};
@@ -30,6 +30,7 @@ pub(crate) fn made<'p, 'a>(place: &'p mut Option<Averaged<'a>>, forces: Forces<'
 
 /// An osculating orbit as a mean one, in the same variables.
 pub(crate) fn averaged(equations: &mut Averaged, date: Epoch, given: &crate::orbits::Orbit, mass: f64) -> Result<crate::orbits::Orbit, Error> {
+    high_enough(given)?;
     converted(equations, date, Orbit::of(given)?, mass, SEARCH)?.through(given.variables, given.mu)
 }
 

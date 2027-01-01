@@ -1214,7 +1214,14 @@ public final class GnssFilesParity {
             return 1;
         } catch (IOException e) {
             compared++;
-            if (java == null) { refusal = why + "; " + e.getMessage(); errors(thrown, name(thrown, kind.kind, text), false); return 0; }
+            if (java == null) {
+                refusal = why + "; " + e.getMessage();
+                // what the port refuses alone may come before what Orekit refuses
+                boolean own = false;
+                for (String s : REFUSED) own |= e.getMessage().contains(s);
+                errors(thrown, name(thrown, kind.kind, text), own);
+                return 0;
+            }
             for (String s : REFUSED) if (e.getMessage().contains(s)) { kept.merge(s, 1, Integer::sum); return 2; }
             fail("only Rust refuses it: " + e.getMessage());
             return 2;

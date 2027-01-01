@@ -246,7 +246,8 @@ public final class PropagatorParity {
                 if (number != 8 && number != 11 && !data) log.cut(before);
                 // handlers that heard of a beginning which the port refuses stay at work in Orekit, so that others which join them hear of it too
                 else if (log.lost >= 0) { log.cut(log.lost); stopped = true; }
-                log.failed(e);
+                // the port has an error of its own for a start without end
+                log.failed(endless && kind.integrates() ? new IllegalStateException(e) : e);
                 refused++;
                 // Orekit goes on after a state that is not a number, and the port does not
                 if (ends && NOT_NUMBERS.equals(e.getMessage())) p = null;
@@ -275,7 +276,7 @@ public final class PropagatorParity {
                 && Arrays.stream(x.getStackTrace()).anyMatch(t -> t.getClassName().startsWith("org.orekit.attitudes")));
         }
 
-        void order(String what, int number, long[] orders, Runnable run) { add(what, RustEvents.code(number, orders), () -> { if (EventParity.ONE >= 0) System.out.println("CALL " + log.all.size() + " " + what); log.mark(1000 + number); attempt(number, run); }); }
+        void order(String what, int number, long[] orders, Runnable run) { add(what, RustEvents.code(number, orders), () -> { if (EventParity.ONE >= 0) System.out.println("CALL " + log.all.size() + " " + what); endless = false; log.mark(1000 + number); attempt(number, run); }); }
 
         /** States that are not numbers are errors of the port. */
         static final String NOT_NUMBERS = new OrekitException(OrekitMessages.INTERNAL_ERROR, "not numbers").getMessage();
@@ -329,8 +330,10 @@ public final class PropagatorParity {
             });
         }
         void propagate(AbsoluteDate target) { order("to " + target, 0, RustEvents.code(target), () -> went(alone(() -> forget(() -> p.propagate(target))))); }
+        /** Whether the propagation begins at a date without end. */
+        private boolean endless;
         void propagate(AbsoluteDate start, AbsoluteDate target) {
-            order("from " + start + " to " + target, 1, RustEvents.code(start, target), () -> went(alone(() -> forget(() -> p.propagate(start, target)))));
+            order("from " + start + " to " + target, 1, RustEvents.code(start, target), () -> { endless = start.isInfinite(); went(alone(() -> forget(() -> p.propagate(start, target)))); });
             // the port does not set out for a date without end, and so does not know how Orekit fails on the way and that the attitude then stays (F465), which it does not if both get their law again
             if (start.isInfinite() && kind.integrates()) law(facing != null ? facing : GuidanceParity.law(r, ForceParity.DATE, 1e4, frame));
         }

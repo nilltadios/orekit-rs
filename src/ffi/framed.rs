@@ -131,7 +131,10 @@ impl<'r> Laws<'r> {
             10 => {
                 let (frame, start, motion) = (self.frame(c)?, c.date()?, motion(c)?);
                 let mut axis = || Some((c.double()?, c.vector()?));
-                Framed::Free(frame, TorqueFree::new(start, motion, [axis()?, axis()?, axis()?]).ok()?)
+                let free = TorqueFree::new(start, motion, [axis()?, axis()?, axis()?]);
+                // the first law that is refused counts
+                if self.refused.is_none() { self.refused = free.as_ref().err().cloned(); }
+                Framed::Free(frame, free.ok()?)
             }
             11 => Framed::Frozen(Box::new(self.law(c)?)),
             12 => Framed::Modified(Box::new(self.law(c)?)),

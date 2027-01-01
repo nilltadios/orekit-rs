@@ -82,10 +82,10 @@ impl<'a> Surface<'a> {
 
     /// Why the force has no value at a place of this orbit, for the first where that is so.
     #[cold]
-    pub(super) fn fault(&mut self, at: &Place<f64>) -> Option<Error> {
+    pub(super) fn fault(&mut self, at: &Place<f64>, known: Option<f64>) -> Option<Error> {
         if let Some((_, ephemeris, _)) = &self.force.sunlight && let Some(why) = ephemeris.fault(Body::Sun, Moment::new(at.date)) { return Some(why); }
         let (reach, mu) = (self.reach(at), self.force.mu);
-        let limits = reach.limits(at.x, f64::true_longitude(at.longitude, at.x.k, at.x.h));
+        let limits = reach.limits(at.x, known.unwrap_or_else(|| f64::true_longitude(at.longitude, at.x.k, at.x.h)));
         let (mut push, mut lost) = (Push::new(&self.force, self.strength, &mut self.work, at.date, at.mass, &[]), None);
         reach.rates(at.x, at.given(), mu, limits, &mut self.rule, &mut |elements, mu| {
             let acceleration = f64::acceleration(&mut push, elements, mu);

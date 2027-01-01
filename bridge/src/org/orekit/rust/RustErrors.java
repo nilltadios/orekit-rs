@@ -107,7 +107,7 @@ public final class RustErrors {
     static String difference(Error want, Object java, Error got, boolean strict) {
         if (got == null) return "Rust fails without an error\n    Orekit " + (want == null ? java : want);
         boolean own = want != null && want.name.equals(OURS) || want == null && List.of("UNCHECKED", "REFUSED", "DAMAGED").contains(got.name);
-        boolean same = want != null && want.name.equals(got.name) && nameless(want.text).equals(got.text);
+        boolean same = want != null && want.name.equals(got.name) && whole(nameless(want.text)).equals(whole(got.text));
         if (!same && !own && !(strict && List.of("DAMAGED", "REFUSED").contains(got.name))) {
             String other = "other error" + "\n    Orekit " + (want == null ? java : want) + "\n    Rust   " + got;
             OTHER.merge((want == null ? java.getClass().getSimpleName() : want.name) + " / " + got.name, other, (first, next) -> first);
@@ -189,6 +189,9 @@ public final class RustErrors {
 
     /** A text without its dates, for a side that does not know UTC. */
     static String undated(String text) { return DATE.matcher(text).replaceAll("").replace(" TAI", ""); }
+
+    /** Java has half of a character outside of its first 65,536 as a character of its own, which is none in Rust. */
+    private static String whole(String text) { return text.replaceAll("[\\x{d800}-\\x{dfff}\\x{10000}-\\x{10ffff}]", "?"); }
 
     /** What a detector or another thing of Java without a name of its own is called is not compared. */
     private static String nameless(String line) { return line.replaceAll("(?:[\\w$]+[./])+[\\w$/]+@[0-9a-f]{1,8}\\b", "an event detector"); }

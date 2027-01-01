@@ -136,7 +136,7 @@ impl<'a> Averaged<'a> {
     /// Osculating elements at the date of these mean ones. An error if a force has no terms there, or if the orbit is not an ellipse.
     fn osculating_now(&mut self, date: Epoch, mean: &Orbit, mass: f64) -> Result<State, Error> {
         let all = self.short_periods(&[(date, *mean, mass)]).add_to(date, mean, mass);
-        if all.iter().any(|x| x.is_nan()) && let Some(why) = self.fault(date, &mean.state(mass)) { return Err(why); }
+        if all.iter().any(|x| x.is_nan()) && let Some(why) = self.faults(&[(date, mean.state(mass))], Some(mean.longitude(Anomaly::True))) { return Err(why); }
         Auxiliary::of(&all).closed().map(|()| all)
     }
 
@@ -466,6 +466,9 @@ pub(crate) fn mean_orbit(forces: Forces, date: Epoch, osculating: Equinoctial, m
     let given = Orbit(osculating);
     Ok(converted(&mut Averaged::with(forces, date, &given.state(mass)), date, given, mass, search)?.0)
 }
+
+/// What the search looks at before it asks for equinoctial elements, which an orbit that is not closed does not have.
+pub(crate) fn high_enough(osculating: &crate::orbits::Orbit) -> Result<(), Error> { above(osculating.semi_major_axis(), RADIUS) }
 
 /// The same as an orbit; the averaged equations are then those for it.
 pub(super) fn converted(averaged: &mut Averaged, date: Epoch, given: Orbit, mass: f64, Search { tolerance, limit }: Search) -> Result<Orbit, Error> {

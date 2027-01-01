@@ -22,7 +22,7 @@ pub use osculating::{mean_elements, osculating_elements, short_period_coefficien
 pub(crate) use push::position_velocity;
 pub(crate) use follow::{times, Passing};
 pub(crate) use observed::{averaged, made, travel, Way};
-pub(crate) use osculating::{mean_orbit, RADIUS, ChangingTerms, Orbit, Slots};
+pub(crate) use osculating::{high_enough, mean_orbit, RADIUS, ChangingTerms, Orbit, Slots};
 use tesseral::Tesseral;
 use third_body::ThirdBody;
 use zonal::Zonal;
@@ -214,18 +214,19 @@ impl<'a> Averaged<'a> {
 
     /// Why there are no rates at a state, for the first force that has none; `None` if it is not known.
     #[cold]
-    fn fault(&mut self, date: Epoch, state: &State) -> Option<Error> { self.faults(&[(date, *state)]) }
+    fn fault(&mut self, date: Epoch, state: &State) -> Option<Error> { self.faults(&[(date, *state)], None) }
 
     /// The same for several states. Orekit asks one force after the other, each of them for all states.
     #[cold]
-    fn faults(&mut self, states: &[(Epoch, State)]) -> Option<Error> {
+    /// The search for mean elements has the true longitude argument, and does not solve Kepler's equation for it.
+    fn faults(&mut self, states: &[(Epoch, State)], known: Option<f64>) -> Option<Error> {
         let (ephemeris, mut first) = (self.forces.bodies.map(|b| b.0), true);
         let mut each = |own: &mut dyn FnMut(&Place<f64>) -> Option<Error>| states.iter().find_map(|(date, state)| {
             let x = Auxiliary::of(state);
             // later forces have the same states
             if first {
                 if let Err(why) = x.closed() { return Some(why); }
-                if !argument::solvable(state[1], state[2], state[5]) { return Some(no_argument(Origin::Longitude)); }
+                if known.is_none() && !argument::solvable(state[1], state[2], state[5]) { return Some(no_argument(Origin::Longitude)); }
             }
             own(&Place { x: &x, longitude: state[5], date: *date, mass: state[6], parameters: &[] })
         }).or_else(|| { first = false; None });
@@ -233,7 +234,7 @@ impl<'a> Averaged<'a> {
             if let Some(why) = each(&mut |at| field.fault(at.date)) { return Some(why); }
         }
         for (body, ..) in &self.bodies { if let Some(why) = each(&mut |at| ephemeris?.fault(*body, Moment::new(at.date))) { return Some(why); } }
-        for s in &mut self.surface { if let Some(why) = each(&mut |at| s.fault(at)) { return Some(why); } }
+        for s in &mut self.surface { if let Some(why) = each(&mut |at| s.fault(at, known)) { return Some(why); } }
         // without any force the orbit alone may be the reason
         each(&mut |_| None)
     }
@@ -440,13 +441,13 @@ impl Motion<'_, '_> {
         for (_, y) in points { if y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(crate::orbits::not_closed("EquinoctialOrbit")); } }
         let states = |start: Epoch| points.iter().map(|(t, y)| (start.shifted(*t), *y)).collect::<Vec<_>>();
         if any && points.iter().any(|(_, y)| !argument::solvable(y[1], y[2], y[5])) {
-            return Err(self.averaged.faults(&states(self.start)).unwrap_or_else(|| no_argument(Origin::Longitude)));
+            return Err(self.averaged.faults(&states(self.start), None).unwrap_or_else(|| no_argument(Origin::Longitude)));
         }
         let given: Vec<_> = points.iter().map(|(t, y)| (self.start.shifted(*t), Orbit::mean(y), y[6])).collect();
         let terms = self.averaged.short_periods(&given);
         let lost = terms.is_lost();
         short.borrow_mut().put([given[0].0, given[given.len() - 1].0], terms);
-        if lost && let Some(why) = self.averaged.faults(&states(self.start)) { return Err(why); }
+        if lost && let Some(why) = self.averaged.faults(&states(self.start), None) { return Err(why); }
         Ok(())
     }
 }

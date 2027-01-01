@@ -1,5 +1,5 @@
 //! Mean elements on their way past events, which may change the state or stop the propagation, and with other equations beside them.
-use super::osculating::{converted, Orbit, SEARCH};
+use super::osculating::{converted, high_enough, Orbit, SEARCH};
 use super::{first, points_of, Auxiliary, Motion, Partials, State};
 use crate::analytical::flight;
 use crate::errors::{Error, Hipparchus};
@@ -98,6 +98,7 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
 
     /// Nothing if the terms do not fit any more.
     fn mean_of(&mut self, new: &flight::State) -> Result<Option<State>, Error> {
+        if self.motion.short.is_some() { high_enough(&new.orbit)?; }
         let mut orbit = Orbit::of(&new.orbit)?;
         if let Some(terms) = &self.motion.short {
             let averaged = &mut self.motion.averaged;
