@@ -116,7 +116,8 @@ public final class RustErrors {
     static String difference(Error want, Object java, Error got, boolean strict) {
         if (got == null) return "Rust fails without an error\n    Orekit " + (want == null ? java : want);
         boolean own = want != null && (want.name.equals(OURS) || dateless(want, got)) || want == null && List.of("UNCHECKED", "REFUSED", "DAMAGED").contains(got.name);
-        boolean same = want != null && want.name.equals(got.name) && alike(want.text, got.text);
+        // without leap seconds the port has dates in TAI
+        boolean same = want != null && want.name.equals(got.name) && (alike(want.text, got.text) || got.text.contains(" TAI") && undated(want.text).equals(undated(got.text)));
         if (!same && !own && !(strict && List.of("DAMAGED", "REFUSED").contains(got.name))) {
             String other = "other error" + "\n    Orekit " + (want == null ? java : want) + "\n    Rust   " + got;
             OTHER.merge((want == null ? java.getClass().getSimpleName() : want.name) + " / " + got.name, other, (first, next) -> first);
