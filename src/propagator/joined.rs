@@ -3,7 +3,7 @@ use crate::errors::{Error, Orekit};
 use super::common::Site;
 use super::formula::{Adopted, After, Analytical, Formula, Point};
 use super::kept::Limited;
-use super::{Bounded, Numbers, Path, Propagator, State, World, no_start, nowhere};
+use super::{Bounded, Numbers, Path, Propagator, State, World, no_start};
 use crate::attitude::Law;
 use crate::frames::Frame;
 use crate::math::Vector3;
@@ -55,7 +55,7 @@ impl<'a> Analytical<'a, Joined<'a>> {
             let i = parts.partition_point(|p| p.0 < start);
             if parts.get(i).is_some_and(|p| p.0 == start) { parts[i].1 = part; } else { parts.insert(i, (start, part)); }
         }
-        let (Some((_, first)), Some((_, last))) = (parts.first(), parts.last()) else { return Err(no_start()) };
+        let (Some((_, first)), Some((_, last))) = (parts.first(), parts.last()) else { return Err(Orekit::NotEnoughPropagators.into()) };
         let (frame, last) = (first.frame(), last.span()[1]);
         if parts.iter().any(|p| p.1.frame() != frame) { return Err(Error::refused(format!("the state is not in the frame {} of the propagator", world.tree.name(frame)))); }
         let law = Law::Joined(parts.iter().map(|(start, part)| (*start, part.law().clone())).collect());

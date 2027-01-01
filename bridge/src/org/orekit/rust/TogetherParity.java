@@ -204,13 +204,14 @@ public final class TogetherParity {
             } catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | NullPointerException | ArrayIndexOutOfBoundsException e) {
                 if (EventParity.ONE >= 0) e.printStackTrace(System.out);
                 if (endless(e)) { met("left out: too long"); return null; }
-                log.mark(-1);
+                log.failed(e);
                 unneeded = unneeded(e, all);
             }
             met((n == 1 ? "alone" : n + " satellites") + (done ? "" : ", refused"));
             if (done && n > 1 && stops.stream().anyMatch(x -> x != start)) met("ended by an event");
             long[] want = log.all.array(), got = RustPropagator.together(w.ctx(), w.tree(), w.planets(), PropagatorParity.GROUND, ForceParity.earth, all.stream().map(s -> LongStream.concat(Arrays.stream(s.header), s.code.stream().flatMapToLong(Arrays::stream)).toArray()).toList(),
                 start, target, stops, every, parts);
+            Map<Integer, String> why = RustErrors.noted(w.ctx());
             if (got == null) return what + ": Rust does not understand it";
             // what Orekit gave before that is the same
             if (unneeded && got.length >= want.length && got[want.length - 1] != -1) { met("Orekit alone lacks an attitude that nothing needs"); want = Arrays.copyOf(want, want.length - 1); got = Arrays.copyOf(got, want.length); }
@@ -220,6 +221,10 @@ public final class TogetherParity {
                 return what + ", number " + k + ": java=" + PropagatorParity.text(want, k) + " rust=" + PropagatorParity.text(got, k) + " (" + want.length + " and " + got.length + " numbers)";
             }
             synchronized (MET) { values += want.length; }
+            for (var e : log.errors.entrySet()) {
+                String other = unneeded && e.getKey() == want.length ? null : RustErrors.difference(e.getValue(), why.get(e.getKey()));
+                if (other != null) return what + ": " + other;
+            }
             return null;
         } finally { for (AutoCloseable x : open) x.close(); }
     }
@@ -238,6 +243,7 @@ public final class TogetherParity {
             ForceParity.failures += bad.size();
             System.out.printf("%-4s several satellites together: %,d cases, %,d values, %,d cases differ; %s%n", bad.isEmpty() ? "PASS" : "FAIL", n, values, bad.size(), MET);
             bad.stream().limit(3).forEach(d -> System.out.println("  " + d));
+            System.out.println("     " + RustErrors.compared());
         };
         PropagatorParity.compare(new String[] {"1", "" + series}, PropagatorParity.Focus.CALLS);
     }

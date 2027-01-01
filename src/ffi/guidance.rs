@@ -3,6 +3,7 @@ use super::attitudes::{self, lof};
 use super::events::Reader;
 use super::framed::Laws as Framed;
 use super::tree::Growing;
+use crate::errors::Error;
 use crate::attitude::{Blend, Change, Duration, Guidance, Law, Motion, Path, State, Table, TorqueFree, Turning};
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
@@ -29,9 +30,9 @@ impl Output {
     }
 }
 
-fn ask<const N: usize>(f: Asked, dates: &[Epoch], numbers: &[f64]) -> Option<[f64; N]> {
+fn ask<const N: usize>(f: Asked, dates: &[Epoch], numbers: &[f64]) -> Result<[f64; N], Error> {
     let mut out = [f64::NAN; N];
-    (f(dates.as_ptr(), if numbers.is_empty() { null() } else { numbers.as_ptr() }, out.as_mut_ptr()) == 0).then_some(out)
+    (f(dates.as_ptr(), if numbers.is_empty() { null() } else { numbers.as_ptr() }, out.as_mut_ptr()) == 0).then_some(out).ok_or_else(|| Error::told("the function of the caller failed"))
 }
 
 fn state_numbers(s: State) -> [f64; 9] {

@@ -116,7 +116,7 @@ impl Harvester for Numerically {
 pub(super) fn matrix_by_place(state: &State, variables: Option<Variables>, first: &Matrix6) -> Result<Matrix6, Error> {
     let Path::Orbit(orbit) = &state.path else { return Ok(*first) };
     let mut rows = *first;
-    if !solve(&mut turned(orbit, variables, state)?, &mut rows, f64::MIN_POSITIVE) { return Err(Hipparchus::SingularMatrix.into()); }
+    if !solve(&mut turned(orbit, variables)?, &mut rows, f64::MIN_POSITIVE) { return Err(Hipparchus::SingularMatrix.into()); }
     Ok(rows)
 }
 
@@ -124,12 +124,12 @@ pub(super) fn matrix_by_place(state: &State, variables: Option<Variables>, first
 pub(super) fn column_by_place(state: &State, variables: Option<Variables>, first: &[f64; 6]) -> Result<[f64; 6], Error> {
     let Path::Orbit(orbit) = &state.path else { return Err(Orekit::UndefinedOrbit.into()) };
     let mut column = [0.0; 6];
-    if !least_squares(&mut turned(orbit, variables, state)?, &mut first.clone(), &mut column, f64::MIN_POSITIVE) { return Err(Hipparchus::SingularMatrix.into()); }
+    if !least_squares(&mut turned(orbit, variables)?, &mut first.clone(), &mut column, f64::MIN_POSITIVE) { return Err(Hipparchus::SingularMatrix.into()); }
     Ok(column)
 }
 
 /// The columns of the matrix by which elements change with position and velocity.
-fn turned(orbit: &crate::orbits::Orbit, variables: Option<Variables>, state: &State) -> Result<Matrix6, Error> {
+fn turned(orbit: &crate::orbits::Orbit, variables: Option<Variables>) -> Result<Matrix6, Error> {
     let rows = orbit.jacobian(variables.unwrap_or(Variables::Cartesian))?;
     Ok(std::array::from_fn(|j| std::array::from_fn(|i| rows[i][j])))
 }

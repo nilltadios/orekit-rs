@@ -1,7 +1,7 @@
 //! Detectors of events that go along with a propagation, and what their handler makes of the events: the counterpart of `EventDetector` and `EventHandler` in propagators.
 use crate::errors::Error;
 use super::common::Common;
-use super::{State, nowhere};
+use super::State;
 use crate::events::{Detector, Effect, Lookout, Scene};
 use crate::propagation::events::Lost;
 use crate::propagation::Action;

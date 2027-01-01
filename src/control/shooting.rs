@@ -62,7 +62,7 @@ impl Shooting {
             let y = path.last;
             let converged = check(Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]))
                 && (N == 6 || y[13].abs() < self.tolerances[2].abs());
-            Ok((Shot { converged, iterations, start: state, end: path.last }, path))
+            Ok::<_, Failure>((Shot { converged, iterations, start: state, end: path.last }, path))
         };
         let (mut shot, mut path) = fly(state, 0)?;
         let mut next = state;

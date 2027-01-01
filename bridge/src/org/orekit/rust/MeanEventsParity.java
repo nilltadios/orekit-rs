@@ -99,7 +99,7 @@ public final class MeanEventsParity {
         List<Event> log = new ArrayList<>();
         boolean[] stopped = {false};
         double[][] want = new double[7][];
-        Throwable error = null;
+        Throwable error = null, thrown = null;
         long begin = System.nanoTime();
         try {
             var p = new DSSTPropagator(new DormandPrince853Integrator(set.minStep(), set.maxStep(), job.tolerances()[0], job.tolerances()[1]), set.wanted(), new ImpulseParity.Patient(law.java(), new int[1], 60_000));
@@ -124,6 +124,7 @@ public final class MeanEventsParity {
         } catch (RuntimeException e) {
             if (EventParity.ONE >= 0) e.printStackTrace(System.out);
             error = ImpulseParity.cause(e);
+            thrown = e;
         }
         long middle = System.nanoTime();
         String message = error == null ? null : String.valueOf(error.getMessage());
@@ -141,6 +142,7 @@ public final class MeanEventsParity {
             Scene scene = new Scene(t.ctx(), EventParity.earth, t.planets()).with(models.fleet()).with(law.rust());
             got = RustMeanEvents.propagate(scene, set, List.of(job), dates, List.of(ties.stream().map(Tied::rust).toList()), beside ? new Beside((i, date, y) -> equations.rates(y), new double[][] {own}) : null);
         } catch (IllegalArgumentException e) { n.bad(story + "\n  refused by Rust"); return; }
+        String otherReason = thrown == null ? null : RustErrors.difference(RustErrors.line(thrown), RustErrors.noted(t.ctx()).get(0));
         synchronized (n) { n.java += middle - begin; n.rust += System.nanoTime() - middle; }
         boolean failed = !got.events().isEmpty() && got.events().getLast().change() == Change.FAILED;
         if (error != null || failed) {
@@ -149,6 +151,7 @@ public final class MeanEventsParity {
                 // what both have met before they failed
                 var before = got.events().subList(0, got.events().size() - 1);
                 synchronized (n) { n.events += log.size(); }
+                if (otherReason != null) n.bad(story + "\n" + otherReason);
                 if (!log.equals(before)) n.bad(story + "\n  before the failure:" + EventParity.describe(log, before));
             }
             return;

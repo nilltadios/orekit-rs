@@ -67,6 +67,8 @@ public class FieldPropagatorParity {
     private Pair teme;
     private List<Pair> turning;
     private RustEphemeris ephemeris;
+    /** For the dates in errors. */
+    private RustContext context;
     private Pair sun, moon;
     /** Harmonics, whose attraction is a little different from that of the orbits, and how fast the Earth turns. */
     private UnnormalizedSphericalHarmonicsProvider harmonics;
@@ -126,6 +128,15 @@ public class FieldPropagatorParity {
         int asked;
         /** While handlers of a failed propagation are taken away: Orekit then tells them of the end, some without any state. */
         boolean hushed;
+        /** Why the latest thing did not work, and why others did not, by where that is in the log. */
+        Throwable why;
+        final RustErrors.Reasons reasons = new RustErrors.Reasons();
+
+        /** At this place something is missing; without an exception of Orekit there is no reason to compare. */
+        void missing() {
+            if (why != null) reasons.add(log.all.size(), why);
+            why = null;
+        }
 
         Run(FieldKind<T> kind, List<Pair> frames, Case a) { this.kind = kind; this.frames = frames; this.a = a; this.log = new Results<>(kind); }
 
@@ -153,13 +164,15 @@ public class FieldPropagatorParity {
 
         /** Whether it works; the exceptions are those of Orekit and Hipparchus. */
         boolean works(Runnable run) {
+            why = null;
             try { run.run(); return true; }
-            catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | ArrayIndexOutOfBoundsException | NoSuchElementException | ClassCastException e) { return false; }
+            catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | ArrayIndexOutOfBoundsException | NoSuchElementException | ClassCastException e) { why = e; return false; }
         }
 
         void whole(Supplier<FieldSpacecraftState<T>> make) {
             var state = new Object() { FieldSpacecraftState<T> s; };
             boolean good = works(() -> state.s = make.get());
+            if (!good) missing();
             // Orekit's interpolation puts the names in the order of a HashMap
             cases.describe(log, frames, a.from, a.model != 2 && a.model != 3, () -> { if (!good) throw new NoSuchElementException(); return state.s; });
         }
@@ -536,7 +549,7 @@ public class FieldPropagatorParity {
         double[] row() {
             states = a.states.stream().map(g -> FieldSpacecraftCases.read(kind, new Numbers<>(kind, g.x()), g)).toList();
             var held = new Object() { FieldAbstractPropagator<T> p; };
-            if (!works(() -> held.p = ordered(make()))) { log.put(-1); return kind.row(log.all); }
+            if (!works(() -> held.p = ordered(make()))) { missing(); log.put(-1); return kind.row(log.all); }
             boolean part = false;
             for (Task t : a.tasks) {
                 FieldAbstractPropagator<T> p = held.p;
@@ -575,9 +588,12 @@ public class FieldPropagatorParity {
                         boolean arrived = works(() -> { try { end.s = t.what == 0 ? p.propagate(date) : p.propagate(start, date); } catch (Endless e) { end.endless = true; } });
                         // the search for the date of an event puts it into an exception of its own
                         end.endless |= asked > MOST;
+                        Throwable stopped = why;
                         if ((t.handlers & 16) != 0) recorder.copyStates().forEach(s -> note(60, s));
-                        whole(() -> { if (!arrived || end.endless) throw new NoSuchElementException(); return end.s; });
-                        if (end.endless) { log.put(-7); return kind.row(log.all); }
+                        int here = log.all.size();
+                        Throwable reason = arrived || end.endless ? null : stopped;
+                        whole(() -> { if (reason instanceof RuntimeException e) throw e; if (reason instanceof Error e) throw e; if (!arrived || end.endless) throw new NoSuchElementException(); return end.s; });
+                        if (end.endless) { reasons.forget(here); log.put(-7); return kind.row(log.all); }
                     }
                     case 2 -> whole(p::getInitialState);
                     case 3 -> whole(() -> p.updateAdditionalData(((FieldAbstractAnalyticalPropagator<T>) p).basicPropagate(date)));
@@ -597,7 +613,7 @@ public class FieldPropagatorParity {
                         if (good) { date(got.x.getMinDate()); date(got.x.getMaxDate()); held.p = ordered((FieldAbstractPropagator<T>) got.x); part = true; }
                     }
                 }
-                if (!good) log.put(-1);
+                if (!good) { missing(); log.put(-1); }
                 log.put(held.p.getFrame() == t.frame.orekit() ? 1 : 0);
                 date(startOf(held.p));
                 log.put(held.p.getAdditionalDataProviders().size());
@@ -865,16 +881,25 @@ public class FieldPropagatorParity {
     private void all(FieldKind<?> kind, RustFrameTree tree, List<Pair> frames, List<Pair> inertial, List<AbsoluteDate> dates, int n) {
         List<Case> all = new ArrayList<>();
         for (int i = 0; i < n; i++) all.add(one(kind, frames, inertial, dates.get(r.nextInt(dates.size()))));
-        double[][] want = IntStream.range(0, n).parallel().mapToObj(i -> new Run<>(kind, frames, all.get(i)).row()).toArray(double[][]::new);
+        List<Run<?>> runs = new ArrayList<>();
+        for (Case one : all) runs.add(new Run<>(kind, frames, one));
+        double[][] want = IntStream.range(0, n).parallel().mapToObj(i -> runs.get(i).row()).toArray(double[][]::new);
         long refused = Arrays.stream(want).filter(w -> w.length == kind.size).count(), endless = Arrays.stream(want).filter(w -> w[w.length - kind.size] == -7).count();
         // one row for each case, all in a line
-        double[][] got = IntStream.range(0, n).mapToObj(i -> rust(kind, tree, all.get(i), want[i].length / kind.size)).toArray(double[][]::new);
+        int[] otherReasons = {0};
+        double[][] got = IntStream.range(0, n).mapToObj(i -> {
+            double[] row = rust(kind, tree, all.get(i), want[i].length / kind.size);
+            otherReasons[0] += runs.get(i).reasons.compare(kind.name + ", case " + i + ", place", context);
+            return row;
+        }).toArray(double[][]::new);
         for (int i = 0; i < n; i++) { int k = want[i].length; want[i] = Arrays.copyOf(want[i], k + 1); want[i][k] = k / kind.size; }
         String detail = "";
         for (int i = 0; i < n && detail.isEmpty(); i++) if (!Arrays.equals(want[i], got[i])) detail = where(kind, all.get(i), i, want[i], got[i]);
         // which others are wrong, with the forces on mean elements and the kinds of these at the start and at the end
         if (kinds == 10) detail += IntStream.range(0, n).filter(i -> !Arrays.equals(want[i], got[i])).mapToObj(i -> { Numeric m = all.get(i).numeric; return i + ":" + m.set + m.angle + m.forces.stream().map(f -> f.what & 255).toList(); }).toList();
         double[] line = Arrays.stream(want).flatMapToDouble(Arrays::stream).toArray(), ours = Arrays.stream(got).flatMapToDouble(Arrays::stream).toArray();
+        System.out.println(kind.name + ": " + RustErrors.compared());
+        c.compare(kind.name + ", reasons of refused cases", 1, c.rows(1, i -> new double[] {otherReasons[0]}), i -> new double[1]);
         c.compare(kind.name + ", " + n + " cases (" + refused + " refused, " + endless + " without end)" + detail, 1, c.rows(1, i -> ours), i -> line);
     }
 
@@ -921,6 +946,7 @@ public class FieldPropagatorParity {
             p.teme = known.getLast().in(tree);
             p.turning = List.copyOf(frames);
             p.ephemeris = world.ephemeris;
+            p.context = world.context(IERSConventions.IERS_2010, false);
             p.sun = new Pair(null, tree.body(world.ephemeris, new BodyFrame(Center.SOLAR_SYSTEM_BARYCENTER, Axes.ICRF)));
             p.moon = new Pair(null, tree.body(world.ephemeris, new BodyFrame(Center.EARTH, Axes.ICRF)));
             for (int i = 0; i < 5; i++) frames.add(FrameTreeParity.hang(p.r, tree, p.any(frames), dates.get(p.r.nextInt(dates.size())), "frame " + i));

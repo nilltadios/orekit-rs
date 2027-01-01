@@ -1,5 +1,6 @@
 //! Interpolation between states and covariances, and orbits with the rates of their elements.
 use super::covariance::{representation, Kind};
+use super::errors::{forget, note};
 use crate::attitude::Motion;
 use crate::errors::Error;
 use crate::covariance::{self, follow, Method, Representation, SmoothStep};
@@ -56,15 +57,16 @@ pub(super) unsafe fn orbits(rows: *const Row, n: usize) -> Option<Vec<Orbit>> { 
 pub unsafe extern "C" fn orekit_rs_orbits(n: usize, rows: *const Row, set: i32, angle: i32, dt: f64, out: *mut Row) -> i64 {
     let (rows, out) = unsafe { (slice::from_raw_parts(rows, n), slice::from_raw_parts_mut(out, n)) };
     let mut failed = 0;
-    for (row, out) in rows.iter().zip(out) {
+    forget();
+    for (i, (row, out)) in rows.iter().zip(out).enumerate() {
         let found = || {
-            let o = row.orbit()?.convert(Variables::from_ids(set, angle)?).ok()?;
-            let o = if dt == 0.0 { o } else { o.shifted(dt).ok()? };
+            let o = row.made()?.convert(Variables::from_ids(set, angle).ok_or_else(|| Error::refused("no such elements"))?)?;
+            let o = if dt == 0.0 { o } else { o.shifted(dt)? };
             let mut row = Row::of(&o);
-            if o.variables != Variables::Cartesian { ((row.values[5], row.rates[5]), row.angle) = (o.angle(Anomaly::from_id(angle)?).ok()?, angle); }
-            Some(row)
+            if let (true, Some(kind)) = (o.variables != Variables::Cartesian, Anomaly::from_id(angle)) { ((row.values[5], row.rates[5]), row.angle) = (o.angle(kind)?, angle); }
+            Ok(row)
         };
-        *out = found().unwrap_or_else(|| { failed += 1; NO_ROW });
+        *out = found().unwrap_or_else(|why| { failed += 1; note(i, why); NO_ROW });
     }
     failed
 }
@@ -108,16 +110,17 @@ pub unsafe extern "C" fn orekit_rs_interpolate_states(samples: &Samples, uses: &
         }
     };
     let interpolator = Interpolator { threshold, path, mass, attitude, extra: other };
+    forget();
     let mut failed = 0;
     let mut values = vec![f64::NAN; s.width];
     for (i, &date) in unsafe { list(dates, m) }.iter().enumerate() {
         let found = interpolator.state(&states, date, &mut values);
         let (row, place, mass, motion) = match &found {
-            Some((Found::Orbit(o), mass, motion)) => (Row::of(o), [NOTHING; 3], *mass, motion.to_array()),
-            Some((Found::Place(p), mass, motion)) => (NO_ROW, *p, *mass, motion.to_array()),
-            None => (NO_ROW, [NOTHING; 3], f64::NAN, [f64::NAN; 10]),
+            Ok((Found::Orbit(o), mass, motion)) => (Row::of(o), [NOTHING; 3], *mass, motion.to_array()),
+            Ok((Found::Place(p), mass, motion)) => (NO_ROW, *p, *mass, motion.to_array()),
+            Err(_) => (NO_ROW, [NOTHING; 3], f64::NAN, [f64::NAN; 10]),
         };
-        if found.is_none() { failed += 1; values.fill(f64::NAN); }
+        if let Err(why) = found { failed += 1; values.fill(f64::NAN); note(i, why); }
         unsafe {
             if !orbits_out.is_null() { orbits_out.add(i).write(row); }
             if !places.is_null() { places.add(i).write(place); }

@@ -128,11 +128,12 @@ public final class AimParity {
             places.add(new Place(date, o.getPVCoordinates(), o.getMu(), teme, r.nextInt(3) > 0, s.rust, o.getPVCoordinates().getVelocity().getNorm2() * (r.nextInt(3) == 0 ? 1 : r.nextDouble(0.95, 1.05))));
         }
         List<Vector3D> got = RustImpulses.impulses(ctx, places);
+        RustErrors.Reasons reasons = new RustErrors.Reasons();
         LongAdder bad = new LongAdder(), failed = new LongAdder();
         List<String> first = Collections.synchronizedList(new ArrayList<>());
         IntStream.range(0, cases).parallel().forEach(i -> {
             Vector3D want = null, x = got.get(i);
-            try { want = sizes.get(i).java.getImpulse(new SpacecraftState(orbits.get(i)), places.get(i).forward()); } catch (RuntimeException e) { if (!known(e)) throw e; }
+            try { want = sizes.get(i).java.getImpulse(new SpacecraftState(orbits.get(i)), places.get(i).forward()); } catch (RuntimeException e) { if (!known(e)) throw e; reasons.add(i, e); }
             if (want == null) failed.increment();
             if ((want == null) != (x == null) || want != null && !(MathParity.same(want.getX(), x.getX()) && MathParity.same(want.getY(), x.getY()) && MathParity.same(want.getZ(), x.getZ()))) {
                 bad.increment();
@@ -140,7 +141,7 @@ public final class AimParity {
             }
         });
         first.stream().sorted().limit(3).forEach(System.out::println);
-        report("sizes alone", bad.sum(), String.format("%,d impulses, %,d values, %,d without a result in Orekit", cases, 3 * (cases - failed.sum()), failed.sum()));
+        report("sizes alone", bad.sum() + reasons.compare("size", ctx), String.format("%,d impulses, %,d values, %,d without a result in Orekit", cases, 3 * (cases - failed.sum()), failed.sum()));
         axes(ctx, places, orbits, sizes);
     }
 
@@ -148,6 +149,7 @@ public final class AimParity {
     static void axes(RustContext ctx, List<Place> places, List<CartesianOrbit> orbits, List<Size> sizes) {
         List<double[]> got = RustImpulses.meanAxes(ctx, places);
         long[][] n = new long[4][3];
+        RustErrors.Reasons reasons = new RustErrors.Reasons();
         IntStream.range(0, places.size()).parallel().forEach(i -> {
             Place p = places.get(i);
             double[] x = p.aim().numbers();
@@ -162,7 +164,7 @@ public final class AimParity {
                 var velocity = new FieldVector3D<>(t, p.state().getVelocity().normalize());
                 var orbit = new FieldCartesianOrbit<>(new FieldPVCoordinates<>(new FieldVector3D<>(field, o.getPosition()), velocity), o.getFrame(), new FieldAbsoluteDate<>(field, o.getDate()), field.getOne().newInstance(o.getMu()));
                 want = new FixedPointConverter(theory, x[3], (int) x[4], x[5]).convertToMean(orbit).getA();
-            } catch (RuntimeException e) { if (!known(e)) throw e; error = e.toString(); }
+            } catch (RuntimeException e) { if (!known(e)) throw e; error = e.toString(); reasons.add(i, e); }
             double[] rust = got.get(i);
             boolean same = want == null ? rust == null : rust != null && MathParity.same(want.getValue(), rust[0]) && MathParity.same(want.getFirstDerivative(), rust[1]);
             synchronized (n) {
@@ -172,6 +174,7 @@ public final class AimParity {
             }
         });
         for (int k = 0; k < 4; k++) report("mean semi-major axis with its derivative, " + KINDS[k + 3], n[k][2], String.format("%,d orbits, %,d refused by Orekit", n[k][0], n[k][1]));
+        report("mean semi-major axis", reasons.compare("axis", ctx), "reasons of the refusals");
     }
 
     static void seen(String part) {

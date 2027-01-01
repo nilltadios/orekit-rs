@@ -16,7 +16,7 @@ use crate::analytical::{spread, Zonal};
 use crate::attitude::{Framed, Sky};
 use crate::bodies::Ephemeris;
 use crate::ellipsoid::Ellipsoid;
-use crate::events::{fly_all, fly_facing, Effect, Facing, Found, Scene, Search, Watch};
+use crate::events::{fly_all, fly_facing, Effect, Facing, Found, Halt, Scene, Search, Watch};
 use crate::frames::Frame;
 use crate::gnss::partials::{matrices_of, Inertial};
 use crate::gnss::Broadcast;
@@ -302,7 +302,7 @@ pub unsafe extern "C" fn orekit_rs_flights_run(ctx: &Context, flights: &mut Vec<
                 unsafe { *attitude = motion.to_array() };
                 (f.found.iter().map(EventRow::from).collect(), End { date: f.end.date, state: f.end.row() })
             }
-            Err(date) => (vec![EventRow { satellite: 0, detector: 0, date, change: -1 }], End { date, state: [f64::NAN; 7] }),
+            Err(Halt { date, .. }) => (vec![EventRow { satellite: 0, detector: 0, date, change: -1 }], End { date, state: [f64::NAN; 7] }),
         };
         ends[0] = end;
         return hand_over(rows, count);
@@ -318,7 +318,7 @@ pub unsafe extern "C" fn orekit_rs_flights_run(ctx: &Context, flights: &mut Vec<
                 rows.extend(f.found.iter().map(|f| EventRow { satellite: i as i64, ..EventRow::from(f) }));
                 *end = End { date: f.end.date, state: f.end.row() };
             }
-            Err(date) => {
+            Err(Halt { date, .. }) => {
                 rows.push(EventRow { satellite: i as i64, detector: 0, date, change: -1 });
                 *end = End { date, state: [f64::NAN; 7] };
             }

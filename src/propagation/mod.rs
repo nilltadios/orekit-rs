@@ -33,6 +33,7 @@ pub use variables::Variables;
 use crate::atmosphere::{msis::Seasons, Drag};
 use crate::attitude::{self, Course, Guidance, Guide, World};
 use crate::bodies::{Body, Center, Ephemeris, Moment};
+use crate::errors::{Error, Orekit};
 use crate::events::{Scene, Watching};
 use crate::forces::{Force, Ground, More, Near, Satellite};
 use crate::frames::{Chain, Earth, EopValues, NutationGrid, Spin, StaticTransform};
@@ -421,8 +422,6 @@ impl<'a, 'w> Motion<'a, 'w> {
     fn ends(&mut self, fault: Fault) { self.left_range = true; if self.fault != Some(Fault::Force) { self.fault = Some(fault); } }
 }
 
-#[cold]
-
 /// The error for a mass that is used up.
 #[cold]
 pub(crate) fn no_mass(mass: f64) -> Error { Error::new(Orekit::NotPositiveSpacecraftMass, [mass.into()]) }
@@ -701,9 +700,8 @@ impl Problem<7> for Motion<'_, '_> {
                     }
                 }
                 let y = self.forces.after_impulse(i, (self.forward, self.free.is_none()), date, self.variables, y, (self.met, self.aside.is_some()), &mut self.work);
-                if y.is_none() { self.ends(Fault::Force); }
                 // Orekit goes on from the date
-                return (date.since(self.start), y.unwrap_or([f64::NAN; 7]));
+                return (date.since(self.start), y.unwrap_or_else(|why| { self.reason.get_or_insert(why); self.ends(Fault::Force); [f64::NAN; 7] }));
             }
             Some(Source::Burn(_, i)) => self.work.switched(i, date, event.increasing),
             Some(Source::More(more, i, k)) => if let (Force::Engine(e), Some(Some(firing))) = (&more.forces[i], self.work.engines.get_mut(i))

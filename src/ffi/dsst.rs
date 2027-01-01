@@ -1,4 +1,5 @@
 //! Semi-analytical propagation of mean elements.
+use super::errors::{forget, note};
 use super::events::Reader;
 use super::parameters::Out;
 use super::partials::{number, read};
@@ -210,7 +211,7 @@ pub unsafe extern "C" fn orekit_rs_mean_partials(ctx: &Context, set: &Settings, 
         shared.with(job, |forces| {
             if !forces.have_derivatives(&parameters) { return; }
             let near = |short| Averaged::new(forces, job.start, &job.state, short);
-            if let Some((mut mean, mut short)) = near(false).zip(near(true)) {
+            if let Some((mut mean, mut short)) = near(false).ok().zip(near(true)) {
                 let (rates, terms) = out.split_at_mut(size);
                 put(rates, &mean.partials(*date, state, &parameters));
                 put(terms, &short.changing_terms(job.start, &job.state, &parameters).partials(*date, state));
@@ -239,6 +240,7 @@ pub unsafe extern "C" fn orekit_rs_propagate_mean_partials(ctx: &Context, set: &
     last.fill(f64::NAN);
     partials.fill(f64::NAN);
     let shared = unsafe { Shared::new(ctx, set) };
+    forget();
     let mut failed = 0;
     for (i, job) in jobs.iter_mut().enumerate() {
         let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
@@ -248,7 +250,7 @@ pub unsafe extern "C" fn orekit_rs_propagate_mean_partials(ctx: &Context, set: &
         }));
         job.state = match result {
             Ok((state, p)) => { put_all(&mut last[i * size..][..size], &p); state }
-            Err(_) => { failed += 1; [f64::NAN; 7] }
+            Err(why) => { failed += 1; note(i, why); [f64::NAN; 7] }
         };
     }
     failed
@@ -261,12 +263,14 @@ pub unsafe extern "C" fn orekit_rs_propagate_mean_partials(ctx: &Context, set: &
 pub unsafe extern "C" fn orekit_rs_propagate_mean(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, m: usize, dates: *const Epoch, out: *mut State) -> i64 {
     let (jobs, dates, out) = unsafe { (slice::from_raw_parts_mut(jobs, n), slice::from_raw_parts(dates, m), slice::from_raw_parts_mut(out, n * m)) };
     out.fill([f64::NAN; 7]);
+    forget();
     let mut failed = 0;
     let (kinds, shared) = (set.kinds(), unsafe { Shared::new(ctx, set) });
     for (i, job) in jobs.iter_mut().enumerate().filter(|(_, j)| j.start != j.end) {
         let row = &mut out[i * m..][..m];
         let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
-        job.state = shared.with(job, |forces| propagate(forces, kinds, job.start, &job.state, job.end, &steps, dates, |k, y: &State| row[k] = *y)).unwrap_or_else(|_| {
+        job.state = shared.with(job, |forces| propagate(forces, kinds, job.start, &job.state, job.end, &steps, dates, |k, y: &State| row[k] = *y)).unwrap_or_else(|why| {
+            note(i, why);
             row.fill([f64::NAN; 7]);
             failed += 1;
             [f64::NAN; 7]
@@ -281,8 +285,9 @@ pub unsafe extern "C" fn orekit_rs_propagate_mean(ctx: &Context, set: &Settings,
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_convert_mean(ctx: &Context, set: &Settings, to_osculating: i32, n: usize, jobs: *mut Job) {
     let shared = unsafe { Shared::new(ctx, set) };
-    for job in unsafe { slice::from_raw_parts_mut(jobs, n) } {
+    forget();
+    for (i, job) in unsafe { slice::from_raw_parts_mut(jobs, n) }.iter_mut().enumerate() {
         let convert = if to_osculating != 0 { osculating_elements } else { mean_elements };
-        job.state = shared.with(job, |forces| convert(forces, job.start, &job.state)).unwrap_or([f64::NAN; 7]);
+        job.state = shared.with(job, |forces| convert(forces, job.start, &job.state)).unwrap_or_else(|why| { note(i, why); [f64::NAN; 7] });
     }
 }

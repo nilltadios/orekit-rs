@@ -12,7 +12,7 @@ pub(super) const MASS: f64 = 1000.0;
 const ITERATIONS: u32 = 30;
 const STEPS: Steps<7> = Steps { min: 1e-12, max: 0.001, absolute: [1e-5, 1e-5, 1e-5, 1e-5, 1e-5, 1e-5, 1e-6], relative: [0.0; 7] };
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Error {
     /// The motion could not be followed.
     Lost(Failure),

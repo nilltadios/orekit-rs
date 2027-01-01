@@ -308,7 +308,7 @@ impl Flight {
             }
             (_, Theory::Navigation(satellite, frame)) => match to_inertial {
                 ToInertial::Moving(f) => satellite.orbit_at(date, &f(*frame)),
-                ToInertial::Whole(f) => satellite.whole_orbit_at(date, &f()).ok(),
+                ToInertial::Whole(f) => satellite.whole_orbit_at(date, &f()),
             },
             // each theory has its own legs
             _ => Err(stuck()),

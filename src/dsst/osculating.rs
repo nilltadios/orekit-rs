@@ -392,10 +392,10 @@ pub fn osculating_elements(forces: Forces, date: Epoch, mean: &State) -> Result<
 }
 
 /// The factors of all short-period terms at a date by the names that Orekit gives them (`ShortPeriodTerms.getCoefficients`), for the elements a, ex, ey, hx, hy and the longitude: made for some dates with their mean
-/// elements, and interpolated between the three nearest. `None` if the first orbit is not an ellipse.
-pub fn short_period_coefficients(forces: Forces, points: &[(Epoch, State)], date: Epoch) -> Option<Vec<(String, Elements)>> {
-    let (first, state) = points.first()?;
-    let mut averaged = Averaged::new(forces, *first, state, true).ok()?;
+/// elements, and interpolated between the three nearest. An error if the first orbit is not an ellipse.
+pub fn short_period_coefficients(forces: Forces, points: &[(Epoch, State)], date: Epoch) -> Result<Vec<(String, Elements)>, Error> {
+    let (first, state) = points.first().ok_or_else(|| Error::refused("short-period terms without mean elements"))?;
+    let mut averaged = Averaged::new(forces, *first, state, true)?;
     let points: Vec<_> = points.iter().map(|(date, mean)| (*date, Orbit::mean(mean), mean[6])).collect();
     let found = averaged.short_periods(&points);
     let since: Vec<f64> = found.dates.iter().map(|d| d.since(date)).collect();
@@ -410,7 +410,7 @@ pub fn short_period_coefficients(forces: Forces, points: &[(Epoch, State)], date
         };
         for (i, name) in angle.names(terms[0].len()).into_iter().enumerate() { all.push((format!("{force}{name}"), interpolated(&since[near.clone()], &terms[near.clone()], i))); }
     }
-    Some(all)
+    Ok(all)
 }
 
 /// What the names of the factors begin with.

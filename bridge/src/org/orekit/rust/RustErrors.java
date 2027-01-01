@@ -5,6 +5,8 @@ import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.regex.MatchResult;
+import java.util.regex.Matcher;
 import org.hipparchus.exception.Localizable;
 import org.hipparchus.exception.LocalizedException;
 import org.orekit.time.AbsoluteDate;
@@ -111,6 +113,12 @@ public final class RustErrors {
         return (error == null ? "!UNCHECKED" : "!" + error.name + "!" + error.text).replace('|', ' ').replace('\n', ' ');
     }
 
+    /** The error of the last call as {@link #noted} gives it; {@code null} if there is none. */
+    static String lastLine(RustContext c) {
+        Error error = last(c, file);
+        return error == null ? null : (List.of("UNCHECKED", "REFUSED", "DAMAGED", "ENDLESS", "TOLD").contains(error.name) ? "!" + error.name : "!" + error.name + "!" + error.text).replace('|', ' ').replace('\n', ' ');
+    }
+
     /** The name that a file has in the errors of Java in a comparison that is about files; "x" unless a loader wants another. */
     static String file = "x";
 
@@ -121,14 +129,14 @@ public final class RustErrors {
      * count: with data of its own a text has them in the UTC of these.
      */
     static String matched(String java, String rust) {
-        List<String> want = CELL.matcher(java).results().map(java.util.regex.MatchResult::group).toList();
+        List<String> want = CELL.matcher(java).results().map(MatchResult::group).toList();
         int[] next = {0};
         return CELL.matcher(rust.replaceAll("(?m)^error\\|[^|\n]*\\|!", "error|!")).replaceAll(m -> {
             String w = next[0] < want.size() ? want.get(next[0]++) : "", got = m.group();
             boolean same = DATE.matcher(w).replaceAll("").equals(DATE.matcher(got).replaceAll("")) && !w.equals("!UNCHECKED");
             boolean own = w.equals("!UNCHECKED") && List.of("!UNCHECKED", "!REFUSED").contains(got) || !w.isEmpty() && List.of("!DAMAGED", "!TOLD").contains(got);
             if (same || own) COMPARED.merge(same ? w.split("!")[1] : "(" + got.substring(1) + ")", 1, Integer::sum);
-            return java.util.regex.Matcher.quoteReplacement(same || own ? w : got);
+            return Matcher.quoteReplacement(same || own ? w : got);
         });
     }
 
@@ -162,7 +170,12 @@ public final class RustErrors {
     static final class Reasons {
         private final Map<Integer, String> java = new ConcurrentSkipListMap<>();
 
+        /** One reason at the first place. */
+        static Reasons of(Throwable why) { Reasons one = new Reasons(); one.add(0, why); return one; }
+
         void add(int place, Throwable why) { java.put(place, line(why)); }
+
+        void forget(int place) { java.remove(place); }
 
         /** The answer of Java, or numbers that are none if it throws, whose reason is kept. */
         double[] tried(int place, int n, java.util.function.Supplier<double[]> orekit) {
@@ -175,11 +188,15 @@ public final class RustErrors {
         }
 
         /** How many reasons differ from those that the last call of this thread noted; where only one side fails the answers differ already. */
-        int compare(String what, RustContext c) {
-            Map<Integer, String> rust = noted(c);
+        int compare(String what, RustContext c) { return compare(what, noted(c)::get); }
+
+        /** The same if Rust gives one reason for all. */
+        int compare(String what, String why) { return compare(what, place -> why); }
+
+        private int compare(String what, java.util.function.IntFunction<String> rust) {
             int bad = 0;
             for (var at : java.entrySet()) {
-                String difference = difference(at.getValue(), rust.get(at.getKey()));
+                String difference = difference(at.getValue(), rust.apply(at.getKey()));
                 if (difference != null && bad++ < 5) System.out.println(what + " " + at.getKey() + ": " + difference);
             }
             return bad;

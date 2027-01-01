@@ -183,7 +183,7 @@ pub unsafe extern "C" fn orekit_rs_field_spacecraft_between(tree: &Growing, kind
                 frame, rules: Interpolation { points: own as usize, threshold: limits[i][0] }, orbit: part(orbit, orbit_in, moving), free: part(free, free_in, moving),
                 mass: by(mass), attitude: part(attitude, attitude_in, turning), extra: by(extra),
             };
-            let found = samples.and_then(|samples| how.state(&tree, &samples, &at).ok()).ok_or_else(|| Error::told("no samples"));
+            let found = samples.ok_or_else(|| Error::refused("no samples")).and_then(|samples| how.state(&tree, &samples, &at));
             let mut r = Results(out);
             describe(growing, found.as_ref(), date, false, &mut r);
             r.end();

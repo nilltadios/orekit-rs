@@ -185,7 +185,7 @@ impl Track for Flight<'_, '_> {
     fn at(&mut self, t: Epoch) -> At<Epoch, ()> { (t, ()) }
     fn switch(&mut self, event: usize, at: &At<Epoch, ()>) -> f64 { self.live[event].value(&self.satellite.view(at.0)) }
     fn sign(&mut self, event: usize, at: &At<Epoch, ()>) -> Option<f64> {
-        self.satellite.ignored.set(None);
+        self.satellite.ignored.take();
         let g = self.live[event].value(&self.satellite.rough(at.0)?);
         (g.abs() > 0.0 && self.satellite.ignored.get().is_none()).then_some(g)
     }
@@ -236,7 +236,7 @@ impl Search<'_> {
     /// the order of the search. Fails if a detector cannot be used for these satellites.
     pub fn run(&self, threads: usize) -> Result<(Vec<Found>, Vec<Failed>), Error> {
         let shifts = matches!(self.fleet, Fleet::Tle(_) | Fleet::Kepler { .. });
-        for d in self.detectors { d.measure.check(shifts)?; }
+        for d in self.detectors { d.check(shifts)?; }
         let (satellites, detectors, threads) = (self.fleet.len(), self.detectors.len(), threads.max(1));
         if satellites * detectors == 0 { return Ok((Vec::new(), Vec::new())); }
         // few satellites are shared out by detector

@@ -22,7 +22,7 @@ impl Center {
 
     /// The body whose track in the ephemeris leads from the parent to this point, `None` for the Earth. For the solar system
     /// barycenter it leads the other way.
-    pub(super) fn track(self) -> Option<Body> {
+    pub(crate) fn track(self) -> Option<Body> {
         Some(match self { Self::Earth => return None, Self::SolarSystem => Body::EarthMoon, Self::EarthMoon => Body::Moon, _ => Body::ALL[self as usize] })
     }
     /// As in Orekit.

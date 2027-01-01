@@ -32,10 +32,10 @@ fn aims<T: Row>(x: &mut Numbers, date: [i64; 2], [set, angle, rated, aim, cost, 
     let Some(orbit) = (if rated != 0 { FieldOrbit::with_rates(elements, rates, at, mu).ok() } else { FieldOrbit::new(elements, at, mu).ok() }) else { return r.nothing::<T>(RESULTS) };
     let [most, wanted, _] = vector.0;
     let aim = match aim { 0 => FieldAim::Fixed(vector), 1 => FieldAim::SemiMajorAxis { most, wanted }, _ => FieldAim::Circular { most } };
-    match aim.at(&orbit, forward) { Some(v) => r.vector(v), None => r.nothing::<T>(3) }
+    match aim.at(&orbit, forward) { Ok(v) => r.vector(v), Err(_) => r.nothing::<T>(3) }
     let after = FieldImpulse { aim, isp, cost: Cost::ALL[cost as usize] }.applied(&orbit, mass, rotation, forward);
-    match after { Some((_, mass)) => r.put(mass), None => r.nothing::<T>(1) }
-    describe(after.map(|(orbit, _)| orbit), date, r);
+    if let Ok((_, mass)) = &after { r.put(*mass) } else { r.nothing::<T>(1) }
+    describe(after.ok().map(|(orbit, _)| orbit), date, r);
 }
 
 /// What `n` impulses are and lead to.

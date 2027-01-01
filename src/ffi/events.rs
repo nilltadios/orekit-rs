@@ -96,7 +96,7 @@ impl<'a> Reader<'a> {
             1 => {
                 let (centre, meridian, radius) = (self.vector()?, self.vector()?, self.double()?);
                 let (sides, inside, margin) = (usize::try_from(self.int()?).ok()?, self.flag()?, self.double()?);
-                Field::Polygon { shape: Polygon::regular(centre, meridian, radius, sides, inside)?, margin }
+                Field::Polygon { shape: Polygon::regular(centre, meridian, radius, sides, inside).ok()?, margin }
             }
             3 => {
                 let margin = self.double()?;

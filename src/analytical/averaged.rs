@@ -37,7 +37,7 @@ impl Theory<'_> {
             Self::EcksteinHechler(field) => split(EcksteinHechler::from_mean(date, Circular::new(elements, Anomaly::Mean), field)?.states(Lanes([0.0]))),
             Self::Sgp4(utc) => {
                 let a = elements[0];
-                Sgp4::new(tle(date, (MU / (a * a * a)).sqrt(), elements, utc)).at(date)
+                Ok(Sgp4::new(tle(date, (MU / (a * a * a)).sqrt(), elements, utc)).at(date)?)
             }
             Self::Dsst(forces) => {
                 let [a, ex, ey, hx, hy, l] = elements;

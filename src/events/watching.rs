@@ -50,7 +50,7 @@ impl<'a> Watching<'a> {
     /// numerical propagation. `rough` is the same scene with interpolated frames, which spares exact ones except around
     /// events; the results are the same without it.
     pub fn new(scene: &'a Scene<'a>, rough: Option<&'a Scene<'a>>, detectors: &'a [Detector]) -> Result<Self, Error> {
-        for d in detectors { d.measure.check(false)?; }
+        for d in detectors { d.check(false)?; }
         Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, end: f64::INFINITY, own: Frame::Gcrf, seen: None, orbits: true, stopping: false, live: Vec::new(), sieves: Vec::new(), zeros: None,
             skies: [Epoch::J2000; 3].map(|d| [Sky::new(d), Sky::new(d)]), oldest: 0, broken: Broken::new(), ignored: Broken::new(), turned: None, alone: None })
     }

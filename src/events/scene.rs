@@ -18,7 +18,6 @@ use crate::propagation::{Seen, Variables};
 use crate::propagator::nowhere;
 use crate::time::Epoch;
 use crate::tle::{self, ResonanceCursor, Sgp4};
-use std::cell::Cell;
 use std::sync::OnceLock;
 
 const NAN: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
@@ -413,7 +412,7 @@ impl<'a> View<'a> {
         };
         match object {
             Provider::Body(b) => {
-                let Some(e) = self.scene.ephemeris else { return [Dual::constant(self.fails(no_body())); 3] };
+                let Some(e) = self.scene.ephemeris else { return [Dual::constant(self.fails(Error::refused("the detector looks at a body, and there is no ephemeris"))); 3] };
                 let p = e.differentiated(*b, Moment::new(self.date));
                 turn.map_or(p, |q| q.apply(p))
             }

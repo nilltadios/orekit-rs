@@ -1,6 +1,7 @@
 //! What light and air push on: a sphere, or panels that turn with the satellite.
 use super::Satellite;
 use crate::bodies::{Body, Ephemeris};
+use crate::errors::{Error, Orekit};
 use crate::math::fast::{asin, sin_cos};
 use crate::math::Vector3;
 use crate::time::Epoch;
@@ -104,13 +105,13 @@ impl<'a> Panels<'a> {
     }
 
     /// A sphere of a diameter (m) out of `n` panels, an odd number, with the coefficients of `like`.
-    pub fn ball(n: i32, diameter: f64, like: Panel<'a>) -> Option<Self> {
-        if n <= 0 || n % 2 == 0 { return None; }
+    pub fn ball(n: i32, diameter: f64, like: Panel<'a>) -> Result<Self, Error> {
+        if n <= 0 || n % 2 == 0 { return Err(Error::new(Orekit::NumberOfFacetsNotOdd, [n.into()])); }
         let golden = (1.0 + 5.0_f64.sqrt()) * 0.5 - 1.0;
         let step = 2.0 / n as f64;
         let area = PI * diameter * diameter / n as f64;
         let half = (n - 1) / 2;
-        Some(Self::new((-half..=half).map(|i| {
+        Ok(Self::new((-half..=half).map(|i| {
             let (sine, cosine) = sin_cos(PI / 2.0 - asin(i as f64 * step));
             let (s, c) = sin_cos(2.0 * PI * i as f64 * golden);
             Panel { facing: Facing::fixed(Vector3::new(c * sine, s * sine, cosine)), two_sided: false, area, ..like }

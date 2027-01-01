@@ -5,7 +5,7 @@ use super::common::Common;
 use super::equations::{numbers as beside, parameters, Companion, Company, Equations};
 use super::kept::{path, Kept};
 use super::matrices::{column_by_place, matrix_by_place, By, Column, Harvester, Numerically, Wanted};
-use super::{Along, Analytical, Bounded, Path, Propagator, Provided, State, StepHandler, Watch, World, nowhere};
+use super::{Along, Analytical, Bounded, Path, Propagator, Provided, State, StepHandler, Watch, World};
 use crate::attitude::{Attitude, Guidance, Law, Motion, Target, Yaw};
 use crate::ellipsoid::Ellipsoid;
 use crate::lof::Axes;
@@ -120,7 +120,7 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
         // the law must turn the satellite from the first moment on, even if nothing else asks how
         let path = self.dynamics.first(&from)?;
         if self.common.still.get() { self.common.rotation_alone(from.date, path)?; } else { self.common.attitude_alone(from.date, path)?; }
-        self.common.fault.set(None);
+        self.common.fault.take();
         let gone = self.dynamics.go(Leg { common: &self.common, from, target, steps, watch: watch.as_mut(), keep, ahead });
         if let (true, Some(why @ (Failure::Singular | Failure::NoAttitude | Failure::NoForce | Failure::Because(_)))) = (D::NUMERICAL, self.common.fault.take()) { self.common.still.set(why != Failure::NoForce); }
         let (end, kept) = gone?;
@@ -272,7 +272,7 @@ impl<'a> Integrated<'a, Numerical<'a>> {
 impl<'a> Numerical<'a> {
     /// By the elements that are integrated: only Cartesian ones keep a satellite exactly above a pole.
     pub(crate) fn first_of(about: (Variables, f64), from: &State) -> Result<Path, Error> {
-        numbers(from, Some(about.0)).and_then(|y| path(Some(about), &y, None).ok()).or_else(|_| from.path.without_rates())
+        numbers(from, Some(about.0)).and_then(|y| path(Some(about), &y, None)).or_else(|_| from.path.without_rates())
     }
     pub(crate) fn harvester_of(variables: Variables, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Ok(Box::new(Numerically { name: wanted.name.as_str().into(), names: wanted.names(), variables: Some(variables) })) }
     pub(crate) fn first_matrix_of(variables: Variables, from: &State, first: &Matrix6) -> Result<Matrix6, Error> { matrix_by_place(from, Some(variables), first) }

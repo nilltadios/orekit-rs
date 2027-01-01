@@ -29,7 +29,7 @@ impl Orbiting {
     }
 
     /// The orbit at a date, in the frame to which `to_inertial` leads from the Earth-fixed one.
-    pub(crate) fn orbit_at(&self, date: Epoch, to_inertial: &Spin) -> Option<Orbit> { self.orbit_of(self.motion_at(date, to_inertial)) }
+    pub(crate) fn orbit_at(&self, date: Epoch, to_inertial: &Spin) -> Result<Orbit, Error> { self.orbit_of(self.motion_at(date, to_inertial)) }
 
     /// Position and velocity there.
     pub(crate) fn motion_at(&self, date: Epoch, to_inertial: &Spin) -> (Vector3, Vector3) {
@@ -38,7 +38,7 @@ impl Orbiting {
     }
 
     /// The orbit with this position and velocity.
-    pub(crate) fn orbit_of(&self, (p, v): (Vector3, Vector3)) -> Option<Orbit> { self.moving_as([p, v, Vector3::ZERO]) }
+    pub(crate) fn orbit_of(&self, (p, v): (Vector3, Vector3)) -> Result<Orbit, Error> { self.moving_as([p, v, Vector3::ZERO]) }
 
     /// The orbit at a date with its own acceleration, which the corrections of the message cause and Orekit's orbit has.
     pub(crate) fn whole_orbit_at(&self, date: Epoch, to_inertial: &FullTransform) -> Result<Orbit, Error> {
@@ -51,7 +51,7 @@ impl Orbiting {
         to_inertial.apply([s.position, s.velocity, s.acceleration])
     }
 
-    fn moving_as(&self, [p, v, a]: [Vector3; 3]) -> Option<Orbit> {
+    fn moving_as(&self, [p, v, a]: [Vector3; 3]) -> Result<Orbit, Error> {
         // Orekit computes the rate of the anomaly from the mean one, which has no solution for some extreme hyperbolas
         Orbit::from_motion(Variables::Keplerian(Anomaly::Eccentric), p, v, a, self.mu).and_then(|o| {
             let [a, e, ..] = o.values;

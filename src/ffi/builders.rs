@@ -84,7 +84,7 @@ impl Orders<'_> {
     fn factory(&mut self, log: &Log) -> Option<()> {
         let (orbit, angle) = (self.orbit()?, Anomaly::from_id(self.c.int()? as i32)?);
         let made = OrbitFactory::new(&orbit, angle, self.frame()?, self.c.date()?, self.c.double()?);
-        let Ok(mut f) = made else { log.mark(-1); return Some(()) };
+        let mut f = match made { Ok(made) => made, Err(why) => { log.failed(why); return Some(()); } };
         while !self.c.at_end() {
             let order = self.c.int()?;
             log.mark(1000 + order);
@@ -137,24 +137,24 @@ impl Orders<'_> {
                 2 => {
                     let (set, angle) = (self.c.int()? as i32, self.c.int()? as i32);
                     let (variables, law, end) = (Variables::from_ids(set, angle)?, self.law()?, self.c.date()?);
-                    let gone = builder.for_orbit(&orbit, variables).ok().and_then(|scheme| {
+                    let gone = builder.for_orbit(&orbit, variables).and_then(|scheme| {
                         let mut p = Integrated::numerical(world, Forces { mu: orbit.mu, ..Forces::default() }, variables, scheme, law);
-                        p.reset(&start(&orbit, date, false)).ok()?;
-                        p.propagate(end).ok()
+                        p.reset(&start(&orbit, date, false))?;
+                        p.propagate(end)
                     });
-                    log.outcome(gone.ok_or(()), |log, s| log.state(&s));
+                    log.outcome(gone, |log, s| log.state(&s));
                 }
                 3 => {
                     let (frame, law, end) = (self.frame()?, self.law()?, self.c.date()?);
                     let built = builder.for_motion(frame, world.tree, orbit.position, orbit.velocity);
-                    let gone = built.ok().and_then(|scheme| {
+                    let gone = built.and_then(|scheme| {
                         // only the choice of the steps depends on the frame here
-                        let free = Free::new(world.ephemeris?, BodyFrame::GCRF, Vec::new(), Forces { mu: orbit.mu, ..Forces::default() }, Some(orbit.mu)).ok()?;
+                        let free = Free::new(world.ephemeris.ok_or_else(|| Error::refused("a motion without a central body needs an ephemeris"))?, BodyFrame::GCRF, Vec::new(), Forces { mu: orbit.mu, ..Forces::default() }, Some(orbit.mu))?;
                         let mut p = Integrated::free(world, crate::frames::Tree::GCRF, free, scheme, law);
-                        p.reset(&start(&orbit, date, true)).ok()?;
-                        p.propagate(end).ok()
+                        p.reset(&start(&orbit, date, true))?;
+                        p.propagate(end)
                     });
-                    log.outcome(gone.ok_or(()), |log, s| log.state(&s));
+                    log.outcome(gone, |log, s| log.state(&s));
                 }
                 _ => return None,
             }
@@ -253,7 +253,7 @@ impl<'a> Orders<'a> {
                     let date = self.c.date()?;
                     let gone = b.build(numbers.as_deref()).and_then(|mut p| Ok(p.propagate(date)?));
                     // a way of no length gives back what was given; Java refuses a place that is no number too
-                    log.result(gone.ok().filter(|s| !s.position().x.is_nan()).ok_or_else(|| Error::told("no state")));
+                    log.result(gone.and_then(|s| if s.position().x.is_nan() { Err(Error::refused("the position is not a number")) } else { Ok(s) }));
                 }
                 7 => b.law = self.law()?,
                 8 => b.mass = self.c.double()?,
@@ -284,7 +284,7 @@ impl<'a> Orders<'a> {
         if let Some(frame) = frame { eme2000 = frame; }
         if kind == 6 {
             let ground = self.frame()?;
-            let Some(almanac) = almanac(self.ctx, &mut self.c)? else { return Some(Err(Error::told("no almanac"))) };
+            let almanac = match almanac(self.ctx, &mut self.c)? { Ok(made) => made, Err(why) => return Some(Err(why)) };
             let mut b = GlonassBuilder { ground, ..GlonassBuilder::new(world, eme2000, almanac) };
             if let Some(law) = law { b.law = law; }
             if let Some(mass) = mass { b.mass = mass; }

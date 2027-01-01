@@ -71,7 +71,7 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
         let mut equations = taken(&self.equations);
         let mean = averaged(self.make(&mut equations, from.date, &first, from.mass), from.date, orbit, from.mass);
         put(&self.equations, equations);
-        mean.map(|_| ()).ok_or_else(|| nowhere(from.date))
+        mean.map(|_| ()).ok().ok_or_else(|| nowhere(from.date))
     }
 
     fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> {

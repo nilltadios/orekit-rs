@@ -34,7 +34,7 @@ pub unsafe extern "C" fn orekit_rs_context_for(year: i32, tides: i32, leaps: *co
         name: *const u8, name_len: usize, versions: *const u8, versions_len: usize) -> *mut Context {
     let [leaps, eop, name, versions] = unsafe { [text(leaps, leaps_len), text(eop, eop_len), text(name, name_len), text(versions, versions_len)] };
     let earth = || {
-        let conventions = Conventions::from_year(year).ok_or_else(|| Error::told("unknown conventions"))?;
+        let conventions = Conventions::from_year(year).ok_or_else(|| Error::refused("unknown conventions"))?;
         let utc = Utc::parse_tai_utc_dat(&leaps)?;
         let eop = if name.is_empty() { Eop::uncorrected(conventions) }
             else if name == "eopc04" { Eop::parse_c04(eop.split('\0'), &utc, conventions, tides != 0)? }
@@ -109,10 +109,10 @@ pub unsafe extern "C" fn orekit_rs_context_files(year: i32, tides: i32, format: 
     let how = how.unwrap_or(&mut strict);
     let [leaps, files, versions] = unsafe { [text(leaps, leaps_len), text(files, files_len), text(versions, versions_len)] };
     let mut earth = || {
-        let format = *[EopFormat::BulletinA, EopFormat::BulletinB, EopFormat::Xml, EopFormat::Csv, EopFormat::Finals, EopFormat::C04].get(format as usize).ok_or_else(|| Error::told("unknown format"))?;
+        let format = *[EopFormat::BulletinA, EopFormat::BulletinB, EopFormat::Xml, EopFormat::Csv, EopFormat::Finals, EopFormat::C04].get(format as usize).ok_or_else(|| Error::refused("unknown format"))?;
         let utc = Utc::parse_tai_utc_dat(&leaps)?;
         let parts: Vec<&str> = files.split('\0').collect();
-        let eop = Eop::read_files(parts.chunks_exact(2).map(|p| (format, p[0], p[1])), &utc, Conventions::from_year(year).ok_or_else(|| Error::told("unknown conventions"))?, tides != 0, &ItrfVersions::parse(&versions)?, how)?;
+        let eop = Eop::read_files(parts.chunks_exact(2).map(|p| (format, p[0], p[1])), &utc, Conventions::from_year(year).ok_or_else(|| Error::refused("unknown conventions"))?, tides != 0, &ItrfVersions::parse(&versions)?, how)?;
         Ok::<_, Error>(Earth { eop, utc })
     };
     match earth() {
@@ -129,7 +129,7 @@ pub unsafe extern "C" fn orekit_rs_context_data(year: i32, tides: i32, places: *
     let mut strict = Reading::strict();
     let how = how.unwrap_or(&mut strict);
     let places = unsafe { text(places, len) };
-    match Conventions::from_year(year).ok_or_else(|| Error::told("unknown conventions")).and_then(|c| Data::new(places.split('\0')).read_earth(c, tides != 0, how)) {
+    match Conventions::from_year(year).ok_or_else(|| Error::refused("unknown conventions")).and_then(|c| Data::new(places.split('\0')).read_earth(c, tides != 0, how)) {
         Ok(earth) => Box::into_raw(Box::new(Context { earth })),
         Err(e) => { *message_len = unsafe { super::ephemeris::copy_text(&errors::said(e), message, room) }.min(room); std::ptr::null_mut() }
     }
@@ -142,8 +142,8 @@ pub unsafe extern "C" fn orekit_rs_context_sinex(ctx: &Context, file: &GnssFile,
     let mut strict = Reading::strict();
     let how = how.unwrap_or(&mut strict);
     let mut earth = || {
-        let GnssFile::Stations(file) = file else { return Err(Error::told("not a SINEX file with stations")) };
-        let eop = Eop::read_sinex(file, Conventions::from_year(year).ok_or_else(|| Error::told("unknown conventions"))?, tides != 0, ItrfVersion::from_year(itrf)?, how)?;
+        let GnssFile::Stations(file) = file else { return Err(Error::refused("not a SINEX file with stations")) };
+        let eop = Eop::read_sinex(file, Conventions::from_year(year).ok_or_else(|| Error::refused("unknown conventions"))?, tides != 0, ItrfVersion::from_year(itrf)?, how)?;
         Ok(Earth { eop, utc: ctx.earth.utc.clone() })
     };
     match earth() {

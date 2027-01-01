@@ -40,7 +40,7 @@ pub unsafe extern "C" fn orekit_rs_short_periods(ctx: &Context, set: &Settings, 
     let points = unsafe { slice::from_raw_parts(points, n) };
     let found = unsafe { Shared::new(ctx, set) }.with(job, |forces| short_period_coefficients(forces, points, *date));
     let (text, out) = unsafe { (slice::from_raw_parts_mut(text, TEXT), slice::from_raw_parts_mut(out, 6 * MOST)) };
-    found.map_or(-1, |all| put(&all, text, out))
+    super::errors::kept(found).map_or(-1, |all| put(&all, text, out))
 }
 
 /// Given for a state: what the date is shifted by, elements and mass.

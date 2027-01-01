@@ -837,6 +837,15 @@ What stays an `Option`:
 - Functions that fail in only one way that says nothing more than their name, and where Java fails without a message (an index, a number that is not finite).
 - Names and numbers of the interface (`from_id`), which Orekit has not.
 
+Some of Orekit's messages are in the list, but no function of the port gives them, because Rust's types leave no room for the mistake or because what throws them has no counterpart:
+
+- Attitude laws for some propagators of a list but not for others (`BOTH_NULL_AND_NON_NULL_ATTITUDE_PROVIDERS`), an interpolator for no path at all (`NO_INTERPOLATOR_FOR_STATE_DEFINITION`), a type of orbit for a propagator that has one (`ORBIT_TYPE_NOT_ALLOWED`),
+  covariances at other dates than the states (`STATE_AND_COVARIANCE_DATES_MISMATCH`, a table has one list of dates), matrices with other rows than the state has (`STATE_AND_PARAMETERS_JACOBIANS_ROWS_MISMATCH`), derivatives of an order that there is not
+  (`OUT_OF_RANGE_DERIVATION_ORDER`), a frame without a parent (`NULL_PARENT_FOR_FRAME`) and coefficients of DSST for m > n (`DSST_VMNS_COEFFICIENT_ERROR_MS`).
+- What every type can do in the port, or lacks at compile time: `FUNCTION_NOT_IMPLEMENTED`, `PROPAGATOR_BUILDER_NOT_CLONEABLE`, `ORBITAL_PARAMETER_FACTORY_NOT_CLONEABLE`.
+- Data of a whole program, which the port does not have: `EXCEPTIONAL_DATA_CONTEXT`.
+- Places added up that are in different frames (`INCOMPATIBLE_FRAMES`): `FieldAbsolute::sum` gives `None`, since a place does not know the name of its frame.
+
 ## Code without results
 
 This is the counterpart of what is ported in the packages `files`, `gnss`, `propagation.analytical.gnss`, `estimation`, `time`, `frames`, `bodies`, `data`, `errors`, `models`, `ssa`, `control`, `geometry`, `compiler` and `annotation`.

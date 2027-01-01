@@ -13,6 +13,7 @@ import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.time.*;
 import org.orekit.time.clocks.*;
 import org.orekit.utils.*;
+import org.orekit.utils.drivers.ParameterDriver;
 
 /** The parts of {@link RefusalsParity} about clocks, the shape of the Earth, its air and magnetic field, and the places of bodies. */
 final class RefusedEarth {

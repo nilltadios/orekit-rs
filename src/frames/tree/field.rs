@@ -302,7 +302,7 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
                 let FieldStaticTransform { translation, rotation } = shape.field_station(&FieldGeodetic::fixed(point))?;
                 Ok(L::cut(FieldTransform { place: FieldPlace::new(translation, Triple::ZERO), turn: FieldTurn::still(rotation) }))
             }),
-            Kind::Body(ephemeris, body) => { let moment = boxed(|| FieldMoment::new(*date)); self.body(ephemeris, body, frame, || &moment) }
+            Kind::Body(ephemeris, body) => { let moment = boxed(|| FieldMoment::new(*date)); self.body(ephemeris, body, || &moment) }
             Kind::Barycenter(ephemeris, primary, secondary) => ephemeris.field_barycenter(primary, secondary, date).map(|t| boxed(|| L::cut(*t))).ok_or_else(|| self.undefined(frame, date.date)),
             Kind::Interpolated(raw, like) => self.tabulated(provider, raw, frame, date, || Table::Interpolated(FieldInterpolating::like(&like.lock().unwrap_or_else(PoisonError::into_inner)))),
             Kind::Shifted(raw, like) => self.tabulated(provider, raw, frame, date, || Self::shifting(like)),

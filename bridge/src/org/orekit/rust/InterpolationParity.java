@@ -155,8 +155,21 @@ public final class InterpolationParity {
 
     static double[] flat(RealMatrix m) { return Arrays.stream(m.getData()).flatMapToDouble(Arrays::stream).toArray(); }
 
+    /** For the dates in errors. */
+    static RustContext context;
+
     static final class Count {
         long cases, values, bad, refused;
+        /** Why Orekit gives nothing in the cases of the last call of Rust. */
+        private RustErrors.Reasons reasons = new RustErrors.Reasons();
+
+        double[] tried(int place, int n, Supplier<double[]> orekit) { return reasons.tried(place, n, orekit); }
+
+        /** After all cases of a call. */
+        void reasons(String what) { reasons(what, null); }
+
+        /** The same where the call could not even be made, for this reason. */
+        void reasons(String what, String why) { bad += why == null ? reasons.compare(what, context) : reasons.compare(what, why); reasons = new RustErrors.Reasons(); }
 
         void compare(String what, double[] want, double[] got) {
             cases++;
@@ -193,7 +206,7 @@ public final class InterpolationParity {
         Row[] got = RustInterpolation.convert(orbits.stream().map(Both::row).toList(), to, angle, dt);
         for (int k = 0; k < got.length; k++) {
             Orbit o = orbits.get(k).orbit;
-            double[] want = tried(24, () -> {
+            double[] want = count.tried(k, 24, () -> {
                 Orbit there = to.convertType(o), c = dt == 0 ? there : there.shiftedBy(dt);
                 double[] y = new double[6], d = new double[6];
                 to.mapOrbitToArray(c, angle, y, d);
@@ -202,6 +215,7 @@ public final class InterpolationParity {
             });
             count.compare(what + ", " + o.getType() + " to " + to + " " + angle + ", " + dt + " s later, forced " + o.hasNonKeplerianAcceleration(), want, numbers(got[k]));
         }
+        count.reasons(what);
     }
 
     /** Orbits that random numbers do not meet: exactly at the perigee of a hyperbola, moved by less than an attosecond, and pushed so hard that Orekit's iteration does not end. */
@@ -301,7 +315,7 @@ public final class InterpolationParity {
             State[] got = RustInterpolation.states(new Samples(t.dates, type == null ? null : t.rows(), places, masses, attitudes, extra), threshold, path, mass, attitude, other, dates);
             for (int k = 0; k < dates.size(); k++) {
                 AbsoluteDate date = dates.get(k);
-                double[] want = tried(type == null ? 23 : 38, () -> {
+                double[] want = count.tried(k, type == null ? 23 : 38, () -> {
                     SpacecraftState s = orekit.interpolate(date, samples);
                     double[] where = type == null ? RustInterpolation.array(s.getAbsPVA().getPVCoordinates()) : numbers(s.getOrbit());
                     return join(new double[] {s.getMass()}, RustInterpolation.array(s.getAttitude().getOrientation()),
@@ -311,6 +325,7 @@ public final class InterpolationParity {
                 count.compare((type == null ? "places " : type + " ") + i + ", " + path + " of " + size + ", mass " + mass + ", attitude " + attitude + ", other " + other + ", date " + date.durationFrom(start), want,
                     join(new double[] {g.mass()}, g.attitude(), other == null && !Double.isNaN(g.mass()) ? new double[3] : g.extra(), type == null ? RustInterpolation.array(g.place()) : numbers(g.orbit())));
             }
+            count.reasons("states " + i);
         }
         count.report("states with " + (type == null ? "positions" : type + " orbits"));
     }
@@ -402,7 +417,8 @@ public final class InterpolationParity {
         java.nio.file.Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         // with "trees" only the covariances in frames of trees
-        if (!List.of(args).contains("trees")) {
+        if (!List.of(args).contains("trees")) try (RustContext ctx = new RustContext(data)) {
+            context = ctx;
             for (OrbitParamsType type : TYPES) orbits(n, start, type);
             corners(start);
             hardlyForced(4 * n, start);

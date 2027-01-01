@@ -6857,6 +6857,31 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Two directions of which the first one also grows, which no rotation does: once with numbers and once with fields. */
+    static void missingDistance() {
+        PVCoordinates x = new PVCoordinates(Vector3D.PLUS_I, Vector3D.ZERO, Vector3D.ZERO), y = new PVCoordinates(Vector3D.PLUS_J, Vector3D.ZERO, Vector3D.ZERO), grows = new PVCoordinates(Vector3D.PLUS_I, Vector3D.PLUS_I, Vector3D.ZERO);
+        try { System.out.println(new AngularCoordinates(x, y, grows, y, 1e-9)); } catch (RuntimeException e) { System.out.println("NEW-1 AngularCoordinates:      " + e.getMessage()); }
+        var field = Binary64Field.getInstance();
+        try {
+            System.out.println(new FieldAngularCoordinates<>(new FieldPVCoordinates<>(field, x), new FieldPVCoordinates<>(field, y), new FieldPVCoordinates<>(field, grows), new FieldPVCoordinates<>(field, y), 1e-9));
+        } catch (RuntimeException e) { System.out.println("NEW-1 FieldAngularCoordinates: " + e.getMessage()); }
+    }
+
+    /** Two dates closer than the gap, given at once and one after the other. */
+    static void uncheckedGap() {
+        var field = Binary64Field.getInstance();
+        AbsoluteDate first = AbsoluteDate.J2000_EPOCH, second = first.shiftedBy(0.5);
+        FieldAbsoluteDate<Binary64> one = new FieldAbsoluteDate<>(field, first), other = new FieldAbsoluteDate<>(field, second);
+        System.out.println("NEW-2 the gap of both is " + DateDetector.DEFAULT_MIN_GAP + " s");
+        try { System.out.println("NEW-2 DateDetector:      " + new DateDetector(first, second).getDates().size() + " dates"); } catch (RuntimeException e) { System.out.println("NEW-2 DateDetector:      refused"); }
+        try { System.out.println("NEW-2 FieldDateDetector: " + new FieldDateDetector<>(field, one, other).getDates().size() + " dates"); } catch (RuntimeException e) { System.out.println("NEW-2 FieldDateDetector: refused"); }
+        try {
+            var detector = new FieldDateDetector<>(field, one);
+            detector.addEventDate(other);
+            System.out.println("NEW-2 one after another: " + detector.getDates().size() + " dates");
+        } catch (RuntimeException e) { System.out.println("NEW-2 one after another: refused"); }
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -7061,6 +7086,8 @@ public final class UpstreamFindings {
         detectors();
         jacobi();
         meanFromAnEvent();
+        missingDistance();
+        uncheckedGap();
         System.exit(0);
     }
 }

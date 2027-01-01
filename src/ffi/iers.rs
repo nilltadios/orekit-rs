@@ -22,7 +22,7 @@ fn give(text: Result<String, Error>) -> *mut Text { Box::into_raw(Box::new(text.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_iers_polynomials(variable: i32, unit: i32, text: *const u8, len: usize) -> *mut Text {
     let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
-    let Some(form) = polynomial(variable, unit) else { return give(Err(Error::told("no such unit"))) };
+    let Some(form) = polynomial(variable, unit) else { return give(Err(Error::refused("no such unit"))) };
     let mut out = Lines::default();
     for text in text.split('\n') {
         match form.read(text) { Ok(Some(all)) => { out.line("polynomial").number(&all); } Ok(None) => { out.line("none"); } Err(e) => { out.line(&line(e, None)); } }

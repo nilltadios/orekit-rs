@@ -531,7 +531,7 @@ impl<'a, const N: usize> Mean<'a, N> {
     /// Shows each step up to `end`. Stops when `see` returns false.
     pub fn walk(self, end: Epoch, steps: &Steps<7>, see: impl FnMut(&mut Seen<'_, 'a, N>) -> bool) -> Result<(), Failure> {
         let Motion { averaged, start, parameters, .. } = self.motion;
-        let averaged = averaged.again(start, &first(&self.state), false).ok_or(Failure::Singular)?;
+        let averaged = averaged.again(start, &first(&self.state), false).ok().ok_or(Failure::Singular)?;
         let mut walk = Walk { motion: Motion { averaged, start, short: None, parameters, seen: Points::NONE }, see, begun: false, stopped: false };
         match integrate(&mut walk, &self.state, end.since(start), &wide(steps), &[], |_, _, _| ()) { Err(e) if !walk.stopped => Err(e), _ => Ok(()) }
     }

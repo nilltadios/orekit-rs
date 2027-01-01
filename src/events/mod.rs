@@ -58,6 +58,14 @@ pub struct Detector {
     pub response: Response,
 }
 
+impl Detector {
+    /// Why it cannot be used, for satellites whose events can be shifted or not.
+    pub(crate) fn check(&self, shifts: bool) -> Result<(), Error> {
+        if self.threshold <= 0.0 { return Err(Error::new(Orekit::NotStrictlyPositive, [self.threshold.into()])); }
+        self.measure.check(shifts)
+    }
+}
+
 /// Longest interval between checks (s).
 #[derive(Clone, Debug)]
 pub enum Interval {

@@ -38,7 +38,7 @@ impl Factory {
         let satellite = self.message()?;
         let mut at = |date| {
             let (p, v) = satellite.motion_at(date, &ways.back(date, |earth| self.frame.from_earth(earth, date)));
-            (v.norm().is_nan() || satellite.orbit_of((p, v)).is_some()).then_some([p, v])
+            (v.norm().is_nan() || satellite.orbit_of((p, v)).is_ok()).then_some([p, v])
         };
         at(satellite.message.toe.date)?;
         places.iter().map(|p| at(p.date)).collect()

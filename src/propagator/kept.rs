@@ -2,7 +2,7 @@
 use crate::errors::{Error, Orekit};
 use super::common::{Common, Site};
 use super::formula::{Analytical, Formula, Point};
-use super::{Bounded, Numbers, Path, State, World, never_there, no_numbers, nowhere, out_of_range};
+use super::{Bounded, Numbers, Path, State, World, never_there, no_numbers, out_of_range};
 use crate::attitude::{self, Law};
 use crate::frames::Frame;
 use crate::math::{Rotation, Vector3};
@@ -137,7 +137,7 @@ impl Formula for Listed {
     const TURNS: bool = true;
     fn start(&self) -> Epoch { self.table.span().0 }
     fn at(&self, date: Epoch, _: Site, _: &mut ()) -> Result<Point, Error> {
-        let there = self.table.at(date).ok_or_else(|| never_there(date))?;
+        let there = self.table.at(date)?;
         Ok(Point { mass_rate: there.mass_rate, attitude: self.turns.then_some(there.attitude), ..Point::new(Path::Orbit(there.orbit), there.mass) })
     }
     fn reaches(&self, date: Epoch) -> bool { let (first, last) = self.table.span(); first <= date && date <= last || self.table.reaches(date) }

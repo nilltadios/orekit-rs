@@ -165,14 +165,16 @@ public final class MeanElementsParity {
         int shown = 0;
         for (var to : List.of(PropagationType.OSCULATING, PropagationType.MEAN)) {
             double[][] got = RustMeanElements.convert(ctx, set, to, jobs), want = new double[jobs.size()][];
+            var reasons = new RustErrors.Reasons();
             IntStream.range(0, want.length).parallel().forEach(i -> {
                 Job j = jobs.get(i);
                 var state = new SpacecraftState(orbit(j.start())).withMass(j.start().mass());
                 var law = new FrameAlignedProvider(GCRF);
                 try {
                     want[i] = elements((to == PropagationType.MEAN ? DSSTPropagator.computeMeanState(state, law, models.apply(j)) : DSSTPropagator.computeOsculatingState(state, law, models.apply(j))).getOrbit());
-                } catch (RuntimeException e) { Arrays.fill(want[i] = new double[6], Double.NaN); }
+                } catch (RuntimeException e) { Arrays.fill(want[i] = new double[6], Double.NaN); reasons.add(i, e); }
             });
+            bad += reasons.compare("  to " + to + ", orbit", ctx);
             for (int i = 0; i < want.length; i++) {
                 boolean same = true;
                 for (int k = 0; k < 6; k++) if (!MathParity.same(want[i][k], got[i][k])) { bad++; same = false; }
@@ -204,6 +206,7 @@ public final class MeanElementsParity {
                 dates.add(DoubleStream.concat(DoubleStream.of(0), r.doubles(19).sorted()).mapToObj(x -> m.date().shiftedBy(x * span)).toList());
             }
             double[][][] want = new double[n][21][6];
+            Throwable[] reasons = new Throwable[n];
             IntStream.range(0, n).parallel().forEach(i -> {
                 Job j = jobs.get(i);
                 try {
@@ -224,10 +227,11 @@ public final class MeanElementsParity {
                     if (back[0]) { System.arraycopy(seen, 0, want[i], 0, 20); return; }
                     var ephemeris = generator.getGeneratedEphemeris();
                     for (int k = 0; k < 20; k++) want[i][k] = elements(ephemeris.propagate(dates.get(i).get(k)).getOrbit());
-                } catch (RuntimeException e) { for (double[] w : want[i]) Arrays.fill(w, Double.NaN); }
+                } catch (RuntimeException e) { for (double[] w : want[i]) Arrays.fill(w, Double.NaN); reasons[i] = e; }
             });
             for (int i = 0; i < n; i++) {
                 Result got = RustMeanElements.propagate(ctx, s, List.of(jobs.get(i)), dates.get(i));
+                if (reasons[i] != null) bad += RustErrors.Reasons.of(reasons[i]).compare("  from " + given + " to " + wanted + ", orbit " + i + ", place", ctx);
                 int first = -1;
                 for (int k = 0; k <= 20; k++) for (int c = 0; c < 6; c++) if (!MathParity.same(want[i][k][c], (k == 20 ? got.last()[0] : got.sampled()[0][k])[c])) { bad++; if (first < 0) first = k; }
                 if (Double.isNaN(want[i][20][0])) failed++;

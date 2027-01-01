@@ -55,6 +55,8 @@ fn answer(ctx: &Context, name: &str, mut q: Words) -> Result<(), Error> {
             field_orbit(FieldOrbit::from_place(variables, FieldPlace { position, velocity, acceleration }, Epoch::J2000.into(), mu)?, q)
         }
         "clock" | "ellipsoid" | "air" | "body" | "magnetic field" => super::refusals_earth::answer(ctx, name, q),
+        "form of two lines" | "two lines" | "elements in lines" | "propagated lines" => super::refusals_tle::answer(ctx, name, q),
+        "mask" | "dates" | "dates with derivatives" | "ellipse" | "polygon" | "ball" => super::refusals_events::answer(name, q),
         _ => panic!("no question of the name {name}"),
     }
 }
@@ -68,7 +70,8 @@ fn orbit(orbit: Orbit, mut q: Words) -> Result<(), Error> {
         3 => { orbit.acceleration()?; }
         4 => { orbit.get(q.element())?; }
         5 => { orbit.rate(q.element())?; }
-        6 => { orbit.angle(q.angle())?; }
+        // without its rate, which Orekit cannot always find
+        6 => { orbit.angle_alone(q.angle())?; }
         _ => { orbit.jacobian(orbit.variables.with_angle(q.angle()))?; }
     }
     Ok(())

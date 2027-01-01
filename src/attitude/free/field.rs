@@ -39,7 +39,7 @@ impl TorqueFree {
     /// Whether two of them are the same one.
     pub(crate) fn is(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.given, &other.given) }
 
-    /// The same motion for dates with derivatives. `None` where Orekit fails.
+    /// The same motion for dates with derivatives. An error where Orekit fails too.
     pub fn with_derivatives<T: Scalar>(&self) -> Result<FieldTorqueFree<T>, Error> { FieldTorqueFree::new(self.start, &self.given.0, self.given.1) }
 }
 

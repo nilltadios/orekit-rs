@@ -1,5 +1,6 @@
 //! Mean elements with events on the way and with other equations beside them.
 use super::dsst::{Job, Settings, Shared};
+use super::errors::{forget, note};
 use super::events::{grids, hand_over, EventRow, Reader, Watcher};
 use super::Context;
 use crate::dsst::{propagate_watching, propagate_with_equations, State, Watched};
@@ -28,6 +29,7 @@ pub struct Beside { rates: Rates, count: usize, state: *mut f64, sampled: *mut f
 pub unsafe extern "C" fn orekit_rs_propagate_mean_events(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, m: usize, dates: *const Epoch, out: *mut State,
     watcher: &Watcher, beside: Option<&Beside>, count: &mut i64) -> *mut EventRow {
     let (jobs, dates, out) = unsafe { (slice::from_raw_parts_mut(jobs, n), slice::from_raw_parts(dates, m), slice::from_raw_parts_mut(out, n * m)) };
+    forget();
     out.fill([f64::NAN; 7]);
     // detectors watch mean elements in GCRF only
     if set.place.is_some() { return std::ptr::null_mut(); }
@@ -77,8 +79,9 @@ pub unsafe extern "C" fn orekit_rs_propagate_mean_events(ctx: &Context, set: &Se
         match done {
             Ok(end) => (job.end, job.state) = end,
             Err(failure) => {
-                let since = match failure { Failure::NotANumber(t) | Failure::Unnoticed(t) | Failure::Event(t, _) => t, _ => 0.0 };
+                let since = match &failure { Failure::NotANumber(t) | Failure::Unnoticed(t) | Failure::Event(t, _) => *t, _ => 0.0 };
                 rows.push(event(0, job.start.shifted(since), -1));
+                note(i, failure);
                 job.state = [f64::NAN; 7];
                 row.fill([f64::NAN; 7]);
             }

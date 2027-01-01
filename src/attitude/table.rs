@@ -4,6 +4,7 @@ use crate::ccsds::{Sample, MOST_CONDITIONS};
 use crate::coordinates::{FieldTurn, StampedTurn};
 use crate::ephemeris::window;
 use crate::errors::{Error, Hipparchus, Orekit};
+use crate::interpolation::no_motion;
 use crate::math::scalar::Scalar;
 use crate::time::{Epoch, FieldEpoch, Interpolation};
 
@@ -47,16 +48,12 @@ impl Table {
     }
 
     /// By the last of several tables, in the order of the dates from which they count, that has started, or else by the first.
-    pub fn of_many(tables: &[(Epoch, Self)], date: Epoch) -> Result<Motion, Error> { tables.iter().rev().find(|t| t.0 <= date).or(tables.first()).ok_or_else(super::no_law)?.1.at(date) }
+    pub fn of_many(tables: &[(Epoch, Self)], date: Epoch) -> Result<Motion, Error> { tables.iter().rev().find(|t| t.0 <= date).or(tables.first()).ok_or(Orekit::NotEnoughAttitudeProviders)?.1.at(date) }
 }
 
 pub(super) fn field_between<T: Scalar>(samples: &[StampedTurn<T>], conditions: usize, at: &FieldEpoch<T>) -> Result<FieldTurn<T>, Error> {
     Ok(StampedTurn::interpolate(samples, at, &Interpolation { points: samples.len(), ..Interpolation::default() }, conditions - 1)?.turn)
 }
-
-/// Two samples have the same date, which divides by zero in Hipparchus.
-#[cold]
-fn twice() -> Error { Error::new(Hipparchus::DuplicatedAbscissaDivisionByZero, [0.0.into()]) }
 
 /// Interpolation through all of these attitudes.
 pub(super) fn between(rows: &[(Epoch, Motion)], conditions: usize, date: Epoch) -> Result<Motion, Error> {
@@ -65,5 +62,5 @@ pub(super) fn between(rows: &[(Epoch, Motion)], conditions: usize, date: Epoch) 
         let gap = epoch.since(std::mem::replace(&mut previous, epoch));
         Sample { dt: epoch.since(date), gap, motion }
     }).collect();
-    Motion::interpolate(&samples, conditions).ok_or_else(twice)
+    Motion::interpolate(&samples, conditions).ok_or_else(|| no_motion(&samples))
 }

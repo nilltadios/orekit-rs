@@ -2003,6 +2003,14 @@ The missing value still contributes NaN when multiplied by zero. The port copies
 a whole state with an attitude by the law of the first ephemeris. After `setAttitudeProvider` that attitude is thrown away, but where there is none the propagation still fails. In the example the first law is a table for five minutes: with
 another law for both, the first ephemeris gives a state after 500 s, and the one made from it ends with "unable to generate new data". The port copies this.
 
+**NEW-1. `FieldAngularCoordinates` leaves the distance out of its error.** Run `tools/java.sh UpstreamFindings missingDistance`. If the directions and their velocities do not belong to one rotation, the last two checks of `inverseCrossProducts`
+give `NUMBER_TOO_LARGE` the parts `0, true` only. The message reads "0 is larger than the maximum (true)": the limit stands in the place of the number and a flag in that of the limit. `AngularCoordinates` gives the distance, 0 and the flag, and the
+two checks for a direction of no length before it do so too. The port gives the same texts.
+
+**NEW-2. `FieldDateDetector` does not compare the dates it is made with against its minimum gap.** Run `tools/java.sh UpstreamFindings uncheckedGap`. The constructor sets `minGap` after it has added the dates, so that they only need to differ. Two dates
+half a second apart, with the default gap of 1 s, are accepted there; `DateDetector` refuses them, and so does `addEventDate` if the second one is added later. A date given twice ends with an error that names a gap of 0 s, where `DateDetector` leaves the second
+one out. The port compares the dates with the gap as `addEventDate` does.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

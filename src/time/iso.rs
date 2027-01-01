@@ -26,9 +26,10 @@ fn digits(text: &[u8], n: usize) -> Option<i32> {
 
 fn parse_date(text: &str) -> Result<Date, Error> {
     form_of_date(text).unwrap_or_else(|| {
+        // whether it is a date in another year
         let (year, day) = text.strip_prefix('-').unwrap_or(text).split_once('-').unwrap_or_default();
-        let beyond = !year.is_empty() && year.bytes().all(|c| c.is_ascii_digit()) && year.parse::<i32>().map_or(true, |y| y > MAX_YEAR) && form_of_date(&format!("2000-{day}")).is_some();
-        Err(if beyond { Error::refused(format!("a date beyond the year {MAX_YEAR}")) } else { Error::new(Orekit::NonExistentDate, [text.into()]) })
+        let late = year.len() > 4 && year.bytes().all(|c| c.is_ascii_digit()) && year.parse::<i32>().map_or(true, |y| y > MAX_YEAR) && form_of_date(&format!("2000-{day}")).is_some();
+        Err(if late { Error::refused(format!("a date beyond the year {MAX_YEAR}")) } else { Error::new(Orekit::NonExistentDate, [text.into()]) })
     })
 }
 
@@ -100,6 +101,9 @@ mod tests {
         for text in ["", "T", "2003-02-29", "2003-1-01", "2003-366", "2003-000", "2003-W53-1", "2003-W01-8", "W", "-", "é", "2003é01", "99999999999-01-01"] {
             assert_eq!(DateTime::parse(text).ok(), None, "{text}");
         }
+        // none of the forms comes first, then the year
+        for text in ["11387408-29", "19900228-"] { assert!(DateTime::parse(text).unwrap_err().is(Orekit::NonExistentDate), "{text}"); }
+        for text in ["11387408-029", "11387408-W01-2"] { assert!(!DateTime::parse(text).unwrap_err().is_orekit(), "{text}"); }
     }
 
     #[test]

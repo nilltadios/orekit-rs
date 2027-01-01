@@ -218,7 +218,7 @@ impl Session {
                     match forecast.file_date(d) { Ok(f) => { out.whole(&[f.year, f.month, f.day]); } Err(e) => { out.text(errors::line(e, Some(utc))); } }
                 }
             }
-            other => return Err(Error::told(format!("unknown word {other}"))),
+            other => return Err(Error::refused(format!("unknown word {other}"))),
         }
         Ok(())
     }

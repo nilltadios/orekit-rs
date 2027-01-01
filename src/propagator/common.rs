@@ -56,13 +56,13 @@ pub(super) struct Common<'a> {
     /// Whether the next integration begins with an attitude without its rate. Orekit forgets to go back to the whole one where a state cannot be found (finding F465).
     pub still: Cell<bool>,
     /// Why the last integration came to nothing.
-    pub fault: Cell<Option<Failure>>,
+    pub fault: RefCell<Option<Failure>>,
     /// Whether states have the rate of the mass. Orekit forgets it for mean elements and for the messages of GLONASS (finding F466).
     pub mass_rates: bool,
 }
 
 impl<'a> Common<'a> {
-    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new(), latest: Latest::default(), integrated: Vec::new(), wanted: None, still: Cell::new(false), fault: Cell::new(None), mass_rates: true } }
+    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new(), latest: Latest::default(), integrated: Vec::new(), wanted: None, still: Cell::new(false), fault: RefCell::new(None), mass_rates: true } }
 
     pub fn site(&self) -> Site<'_, 'a> { Site { world: self.world, frame: self.frame, latest: &self.latest } }
 

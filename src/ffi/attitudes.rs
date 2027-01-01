@@ -1,6 +1,7 @@
 //! Attitudes with their rate and acceleration.
 use super::events::{grids, Moving, Reader, Watcher};
 use super::Context;
+use crate::errors::Error;
 use crate::attitude::{self, compensated, seen, sight_shifts, steered, Around, Direction, Failed, Motion, Sequence, State, Switch, Table, Target, TorqueFree, Yaw};
 use crate::bodies::Body;
 use crate::ellipsoid::Ellipsoid;
@@ -81,9 +82,9 @@ impl Law {
 struct Given<'a> { ctx: &'a Context, date: Epoch, satellite: State, body: State }
 
 impl Around for Given<'_> {
-    fn satellite(&mut self) -> Option<State> { Some(self.satellite) }
+    fn satellite(&mut self) -> Result<State, Error> { Ok(self.satellite) }
     fn earth(&mut self) -> Spin { self.ctx.earth.gcrf_to_itrf(self.date, None) }
-    fn body(&mut self, _: Body) -> Option<State> { Some(self.body) }
+    fn body(&mut self, _: Body) -> Result<State, Error> { Ok(self.body) }
 }
 
 /// Rotations from GCRF with their rates and accelerations (q0 to q3, then two vectors) for `n` states, not numbers where there
@@ -161,7 +162,7 @@ pub unsafe extern "C" fn orekit_rs_attitude_sights(ctx: &Context, law: &Law, ste
         let around = [before, now, after];
         let [Some(a), Some(b), Some(c)] = around.map(rotation) else { return 1 };
         let point = seen(&law.ellipsoid, law.vectors[0], around.map(|s| s.position), [a, b, c], earth);
-        *target = point.map_or([f64::NAN; 9], |t| { let (p, v, a) = (t.position, t.velocity, t.acceleration); [p.x, p.y, p.z, v.x, v.y, v.z, a.x, a.y, a.z] });
+        *target = point.as_ref().map_or([f64::NAN; 9], |t| { let (p, v, a) = (t.position, t.velocity, t.acceleration); [p.x, p.y, p.z, v.x, v.y, v.z, a.x, a.y, a.z] });
         let motion = if steer != 0 { steered(base, now, body, law.vectors[1]) } else { point.and_then(|t| compensated(now, t, earth[1])) };
         *o = motion.map_or(NOTHING, Motion::to_array);
     }
@@ -204,7 +205,7 @@ pub unsafe extern "C" fn orekit_rs_attitude_sequence(ctx: &Context, watcher: &Wa
         let motion = line.at(date, |k, date| {
             let (position, velocity) = orbit.shifted(mu, date.since(start)).position_velocity(mu);
             let r2 = position.norm_sq();
-            laws[k].at(ctx, date, State { position, velocity, acceleration: position.scale(-mu / (r2 * r2.sqrt())) }, nowhere)
+            laws[k].at(ctx, date, State { position, velocity, acceleration: position.scale(-mu / (r2 * r2.sqrt())) }, nowhere).ok_or_else(|| Error::refused("this law needs more than the state"))
         });
         *o = motion.map_or(NOTHING, Motion::to_array);
     }

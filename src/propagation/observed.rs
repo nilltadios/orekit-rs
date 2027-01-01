@@ -5,7 +5,7 @@ mod flow;
 pub(crate) use flow::{Flow, Jump};
 
 use std::cell::Cell;
-use crate::errors::Error;
+use crate::errors::{Error, Orekit};
 use super::partials::{Parameter, Varied};
 use super::{integrate_evenly, Event, Failure, Forces, Free, Motion, Occurrence, Outcome, Problem, Recording, Scheme, Step, Variables};
 use crate::attitude::Guidance;
@@ -301,7 +301,7 @@ impl<const N: usize> Pace<'_, N> {
 }
 
 /// What goes along with a numerical propagation: laws that guide the satellite and what they look at, whether the law of the propagator fails at a date where the state is no number, how to show its states, a handler, detectors, whether all steps are kept, numbers beside the motion, and the parameters of matrices among these.
-pub(crate) struct Beside<'a, 'x, 'h, 'c, 'f> { pub laws: Option<(&'a Guidance, &'a Scene<'a>)>, pub unasked: &'a dyn Fn(Epoch, [f64; 6]) -> bool, pub show: &'x Laden<'x>, pub handler: Option<&'x mut (dyn StepHandler + 'h)>, pub watch: Option<&'x mut Watch<'c>>, pub keep: bool, pub freight: Option<Freight<'f>>, pub fault: &'x Cell<Option<Failure>>, pub parameters: Option<&'a [Parameter]> }
+pub(crate) struct Beside<'a, 'x, 'h, 'c, 'f> { pub laws: Option<(&'a Guidance, &'a Scene<'a>)>, pub unasked: &'a dyn Fn(Epoch, [f64; 6]) -> bool, pub show: &'x Laden<'x>, pub handler: Option<&'x mut (dyn StepHandler + 'h)>, pub watch: Option<&'x mut Watch<'c>>, pub keep: bool, pub freight: Option<Freight<'f>>, pub fault: &'x RefCell<Option<Failure>>, pub parameters: Option<&'a [Parameter]> }
 
 /// A numerical propagation about a central body or, if that is given, without one.
 #[allow(clippy::too_many_arguments)]
@@ -316,7 +316,7 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
             m.begin(y);
             Ok(m)
         }),
-    }.inspect_err(|why: &Failure| fault.set(Some(why.clone())))?;
+    }.inspect_err(|why: &Failure| { fault.replace(Some(why.clone())); })?;
     // an engine that cannot tell whether it burns ends the propagation before the handlers hear of it
     if motion.lost() { return Err(motion.why().into()); }
     motion.recording = keep.then(Recording::default);
@@ -331,8 +331,8 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
             (outcome, varied.motion, landed)
         }
     };
-    if motion.lost() { fault.set(Some(motion.why())); return Err(motion.why().into()); }
-    let outcome = outcome.inspect_err(|why| fault.set(Some(why.clone())))?;
+    if motion.lost() { fault.replace(Some(motion.why())); return Err(motion.why().into()); }
+    let outcome = outcome.inspect_err(|why| { fault.replace(Some(why.clone())); })?;
     Ok((outcome, motion.recording, landed))
 }
 

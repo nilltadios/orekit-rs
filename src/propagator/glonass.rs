@@ -2,7 +2,7 @@
 use crate::errors::{Error, Orekit};
 use super::integrated::{state, with_equations, Arrived, Dynamics, Integrated, Leg};
 use super::kept::Kept;
-use super::{Path, Propagator, State, World, nowhere};
+use super::{Path, Propagator, State, World};
 use crate::attitude::{Law, Motion};
 use crate::frames::Frame;
 use crate::gnss::{glonass::{fixed, sent, Course, Settings, MU}, StateMessage};
@@ -19,14 +19,14 @@ impl<'a> Integrated<'a, FromMessage> {
     /// With states in `frame`, which is inertial; `ground` is PZ-90.11. The satellite starts where the message says.
     pub fn glonass(world: World<'a>, frame: Frame, ground: Frame, message: StateMessage, settings: Settings, law: Law, mass: f64) -> Result<Self, Error> {
         let [x, y, z, vx, vy, vz] = sent(&message, &world.earth.utc);
-        let orbit = orbit(message.date, Vector3::new(x, y, z), Vector3::new(vx, vy, vz), Vector3::ZERO)?;
+        let orbit = orbit(Vector3::new(x, y, z), Vector3::new(vx, vy, vz), Vector3::ZERO)?;
         let mut new = Self::of(world, frame, FromMessage { message, settings, ground }, law);
         new.reset(&State::new(message.date, frame, Path::Orbit(orbit), Motion::still(Rotation::IDENTITY), mass))?;
         Ok(new)
     }
 }
 
-fn orbit(date: Epoch, p: Vector3, v: Vector3, a: Vector3) -> Result<Orbit, Error> { Orbit::from_motion(Variables::Cartesian, p, v, a, MU) }
+fn orbit(p: Vector3, v: Vector3, a: Vector3) -> Result<Orbit, Error> { Orbit::from_motion(Variables::Cartesian, p, v, a, MU) }
 
 impl<'a> Dynamics<'a> for FromMessage {
     fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or_else(|| Orekit::UndefinedOrbit.into()) }
@@ -47,6 +47,6 @@ impl<'a> Dynamics<'a> for FromMessage {
         let (p, v) = (state.position(), state.velocity());
         let [x, y, z, vx, vy, vz] = fixed(&self.message, &world.earth.utc, state.date, &[p.x, p.y, p.z, v.x, v.y, v.z]);
         let [p, v, a] = world.tree.state(self.ground, state.frame, state.date, [Vector3::new(x, y, z), Vector3::new(vx, vy, vz), Vector3::ZERO]);
-        Ok(State { path: Path::Orbit(orbit(state.date, p, v, a)?), mass_rate: 0.0, ..state })
+        Ok(State { path: Path::Orbit(orbit(p, v, a)?), mass_rate: 0.0, ..state })
     }
 }

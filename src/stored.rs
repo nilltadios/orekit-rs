@@ -4,14 +4,15 @@
 //! `J2DifferentialEffect`.
 use crate::attitude::Motion;
 use crate::covariance::{self, Representation};
-use crate::errors::Error;
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::interpolation::{Found, Interpolator, Path, States};
 use crate::math::fast::{sin_cos, tan};
 use crate::math::matrix::Matrix6;
 use crate::math::Rotation;
 use crate::orbits::{Anomaly, Orbit};
 use crate::propagation::{record, Failure, Forces, Recording, Steps, Variables};
-use crate::time::Epoch;
+use crate::propagator::{never_there, out_of_range};
+use crate::time::{beyond, too_few, Epoch};
 use std::sync::Arc;
 
 /// How far (s) the steps of a propagation are extrapolated.
@@ -31,10 +32,10 @@ pub struct State {
 pub trait Stored {
     /// The earliest and the latest date.
     fn span(&self) -> (Epoch, Epoch);
-    /// `None` for dates outside, or where Orekit throws.
-    fn at(&self, date: Epoch) -> Option<State>;
+    /// An error for dates outside.
+    fn at(&self, date: Epoch) -> Result<State, Error>;
     /// The covariance at a date, if there are covariances.
-    fn covariance(&self, _date: Epoch) -> Option<Matrix6> { None }
+    fn covariance(&self, _date: Epoch) -> Result<Option<Matrix6>, Error> { Ok(None) }
     /// Whether a propagator can go to a date outside of the span, if there is a state at all.
     fn reaches(&self, _date: Epoch) -> bool { true }
     /// The date of the state that a question for a date gives, which is another one after a last step without length: there event functions stay as they are.
@@ -61,37 +62,47 @@ pub struct Covariances { pub matrices: Vec<Matrix6>, pub interpolator: covarianc
 
 impl Table {
     /// `masses` and `attitudes` may be empty if the interpolator does not use them. The dates may be in any order,
-    /// but the span goes from the first to the last one given, as in Orekit. `None` if there are too few states or the first one
+    /// but the span goes from the first to the last one given, as in Orekit. An error if there are too few states or the first one
     /// cannot be interpolated.
-    pub fn new(dates: &[Epoch], orbits: &[Orbit], masses: &[f64], attitudes: &[Motion], interpolator: Interpolator, covariances: Option<Covariances>) -> Option<Self> {
+    pub fn new(dates: &[Epoch], orbits: &[Orbit], masses: &[f64], attitudes: &[Motion], interpolator: Interpolator, covariances: Option<Covariances>) -> Result<Self, Error> {
         let n = dates.len();
         let fits = |used: bool, len: usize| if used { len == n } else { len == 0 || len == n };
-        if n == 0 || orbits.len() != n || !fits(interpolator.mass.is_some(), masses.len()) || !fits(interpolator.attitude.is_some(), attitudes.len()) { return None; }
-        if let Some(c) = &covariances && (c.matrices.len() != n || c.interpolator.nodes.points.max(c.interpolator.orbit.points) > n) { return None; }
+        let too_little = |n: usize| Err(Error::new(Orekit::NotEnoughData, [n.into()]));
+        let parts = [Some(interpolator.path), interpolator.mass, interpolator.attitude, interpolator.extra];
+        if n == 0 || parts.into_iter().flatten().any(|nodes| nodes.points > n) { return too_little(n); }
+        if let Some(c) = &covariances {
+            let (many, points) = (c.matrices.len(), c.interpolator.nodes.points.max(c.interpolator.orbit.points));
+            if many == 0 { return Err(too_few(0, points)); }
+            if points > many { return too_little(many); }
+            if many != n { return Err(Error::new(Hipparchus::DimensionsMismatch, [n.into(), many.into()])); }
+        }
+        if orbits.len() != n || !fits(interpolator.mass.is_some(), masses.len()) || !fits(interpolator.attitude.is_some(), attitudes.len()) {
+            return Err(Error::refused("a table needs an orbit, and a mass and an attitude if these are used, for each date"));
+        }
         let mut order: Vec<usize> = (0..n).collect();
         order.sort_by_key(|&i| dates[i]);
         fn sorted<T: Copy>(order: &[usize], all: &[T]) -> Vec<T> { if all.is_empty() { Vec::new() } else { order.iter().map(|&i| all[i]).collect() } }
         let covariances = covariances.map(|c| Covariances { matrices: sorted(&order, &c.matrices), ..c });
         let table = Self { span: (dates[0], dates[n - 1]), dates: sorted(&order, dates), orbits: sorted(&order, orbits), masses: sorted(&order, masses), attitudes: sorted(&order, attitudes), interpolator, covariances };
         table.at(table.span.0)?;
-        Some(table)
+        Ok(table)
     }
 }
 
 impl Stored for Table {
     fn span(&self) -> (Epoch, Epoch) { self.span }
 
-    fn at(&self, date: Epoch) -> Option<State> {
+    fn at(&self, date: Epoch) -> Result<State, Error> {
         let (first, last) = (self.dates[0], self.dates[self.dates.len() - 1]);
-        if first.since(date) > self.interpolator.threshold || date.since(last) > self.interpolator.threshold { return None; }
+        if first.since(date) > self.interpolator.threshold || date.since(last) > self.interpolator.threshold { return Err(beyond(date, first, last)); }
         let states = States { dates: &self.dates, path: Path::Orbits(&self.orbits), masses: &self.masses, attitudes: &self.attitudes, extra: &[] };
-        let (Found::Orbit(orbit), mass, attitude) = self.interpolator.state(&states, date, &mut [])? else { return None };
-        Some(State { orbit, mass, mass_rate: 0.0, attitude })
+        let (Found::Orbit(orbit), mass, attitude) = self.interpolator.state(&states, date, &mut [])? else { unreachable!("orbits give an orbit") };
+        Ok(State { orbit, mass, mass_rate: 0.0, attitude })
     }
 
-    fn covariance(&self, date: Epoch) -> Option<Matrix6> {
-        let c = self.covariances.as_ref()?;
-        Some(c.interpolator.at(&self.dates, &self.orbits, &c.matrices, date, c.from, c.to)?.1)
+    fn covariance(&self, date: Epoch) -> Result<Option<Matrix6>, Error> {
+        let Some(c) = &self.covariances else { return Ok(None) };
+        Ok(Some(c.interpolator.at(&self.dates, &self.orbits, &c.matrices, date, c.from, c.to).ok_or_else(|| Error::told("no covariance"))?.1))
     }
 }
 
@@ -119,12 +130,12 @@ impl Stored for Flight {
 
     /// Dates up to a second outside are extrapolated. At the date of an impulse, the state is the one before or after it,
     /// as in Orekit.
-    fn at(&self, date: Epoch) -> Option<State> {
-        if date < self.span.0.shifted(-BEYOND) || date > self.span.1.shifted(BEYOND) { return None; }
-        let (y, d) = self.recording.at(date.since(self.start))?;
-        if y[6] <= 0.0 { return None; }
-        let orbit = Orbit::with_rates(self.variables, std::array::from_fn(|i| y[i]), std::array::from_fn(|i| d[i]), self.mu).ok()?;
-        Some(State { orbit, mass: y[6], mass_rate: d[6], attitude: Motion::still(Rotation::IDENTITY) })
+    fn at(&self, date: Epoch) -> Result<State, Error> {
+        if date < self.span.0.shifted(-BEYOND) || date > self.span.1.shifted(BEYOND) { return Err(out_of_range(date, self.span.into())); }
+        let (y, d) = self.recording.at(date.since(self.start)).ok_or_else(|| never_there(date))?;
+        if y[6] <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [y[6].into()])); }
+        let orbit = Orbit::with_rates(self.variables, std::array::from_fn(|i| y[i]), std::array::from_fn(|i| d[i]), self.mu)?;
+        Ok(State { orbit, mass: y[6], mass_rate: d[6], attitude: Motion::still(Rotation::IDENTITY) })
     }
 }
 
@@ -134,15 +145,15 @@ impl Stored for Flight {
 pub struct Chain { parts: Vec<Arc<dyn Stored + Send + Sync>> }
 
 impl Chain {
-    /// Of two parts with the same earliest date, the later one in the list counts. `None` without parts.
-    pub fn new(all: impl IntoIterator<Item = Arc<dyn Stored + Send + Sync>>) -> Option<Self> {
+    /// Of two parts with the same earliest date, the later one in the list counts. An error without parts.
+    pub fn new(all: impl IntoIterator<Item = Arc<dyn Stored + Send + Sync>>) -> Result<Self, Error> {
         let mut parts: Vec<Arc<dyn Stored + Send + Sync>> = Vec::new();
         for part in all {
             let start = part.span().0;
             let i = parts.partition_point(|p| p.span().0 < start);
             if parts.get(i).is_some_and(|p| p.span().0 == start) { parts[i] = part; } else { parts.insert(i, part); }
         }
-        if parts.is_empty() { None } else { Some(Self { parts }) }
+        if parts.is_empty() { Err(Orekit::NotEnoughPropagators.into()) } else { Ok(Self { parts }) }
     }
 
     /// Dates before the first part go to that one.
@@ -151,7 +162,7 @@ impl Chain {
 
 impl Stored for Chain {
     fn span(&self) -> (Epoch, Epoch) { (self.parts[0].span().0, self.parts[self.parts.len() - 1].span().1) }
-    fn at(&self, date: Epoch) -> Option<State> { self.part(date).at(date) }
+    fn at(&self, date: Epoch) -> Result<State, Error> { self.part(date).at(date) }
     fn reaches(&self, date: Epoch) -> bool { self.part(date).reaches(date) }
     fn dated(&self, date: Epoch) -> Epoch { self.part(date).dated(date) }
 }
@@ -188,15 +199,15 @@ impl J2Effect {
     pub(crate) fn before(&self) -> bool { self.before }
 
     /// The orbit with the effect, on which only the central body then acts.
-    pub fn apply(&self, date: Epoch, orbit: &Orbit) -> Option<Orbit> {
-        if date <= self.date && !self.before { return Some(*orbit); }
-        let o = orbit.convert(Variables::Equinoctial(Anomaly::True)).ok()?;
+    pub fn apply(&self, date: Epoch, orbit: &Orbit) -> Result<Orbit, Error> {
+        if date <= self.date && !self.before { return Ok(*orbit); }
+        let o = orbit.convert(Variables::Equinoctial(Anomaly::True))?;
         let [a, ex, ey, hx, hy, _] = o.values;
         let dt = date.since(self.date);
         let along = (self.perigee_rate + self.node_rate) * dt;
         let ((s, c), (sn, cn)) = (sin_cos(along), sin_cos(self.node_rate * dt));
-        let longitude = o.angle(Anomaly::True).ok()?.0 + along;
-        Orbit::new(Variables::Equinoctial(Anomaly::True), [a, ex * c - ey * s, ex * s + ey * c, hx * cn - hy * sn, hx * sn + hy * cn, longitude], o.mu).ok()?.convert(orbit.variables).ok()
+        let longitude = o.angle(Anomaly::True)?.0 + along;
+        Orbit::new(Variables::Equinoctial(Anomaly::True), [a, ex * c - ey * s, ex * s + ey * c, hx * cn - hy * sn, hx * sn + hy * cn, longitude], o.mu)?.convert(orbit.variables)
     }
 }
 
@@ -207,10 +218,10 @@ pub struct Adapted { pub reference: Arc<dyn Stored + Send + Sync>, pub effects: 
 
 impl Stored for Adapted {
     fn span(&self) -> (Epoch, Epoch) { self.reference.span() }
-    fn at(&self, date: Epoch) -> Option<State> {
+    fn at(&self, date: Epoch) -> Result<State, Error> {
         self.effects.iter().try_fold(self.reference.at(date)?, |s, effect| {
             let mass_rate = if date <= effect.date && !effect.before { s.mass_rate } else { 0.0 };
-            Some(State { orbit: effect.apply(date, &s.orbit)?, mass_rate, ..s })
+            Ok(State { orbit: effect.apply(date, &s.orbit)?, mass_rate, ..s })
         })
     }
 }
@@ -240,7 +251,7 @@ mod tests {
                 assert!((found.orbit.position - orbit.shifted(t).unwrap().position).norm() < 1e-2, "{t}");
                 assert_eq!(found.mass, 500.0);
             }
-            assert!(flight.at(START.shifted(end * 1.01)).is_none());
+            assert!(flight.at(START.shifted(end * 1.01)).unwrap_err().is(if end > 0.0 { Orekit::OutOfRangeEphemeridesDateAfter } else { Orekit::OutOfRangeEphemeridesDateBefore }));
         }
     }
 

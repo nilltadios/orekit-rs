@@ -149,7 +149,7 @@ impl<'a> Dynamics<'a> for Own<'a> {
     fn variables(&self) -> Option<Variables> { Some(self.variables) }
     fn first_matrix(&self, from: &State, first: &Matrix6) -> Result<Matrix6, Error> { Numerical::first_matrix_of(self.variables, from, first) }
     fn first_column(&self, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Error> { Numerical::first_column_of(self.variables, from, first) }
-    fn first(&self, from: &State) -> Option<Path> { Numerical::first_of((self.variables, self.forces.forces().mu), from).ok() }
+    fn first(&self, from: &State) -> Result<Path, Error> { Numerical::first_of((self.variables, self.forces.forces().mu), from) }
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> { leg.by(&self.forces.forces(), self.variables, &self.steps) }
 }
 

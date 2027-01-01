@@ -9,6 +9,7 @@ pub(crate) use least_squares::with_derivatives;
 use crate::analytical::flight::{self, Flight, Theory as Path};
 use crate::analytical::{BrouwerLyddane, Circular, EcksteinHechler, Zonal};
 use crate::dsst::{self, Averaged, Kind};
+use crate::errors::Error;
 use crate::events::{fly, Detector, Scene, Watch, Watching};
 use crate::forces::CENTRAL_ATTRACTION;
 use crate::frames::{Frame, Tree};

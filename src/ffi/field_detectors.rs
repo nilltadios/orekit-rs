@@ -1,4 +1,5 @@
 //! Detectors with derivatives, for the Java side. Each is built by a list of steps: measures, and what is made of the last of them, such as filters.
+use super::errors::forget;
 use super::field_frames::epoch;
 use super::field_propagators::{Log, Watcher};
 use super::field_spacecraft::{read, CHOICES, GIVEN};
@@ -188,6 +189,7 @@ fn watch<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: &'static
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_field_detectors(tree: &Growing, ephemeris: &'static Ephemeris, kind: i32, propagate: i32, case: &Case, room: usize, out: *mut f64) -> usize {
     unsafe fn run<T: Row>(growing: &Growing, ephemeris: &'static Ephemeris, propagate: bool, case: &Case, room: usize, out: *mut f64) -> usize {
+        forget();
         let seen = watch(&field_tree::<T>(growing), growing, ephemeris, propagate, case);
         for (x, out) in seen.iter().zip(unsafe { slice::from_raw_parts_mut(out, room) }.chunks_exact_mut(T::SIZE)) { x.write(out); }
         seen.len() * T::SIZE

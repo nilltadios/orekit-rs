@@ -2,6 +2,7 @@
 use super::formula::{Analytical, Formula};
 use super::laws::AlongFrame;
 use super::{Error, FieldLaw, FieldPath, FieldState, Interpolator, Orekit};
+use crate::errors::Hipparchus;
 use crate::frames::{FieldTree, Frame};
 use crate::math::scalar::Scalar;
 use crate::time::{Dated, FieldEpoch, Interpolation};

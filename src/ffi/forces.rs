@@ -97,7 +97,7 @@ impl<'a> Forces<'a> {
         Some((factor, match kind {
             0 => { let n = self.code.int()?; Panels::new((0..n).map(|_| self.panel()).collect::<Option<_>>()?) }
             1 => Panels::around(self.code.vector()?, self.code.double()?, self.code.vector()?, self.ephemeris?, self.panel()?),
-            2 => Panels::ball(i32::try_from(self.code.int()?).ok()?, self.code.double()?, self.panel()?)?,
+            2 => Panels::ball(i32::try_from(self.code.int()?).ok()?, self.code.double()?, self.panel()?).ok()?,
             _ => return None,
         }))
     }

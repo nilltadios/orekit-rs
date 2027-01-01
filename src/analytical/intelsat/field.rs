@@ -1,6 +1,7 @@
 //! The same satellites with derivatives by any parameters: Orekit's `FieldIntelsatElevenElements` and the formula of `FieldIntelsatElevenElementsPropagator`.
 use super::{EARTH_RATE, HALF_DEGREE, MU, SYNCHRONOUS_RADIUS_KM};
 use crate::coordinates::{FieldPlace, Triple};
+use crate::errors::Error;
 use crate::frames::dual::Timed;
 use crate::math::scalar::{Derivative2, Scalar};
 use crate::orbits::field::FieldOrbit;
@@ -57,10 +58,10 @@ impl<T: Scalar> FieldElements<T> {
         }
     }
 
-    /// `propagateOrbit`: the orbit in an inertial frame, to which `seen` brings what is fixed to the Earth at this date. None where the change of frame has nothing, or
+    /// `propagateOrbit`: the orbit in an inertial frame, to which `seen` brings what is fixed to the Earth at this date. An error where the change of frame has one, or
     /// where no orbit goes through the place.
-    pub fn orbit(&self, date: &FieldEpoch<T>, seen: impl FnOnce(FieldPlace<T>) -> Option<FieldPlace<T>>) -> Option<FieldOrbit<T>> {
-        FieldOrbit::from_place(Variables::Cartesian, seen(self.at(date).place)?, *date, T::ZERO + MU).ok()
+    pub fn orbit(&self, date: &FieldEpoch<T>, seen: impl FnOnce(FieldPlace<T>) -> Result<FieldPlace<T>, Error>) -> Result<FieldOrbit<T>, Error> {
+        FieldOrbit::from_place(Variables::Cartesian, seen(self.at(date).place)?, *date, T::ZERO + MU)
     }
 }
 

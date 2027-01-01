@@ -93,6 +93,7 @@ public final class ShortPeriodParity {
             }
             AbsoluteDate date = m.date().shiftedBy(c.uniform(0, 1) * (points - 1) * step);
             Map<String, double[]> want = null;
+            RuntimeException why = null;
             try {
                 want = new HashMap<>();
                 var states = all.stream().map(x -> new SpacecraftState(MeanElementsParity.orbit(x)).withMass(x.mass())).toArray(SpacecraftState[]::new);
@@ -102,7 +103,7 @@ public final class ShortPeriodParity {
                     f.updateShortPeriodTerms(f.getParameters(), states);
                     for (ShortPeriodTerms t : terms) want.putAll(t.getCoefficients(date, Set.of()));
                 }
-            } catch (RuntimeException e) { want = null; }
+            } catch (RuntimeException e) { want = null; why = e; }
             MemorySegment text = arena.allocate(TEXT), out = arena.allocate(JAVA_DOUBLE, 6L * MOST), given = arena.allocate(72L * points, 8);
             for (int k = 0; k < points; k++) {
                 MemorySegment.copy(RustTles.epochs(arena, List.of(all.get(k).date())), 0, given, 72L * k, 16);
@@ -112,6 +113,8 @@ public final class ShortPeriodParity {
             long count;
             try { count = (long) PLAIN.invokeExact(context.handle, set.write(arena), RustMeanElements.writeJobs(arena, List.of(job)), (long) points, given, RustTles.epochs(arena, List.of(date)), text, out); } catch (Throwable e) { throw RustTroposphere.wrap(e); }
             compare("satellite " + i, want, count, text, out, 1);
+            String other = why == null || count >= 0 ? null : RustErrors.difference(why, context, false);
+            if (other != null) unlike("satellite " + i + other, 0, 1);
         }
         report("factors with " + name);
     }

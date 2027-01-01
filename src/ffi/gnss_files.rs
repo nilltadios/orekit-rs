@@ -91,7 +91,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_file_read(ctx: &Context, kind: i32, byte
         3 => Sinex::read(text.split('\0'), utc, how).map(|f| GnssFile::Stations(Box::new(f))),
         4 => BiasFile::read(text.split('\0'), utc, how).map(|f| GnssFile::Biases(Box::new(f))),
         5 => NavigationFile::read(&text, utc, super::gnss::last_day(ctx), how).map(|f| GnssFile::Navigation(Box::new(f))),
-        _ => Err(Error::told("unknown kind of file")),
+        _ => Err(Error::refused("unknown kind of file")),
     };
     match file {
         Ok(file) => Box::into_raw(Box::new(file)),
@@ -180,7 +180,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_file_write(ctx: &Context, file: &GnssFil
         }
         GnssFile::Clocks(f) => f.write(utc),
         GnssFile::Navigation(f) => f.write(utc, super::gnss::last_day(ctx)),
-        _ => Err(Error::told("files of this kind cannot be written")),
+        _ => Err(Error::refused("files of this kind cannot be written")),
     };
     unsafe { hand_over(text, length, reason, room) }
 }
@@ -273,7 +273,7 @@ pub unsafe extern "C" fn orekit_rs_observed_together(file: &GnssFile, out: *mut 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_clock_splice(files: *const &GnssFile, n: usize, max_gap: f64, reason: *mut u8, room: usize) -> *mut GnssFile {
     let clocks = unsafe { slice::from_raw_parts(files, n) }.iter().map(|f| if let GnssFile::Clocks(f) = f { Some(ClockFile::clone(f)) } else { None });
-    match clocks.collect::<Option<Vec<_>>>().ok_or_else(|| Error::told("not a file with clocks")).and_then(|files| ClockFile::splice(&files, max_gap)) {
+    match clocks.collect::<Option<Vec<_>>>().ok_or_else(|| Error::refused("not a file with clocks")).and_then(|files| ClockFile::splice(&files, max_gap)) {
         Ok(file) => Box::into_raw(Box::new(GnssFile::Clocks(Box::new(file)))),
         Err(why) => { unsafe { explain(why, reason, room); } std::ptr::null_mut() }
     }

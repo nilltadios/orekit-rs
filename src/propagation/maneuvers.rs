@@ -3,6 +3,7 @@ use super::partials::{Along, Parameter};
 use super::{Action, Event, Forces, Seen, State, Variables, Work};
 use crate::attitude::Attitude;
 use crate::control::{Aim, Site};
+use crate::errors::Error;
 use crate::forces::{Force, Satellite};
 use crate::frames::Earth;
 use crate::math::fast::{exp, max, normalize_angle};
@@ -298,13 +299,13 @@ impl Forces<'_> {
         m.burns.iter().zip(&work.firing).filter(|(_, f)| f.on(date)).fold(rate, |sum, (b, _)| sum + b.flow)
     }
 
-    /// State right after impulse `i`, given the attitude of the satellite, and whether that is known also where the impulse says what it is; `None` if the variables cannot describe it.
+    /// State right after impulse `i`, given the attitude of the satellite, and whether that is known also where the impulse says what it is; an error if the variables cannot describe it.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn after_impulse(&self, i: usize, (forward, orbit): (bool, bool), date: Epoch, variables: Variables, y: &State, (turned, known): (Rotation, bool), work: &mut Work) -> Option<State> {
-        let m = self.maneuvers?;
+    pub(super) fn after_impulse(&self, i: usize, (forward, orbit): (bool, bool), date: Epoch, variables: Variables, y: &State, (turned, known): (Rotation, bool), work: &mut Work) -> Result<State, Error> {
+        let Some(m) = self.maneuvers else { return Err(Error::refused("there are no impulses")) };
         let impulse = &m.impulses[i];
-        if let Aim::Chaser { .. } = impulse.aim { return Some(*y); }
-        let [x0, x1, x2, v0, v1, v2, mass] = variables.to_cartesian(y, self.mu).ok()?;
+        if let Aim::Chaser { .. } = impulse.aim { return Ok(*y); }
+        let [x0, x1, x2, v0, v1, v2, mass] = variables.to_cartesian(y, self.mu)?;
         let (p, v) = (Vector3::new(x0, x1, x2), Vector3::new(v0, v1, v2));
         let q = impulse.attitude.as_ref().filter(|_| !(impulse.own && known)).map_or(turned, |law| self.attitude(law, impulse.own, date, [p, v], m.earth, work));
         let sign = if forward { 1.0 } else { -1.0 };
@@ -317,22 +318,22 @@ impl Forces<'_> {
             Variables::Circular(kind) => near::<Circular>(y, kind, Anomaly::True, &[4], p, v, self.mu)?,
             Variables::Equinoctial(kind) => near::<Equinoctial>(y, kind, Anomaly::True, &[], p, v, self.mu)?,
         };
-        Some([a, b, c, d, e, f, mass])
+        Ok([a, b, c, d, e, f, mass])
     }
 }
 
 /// Elements of the orbit through `p` and `v`, with their angles within half a turn of those in `y`. The angles with
 /// numbers `angles` are compared as they are, the last one as an angle of kind `compared`. That also happens to the
 /// anomaly of a hyperbola, though it is not periodic, as in Orekit.
-fn near<E: Elements>(y: &State, kind: Anomaly, compared: Anomaly, angles: &[usize], p: Vector3, v: Vector3, mu: f64) -> Option<[f64; 6]> {
+fn near<E: Elements>(y: &State, kind: Anomaly, compared: Anomaly, angles: &[usize], p: Vector3, v: Vector3, mu: f64) -> Result<[f64; 6], Error> {
     let old = E::new([y[0], y[1], y[2], y[3], y[4], y[5]], kind);
-    let mut new = E::from_cartesian_orbit(p, v, mu, compared).ok()?.elements();
+    let mut new = E::from_cartesian_orbit(p, v, mu, compared)?.elements();
     for &i in angles { new[i] = normalize_angle(new[i], old.elements()[i]); }
     new[5] = normalize_angle(new[5], old.angle(compared));
     let new = E::new(new, compared);
-    if new.refused() { return None; }
+    new.check()?;
     let [a, b, c, d, e, _] = new.elements();
-    Some([a, b, c, d, e, new.angle(kind)])
+    Ok([a, b, c, d, e, new.angle(kind)])
 }
 
 #[cfg(test)]

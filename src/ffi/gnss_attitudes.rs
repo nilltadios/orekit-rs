@@ -5,6 +5,7 @@ use super::field_tree::field_tree;
 use super::fields::{for_kind, Numbers, Results, Row};
 use super::frames::text;
 use super::tree::Growing;
+use crate::errors::Error;
 use crate::attitude::State;
 use crate::bodies::{Body, Center, Ephemeris, Moment};
 use crate::gnss::attitude::{field::Navigator, Block, Steering};
@@ -62,7 +63,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_attitudes(ephemeris: &Ephemeris, law: &L
     let mut steering = Steering::new(block);
     let sun = |date| {
         let [position, velocity, acceleration] = ephemeris.motion(Body::Sun, Moment::new(date));
-        position.x.is_finite().then_some(State { position, velocity, acceleration })
+        if position.x.is_finite() { Ok(State { position, velocity, acceleration }) } else { Err(Error::refused("the ephemeris has no Sun at this date")) }
     };
     for ((&date, orbit), out) in dates.iter().zip(orbits).zip(out) {
         let [position, velocity, acceleration] = orbit.state;
@@ -70,7 +71,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_attitudes(ephemeris: &Ephemeris, law: &L
         let satellite = |date: Epoch| {
             let Satellite { position: p, velocity, acceleration, .. } = start.after(date.since(orbit.date))?;
             let r2 = p.norm_sq();
-            Some(State { position: p, velocity, acceleration: if acceleration.norm_sq() == 0.0 { p.scale(-mu / (r2 * r2.sqrt())) } else { acceleration } })
+            Ok(State { position: p, velocity, acceleration: if acceleration.norm_sq() == 0.0 { p.scale(-mu / (r2 * r2.sqrt())) } else { acceleration } })
         };
         *out = steering.attitude(date, &satellite, &sun).map_or([f64::NAN; 10], |m| m.to_array());
     }

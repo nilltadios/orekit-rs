@@ -59,7 +59,7 @@ final class RefusedTles {
     private static void numbers(RefusalsParity.Part p) {
         UTCScale utc = TimeScalesFactory.getUTC();
         int satellite = p.below(p.one(20) ? 400_000 : 99_999), element = p.below(p.one(10) ? 20_000 : 9999), revolution = p.below(p.one(10) ? 200_000 : 99_999);
-        AbsoluteDate date = new AbsoluteDate(2000 + p.below(25), 1 + p.below(12), 1 + p.below(28), p.within(0, 86400), utc);
+        AbsoluteDate date = new AbsoluteDate(2000 + p.below(25), 1 + p.below(12), 1 + p.below(28), p.below(24), p.below(60), p.within(0, 60), utc);
         double n = p.within(1, p.one(10) ? 200 : 16) * 2 * FastMath.PI / 86400, slope = p.within(-1, 1) * (p.one(8) ? 1e-7 : 1e-9), bend = p.within(-1, 1) * (p.one(8) ? 1e3 : 1e-15);
         double star = p.within(-1, 1) * (p.one(8) ? 1e12 : 1e-3), e = p.within(0, 0.99);
         double[] x = {n, slope, bend, e, p.within(0, 3), p.within(0, 6), p.within(0, 6), p.within(0, 6), star};

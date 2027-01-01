@@ -3,11 +3,11 @@
 //! What is found from the state lies in the plane of the orbit, and like Orekit's it is meant for a satellite whose axes are those of the inertial frame: the impulse is
 //! taken in the satellite frame. It does not know the direction of time either, so that going backward does not undo it.
 pub mod field;
-use crate::errors::Error;
 use crate::analytical::partials::{brouwer_lyddane, eckstein_hechler, equinoctial_from_state, mean_elements, state, Circular, Equinoctial, Keplerian, State, Varying};
-use crate::analytical::{Search, Zonal};
+use crate::analytical::{above, Search, Zonal};
 use crate::coordinates::FieldPlace;
 use crate::dsst::{self, Averaged, Term};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::frames::{Earth, FieldTree, Frame, Tree};
 use crate::math::gradient::Triple;
 use crate::math::scalar::{Derivative1, Scalar};
@@ -65,50 +65,56 @@ pub(crate) struct Site<'a> {
 fn limited(v: Vector3, most: f64) -> Vector3 { let most = most.abs(); if v.norm() > most { v.normalize().scale(most) } else { v } }
 
 impl Aim {
-    /// The change of velocity in the satellite frame, already undone if that is wanted. `None` where Orekit throws.
-    pub(crate) fn at(&self, site: &Site, forward: bool) -> Option<Vector3> {
+    /// The change of velocity in the satellite frame, already undone if that is wanted.
+    pub(crate) fn at(&self, site: &Site, forward: bool) -> Result<Vector3, Error> {
         match *self {
-            Self::Fixed(delta_v) => Some(if forward { delta_v } else { -delta_v }),
-            Self::Chaser { .. } => Some(Vector3::ZERO),
-            Self::SemiMajorAxis { most, wanted } => Some(limited(for_axis(site, wanted)?, most)),
+            Self::Fixed(delta_v) => Ok(if forward { delta_v } else { -delta_v }),
+            Self::Chaser { .. } => Ok(Vector3::ZERO),
+            Self::SemiMajorAxis { most, wanted } => Ok(limited(for_axis(site, wanted)?, most)),
             Self::MeanSemiMajorAxis { most, wanted, mean } => {
                 let velocity = site.motion[1];
                 let direction = unit(velocity)?;
                 let guess = (for_axis(site, wanted)? + velocity).norm();
                 let frames = Frames::new(site);
-                let speed = newton(guess, |speed| Some(mean.at_speed(speed, direction, site, &frames)? - wanted))?;
-                Some(limited(direction.scale(speed) - velocity, most))
+                let speed = newton(guess, |speed| Ok(mean.at_speed(speed, direction, site, &frames)? - wanted))?;
+                Ok(limited(direction.scale(speed) - velocity, most))
             }
             Self::Circular { most } => {
-                let speed = (site.mu? / site.position.norm()).sqrt();
+                let speed = (site.orbits()? / site.position.norm()).sqrt();
                 let [p, v] = site.motion;
-                Some(limited(unit(p.cross(v).cross(site.position))?.scale(speed) - v, most))
+                Ok(limited(unit(p.cross(v).cross(site.position))?.scale(speed) - v, most))
             }
         }
     }
 }
 
-/// `None` for a vector without a direction.
-fn unit(v: Vector3) -> Option<Vector3> { (v.norm() != 0.0).then(|| v.normalize()) }
+/// An error for a vector without a direction.
+fn unit(v: Vector3) -> Result<Vector3, Error> { if v.norm() == 0.0 { Err(Hipparchus::CannotNormalizeAZeroNormVector.into()) } else { Ok(v.normalize()) } }
+
+impl Site<'_> {
+    /// The central attraction of its orbit.
+    fn orbits(&self) -> Result<f64, Error> { self.mu.ok_or_else(|| Orekit::UndefinedOrbit.into()) }
+}
 
 /// What leads to an osculating semi-major axis.
-fn for_axis(site: &Site, wanted: f64) -> Option<Vector3> {
-    let (mu, v) = (site.mu?, site.motion[1]);
+fn for_axis(site: &Site, wanted: f64) -> Result<Vector3, Error> {
+    let (mu, v) = (site.orbits()?, site.motion[1]);
     let energy = -mu / (2.0 * wanted);
     let speed = (2.0 * (energy + mu / site.position.norm())).sqrt();
-    Some(unit(v)?.scale(speed - v.norm()))
+    Ok(unit(v)?.scale(speed - v.norm()))
 }
 
 /// Newton's method as in Hipparchus' `NewtonRaphsonSolver` with its usual accuracy.
-fn newton(mut x: f64, f: impl Fn(Derivative1) -> Option<Derivative1>) -> Option<f64> {
+fn newton(mut x: f64, f: impl Fn(Derivative1) -> Result<Derivative1, Error>) -> Result<f64, Error> {
     const ACCURACY: f64 = 1.0e-6;
-    for _ in 0..100 {
+    const MOST: i32 = 100;
+    for _ in 0..MOST {
         let y = f(Derivative1::variable(x))?;
         let next = x - y.v / y.d;
-        if (next - x).abs() <= ACCURACY { return Some(next); }
+        if (next - x).abs() <= ACCURACY { return Ok(next); }
         x = next;
     }
-    None
+    Err(Error::new(Hipparchus::MaxCountExceeded, [MOST.into()]))
 }
 
 /// The frames that a theory needs.
@@ -127,34 +133,34 @@ impl Mean {
     pub fn new(theory: Theory) -> Self { Self { theory, search: Search { tolerance: 1.0e-12, limit: 100 }, damping: 1.0 } }
 
     /// The mean semi-major axis at the site with this speed (m/s) in the same direction, and how it changes with the speed.
-    pub(crate) fn for_speed(&self, speed: f64, site: &Site) -> Option<[f64; 2]> {
+    pub(crate) fn for_speed(&self, speed: f64, site: &Site) -> Result<[f64; 2], Error> {
         let a = self.at_speed(Derivative1::variable(speed), unit(site.motion[1])?, site, &Frames::new(site))?;
-        Some([a.v, a.d])
+        Ok([a.v, a.d])
     }
 
-    fn at_speed<T: Varying + Term>(&self, speed: T, direction: Vector3, site: &Site, frames: &Frames) -> Option<T> {
+    fn at_speed<T: Varying + Term>(&self, speed: T, direction: Vector3, site: &Site, frames: &Frames) -> Result<T, Error> {
         self.semi_major_axis([site.position.into(), Triple([direction.x, direction.y, direction.z].map(|x| speed * x))], site, frames)
     }
 
     /// The same for another position and velocity.
-    fn semi_major_axis<T: Varying + Term>(&self, now: State<T>, site: &Site, frames: &Frames) -> Option<T> {
+    fn semi_major_axis<T: Varying + Term>(&self, now: State<T>, site: &Site, frames: &Frames) -> Result<T, Error> {
         let Self { theory, search, damping } = *self;
-        let mu = site.mu?;
+        let mu = site.orbits()?;
         match theory {
             Theory::BrouwerLyddane(field) => {
-                let osculating = equinoctial_from_state(now, mu).ok()?;
+                let osculating = equinoctial_from_state(now, mu)?;
                 let elements = |mean: &State<T>| brouwer_lyddane::Model::elements_for(Keplerian::from_state(*mean, mu), &field);
-                let mean = mean_elements("Brouwer-Lyddane", now, osculating, field.radius, search, damping, elements, |x| state(x, mu)).ok()?;
-                Some(semi_major_axis(mean, mu))
+                let mean = mean_elements("Brouwer-Lyddane", now, osculating, field.radius, search, damping, elements, |x| state(x, mu))?;
+                Ok(semi_major_axis(mean, mu))
             }
             Theory::EcksteinHechler(field) => {
-                let osculating = equinoctial_from_state(now, mu).ok()?;
+                let osculating = equinoctial_from_state(now, mu)?;
                 let elements = |mean: &Circular<T>| eckstein_hechler::Model::elements_for(*mean, &field);
-                Some(mean_elements("Eckstein-Hechler", Circular::from_state(now, mu).ok()?, osculating, field.radius, search, damping, elements, Circular::from_equinoctial).ok()?.a)
+                Ok(mean_elements("Eckstein-Hechler", Circular::from_state(now, mu)?, osculating, field.radius, search, damping, elements, Circular::from_equinoctial)?.a)
             }
             Theory::Dsst(field) => {
                 const RADIUS: f64 = 6378136.6;
-                let osculating = equinoctial_from_state(now, mu).ok()?;
+                let osculating = equinoctial_from_state(now, mu)?;
                 let harmonics = zonal(&field);
                 let forces = dsst::Forces { mu: field.mu, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: None, seen: None, grid: Default::default(), bodies: None, sunlight: None, drag: None, central: Default::default() };
                 let [a, ex, ey, hx, hy, l] = osculating.map(T::value);
@@ -164,17 +170,17 @@ impl Mean {
                     Ok([a, ex, ey, hx, hy, argument(Origin::Longitude, Anomaly::Mean, l, ex, ey, Anomaly::True)?])
                 };
                 // Orekit gives the mean orbit back as position and velocity, like the osculating one
-                Some(semi_major_axis(state(&mean_elements("DSST", osculating, osculating, RADIUS, search, damping, elements, |x| *x).ok()?, mu), mu))
+                Ok(semi_major_axis(state(&mean_elements("DSST", osculating, osculating, RADIUS, search, damping, elements, |x| *x)?, mu), mu))
             }
             Theory::Sgp4 => {
                 const RADIUS: f64 = 6378135.0;
-                if semi_major_axis(now, mu).value() < RADIUS { return None; }
+                above(semi_major_axis(now, mu).value(), RADIUS)?;
                 let place = FieldPlace::new(now[0], now[1]);
-                let orbit = FieldOrbit::from_place(Variables::Cartesian, place, FieldEpoch::from(site.date), T::from(mu)).ok()?;
-                let there = FieldTree::new(&frames.tree).orbit_place(&orbit, frames.own, frames.teme).ok()?.place;
+                let orbit = FieldOrbit::from_place(Variables::Cartesian, place, FieldEpoch::from(site.date), T::from(mu))?;
+                let there = FieldTree::new(&frames.tree).orbit_place(&orbit, frames.own, frames.teme)?.place;
                 let epoch = Scale::Utc(&site.earth.utc).to_date_time(site.date);
                 let osculating = Keplerian::from_state([there.position, there.velocity], tle::MU);
-                Some(partials::mean(osculating, f64::NEG_INFINITY, &epoch, search, damping).ok()?.a)
+                Ok(partials::mean(osculating, f64::NEG_INFINITY, &epoch, search, damping)?.a)
             }
         }
     }

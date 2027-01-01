@@ -6,7 +6,7 @@ use super::{Error, FieldLaw, FieldPath, FieldState, Orekit, Whereabouts};
 use crate::coordinates::{StampedPlace, Triple};
 use crate::frames::{FieldTree, Frame};
 use crate::math::scalar::Scalar;
-use crate::propagation::events::{walk, At, EventState, Lost, Track};
+use crate::propagation::events::{walk, At, EventState, Track};
 use crate::propagation::Action;
 use crate::time::{Dated, FieldEpoch};
 use std::rc::Rc;

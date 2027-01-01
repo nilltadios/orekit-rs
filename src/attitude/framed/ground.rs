@@ -183,7 +183,7 @@ fn facing_from(law: &Framed, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch,
 }
 
 /// Where an axis of the satellite meets the ellipsoid.
-fn sight(ellipsoid: &Ellipsoid, axis: Vector3, to_satellite: StaticTransform, to_body: &StaticTransform) -> Option<Vector3> {
+fn sight(ellipsoid: &Ellipsoid, axis: Vector3, to_satellite: StaticTransform, to_body: &StaticTransform) -> Result<Vector3, Error> {
     let t = to_satellite.inverse().then(to_body);
-    meets(ellipsoid, t.rotation.apply(axis), t.position(Vector3::ZERO)).ok()
+    meets(ellipsoid, t.rotation.apply(axis), t.position(Vector3::ZERO))
 }

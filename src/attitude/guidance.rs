@@ -234,8 +234,6 @@ impl Around for Here<'_, '_, '_> {
 #[cold]
 fn no_date() -> Error { Error::unchecked("the date is not a number") }
 
-#[cold]
-
 /// The guidance of one propagation.
 pub(crate) struct Guide<'a> { plan: &'a Guidance, line: Timeline, forward: bool, sky: Option<(Sky<'a>, Frame)>, pub watching: Watching<'a>,
     /// Whether it matters which attitudes were asked for before, by a law or a frame that remembers.
@@ -244,8 +242,9 @@ pub(crate) struct Guide<'a> { plan: &'a Guidance, line: Timeline, forward: bool,
 impl<'a> Guide<'a> {
     /// An error if a detector, a change or a law cannot be used. `seen` is for motion without a central body.
     pub fn new(plan: &'a Guidance, scene: &'a Scene<'a>, sky: Option<(Sky<'a>, Frame)>, seen: Option<Seen<'a>>, mu: f64, start: Epoch, forward: bool) -> Result<Self, Error> {
-        if plan.changes.iter().any(|c| matches!(c.ahead(forward), Some(Duration::Asked(_)))) { return Err(Error::new(Orekit::BackwardPropagationNotSupportedByTransitionModel, ["".into()])); }
-        if !plan.all().all(|law| law.fits(sky.as_ref().map(|s| s.0.tree))) { return Err(Error::refused("a law needs frames that there are not, or others than these")); }
+        if plan.changes.iter().any(|c| matches!(c.ahead(forward), Some(Duration::Asked(_)))) { return Err(Error::new(Orekit::BackwardPropagationNotSupportedByTransitionModel, ["Duration::Asked".into()])); }
+        let tree = sky.as_ref().map(|s| s.0.tree);
+        plan.all().try_for_each(|law| law.check(tree))?;
         let mut watching = Watching::new(scene, None, &plan.detectors)?;
         if let Some(seen) = seen { watching.within(seen, false)?; }
         watching.begin(mu, start, forward);
@@ -289,7 +288,7 @@ impl<'a> Guide<'a> {
         let other = &self.plan.laws[turn.other];
         let there = match turn.seen {
             Some(motion) => motion,
-            None => other.motion(turn.date, &mut self.here(world, turn.date, from, Ok(turn.earth)))?,
+            None => other.motion(turn.date, &mut self.here(world, turn.date, from, Some(turn.earth)))?,
         };
         let there = (other.date(turn.date), there);
         let ends = if self.forward { [turn.anchor, there] } else { [there, turn.anchor] };
@@ -340,7 +339,7 @@ impl<'a> Guide<'a> {
         let earth = (world.earth)(other);
         let from = match &turning.path { Some(path) => From::Path(path), None => From::Course(course, date) };
         // Orekit asks for this attitude in any case, and there may be none
-        let there = self.plan.laws[next].motion(other, &mut self.here(world, other, from, Ok(earth)))?;
+        let there = self.plan.laws[next].motion(other, &mut self.here(world, other, from, Some(earth)))?;
         let anchor = (self.plan.laws[now].date(date), attitude);
         let range = if self.forward { [anchor.0, other] } else { [other, anchor.0] };
         let window = range[1].since(range[0]);

@@ -1,13 +1,14 @@
 //! Integration with derivatives, taking the same steps as the integrators of Hipparchus with `Field` in their names. The size of the steps follows from the values alone, but the last step
 //! before an end or an event with derivatives has these too.
 use super::{Error, Hipparchus};
+use crate::errors::{Message, Part};
 use crate::dsst::Grid;
 use crate::math::fast::pow;
 use crate::math::roots::bracket_root_of;
 use crate::math::scalar::Scalar;
 use super::dp853::{Fraction, A, C, D};
 use crate::propagation::dp853::{E1, E2};
-use crate::propagation::events::{walk, At, Clock, Event, EventState, Lost, Track};
+use crate::propagation::events::{walk, At, Clock, Event, EventState, Track};
 use crate::propagation::Action;
 use std::rc::Rc;
 
@@ -102,6 +103,8 @@ impl<T: Scalar> Clock for Seconds<T> {
     fn since(self, other: Self) -> T { self.0 - other.0 }
     fn shifted(self, dt: T) -> Self { Self(self.0 + dt) }
     fn next(self, forward: bool) -> Self { let t = self.0.value().abs(); let ulp = t.next_up() - t; Self(self.0 + if forward { ulp } else { -ulp }) }
+    const NO_ROOT: Message = Message::Hipparchus(Hipparchus::FindRoot);
+    fn part(self) -> Part { self.0.value().into() }
     /// The state of a step without length has the time of its end.
     fn serves(self, event: Self) -> bool { let t = self.0.value(); (t - event.0.value()).abs() <= t.abs().next_up() - t.abs() }
     /// The search itself has derivatives here.

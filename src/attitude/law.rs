@@ -1,10 +1,10 @@
 //! Attitude laws by what they look at: the satellite, the Earth and other bodies.
 use super::table::Table;
 use super::framed::{Framed, Moving, Sky};
-use super::{aligned, no_axes, no_law, celestial, compensated, facing, span, spinning, steered, Attitude, Direction, Motion, State, Target, TorqueFree};
+use super::{aligned, no_axes, celestial, compensated, facing, span, spinning, steered, Attitude, Direction, Motion, State, Target, TorqueFree};
 use crate::bodies::Body;
 use crate::ellipsoid::Ellipsoid;
-use crate::errors::Error;
+use crate::errors::{Error, Orekit};
 use crate::frames::{Frame, Spin, Tree};
 use crate::lof::Lof;
 use crate::math::{Convention, Rotation, Vector3};
@@ -60,13 +60,13 @@ pub(crate) trait Around {
 }
 
 impl Law {
-    /// Whether all frames that it needs are in the tree and of the kind that Orekit accepts.
-    pub(super) fn fits(&self, tree: Option<&Tree<'_>>) -> bool {
+    /// Why it cannot be used: a frame that it needs is not in the tree, or Orekit does not accept it.
+    pub(super) fn check(&self, tree: Option<&Tree<'_>>) -> Result<(), Error> {
         match self {
-            Self::Framed(law) => tree.is_some_and(|tree| law.check(tree).is_ok()),
-            Self::Spinning { base, .. } => base.fits(tree),
-            Self::Joined(laws) => laws.iter().all(|l| l.1.fits(tree)),
-            _ => true,
+            Self::Framed(law) => law.check(tree.ok_or_else(|| Error::refused("a law needs frames that there are not"))?),
+            Self::Spinning { base, .. } => base.check(tree),
+            Self::Joined(laws) => if laws.is_empty() { Err(Orekit::NotEnoughAttitudeProviders.into()) } else { laws.iter().try_for_each(|l| l.1.check(tree)) },
+            _ => Ok(()),
         }
     }
 
@@ -128,7 +128,7 @@ impl Law {
                 let Some(axes) = axes else { return Ok(offset) };
                 offset.after(turning(*axes, along(*axes, around)?)?)
             }
-            Self::Joined(laws) => return joined(laws, date).ok_or_else(no_law)?.motion(date, around),
+            Self::Joined(laws) => return joined(laws, date).ok_or(Orekit::NotEnoughAttitudeProviders)?.motion(date, around),
             Self::Free(body) => body.at(date),
             Self::Framed(law) => { let (sky, satellite, to) = around.sky().ok_or_else(no_tree)?; return law.motion(sky, &satellite, date, to); }
         })
@@ -153,7 +153,7 @@ impl Law {
                 let seen = both(directions, s, sun, ellipsoid, earth.rotation)?;
                 Some(Rotation::aligning(seen, *axes)).filter(|q| !q.q0.is_nan() || span(seen)).ok_or_else(no_axes)?
             }
-            Self::Joined(laws) => return joined(laws, date).ok_or_else(no_law)?.rotation(date, around),
+            Self::Joined(laws) => return joined(laws, date).ok_or(Orekit::NotEnoughAttitudeProviders)?.rotation(date, around),
             Self::Framed(law) => { let (sky, satellite, to) = around.sky().ok_or_else(no_tree)?; return law.rotation(sky, &satellite, date, to); }
             _ => self.motion(date, around)?.rotation,
         })

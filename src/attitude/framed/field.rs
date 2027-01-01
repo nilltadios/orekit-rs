@@ -55,9 +55,6 @@ fn celestial<'e>(mark: &Mark, ephemeris: Option<&'e Ephemeris>) -> Result<Celest
     }
 }
 
-/// Orekit fails without a message if there is no law at all.
-fn no_law() -> Error { Error::unchecked("there are no laws to choose from") }
-
 
 /// What the user made for plain dates alone.
 fn own(what: &str) -> Error { Error::refused(format!("{what} of the user is only known without derivatives")) }
@@ -102,7 +99,7 @@ impl Framed {
             Self::Spinning { base, start, axis, rate } => base.field_spinning(*start, [*axis, axis.scale(rate / axis.norm())], *rate, tree, sky, path, at, to),
             Self::Ground(law) => law.field_attitude(tree, sky, path, at, to),
             Self::Aligned(law) => law.field_attitude(tree, sky, path, at, to),
-            Self::Joined(laws) => super::joined(laws, at.date).ok_or_else(no_law)?.field_attitude(tree, sky, path, at, to),
+            Self::Joined(laws) => super::joined(laws, at.date).ok_or(Orekit::NotEnoughAttitudeProviders)?.field_attitude(tree, sky, path, at, to),
             Self::Switching(laws) => laws.field_attitude(tree, sky, path, at, to),
             Self::Frozen(base) => base.field_rotation(tree, sky, path, at, to).map(|rotation| apart(|| FieldAttitude { frame: to, stamped: FieldTurn::still(rotation).at(*at) })),
             Self::Modified(base) => base.field_attitude(tree, sky, path, at, to),
@@ -161,7 +158,7 @@ impl Framed {
             Self::Spinning { base, start, axis, rate } => { let base = base.field_rotation(tree, sky, path, at, to)?; apart(|| Ok(next(base, spun(*axis, *rate, at.since_epoch(*start))?))) }
             Self::Ground(law) => law.field_rotation(tree, sky, path, at, to),
             Self::Aligned(law) => law.field_rotation(tree, sky, path, at, to),
-            Self::Joined(laws) => super::joined(laws, at.date).ok_or_else(no_law)?.field_rotation(tree, sky, path, at, to),
+            Self::Joined(laws) => super::joined(laws, at.date).ok_or(Orekit::NotEnoughAttitudeProviders)?.field_rotation(tree, sky, path, at, to),
             Self::Switching(laws) => match laws.phase(at.date) {
                 Phase::Law(k) => laws.laws()[*k].field_rotation(tree, sky, path, at, to),
                 Phase::Slew(_) => laws.field_attitude(tree, sky, path, at, to).map(|a| a.stamped.turn.rotation),

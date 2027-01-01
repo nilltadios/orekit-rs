@@ -83,6 +83,8 @@ public final class RefusalsParity {
         Map<String, java.util.function.BiConsumer<Part, Integer>> parts = new LinkedHashMap<>();
         RefusedOrbits.add(parts);
         RefusedEarth.add(parts);
+        RefusedTles.add(parts);
+        RefusedEvents.add(parts);
         Set<String> wanted = Arrays.stream(args).skip(1).collect(Collectors.toSet());
         try (RustContext context = new RustContext(Setup.orekitData())) {
             long seed = Long.getLong("orekit.seed", 0);

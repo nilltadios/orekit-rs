@@ -24,7 +24,7 @@ use crate::propagation::field::{Along, Analytical, AtOrigin, Control, Detector, 
 use crate::propagation::{Action, Variables};
 use crate::time::{Dated, Epoch, FieldEpoch};
 use super::slice;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the laws are read with.
 pub(super) struct Laws<'r> { tree: &'r mut Tree<'static>, frames: &'r [Frame], ephemeris: Option<&'static Ephemeris>, pub(super) refused: Option<Error>,
@@ -115,7 +115,7 @@ impl<'r> Laws<'r> {
                     3 => {
                         let (last, at, base, turned) = (number(c)?, c.date()?, self.inner(c)?, Mutex::new(0));
                         Relative::Own(Arc::new(move |sky, satellite, date, to, offset| {
-                            let angle = { let mut turned = turned.lock().ok()?; *turned += 1; if *turned == last || last < 0 && date.since(at).abs() < 1e-9 { return None; } 1e-8 * f64::from(*turned) };
+                            let angle = { let mut turned = turned.lock().unwrap_or_else(PoisonError::into_inner); *turned += 1; if *turned == last || last < 0 && date.since(at).abs() < 1e-9 { return Err(Error::told("the law has no attitude this time")); } 1e-8 * f64::from(*turned) };
                             let turn = Motion::still(Rotation::from_axis_angle(Vector3::PLUS_K, angle, Convention::VectorOperator));
                             Ok(offset.after(turn).after(base.motion(sky, satellite, date, to)?))
                         }))

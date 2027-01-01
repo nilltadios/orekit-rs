@@ -30,7 +30,7 @@ impl<'c> Lookout<'c> {
     /// `orbits` tells whether the states are orbits. The reason if these detectors cannot look at them.
     pub fn new(scene: &'c Scene<'c>, detectors: &'c [Detector], own: Frame, orbits: bool, forward: bool) -> Result<Self, Error> {
         for d in detectors {
-            d.measure.check(orbits)?;
+            d.check(orbits)?;
             if !orbits && d.interval.needs_orbit() { return Err(Error::refused("the check interval requires an orbit")); }
             if matches!(own, Frame::Of(_)) && d.measure.glides() { return Err(Error::refused("extrema of latitude, longitude and angular separation need GCRF")); }
         }

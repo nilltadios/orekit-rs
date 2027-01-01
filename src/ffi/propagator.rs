@@ -409,8 +409,8 @@ impl<'a> Orders<'a> {
             6 => {
                 let ground = self.frame()?;
                 match almanac(self.ctx, &mut self.c)? {
-                    Some(almanac) => boxed(Analytical::of(world, frame, Fixed { motion: Glonass(almanac), mass, ground }, law)),
-                    None => Err(no_start()),
+                    Ok(almanac) => boxed(Analytical::of(world, frame, Fixed { motion: Glonass(almanac), mass, ground }, law)),
+                    Err(why) => Err(why),
                 }
             }
             7 => {
@@ -439,8 +439,8 @@ impl<'a> Orders<'a> {
                 let reference = if self.c.flag()? { self.bounded()?.map(|b| b as _) } else { self.propagator()? };
                 let (count, changes) = (self.size()?, self.size()?);
                 let changes = if count == 0 { &[] } else { unsafe { slice::from_raw_parts(changes as *const stored::Change, count) } };
-                let effects: Option<Vec<_>> = changes.iter().map(|c| Some(c.effect()?.on_states())).collect();
-                match (reference, effects) { (Ok(reference), Some(effects)) => boxed(Analytical::adapted(reference, effects)), (Err(why), _) => Err(why), (_, None) => Err(Orekit::UndefinedOrbit.into()) }
+                let effects: Result<Vec<_>, Error> = changes.iter().map(|c| Ok(c.effect()?.on_states())).collect();
+                reference.and_then(|reference| boxed(Analytical::adapted(reference, effects?)))
             }
             12 => {
                 let Numerics::Free(ctx, n, of) = self.numerics else { return None };

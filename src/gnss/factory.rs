@@ -158,7 +158,7 @@ impl Factory {
     pub fn jacobians(&self, earth: &Earth) -> Option<(Matrix6, Option<Matrix6>)> {
         let satellite = self.message()?;
         let toe = satellite.message.toe.date;
-        satellite.orbit_at(toe, &self.frame.from_earth(earth, toe))?;
+        satellite.orbit_at(toe, &self.frame.from_earth(earth, toe)).ok()?;
         let by = by_elements(&satellite, self.frame, earth);
         Some((by, inverse(&by, 0.0)))
     }

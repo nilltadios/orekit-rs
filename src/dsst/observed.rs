@@ -4,7 +4,7 @@ use super::course::Course;
 use super::osculating::{converted, Slots, Terms, SEARCH};
 use super::{Auxiliary, Averaged, Forces, Motion, Orbit, Partials, State};
 use crate::propagation::{observed::{carry, Freight, Landed, Pace, Turned}, Parameter, Recording, Scheme};
-use crate::propagator::{self, StepHandler, Watch, nowhere};
+use crate::propagator::{self, StepHandler, Watch};
 use crate::time::Epoch;
 use std::cell::RefCell;
 use std::rc::Rc;

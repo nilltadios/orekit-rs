@@ -1,5 +1,6 @@
 //! Propagators with derivatives, for the Java side. A case is a satellite with what goes along and a list of things to do with it. All that anyone sees of it goes into a row of numbers.
 use super::dsst::Field;
+use super::errors::{forget, note};
 use super::field_frames::epoch;
 use super::field_spacecraft::{describe, read, CHOICES, GIVEN, STATE};
 use super::field_tree::field_tree;
@@ -110,7 +111,11 @@ impl<T: Row> Log<'_, T> {
         }
         Ok(())
     }
+    /// Writes -1, and notes why.
+    fn failed(&self, why: &Error) { self.noted(why); self.mark(-1.0); }
+    fn noted(&self, why: &Error) { note(self.rows.borrow().len(), why.clone()); }
     pub fn whole(&self, state: Result<&FieldState<T>, &Error>) {
+        if let Err(why) = state { self.noted(why); }
         let mut row = vec![0.0; STATE * T::SIZE];
         describe(self.growing, state, self.from, self.in_order, &mut Results(&mut row));
         self.all(row.chunks_exact(T::SIZE).map(T::read));
@@ -386,7 +391,6 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
     let plans = unsafe { slice::from_raw_parts(case.detector, some(case.detectors)) };
     let intervals = unsafe { slice::from_raw_parts(case.interval, some(case.detectors)) };
     let amounts: Vec<[T; 2]> = plans.iter().map(|_| x.some()).collect();
-    let failed = |log: &Log<T>| log.mark(-1.0);
     let n = &case.numeric;
     let (kinds, spans) = unsafe { (slice::from_raw_parts(n.force, some(n.forces)), slice::from_raw_parts(n.force_dates, some(n.forces))) };
     let mut last = Numbers(&x.0[3 * some(case.tasks) * T::SIZE..]);
@@ -476,7 +480,7 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
             }),
         }
     })();
-    let Ok(mut model) = made else { failed(&log); return log.rows.take() };
+    let mut model = match made { Ok(model) => model, Err(why) => { log.failed(&why); return log.rows.take(); } };
 
     let (tasks, task_dates) = unsafe { (slice::from_raw_parts(case.task, some(case.tasks)), slice::from_raw_parts(case.task_dates, some(case.tasks))) };
     for (&[what, handlers, watched, frame, which], &task_dates) in tasks.iter().zip(task_dates) {
@@ -509,7 +513,7 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
                 if end.as_ref().as_ref().is_err_and(|e| e.is(Own::Endless) || e.is(Own::Told)) { log.mark(-7.0); return log.rows.take(); }
             }
             2 => with_model!(&model, m => apart(|| log.whole(m.initial().as_ref()))),
-            3 => match &model { Model::Numerical(_) => log.whole(Err(&Orekit::NonResetableState.into())), Model::Kepler(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::Stored(m) => apart(|| log.whole(m.state(&date).as_ref())),
+            3 => match &model { Model::Numerical(_) => log.whole(Err(&Error::unchecked("an integrated motion has no state of its own at a date"))), Model::Kepler(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::Stored(m) => apart(|| log.whole(m.state(&date).as_ref())),
                 Model::KeplerPart(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::StoredPart(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::NumericalPart(m) => apart(|| log.whole(m.state(&date).as_ref())),
                 Model::Hechler(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::HechlerPart(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::Lyddane(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::LyddanePart(m) => apart(|| log.whole(m.state(&date).as_ref())),
                 Model::Tle(m) => apart(|| log.whole(m.state(&date).as_ref())), Model::TlePart(m) => apart(|| log.whole(m.state(&date).as_ref())),
@@ -518,18 +522,18 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
             11 => {
                 let Model::Numerical(m) = &mut model else { continue };
                 let (name, count, waits, pushes, c) = equations[which];
-                if m.integrate_too(More { name, count, waits, pushes, c, log: &log }).is_err() { failed(&log); }
+                if let Err(why) = m.integrate_too(More { name, count, waits, pushes, c, log: &log }) { log.failed(&why); }
             }
             12 => { let Model::Numerical(m) = &mut model else { continue }; act(m, &forces[which], &growing.frames, &laws[1]); }
             13 => { let Model::Numerical(m) = &mut model else { continue }; m.set_attraction(mu); }
-            4 => match with_model!(&mut model, m => apart(|| m.position(&date, frame))) { Ok(p) => log.all(p.0), Err(_) => failed(&log) },
-            5 => match *with_model!(&mut model, m => boxed(|| m.place(&date, frame))) { Ok(ref s) => { log.date(&s.at); for v in [s.place.position, s.place.velocity, s.place.acceleration] { log.all(v.0); } } Err(_) => failed(&log) },
-            6 => if with_model!(&mut model, m => m.provide(provided[which].clone())).is_err() { failed(&log) },
+            4 => match with_model!(&mut model, m => apart(|| m.position(&date, frame))) { Ok(p) => log.all(p.0), Err(why) => log.failed(&why) },
+            5 => match *with_model!(&mut model, m => boxed(|| m.place(&date, frame))) { Ok(ref s) => { log.date(&s.at); for v in [s.place.position, s.place.velocity, s.place.acceleration] { log.all(v.0); } } Err(ref why) => log.failed(why) },
+            6 => if let Err(why) = with_model!(&mut model, m => m.provide(provided[which].clone())) { log.failed(&why) },
             7 => { let name = if which == 3 { "" } else { NAMES[which] }; with_model!(&mut model, m => m.withdraw(name)); }
             8 => with_model!(&mut model, m => m.set_law(laws[which].clone())),
             9 => {
-                let done = states[which].clone().and_then(|state| with_model!(&mut model, m => apart(|| m.reset(&state)).ok()));
-                if done.is_none() { failed(&log); }
+                let done = states[which].clone().ok_or_else(no_state).and_then(|state| with_model!(&mut model, m => apart(|| m.reset(&state))));
+                if let Err(why) = done { log.failed(&why); }
             }
             _ => {
                 let part = match &model {
@@ -555,7 +559,7 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
                         if let Model::NumericalPart(m) = &part { m.ends().iter().for_each(|at| log.date(at)); }
                         model = part;
                     }
-                    Err(_) => failed(&log),
+                    Err(why) => log.failed(&why),
                 }
             }
         }
@@ -572,6 +576,7 @@ fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_field_propagator(tree: &Growing, ephemeris: &'static Ephemeris, kind: i32, case: &Case, room: usize, out: *mut f64) -> usize {
     unsafe fn run<T: Row + Term>(growing: &Growing, ephemeris: &'static Ephemeris, case: &Case, room: usize, out: *mut f64) -> usize {
+        forget();
         let seen = follow(&field_tree::<T>(growing), growing, ephemeris, case);
         let out = unsafe { slice::from_raw_parts_mut(out, room * T::SIZE) };
         for (number, out) in seen.iter().zip(out.chunks_exact_mut(T::SIZE)) { number.write(out); }

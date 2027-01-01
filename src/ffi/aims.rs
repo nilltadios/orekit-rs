@@ -3,9 +3,11 @@
 //! axis, the tolerance, the limit and the damping of the search, and the reference radius, central attraction and un-normalized C20 to C60; or 7, the number of a chaser and
 //! its change of velocity. The rest is not used.
 use super::events::Reader;
+use super::errors::{forget, note};
 use super::Context;
 use crate::analytical::{Search, Zonal};
 use crate::control::{Aim, Mean, Site, Theory};
+use crate::errors::Error;
 use crate::math::Vector3;
 use crate::time::Epoch;
 use super::slice;
@@ -54,14 +56,19 @@ impl AimIn {
     }
 }
 
+#[cold]
+fn unknown() -> Error { Error::refused("no such aim") }
+
 /// The change of velocity (m/s) of each of `n` impulses, and 1 where there is one or 0 where it cannot be computed.
 /// # Safety
 /// `all` must point to `n` items and `out` to `4n` doubles.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_aims(ctx: &Context, n: usize, all: *const AimIn, out: *mut [f64; 4]) {
     let (all, out) = unsafe { (slice::from_raw_parts(all, n), slice::from_raw_parts_mut(out, n)) };
-    for (a, o) in all.iter().zip(out) {
-        *o = aim(&a.aim).and_then(|aim| aim.at(&a.site(ctx), a.forward != 0)).map_or([0.0; 4], |v| [v.x, v.y, v.z, 1.0]);
+    forget();
+    for (i, (a, o)) in all.iter().zip(out).enumerate() {
+        let found = aim(&a.aim).ok_or_else(unknown).and_then(|aim| aim.at(&a.site(ctx), a.forward != 0));
+        *o = found.map_or_else(|why| { note(i, why); [0.0; 4] }, |v| [v.x, v.y, v.z, 1.0]);
     }
 }
 
@@ -71,8 +78,9 @@ pub unsafe extern "C" fn orekit_rs_aims(ctx: &Context, n: usize, all: *const Aim
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_mean_axes(ctx: &Context, n: usize, all: *const AimIn, out: *mut [f64; 3]) {
     let (all, out) = unsafe { (slice::from_raw_parts(all, n), slice::from_raw_parts_mut(out, n)) };
-    for (a, o) in all.iter().zip(out) {
-        let Some(Aim::MeanSemiMajorAxis { mean, .. }) = aim(&a.aim) else { *o = [0.0; 3]; continue };
-        *o = mean.for_speed(a.speed, &a.site(ctx)).map_or([0.0; 3], |[a, rate]| [a, rate, 1.0]);
+    forget();
+    for (i, (a, o)) in all.iter().zip(out).enumerate() {
+        let found = if let Some(Aim::MeanSemiMajorAxis { mean, .. }) = aim(&a.aim) { mean.for_speed(a.speed, &a.site(ctx)) } else { Err(unknown()) };
+        *o = found.map_or_else(|why| { note(i, why); [0.0; 3] }, |[a, rate]| [a, rate, 1.0]);
     }
 }

@@ -120,6 +120,8 @@ mod reading;
 mod utilities;
 mod refusals;
 mod refusals_earth;
+mod refusals_events;
+mod refusals_tle;
 mod relative;
 mod shapes;
 mod short_periods;
@@ -681,7 +683,7 @@ pub unsafe extern "C" fn orekit_rs_kepler_propagate(mu: f64, n: usize, elements:
 fn gravity_file(format: i32, text: &[u8], degree: usize, order: usize, options: i32, how: Option<&mut Reading>) -> Result<GravityFile, Error> {
     let formats = [GravityFormat::Icgem, GravityFormat::Shm, GravityFormat::Grgs, GravityFormat::Egm, GravityFormat::EgmWgs84, GravityFormat::Sha];
     let read = if options & 2 != 0 { GravityFile::read_plain } else { GravityFile::read };
-    read(*formats.get(format as usize).ok_or_else(|| Error::told("unknown format"))?, text, degree, order, options & 1 != 0, how.unwrap_or(&mut Reading::strict()))
+    read(*formats.get(format as usize).ok_or_else(|| Error::refused("unknown format"))?, text, degree, order, options & 1 != 0, how.unwrap_or(&mut Reading::strict()))
 }
 
 /// Reads a gravity field file, `format`, `options` and `how` as below, to keep its coefficients without normalization and how they change with time. Null after an error, which is copied to `message`.

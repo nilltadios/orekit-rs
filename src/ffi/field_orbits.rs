@@ -210,7 +210,7 @@ pub unsafe extern "C" fn orekit_rs_blended_orbits(kind: i32, n: usize, mu: f64, 
                 let orbit = |p: &FieldPlace<T>, at| FieldOrbit::from_place(Variables::Cartesian, *p, at, T::from(mu));
                 let found = orbit(&places[0], from).ok().zip(orbit(&places[1], to).ok()).and_then(|(a, b)| field_blend([&a, &b], &at, step, |o| {
                     let tree = FieldTree::new(tree());
-                    let state = Analytical::kepler(&tree, o.clone(), Tree::GCRF).map_err(|e| crate::errors::Error::told(e.to_string()))?.propagate(&at).map_err(|e| crate::errors::Error::told(e.to_string()))?;
+                    let state = Analytical::kepler(&tree, o.clone(), Tree::GCRF)?.propagate(&at)?;
                     Ok(state.orbit().expect("an orbit").clone())
                 }).ok());
                 describe(found, dates[2], &mut r);

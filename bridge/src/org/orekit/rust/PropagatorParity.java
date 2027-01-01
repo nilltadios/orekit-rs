@@ -407,7 +407,7 @@ public final class PropagatorParity {
                 ways.clear();
                 pairs.clear();
                 if (stopped) return;
-                if (all.isEmpty()) { log.mark(-1); return; }
+                if (all.isEmpty()) { try { new AggregateBoundedPropagator(all); } catch (OrekitException e) { log.failed(e); } return; }
                 // each of them can be on such a way too
                 for (var one : all) one.getMultiplexer().add(watch(false));
                 p = new AggregateBoundedPropagator(all) {

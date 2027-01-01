@@ -35,7 +35,7 @@ pub use sky::{Mark, Sky};
 pub use switching::{Blender, Blending, Event, Switching, Transition};
 
 use super::{celestial, spinning, Motion, State, Table, TorqueFree};
-use crate::errors::{Error, Hipparchus};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::frames::{Frame, FullTransform, Mover, Path, StaticTransform, Tree};
 use crate::gnss::attitude::Steering;
 use crate::lof::Lof;
@@ -112,7 +112,7 @@ impl Framed {
             Self::Aligned(law) => still(tree, law.inertial),
             Self::Ground(law) => law.check(tree),
             Self::Spinning { base, .. } | Self::Frozen(base) | Self::Modified(base) => base.check(tree),
-            Self::Joined(laws) => laws.iter().try_for_each(|l| l.1.check(tree)),
+            Self::Joined(laws) => if laws.is_empty() { Err(Orekit::NotEnoughAttitudeProviders.into()) } else { laws.iter().try_for_each(|l| l.1.check(tree)) },
             Self::Switching(laws) => laws.laws().iter().try_for_each(|l| l.check(tree)),
             _ => Ok(()),
         }
@@ -171,7 +171,7 @@ impl Framed {
                 let motion = steering.seen(date, &|date| sky.state(satellite, date, *inertial), &|date| sky.mark(sun, date, *inertial), &|date| sky.mark_place(sun, date, *inertial))?;
                 sky.turned(motion, *inertial, to, date)?
             }
-            Self::Joined(laws) => return joined(laws, date).ok_or_else(super::no_law)?.motion(sky, satellite, date, to),
+            Self::Joined(laws) => return joined(laws, date).ok_or(Orekit::NotEnoughAttitudeProviders)?.motion(sky, satellite, date, to),
             Self::Switching(laws) => return laws.motion(sky, satellite, date, to),
             Self::Free(frame, body) => sky.turned(body.at(date), *frame, to, date)?,
             Self::Frozen(base) => Motion::still(base.rotation(sky, satellite, date, to)?),
@@ -202,7 +202,7 @@ impl Framed {
                 if to == *frame { rotation } else { next(sky.axes(to, *frame, date)?, rotation) }
             }
             Self::Aligned(law) => law.rotation(sky, satellite, date, to)?,
-            Self::Joined(laws) => return joined(laws, date).ok_or_else(super::no_law)?.rotation(sky, satellite, date, to),
+            Self::Joined(laws) => return joined(laws, date).ok_or(Orekit::NotEnoughAttitudeProviders)?.rotation(sky, satellite, date, to),
             Self::Switching(laws) => return laws.rotation(sky, satellite, date, to),
             Self::Frozen(base) => return base.rotation(sky, satellite, date, to),
             Self::Table(..) | Self::Free(..) | Self::Navigation { .. } | Self::Modified(_) => self.motion(sky, satellite, date, to)?.rotation,

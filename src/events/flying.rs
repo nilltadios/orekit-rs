@@ -296,7 +296,7 @@ const MOST_CHANGES: usize = 100_000;
 /// Whether these detectors can be used for a flight as it is now; the reason otherwise.
 fn check(flight: &Flight, watches: &[Watch]) -> Result<(), Error> {
     if flight.in_eme2000() && !watches.is_empty() { return Err(Error::refused("events of navigation satellites need states in GCRF")); }
-    watches.iter().try_for_each(|w| w.detector.measure.check(flight.shifts()))
+    watches.iter().try_for_each(|w| w.detector.check(flight.shifts()))
 }
 
 /// Propagates satellite `number` to a date, which may be earlier, and changes its state at events. After a failure, whose date is
@@ -311,7 +311,7 @@ pub fn fly(flight: &mut Flight, scene: &Scene, rough: Option<&Scene>, watches: &
 pub fn fly_facing(flight: &mut Flight, scene: &Scene, rough: Option<&Scene>, facing: &Facing, watches: &[Watch], from: Option<Epoch>, to: Epoch, number: usize) -> Result<(Flown, Motion), Halt> {
     let start = from.unwrap_or(flight.start);
     let possible = !matches!(facing.law, Framed::Switching(_)) && std::iter::once(&facing.law).chain(facing.impulses.iter().map(|l| &l.1)).all(|l| l.check(facing.sky.tree).is_ok());
-    let refused = |why: &str| Halt { date: start, why: Error::refused(why) };
+    let refused = |why: &'static str| Halt { date: start, why: Error::refused(why) };
     if !possible { return Err(refused("a law does not fit its frame, or laws follow each other at events")); }
     if !flight.accelerates() { return Err(refused("the accelerations of this model are not known")); }
     let whole = |(flown, attitude): (Flown, Option<Motion>)| Some((flown, attitude?));

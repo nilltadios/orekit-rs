@@ -32,7 +32,7 @@ pub unsafe extern "C" fn orekit_rs_field_intelsat(kind: i32, n: usize, x: *const
             r.place(there.place);
             r.all(there.polar.into_iter().flatten());
             let seen = |p: FieldPlace<T>| turn.apply(FieldPlace { position: p.position + origin.position, velocity: p.velocity + origin.velocity, acceleration: p.acceleration + origin.acceleration });
-            let orbit = elements.orbit(&date, |p| Some(if same { p } else { seen(p) }));
+            let orbit = elements.orbit(&date, |p| Ok(if same { p } else { seen(p) })).ok();
             let mu = orbit.as_ref().map(|orbit| orbit.mu);
             describe(orbit, dates[i][1], &mut r);
             match mu { Some(mu) => r.put(mu), None => r.nothing::<T>(1) }

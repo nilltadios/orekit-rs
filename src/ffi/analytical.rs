@@ -107,14 +107,14 @@ fn seen(s: State, transforms: Option<&[[f64; 7]]>, i: usize) -> [Vector3; 3] {
 }
 
 /// An almanac as a list of numbers: what the satellite is like (channel, health and three corrections of clocks), how the time is given, the time, the seconds in the
-/// day and six numbers of the orbit. The time is a day (0) with the number of a scale, where 10 is that of GLONASS, or the date of the node (1). The inner one is missing where
+/// day and six numbers of the orbit. The time is a day (0) with the number of a scale, where 10 is that of GLONASS, or the date of the node (1). The inner one is an error where
 /// Orekit refuses the time.
-pub(super) fn almanac(ctx: &Context, c: &mut Reader) -> Option<Option<glonass::Almanac>> {
+pub(super) fn almanac(ctx: &Context, c: &mut Reader) -> Option<Result<glonass::Almanac, Error>> {
     let satellite = glonass::Satellite { channel: c.int()? as i32, health: c.int()? as i32, glonass_to_utc: c.double()?, gps_to_glonass: c.double()?, clock: c.double()? };
     let utc = &ctx.earth.utc;
     let dut1 = |date| ctx.earth.eop.at(date).ut1_utc;
     let node = if c.flag()? { Ok(c.date()?) } else {
-        let day = Date::new(c.int()? as i32, c.int()? as i32, c.int()? as i32).ok();
+        let day = Date::new(c.int()? as i32, c.int()? as i32, c.int()? as i32).map_err(Error::from);
         let id = c.int()? as i32;
         Err((day, if id == 10 { Scale::Glonass(utc) } else { scale(ctx, id, &dut1)? }))
     };
@@ -122,8 +122,8 @@ pub(super) fn almanac(ctx: &Context, c: &mut Reader) -> Option<Option<glonass::A
     let mut orbit = [0.0; 6];
     for x in &mut orbit { *x = c.double()?; }
     let made = match node {
-        Ok(date) => Some(glonass::Almanac::from_node(date, seconds, orbit, Scale::Glonass(utc), utc)),
-        Err((day, scale)) => day.and_then(|day| kept(glonass::Almanac::in_scale(day, seconds, orbit, scale, utc))),
+        Ok(date) => Ok(glonass::Almanac::from_node(date, seconds, orbit, Scale::Glonass(utc), utc)),
+        Err((day, scale)) => day.and_then(|day| glonass::Almanac::in_scale(day, seconds, orbit, scale, utc)),
     };
     Some(made.map(|a| a.about(satellite)))
 }
@@ -136,7 +136,7 @@ pub(super) fn almanac(ctx: &Context, c: &mut Reader) -> Option<Option<glonass::A
 pub unsafe extern "C" fn orekit_rs_glonass_almanac(ctx: &Context, code: *const i64, len: usize, out: &mut [i64; 16]) -> i32 {
     let mut c = Reader::new(unsafe { slice::from_raw_parts(code, len) }, Ellipsoid { radius: 1.0, flattening: 0.0 });
     let Some(made) = almanac(ctx, &mut c) else { return -1 };
-    let Some(a) = made else { return 0 };
+    let Some(a) = kept(made) else { return 0 };
     let whole = [a.date.0.seconds, a.date.0.attos, a.day.into(), a.interval.into(), a.satellite.channel.into(), a.satellite.health.into()];
     let orbit = [a.seconds, a.node, a.inclination, a.perigee, a.eccentricity, a.period, a.period_rate, a.satellite.glonass_to_utc, a.satellite.gps_to_glonass, a.satellite.clock];
     for (out, x) in out.iter_mut().zip(whole.into_iter().chain(orbit.map(|x| x.to_bits() as i64))) { *out = x; }

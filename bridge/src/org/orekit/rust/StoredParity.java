@@ -32,7 +32,10 @@ public final class StoredParity {
     static final PositionAngleType[] ANGLES = RustCovariance.ANGLES;
 
     /** The same stored orbit in both. Orekit's is made anew for each date, because what it finds where two steps meet may depend on earlier questions. */
-    record Pair(Supplier<BoundedPropagator> orekit, RustStored rust, String what, List<SpacecraftState> states, SpacecraftStateInterpolator between, List<Row> rows) {
+    record Pair(Supplier<BoundedPropagator> orekit, RustStored rust, String what, List<SpacecraftState> states, SpacecraftStateInterpolator between, List<Row> rows, String why) {
+        /** One that was just made by {@link #tried}. */
+        Pair(Supplier<BoundedPropagator> orekit, RustStored rust, String what, List<SpacecraftState> states, SpacecraftStateInterpolator between, List<Row> rows) { this(orekit, rust, what, states, between, rows, StoredParity.why); }
+
         Pair(Supplier<BoundedPropagator> orekit, RustStored rust, String what) { this(orekit, rust, what, null, null, null); }
     }
 
@@ -57,17 +60,24 @@ public final class StoredParity {
         return p instanceof AdapterPropagator a ? a.basicPropagate(date) : endless(p, date) ? ((IntegratedEphemeris) p).basicPropagate(date) : p.propagate(date);
     }
 
-    /** Compares the states of a pair at dates; {@code null} for a side that refuses to make it. */
-    static void compare(Count count, String what, Supplier<? extends Propagator> orekit, RustStored rust, List<AbsoluteDate> dates) {
+    /** Compares the states of a pair at dates; {@code null} for a side that refuses to make it, and why Rust does. */
+    static void compare(Count count, String what, Supplier<? extends Propagator> orekit, RustStored rust, String why, List<AbsoluteDate> dates) {
         double[] nothing = InterpolationParity.tried(36, () -> { throw new IllegalStateException(); });
         RustStored.State[] got = rust == null ? null : rust.at(dates);
         for (int k = 0; k < dates.size(); k++) {
             AbsoluteDate date = dates.get(k);
-            count.compare(what + ", date " + date.durationFrom(AbsoluteDate.J2000_EPOCH), InterpolationParity.tried(36, () -> numbers(at(orekit.get(), date))), got == null ? nothing : numbers(got[k]));
+            count.compare(what + ", date " + date.durationFrom(AbsoluteDate.J2000_EPOCH), count.tried(k, 36, () -> numbers(at(orekit.get(), date))), got == null ? nothing : numbers(got[k]));
         }
+        count.reasons(what, rust == null ? why : null);
     }
 
-    static RustStored tried(Supplier<RustStored> make) { try { return make.get(); } catch (IllegalArgumentException e) { return null; } }
+    /** Why the last one could not be made. */
+    private static String why;
+
+    static RustStored tried(Supplier<RustStored> make) {
+        why = null;
+        try { return make.get(); } catch (IllegalArgumentException e) { why = RustErrors.lastLine(InterpolationParity.context); return null; }
+    }
 
     /** Dates in a span and a little outside, sometimes at its ends. */
     static List<AbsoluteDate> dates(SplittableRandom r, AbsoluteDate from, AbsoluteDate to, int n) {
@@ -127,8 +137,9 @@ public final class StoredParity {
             for (int k = 0; k < 4; k++) {
                 AbsoluteDate date = wanted.get(k);
                 covariances.compare(pair.what + ", " + nodes + ", step " + step + ", " + from + " to " + to + ", date " + date.durationFrom(start),
-                    InterpolationParity.tried(36, () -> InterpolationParity.flat(all.get().getCovariance(date).orElseThrow().getMatrix())), got == null ? nothing : InterpolationParity.flat(got[k]));
+                    covariances.tried(k, 36, () -> InterpolationParity.flat(all.get().getCovariance(date).orElseThrow().getMatrix())), got == null ? nothing : InterpolationParity.flat(got[k]));
             }
+            covariances.reasons(pair.what, rust == null ? why : null);
         }
         return pair;
     }
@@ -140,7 +151,7 @@ public final class StoredParity {
             Pair p = table(r, start, TYPES[i % 4], r.nextBoolean(), covariances);
             try (RustStored rust = p.rust) {
                 AbsoluteDate[] span = rust == null ? new AbsoluteDate[] {start, start.shiftedBy(100)} : rust.span();
-                compare(states, i + " " + p.what, p.orekit, rust, dates(r, span[0], span[1], 6));
+                compare(states, i + " " + p.what, p.orekit, rust, p.why, dates(r, span[0], span[1], 6));
             }
         }
         states.report("tables of states");
@@ -197,7 +208,7 @@ public final class StoredParity {
                         spans.compare("span of " + p.what, new double[] {0, 0}, new double[] {span[0].durationFrom(orekit.getMinDate()), span[1].durationFrom(orekit.getMaxDate())});
                         dates.addAll(dates(r, span[0], span[1], 12));
                     } else dates.add(start);
-                    compare(count, i + " " + p.what, p.orekit, rust, dates);
+                    compare(count, i + " " + p.what, p.orekit, rust, p.why, dates);
                 }
             }
             count.report("steps of propagations in " + set);
@@ -228,6 +239,7 @@ public final class StoredParity {
             Supplier<BoundedPropagator> orekit = () -> new AggregateBoundedPropagator(parts.stream().map(p -> p.orekit.get()).toList());
             String what = i + " " + parts.stream().map(Pair::what).toList();
             RustStored rust = tried(() -> RustStored.chain(parts.stream().map(Pair::rust).toList()));
+            String refused = why;
             parts.forEach(p -> p.rust.close());
             if (rust != null) {
                 AbsoluteDate[] span = rust.span();
@@ -236,7 +248,7 @@ public final class StoredParity {
             }
             dates.removeIf(d -> parts.stream().anyMatch(p -> endless(p.orekit.get(), d)));
             if (dates.isEmpty()) continue;
-            compare(chains, what, orekit, rust, dates);
+            compare(chains, what, orekit, rust, refused, dates);
 
             List<RustStored.Change> changes = new ArrayList<>();
             List<AdapterPropagator.DifferentialEffect> effects = new ArrayList<>();
@@ -262,7 +274,7 @@ public final class StoredParity {
             }
             if (rust == null) continue;
             try (rust; RustStored changed = rust.with(changes)) {
-                compare(adapted, what + " with " + changes.size() + " changes", () -> { var a = new AdapterPropagator(orekit.get()); effects.forEach(a::addEffect); return a; }, changed, dates);
+                compare(adapted, what + " with " + changes.size() + " changes", () -> { var a = new AdapterPropagator(orekit.get()); effects.forEach(a::addEffect); return a; }, changed, null, dates);
             }
         }
         chains.report("chains");
@@ -278,6 +290,7 @@ public final class StoredParity {
         var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, start);
         try (RustContext ctx = new RustContext(data); RustGravity gravity = new RustGravity(field, start)) {
             World world = new World(ctx, earth, field, gravity);
+            InterpolationParity.context = ctx;
             tables(4 * n, start);
             flights(world, n, start);
             chains(world, n, start);

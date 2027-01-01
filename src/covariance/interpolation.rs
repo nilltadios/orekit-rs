@@ -93,11 +93,11 @@ impl Interpolator {
 
     /// Orbit and covariance at a date and the variables of the latter, in the frame that `seen` changes the interpolated orbit to. `equinoctial` gives the covariances there about [`EQUINOCTIAL_ELEMENTS`] by their number.
     fn found(&self, dates: &[Epoch], orbits: &[Orbit], date: Epoch, seen: &dyn Fn(Orbit) -> Option<Orbit>, equinoctial: &dyn Fn(usize) -> Option<Matrix6>) -> Option<(Orbit, Matrix6, Variables)> {
-        let all = Nodes { threshold: self.nodes.threshold, ..self.orbit }.around(dates, date)?;
+        let all = Nodes { threshold: self.nodes.threshold, ..self.orbit }.around(dates, date).ok()?;
         let (dates, orbits) = (&dates[all.clone()], &orbits[all.clone()]);
         if orbits.iter().any(|o| o.mu != orbits[0].mu) { return None; }
-        let here = seen(orbit(dates, orbits, date, self.orbit.derivatives)?)?;
-        let near = self.nodes.around(dates, date)?;
+        let here = seen(orbit(dates, orbits, date, self.orbit.derivatives).ok()?)?;
+        let near = self.nodes.around(dates, date).ok()?;
         let first = all.start + near.start;
         let (dates, orbits) = (&dates[near.clone()], &orbits[near]);
         let equinoctial = |i: usize| equinoctial(first + i);
@@ -115,13 +115,13 @@ impl Interpolator {
             }
             Method::Hermite => {
                 let [found] = hermite::<36, 1>(dates, date, self.nodes.derivatives, |k| {
-                    let c = equinoctial(k)?;
+                    let c = equinoctial(k).ok_or_else(|| crate::errors::Error::told("this covariance has no such form"))?;
                     let m = orbits[k].mean_motion_slope();
                     let slope = |i, j| match (i, j) { (5, 5) => 2.0 * c[0][5] * m, (5, k) | (k, 5) => c[0][k] * m, _ => 0.0 };
                     let mut bend = [0.0; 36];
                     bend[35] = 2.0 * c[0][0] * m * m * 0.5;
-                    Some([from_fn(|k| c[k / 6][k % 6]), from_fn(|k| slope(k / 6, k % 6)), bend])
-                })?;
+                    Ok([from_fn(|k| c[k / 6][k % 6]), from_fn(|k| slope(k / 6, k % 6)), bend])
+                }).ok()?;
                 (here, from_fn(|i| from_fn(|j| found[6 * i + j])), EQUINOCTIAL_ELEMENTS)
             }
         })
