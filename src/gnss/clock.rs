@@ -6,7 +6,7 @@
 use super::custom::{Definitions, ScaleOf};
 use super::header::{letter, FileScale, Row};
 use super::observation::{applied, Applied, Join};
-use super::rinex::{integer, number, text};
+use super::rinex::{integer, number, scanned, scanned_integer, text};
 use super::{Lines, ObsType, Program, Records, SatId};
 use crate::ephemeris::window;
 use crate::math::hermite::Hermite;
@@ -413,9 +413,9 @@ impl<'a> Reader<'a> {
         let scale = if self.file.header.version < 3.02 { FileScale::Gps } else { self.scale? };
         let mut words = text.split_ascii_whitespace();
         let mut date = || {
-            let mut i = || words.next()?.parse::<i32>().ok();
+            let mut i = || scanned_integer(words.next()?);
             let (year, month, day, hour, minute) = (i()?, i()?, i()?, i()?, i()?);
-            scale.calendar([year, month, day, hour, minute], number(words.next()?)?)
+            scale.calendar([year, month, day, hour, minute], scanned(words.next()?)?)
         };
         Some((date()?, date()?))
     }

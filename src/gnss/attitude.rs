@@ -254,7 +254,10 @@ impl<'a> Scene<'a> {
 
     fn beta_at(&self, date: Epoch) -> Option<f64> {
         let State { position: p, velocity: v, .. } = (self.satellite)(date)?;
-        Some(0.5 * PI - (self.sun)(date)?.angle(p.cross(v)))
+        let (sun, momentum) = ((self.sun)(date)?, p.cross(v));
+        // Orekit throws an exception for the angle from a vector without length
+        if sun.norm() * momentum.norm() == 0.0 { return None; }
+        Some(0.5 * PI - sun.angle(momentum))
     }
 
     /// The angle along the orbit from noon or midnight, for the angle between the satellite and there.

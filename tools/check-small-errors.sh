@@ -6688,7 +6688,7 @@ CASES="10 - purposely"
 try DamagedFiles $m "if start.0.is_nan() { how.refuse(" "if false { how.refuse("
 try DamagedFiles src/gnss/sinex.rs "if value.is_nan() { return Err(how.refuse(how.line(), \"an orientation of the Earth that is not a number\")); }" ""
 try DamagedFiles src/data.rs "if read.is_ok() && !how.is_strict()" "if false"
-try DamagedFiles src/gnss/clock.rs "number(words.next()?)?)" "words.next()?.parse().ok()?)"
+try DamagedFiles src/gnss/clock.rs "scanned(words.next()?)?)" "words.next()?.parse().ok()?)"
 try DamagedFiles src/gnss/clock.rs "second => number(&second.replace('D', \"E\"))?," "second => number(&second.replace('D', \"E\")).filter(|s| !s.is_nan())?,"
 try DamagedFiles $m 'if size < values.len() {' 'if false {'
 try DamagedFiles $m "self.header = reader.header.or(self.header);" "self.header = self.header.or(reader.header);"
@@ -8918,7 +8918,7 @@ try AttitudeFrames src/attitude/framed/switching.rs 'if date > s.range[1] => s.l
 try AttitudeFrames src/attitude/framed/switching.rs 'match self.phase(date) { Phase::Law(k) => self.laws[*k].rotation(sky, satellite, date, to), Phase::Slew(_) =>' 'match self.law(date) { Ok(law) => law.rotation(sky, satellite, date, to), Err(_) =>'
 try AttitudeFrames src/attitude/framed/switching.rs '(d1, sky.turned(a1, slew.frame, to, d1)?)' '(d1, sky.turned(a1, slew.frame, to, d0)?)'
 try AttitudeFrames src/attitude/framed/switching.rs 'if self.forward { self.line.after(date, phase, false); } else { self.line.before(date, phase, false); }' 'self.line.after(date, phase, false);'
-try AttitudeFrames src/gnss/attitude.rs 'Some(0.5 * PI - (self.sun)(date)?.angle(p.cross(v)))' 'Some(0.5 * PI - (self.sun)(self.date)?.angle(p.cross(v)))'
+try AttitudeFrames src/gnss/attitude.rs 'let (sun, momentum) = ((self.sun)(date)?, p.cross(v));' 'let (sun, momentum) = ((self.sun)(self.date)?, p.cross(v));'
 try AttitudeFrames src/attitude/moving.rs 'if sizes.iter().any(|s| s.is_nan()) {' 'if false {'
 # turns of navigation satellites without a length, whose dates are not numbers
 CASES=1000
@@ -9924,5 +9924,11 @@ one 1248 Propagator src/propagator/formula.rs "        there.motion().ok_or(Erro
 CASES="64 0 NUMERICAL"
 # a propagator from a builder that starts above a pole
 one 49 PropagatorBuilder src/builders/named.rs "    fn first(&self, from: &State) -> Option<Path> { Numerical::first_of((self.variables, self.forces.forces().mu), from) }" ""
+CASES="1200 seed=14"
+# a satellite of the block IIR that moves along its position, which has no angle from the Sun
+try AttitudeFrames src/gnss/attitude.rs "if sun.norm() * momentum.norm() == 0.0 { return None; }" ""
+CASES=30
+# a letter at the end of a number that Java reads with a Scanner
+try GnssFiles src/gnss/clock.rs "scanned(words.next()?)?" "number(words.next()?)?"
 unset CASES
 exit $missed
