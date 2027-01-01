@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.stream.*;
+import org.hipparchus.CalculusFieldElement;
 import org.orekit.data.*;
 import org.orekit.rust.CrdParity.Lines;
 import org.orekit.rust.RustIers.*;
@@ -106,8 +107,32 @@ public final class IersTablesParity {
         lines.set(k, line.toString());
     }
 
-    static List<AbsoluteDate> dates(SplittableRandom r, int n) {
-        return IntStream.range(0, n).mapToObj(i -> new AbsoluteDate(new TimeOffset(r.nextLong(-900_000_000L, 900_000_000L), r.nextLong(1_000_000_000_000_000_000L)))).toList();
+    private static final List<FieldKind<?>> KINDS = FieldKind.all();
+
+    /** Dates with derivatives of any kind. */
+    static RustIers.Dates dates(SplittableRandom r, int n) {
+        FieldKind<?> kind = KINDS.get(r.nextInt(KINDS.size()));
+        List<AbsoluteDate> dates = IntStream.range(0, n).mapToObj(i -> new AbsoluteDate(new TimeOffset(r.nextLong(-900_000_000L, 900_000_000L), r.nextLong(1_000_000_000_000_000_000L)))).toList();
+        return new RustIers.Dates(dates, kind, IntStream.range(0, n * kind.size).mapToDouble(k -> k % kind.size == 0 ? 0 : r.nextDouble(-2, 2)).toArray());
+    }
+
+    /** A line for each list of numbers. */
+    private static <T extends CalculusFieldElement<T>> void add(Lines l, FieldKind<T> kind, List<T> numbers) { l.add("field", Arrays.stream(kind.row(numbers)).boxed().toArray()); }
+
+    /** The arguments at the dates with derivatives, or with series the values of each, and the values and rates of all together. */
+    private static <T extends CalculusFieldElement<T>> void withDerivatives(Lines l, FieldKind<T> kind, RustIers.Dates dates, FundamentalNutationArguments all, List<PoissonSeries> series, PoissonSeries.CompiledSeries together) {
+        for (int k = 0; k < dates.dates().size(); k++) {
+            FieldBodiesElements<T> e = all.evaluateAll(new FieldAbsoluteDate<>(kind.field, dates.dates().get(k)).shiftedBy(kind.read(dates.shifts(), k * kind.size)));
+            if (series == null) {
+                add(l, kind, List.of(e.getTC()));
+                add(l, kind, List.of(e.getGamma(), e.getL(), e.getLPrime(), e.getF(), e.getD(), e.getOmega(), e.getLMe(), e.getLVe(), e.getLE(), e.getLMa(), e.getLJu(), e.getLSa(), e.getLUr(), e.getLNe(), e.getPa()));
+                add(l, kind, List.of(e.getGammaDot(), e.getLDot(), e.getLPrimeDot(), e.getFDot(), e.getDDot(), e.getOmegaDot(), e.getLMeDot(), e.getLVeDot(), e.getLEDot(), e.getLMaDot(), e.getLJuDot(), e.getLSaDot(), e.getLUrDot(), e.getLNeDot(), e.getPaDot()));
+            } else {
+                add(l, kind, series.stream().map(s -> s.value(e)).toList());
+                add(l, kind, List.of(together.value(e)));
+                add(l, kind, List.of(together.derivative(e)));
+            }
+        }
     }
 
     static FundamentalNutationArguments nutation(byte[] file, IERSConventions c) {
@@ -120,15 +145,16 @@ public final class IersTablesParity {
         try {
             byte[] file = arguments(r);
             IERSConventions c = conventions(r);
-            List<AbsoluteDate> dates = dates(r, 5);
+            RustIers.Dates dates = dates(r, 5);
             return TimeFilesParity.compare("arguments " + i, List.of(), () -> {
                 FundamentalNutationArguments all = nutation(file, c);
                 Lines l = new Lines();
-                for (AbsoluteDate d : dates) {
+                for (AbsoluteDate d : dates.dates()) {
                     BodiesElements e = all.evaluateAll(d);
                     l.add("at", e.getTC(), e.getGamma(), e.getL(), e.getLPrime(), e.getF(), e.getD(), e.getOmega(), e.getLMe(), e.getLVe(), e.getLE(), e.getLMa(), e.getLJu(), e.getLSa(), e.getLUr(), e.getLNe(), e.getPa(),
                         e.getGammaDot(), e.getLDot(), e.getLPrimeDot(), e.getFDot(), e.getDDot(), e.getOmegaDot(), e.getLMeDot(), e.getLVeDot(), e.getLEDot(), e.getLMaDot(), e.getLJuDot(), e.getLSaDot(), e.getLUrDot(), e.getLNeDot(), e.getPaDot());
                 }
+                withDerivatives(l, dates.kind(), dates, all, null, null);
                 return l.all.toString().getBytes(StandardCharsets.UTF_8);
             }, () -> RustIers.arguments(file, c, ut1, dates));
         } catch (IOException e) { throw new UncheckedIOException(e); }
@@ -147,11 +173,16 @@ public final class IersTablesParity {
         if (c.doodson() > 0) p = p.withDoodson(c.doodson(), c.number());
         if (c.delaunay() > 0) p = p.withFirstDelaunay(c.delaunay());
         if (c.planetary() > 0) p = p.withFirstPlanetary(c.planetary());
-        for (int d = 0; d < c.amplitudes().size(); d++) { Amplitudes a = c.amplitudes().get(d); p = p.withSinCos(d, a.sin(), a.sinFactor(), a.cos(), a.cosFactor()); }
+        for (int d = 0; d < c.amplitudes().size(); d++) {
+            Amplitudes a = c.amplitudes().get(d);
+            // only what is said last counts
+            if (t.text.length % 3 == 0) p = p.withSinCos(d, a.sin(), 7.0, a.cos(), -3.0);
+            p = p.withSinCos(d, a.sin(), a.sinFactor(), a.cos(), a.cosFactor());
+        }
         return p.parse(new ByteArrayInputStream(t.text), t.name);
     }
 
-    static Outcome series(List<Table> tables, byte[] arguments, IERSConventions c, List<AbsoluteDate> dates) {
+    static Outcome series(List<Table> tables, byte[] arguments, IERSConventions c, RustIers.Dates dates) {
         return TimeFilesParity.compare(tables.stream().map(Table::name).collect(Collectors.joining(" + ")), List.of(), () -> {
             FundamentalNutationArguments all = nutation(arguments, c);
             List<PoissonSeries> series = tables.stream().map(IersTablesParity::orekit).toList();
@@ -159,10 +190,11 @@ public final class IersTablesParity {
             for (PoissonSeries s : series) {
                 double[] p = coefficients(s.getPolynomial());
                 l.add("polynomial", Arrays.stream(p).boxed().toArray());
-                l.add("terms", Stream.concat(Stream.of(s.getNonPolynomialSize()), dates.stream().map(d -> s.value(all.evaluateAll(d)))).toArray());
+                l.add("terms", Stream.concat(Stream.of(s.getNonPolynomialSize()), dates.dates().stream().map(d -> s.value(all.evaluateAll(d)))).toArray());
             }
             PoissonSeries.CompiledSeries together = PoissonSeries.compile(series.toArray(PoissonSeries[]::new));
-            for (AbsoluteDate d : dates) l.add("together", Stream.of(together.value(all.evaluateAll(d)), together.derivative(all.evaluateAll(d))).flatMap(v -> Arrays.stream(v).boxed()).toArray());
+            for (AbsoluteDate d : dates.dates()) l.add("together", Stream.of(together.value(all.evaluateAll(d)), together.derivative(all.evaluateAll(d))).flatMap(v -> Arrays.stream(v).boxed()).toArray());
+            withDerivatives(l, dates.kind(), dates, all, series, together);
             return l.all.toString().getBytes(StandardCharsets.UTF_8);
         }, () -> RustIers.series(arguments, c, ut1, dates, tables.stream().map(Table::columns).toList(), tables.stream().map(Table::text).toList()));
     }
