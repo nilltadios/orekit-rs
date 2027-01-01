@@ -1,3 +1,4 @@
+use crate::errors::Error;
 use crate::time::{Date, Epoch, Scale, TimeOffset};
 
 /// How a constellation counts weeks.
@@ -33,11 +34,11 @@ impl GnssDate {
     pub const NONE: Self = Self { week: i64::MIN, seconds: f64::NAN, date: Epoch(TimeOffset::NAN) };
 
     /// Week numbers below one cycle are taken as broadcast ones, and moved by whole cycles until the date is at most half a cycle
-    /// before `reference` (days since 2000-01-01), even if they were meant literally. `None` for absurd numbers, or if a reference
-    /// is needed and missing. Moving dates that were meant literally is finding F35.
-    pub fn new(week: i32, seconds: f64, calendar: Calendar, reference: Option<i32>) -> Option<Self> {
+    /// before `reference` (days since 2000-01-01), even if they were meant literally. Absurd numbers are refused, and so is a date without the
+    /// reference that it needs. Moving dates that were meant literally is finding F35.
+    pub fn new(week: i32, seconds: f64, calendar: Calendar, reference: Option<i32>) -> Result<Self, Error> {
         let time = TimeOffset::from_f64(seconds);
-        if week.unsigned_abs() > 1_000_000 || time.seconds.unsigned_abs() > 1_000_000_000_000 { return None; }
+        if week.unsigned_abs() > 1_000_000 || time.seconds.unsigned_abs() > 1_000_000_000_000 { return Err(Error::refused("a week or a time beyond all reason")); }
         // what is left after rounding to attoseconds, without the sign of zero
         let seconds = time.to_f64();
         // a missing time (NaN) becomes the last instant of the day before, as in Java
@@ -46,10 +47,10 @@ impl GnssDate {
         let in_day = TimeOffset { seconds: time.seconds.rem_euclid(86400), attos: time.attos };
         let (mut week, cycle) = (week as i64, calendar.cycle() as i64);
         if week < cycle {
-            let oldest = reference? as i64 - 7 * cycle / 2;
+            let oldest = reference.ok_or_else(|| Error::refused("the cycle of week numbers is not known"))? as i64 - 7 * cycle / 2;
             while day < oldest { day += 7 * cycle; week += cycle; }
         }
-        Some(Self { week, seconds, date: calendar.epoch(day, in_day) })
+        Ok(Self { week, seconds, date: calendar.epoch(day, in_day) })
     }
 
     /// Week and seconds of an instant, without any change of cycle.

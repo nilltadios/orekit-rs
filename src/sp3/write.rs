@@ -11,9 +11,9 @@ const NO_ACCURACY: &str = "%f  0.0000000  0.000000000  0.00000000000  0.00000000
 impl Sp3 {
     /// The file again, but for its correlations and additional parameters. Orekit writes "NaN" for a clock that is not known. As
     /// it finds accuracies again with logarithms, some become one step worse. A time in a leap second of UTC becomes that of the next minute.
-    pub fn write(&self, utc: &Utc) -> Result<String, String> {
-        self.check()?;
-        let clock = Clock { utc, name: Some(self.header.time_system.clone()), first: None };
+    pub fn write(&self, utc: &Utc) -> Result<String, Error> {
+        self.validate(false, self.satellites.iter().flat_map(|s| s.samples.iter().map(|s| s.date)).collect())?;
+        let clock = Clock { utc, name: Some(self.header.time_system.clone()) };
         let rows = self.satellites.iter().map(|s| s.samples.len()).max().unwrap_or(0) * self.satellites.len();
         let mut out = String::with_capacity(4000 + 160 * rows);
         self.write_header(&mut out, &clock)?;
@@ -33,32 +33,7 @@ impl Sp3 {
         Ok(out)
     }
 
-    /// What Orekit asks of a file before it writes it.
-    fn check(&self) -> Result<(), String> {
-        let h = &self.header;
-        let mut dates = Vec::new();
-        let mut accurate = false;
-        for s in &self.satellites {
-            let mut last = h.first;
-            for sample in &s.samples {
-                let steps = sample.date.since(last) / self.interval;
-                if (steps - fast::rint(steps)).abs() > 0.001 { return Err(format!("dates of satellite {} do not fit the interval", s.id)); }
-                last = sample.date;
-                dates.push(last);
-            }
-            accurate |= s.quality.iter().any(|q| q.accuracies.iter().any(|a| *a != UNKNOWN));
-        }
-        dates.sort();
-        dates.dedup();
-        if dates.len() != h.epochs { return Err(format!("{} dates with data instead of {}", dates.len(), h.epochs)); }
-        let ([position, clock], new) = (h.bases, h.version == 'd');
-        if h.version == 'a' && (position != 0.0 || clock != 0.0) || h.version != 'a' && accurate && (position <= 0.0 || clock <= 0.0) { return Err("wrong bases of accuracies".into()); }
-        if self.satellites.len() > if new { 999 } else { 85 } { return Err("too many satellites for this version".into()); }
-        if h.comments.iter().any(|c| c.encode_utf16().count() > if new { 77 } else { 57 }) || !new && h.comments.len() != 4 { return Err("wrong comments".into()); }
-        Ok(())
-    }
-
-    fn write_header(&self, out: &mut String, clock: &Clock) -> Result<(), String> {
+    fn write_header(&self, out: &mut String, clock: &Clock) -> Result<(), Error> {
         let h = &self.header;
         let _ = write!(out, "#{}{}", h.version, if self.has_velocity { 'V' } else { 'P' });
         push_calendar(out, clock.calendar(h.first)?);
@@ -87,7 +62,7 @@ impl Sp3 {
     }
 
     /// The position or the velocity of a satellite, if it has any. An accuracy that does not fit its column is an error.
-    fn write_row(&self, out: &mut String, kind: char, satellite: &Satellite, i: Option<usize>) -> Result<(), String> {
+    fn write_row(&self, out: &mut String, kind: char, satellite: &Satellite, i: Option<usize>) -> Result<(), Error> {
         let first = (kind == 'V') as usize;
         let (unit, clock_unit) = [(1000.0, 1.0e-6), (0.1, CLOCK_RATE)][first];
         let (units, clock_accuracy) = (UNITS[first], [1.0e-12, 1.0e-4 * 1.0e-12][first]);
@@ -101,7 +76,7 @@ impl Sp3 {
         let bases = self.header.bases_of(quality);
         let place = i.map_or([0.0; 3], |i| self.header.accuracies_of(satellite, i)[first]);
         let known = accuracies[..3].iter().all(|a| *a != UNKNOWN);
-        let fit = |n: i32, width: usize| Some(format!(" {n:width$}")).filter(|t| t.len() == width + 1).ok_or_else(|| format!("the accuracy {n} is too wide"));
+        let fit = |n: i32, width: usize| Some(format!(" {n:width$}")).filter(|t| t.len() == width + 1).ok_or_else(|| Error::new(Orekit::WidthExceeded, [n.to_string().into(), width.into()]));
         for a in place { if known { out.push_str(&fit(index(a, self.header.bases[0], units), 2)?); } else { out.push_str("   "); } }
         let base = self.header.bases[1];
         if accuracies[3] == UNKNOWN { out.push_str("    "); } else { out.push_str(&fit(index(step(bases[1], accuracies[3], clock_accuracy), base, clock_accuracy), 3)?); }

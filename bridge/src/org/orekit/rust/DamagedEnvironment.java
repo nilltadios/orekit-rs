@@ -45,9 +45,12 @@ final class DamagedEnvironment {
 
     static class Endless extends RuntimeException { Endless(String why) { super(why); } }
 
-    static <T> int compare(String name, String text, int width, Supplier<List<T>> ask, Orekit<T> orekit, Rust<T> rust) {
+    static <T> int compare(String name, String text, int width, Supplier<List<T>> ask, Orekit<T> orekit, Rust<T> rust) { return compare(name, text, "x", width, ask, orekit, rust); }
+
+    /** The same for files that have a name in the errors of Orekit. */
+    static <T> int compare(String name, String text, String file, int width, Supplier<List<T>> ask, Orekit<T> orekit, Rust<T> rust) {
         List<T> questions = new ArrayList<>();
-        return text(name, text, StandardCharsets.UTF_8, bytes -> {
+        return text(name, text, StandardCharsets.UTF_8, file, bytes -> {
             Model<T> java;
             try { java = orekit.read(bytes); } catch (RuntimeException e) { throw e; } catch (Exception e) { throw new IllegalStateException(e); }
             questions.addAll(ask.get());
@@ -257,7 +260,7 @@ final class DamagedEnvironment {
         });
         byte[][] files = Arrays.stream(text.split("\0", -1)).map(s -> s.getBytes(StandardCharsets.UTF_8)).toArray(byte[][]::new);
         var how = RustIonosphere.Interpolation.values()[R.nextInt(3)];
-        return DamagedEnvironment.<Ray>compare(name + ", " + how, text, 1, () -> {
+        return DamagedEnvironment.<Ray>compare(name + ", " + how, text, "maps", 1, () -> {
             int n = 15;
             var signals = IonosphereParity.signals(C, earth, places(n).toArray(GeodeticPoint[]::new));
             List<AbsoluteDate> dates = dates(n, text, "^ *(\\d{1,5}) +(\\d{1,5}) +(\\d{1,5}) +(\\d{1,5}) +(\\d{1,5}) .*EPOCH OF CURRENT MAP");

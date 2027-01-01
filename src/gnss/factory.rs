@@ -116,7 +116,7 @@ impl Factory {
 
     /// Orekit reads the number of the week again, and so moves dates of long ago (finding F35).
     fn move_to(&mut self, week: i64) {
-        let toe = i32::try_from(week).ok().and_then(|week| GnssDate::new(week, self.values[TIME], self.calendar, self.rollover)).unwrap_or(GnssDate::NONE);
+        let toe = i32::try_from(week).ok().and_then(|week| GnssDate::new(week, self.values[TIME], self.calendar, self.rollover).ok()).unwrap_or(GnssDate::NONE);
         self.message.toe = toe;
         if self.message.toc.seconds.is_nan() { self.message.toc = toe; }
     }

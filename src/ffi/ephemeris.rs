@@ -8,7 +8,7 @@ use crate::ephemeris::{Cpf, EphemerisFile, Frame, Iirv, Oem, Point, Stk, Target}
 use crate::frames::Tree;
 use crate::math::{Rotation, Vector3};
 use crate::time::{Epoch, TimeOffset};
-use super::slice;
+use super::{errors::said, slice};
 
 pub enum Kind { Oem(Oem), Cpf(Cpf), Stk(Stk), Iirv(Iirv), Made(EphemerisFile) }
 
@@ -36,9 +36,9 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_new(ctx: &Context, kind: i32, 
     let (bytes, utc) = (unsafe { slice::from_raw_parts(text, len) }, &ctx.earth.utc);
     let read = match kind {
         0 => Oem::read(bytes, times(ctx, mission), setting, how.unwrap_or(&mut Reading::strict())).map(Kind::Oem),
-        1 => Cpf::parse(&String::from_utf8_lossy(bytes), utc, setting as i64).map(Kind::Cpf),
-        2 => Stk::parse(&String::from_utf8_lossy(bytes), utc).map(Kind::Stk),
-        3 => Iirv::parse(&String::from_utf8_lossy(bytes), setting, 10, utc).map(Kind::Iirv),
+        1 => Cpf::parse(&String::from_utf8_lossy(bytes), utc, setting as i64).map(Kind::Cpf).map_err(said),
+        2 => Stk::parse(&String::from_utf8_lossy(bytes), utc).map(Kind::Stk).map_err(said),
+        3 => Iirv::parse(&String::from_utf8_lossy(bytes), setting, 10, utc).map(Kind::Iirv).map_err(said),
         _ => Err("unknown kind of file".into()),
     };
     unsafe { hand_over(read, message, room, message_len) }
@@ -57,7 +57,7 @@ unsafe fn hand_over(read: Result<Kind, String>, message: *mut u8, room: usize, m
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_iirv_new(ctx: &Context, like: &Kind, points: *const Point, n: usize, message: *mut u8, room: usize, message_len: &mut usize) -> *mut Kind {
     let made = match like {
-        Kind::Iirv(m) => Iirv::from_points(m.settings.clone(), m.vectors[0].satellite, unsafe { slice::from_raw_parts(points, n) }, 7, &ctx.earth.utc).map(Kind::Iirv),
+        Kind::Iirv(m) => Iirv::from_points(m.settings.clone(), m.vectors[0].satellite, unsafe { slice::from_raw_parts(points, n) }, 7, &ctx.earth.utc).map(Kind::Iirv).map_err(said),
         _ => Err("not an IIRV".into()),
     };
     unsafe { hand_over(made, message, room, message_len) }
@@ -96,7 +96,7 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_text(file: &Kind, what: i32, i
 pub unsafe extern "C" fn orekit_rs_ephemeris_file_write(ctx: &Context, file: &Kind, format: i32, mission: Option<&Epoch>, out: *mut u8, room: usize, message_len: &mut usize) -> i64 {
     let text = match file {
         Kind::Oem(f) => f.write(style(format, 0.0), times(ctx, mission)),
-        Kind::Cpf(f) => f.write(format != 0, &ctx.earth.utc),
+        Kind::Cpf(f) => f.write(format != 0, &ctx.earth.utc).map_err(said),
         Kind::Iirv(f) => Ok(if format == 2 { f.readable().join("\n") } else { f.write(format != 0) }),
         Kind::Stk(_) => Err("STK files cannot be written".into()),
         Kind::Made(_) => Err("this is no file".into()),

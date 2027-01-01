@@ -424,7 +424,7 @@ impl Filter {
             Self::Unix => uncompress_into(file, out, how).map_err(match file { _ if damaged && file.len() < 3 => Stop::Place, [0x1F, 0x9D] => Stop::All, [0x1F, 0x9D, settings, ..] if settings & 0x1F > MOST_BITS => Stop::All, [0x1F, 0x9D, ..] => Stop::Place, _ => Stop::File }),
             Self::Given(_) => unreachable!("filters of the user are applied where they are known"),
             Self::Hatanaka => {
-                let text = uncompress_or_fault(&String::from_utf8_lossy(file), how).map_err(|(why, fault)| if fault == Fault::Java { Stop::All(why) } else if damaged && fault == Fault::End { Stop::Place(why) } else { Stop::File(why) })?;
+                let text = uncompress_or_fault(&String::from_utf8_lossy(file), how).map_err(|(why, fault)| (if fault == Fault::Java { Stop::All } else if damaged && fault == Fault::End { Stop::Place } else { Stop::File })(why.to_string()))?;
                 *out = text.into_bytes();
                 Ok(())
             }

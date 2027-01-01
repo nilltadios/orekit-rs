@@ -56,7 +56,7 @@ fn answer(ctx: &Context, name: &str, q: &[&str], out: &mut Lines) -> Option<()> 
         "year" => { let year = real(0)?; out.date(FieldEpoch::<f64>::from_julian_epoch(year).date).date(Epoch::from_besselian_epoch(year)); }
         "gnss date" => {
             let system = *[Calendar::Gps, Calendar::Galileo, Calendar::Beidou, Calendar::Navic].get(whole(0)? as usize)?;
-            if let Some(d) = GnssDate::new(whole(1)?, real(2)?, system, Some(whole(3)?)) { out.text(d.week).number(&[d.seconds]).date(d.date); }
+            if let Ok(d) = GnssDate::new(whole(1)?, real(2)?, system, Some(whole(3)?)) { out.text(d.week).number(&[d.seconds]).date(d.date); }
         }
         "decimal" => if let Some(t) = TimeOffset::parse_any(q.first()?) { out.date(Epoch(t)); },
         "apparent" => if let Some(d) = FieldEpoch::<f64>::from_apparent(&Epoch(offset(1)?).into(), real(3)?, clock(0)?) { out.date(d.date); },

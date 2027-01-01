@@ -808,7 +808,7 @@ pub unsafe extern "C" fn orekit_rs_lambert(mu: f64, posigrade: i32, revolutions:
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_sp3_new(ctx: &Context, text: *const u8, len: usize) -> *mut Sp3 {
     let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
-    Sp3::parse(&text, &ctx.earth.utc).map_or(std::ptr::null_mut(), |f| Box::into_raw(Box::new(f)))
+    Sp3::parse(&text, &ctx.earth.utc).map_or_else(|why| { errors::keep(why); std::ptr::null_mut() }, |f| Box::into_raw(Box::new(f)))
 }
 
 /// # Safety
@@ -821,12 +821,12 @@ pub unsafe extern "C" fn orekit_rs_sp3_free(file: *mut Sp3) { if !file.is_null()
 /// `files` must point to `n` files. Free the new one with `orekit_rs_sp3_free`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_sp3_splice(n: usize, files: *const &Sp3) -> *mut Sp3 {
-    Sp3::splice(unsafe { slice::from_raw_parts(files, n) }).map_or(std::ptr::null_mut(), |f| Box::into_raw(Box::new(f)))
+    Sp3::splice(unsafe { slice::from_raw_parts(files, n) }).map_or_else(|why| { errors::keep(why); std::ptr::null_mut() }, |f| Box::into_raw(Box::new(f)))
 }
 
 /// The file as text, or an error, to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_sp3_write(ctx: &Context, file: &Sp3) -> *mut ccsds::Text { Box::into_raw(Box::new(file.write(&ctx.earth.utc))) }
+pub extern "C" fn orekit_rs_sp3_write(ctx: &Context, file: &Sp3) -> *mut ccsds::Text { Box::into_raw(Box::new(file.write(&ctx.earth.utc).map_err(errors::said))) }
 
 /// Number of satellites; `ids`, if not null, gets 3 characters for each, padded with spaces.
 /// # Safety

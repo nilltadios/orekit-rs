@@ -18,10 +18,14 @@ pub use iirv::{Body, Iirv, Settings, Vector};
 pub use oem::{Covariance, Metadata, Oem};
 pub use stk::Stk;
 
+use crate::ccsds::token::words;
+use crate::errors::Error;
 use crate::frames::{gcrf_to_eme2000, teme_to_gcrf, Earth, Spin};
 use crate::math::hermite::Hermite;
 use crate::math::{Rotation, Vector3};
+use crate::reading::Reading;
 use crate::time::Epoch;
+use std::cell::Cell;
 
 /// Most values, velocities and accelerations included, used for one interpolation.
 const MAX_CONDITIONS: usize = 512;
@@ -257,4 +261,30 @@ pub(crate) fn number(text: &str) -> Option<f64> {
 fn vector(fields: &[&str], unit: f64) -> Option<[f64; 3]> {
     let [x, y, z] = fields else { return None };
     Some([number(x)? * unit, number(y)? * unit, number(z)? * unit])
+}
+
+/// The words of a line by their numbers, and whether one was asked for that is not there: Java fails then, and does not say which line it was.
+#[derive(Default)]
+pub(crate) struct Fields<'a> { pub words: Vec<&'a str>, short: Cell<bool> }
+
+impl<'a> Fields<'a> {
+    pub fn of(line: &'a str) -> Self { Self { words: words(line).collect(), short: Cell::new(false) } }
+
+    /// Goes to another line.
+    pub fn read(&mut self, line: &'a str) { self.words.clear(); self.words.extend(words(line)); }
+
+    pub fn text(&self, i: usize) -> Option<&'a str> {
+        let word = self.words.get(i).copied();
+        if word.is_none() { self.short.set(true); }
+        word
+    }
+
+    pub fn number(&self, i: usize) -> Option<f64> { number(self.text(i)?) }
+    pub fn whole(&self, i: usize) -> Option<i32> { self.text(i)?.parse().ok() }
+
+    pub fn vector(&self, first: usize, unit: f64) -> Option<[f64; 3]> { Some([self.number(first)? * unit, self.number(first + 1)? * unit, self.number(first + 2)? * unit]) }
+
+    /// The error of the line, of which something could not be read.
+    #[cold]
+    pub fn error(&self, how: &mut Reading, line: usize, text: &str) -> Error { if self.short.get() { Error::unchecked(format!("line {line} is too short")) } else { how.error(line, text) } }
 }

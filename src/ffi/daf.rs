@@ -17,7 +17,7 @@ pub unsafe extern "C" fn orekit_rs_daf(file: *const u8, len: usize, how: Option<
         out.line("comments").text(&daf.comments);
         for a in &daf.arrays { out.line("array").text(&a.name).number(&a.doubles).whole(&a.integers).number(&a.values); }
         out.0
-    })))
+    }).map_err(super::errors::said)))
 }
 
 /// Reads a file and writes it again, with the other order of bytes if asked for. The bytes go to `out` if there is `room` for them; returns their number, or -1 if it cannot be read or written.
@@ -26,7 +26,7 @@ pub unsafe extern "C" fn orekit_rs_daf(file: *const u8, len: usize, how: Option<
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_daf_write(file: *const u8, len: usize, big_endian: i32, out: *mut u8, room: usize) -> i64 {
     let written = Daf::read(unsafe { slice::from_raw_parts(file, len) }).and_then(|daf| daf.write(Order { big_endian: big_endian != 0 }));
-    let Ok(bytes) = written else { return -1 };
+    let Ok(bytes) = written.map_err(super::errors::keep) else { return -1 };
     if bytes.len() <= room { unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len()) } }
     bytes.len() as i64
 }

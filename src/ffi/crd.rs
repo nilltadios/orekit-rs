@@ -1,6 +1,7 @@
 //! Laser ranging data and ORBEX files.
 use super::ccsds::Text;
 use super::Context;
+use crate::errors::Error;
 use crate::orbex::Orbex;
 use crate::reading::Reading;
 use crate::crd::{Calibration, Crd, Detail, Value};
@@ -35,10 +36,10 @@ pub unsafe extern "C" fn orekit_rs_crd(ctx: &Context, text: *const u8, len: usiz
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_crd_weather(ctx: &Context, text: *const u8, len: usize, n: usize, dates: *const Epoch, reuse: bool) -> *mut Text {
     let (bytes, dates) = unsafe { (slice::from_raw_parts(text, len), slice::from_raw_parts(dates, n)) };
-    Box::into_raw(Box::new(Crd::parse(&String::from_utf8_lossy(bytes), &ctx.earth.utc).and_then(|crd| write(&crd, dates, &ctx.earth.utc, reuse))))
+    Box::into_raw(Box::new(Crd::parse(&String::from_utf8_lossy(bytes), &ctx.earth.utc).and_then(|crd| write(&crd, dates, &ctx.earth.utc, reuse)).map_err(super::errors::said)))
 }
 
-fn write(crd: &Crd, dates: &[Epoch], utc: &Utc, reuse: bool) -> Result<String, String> {
+fn write(crd: &Crd, dates: &[Epoch], utc: &Utc, reuse: bool) -> Result<String, Error> {
     let mut out = Lines::default();
     for c in &crd.comments { out.line("comment").text(c); }
     for p in &crd.passes {
@@ -89,7 +90,7 @@ fn write(crd: &Crd, dates: &[Epoch], utc: &Utc, reuse: bool) -> Result<String, S
 pub unsafe extern "C" fn orekit_rs_orbex(ctx: &Context, text: *const u8, len: usize, how: Option<&mut Reading>) -> *mut Text {
     let mut strict = Reading::strict();
     let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
-    Box::into_raw(Box::new(Orbex::read(&text, &ctx.earth.utc, how.unwrap_or(&mut strict)).map(|f| write_orbex(&f))))
+    Box::into_raw(Box::new(Orbex::read(&text, &ctx.earth.utc, how.unwrap_or(&mut strict)).map(|f| write_orbex(&f)).map_err(super::errors::said)))
 }
 
 fn write_orbex(file: &Orbex) -> String {

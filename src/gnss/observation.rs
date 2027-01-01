@@ -13,9 +13,10 @@ use crate::clocks::{Clock, Offset, Samples};
 use super::custom::{Definitions, OwnTypes};
 pub(crate) use super::hatanaka::Fault;
 use super::hatanaka::{is_compressed, Hatanaka};
-use super::header::{field_real, letter, FileScale, Row};
+use super::header::{field_real, system_name, system_of, FileScale, Row};
 use super::rinex::{integer, number, text};
 use super::{Lines, ObsType, Program, Records, SatId};
+use crate::errors::{Error, Orekit, Part};
 use crate::math::fast::{rint, to_radians};
 use crate::reading::Reading;
 use crate::time::{Epoch, TimeOffset, Utc};
@@ -141,37 +142,41 @@ pub struct Observation { pub kind: ObsType, pub value: f64, pub loss_of_lock: u8
 enum Source<'a> { Plain(Lines<'a>), Compressed(Box<Hatanaka<'a>>) }
 
 impl Source<'_> {
-    fn next(&mut self, how: &mut Reading) -> Result<Option<&str>, String> { match self { Self::Plain(lines) => Ok(lines.next()), Self::Compressed(file) => file.next_line(how) } }
+    fn next(&mut self, how: &mut Reading) -> Result<Option<&str>, Error> { match self { Self::Plain(lines) => Ok(lines.next()), Self::Compressed(file) => file.next_line(how) } }
+    fn finish_section(&mut self, how: &mut Reading) -> Result<(), Error> { if let Self::Compressed(file) = self { file.finish_section(how)?; } Ok(()) }
 }
 
 /// The plain text of a Hatanaka compressed file, as Orekit's filter gives it.
-pub fn uncompress(text: &str) -> Result<String, String> { uncompress_as(text, &mut Reading::strict()) }
+pub fn uncompress(text: &str) -> Result<String, Error> { uncompress_as(text, &mut Reading::strict()) }
 
 /// The same, strictly or like Orekit, see [`crate::reading`].
-pub fn uncompress_as(text: &str, how: &mut Reading) -> Result<String, String> { uncompress_or_fault(text, how).map_err(|(why, _)| why) }
+pub fn uncompress_as(text: &str, how: &mut Reading) -> Result<String, Error> { uncompress_or_fault(text, how).map_err(|(why, _)| why) }
 
 /// The same; an error comes with what it is in Orekit.
-pub(crate) fn uncompress_or_fault(text: &str, how: &mut Reading) -> Result<String, (String, Fault)> {
-    let mut file = Hatanaka::new(text).map_err(|(why, fault)| (why.to_string(), fault))?;
+pub(crate) fn uncompress_or_fault(text: &str, how: &mut Reading) -> Result<String, (Error, Fault)> {
+    let mut file = Hatanaka::new(text)?;
     let mut out = String::with_capacity(4 * text.len());
     loop {
-        match file.next_line(how) { Ok(Some(line)) => { out.push_str(line); out.push('\n'); } Ok(None) => return Ok(out), Err(why) => return Err((why, file.fault)) }
+        match file.next_line(how) { Ok(Some(line)) => { out.push_str(line); out.push('\n'); } Ok(None) => return Ok(out), Err(why) => { let fault = Fault::of(&why); return Err((why, fault)) } }
     }
 }
 
 impl Observations {
-    pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> { Self::parse_with(text, utc, None) }
+    pub fn parse(text: &str, utc: &Utc) -> Result<Self, Error> { Self::parse_with(text, utc, None) }
 
     /// Reads a file whose types, and the time scale of whose system, a program defines itself.
-    pub fn parse_with(text: &str, utc: &Utc, own: Option<&Definitions>) -> Result<Self, String> { Self::read(text, utc, own, &mut Reading::strict()) }
+    pub fn parse_with(text: &str, utc: &Utc, own: Option<&Definitions>) -> Result<Self, Error> { Self::read(text, utc, own, &mut Reading::strict()) }
 
     /// Reads a file strictly or like Orekit, see [`crate::reading`]. Lines are those of the uncompressed file.
-    pub fn read(text: &str, utc: &Utc, own: Option<&Definitions>, how: &mut Reading) -> Result<Self, String> {
+    pub fn read(text: &str, utc: &Utc, own: Option<&Definitions>, how: &mut Reading) -> Result<Self, Error> {
         let mut source = if is_compressed(text) { Source::Compressed(Box::new(Hatanaka::new(text).map_err(|e| e.0)?)) } else { Source::Plain(Lines(text)) };
         let mut reader = Reader::new(utc, own);
         while let Some(raw) = source.next(how)? {
             reader.line += 1;
-            if reader.read(raw, how).is_none() { return Err(format!("cannot read RINEX observation line {}{}: {raw}", reader.line, how.why())); }
+            if reader.read(raw, how).is_none() {
+                let error = how.error(reader.line as usize, raw);
+                return source.finish_section(how).and(Err(error));
+            }
         }
         reader.finish(how)
     }
@@ -354,18 +359,16 @@ impl<'a> Reader<'a> {
     /// Notes something that Orekit reads with a loss; `None` if that ends the reading.
     fn note(&self, how: &mut Reading, what: &'static str) -> Option<()> { how.note(self.line, what).ok() }
 
-    fn finish(mut self, how: &mut Reading) -> Result<Observations, String> {
-        let place = match self.state {
+    fn finish(mut self, how: &mut Reading) -> Result<Observations, Error> {
+        let what = match self.state {
             // an epoch may announce no satellites
             State::Epoch { .. } => None,
             State::Rows if self.done == self.expected && self.filled == 0 => None,
             State::Skip(0) => None,
-            State::Version | State::Header(_) => Some(("the file ends within its header", "header")),
-            _ => Some(("the file ends within an epoch", "epoch")),
+            State::Version | State::Header(_) => Some("the file ends within its header"),
+            _ => Some("the file ends within an epoch"),
         };
-        if let Some((what, place)) = place && self.note(how, what).is_none() {
-            return Err(format!("the RINEX observation file ends within {} {place}", if place == "header" { "its" } else { "an" }));
-        }
+        if let Some(what) = what { how.lost(self.line as usize, what)?; }
         let file = &mut self.file;
         // a satellite with some of its observations
         let whole = file.starts.last().map_or(0, |&n| n as usize);
@@ -381,20 +384,19 @@ impl<'a> Reader<'a> {
 
     fn read(&mut self, raw: &str, how: &mut Reading) -> Option<()> {
         self.state = match self.state {
-            State::Rows if raw.is_ascii() => self.row(raw, how)?,
-            State::Version => self.version(&Row::new(raw))?,
+            State::Version => self.version(&Row::new(raw), how)?,
             State::Header(list) => self.header(&Row::new(raw), list, how)?,
             State::Epoch { comment } => {
                 let row = Row::new(raw);
                 if comment && row.label(60) == Some("COMMENT") {
                     self.comment(&row);
                     State::Epoch { comment: false }
-                } else { self.epoch(&row.plain, how)? }
+                } else { self.epoch(&row, how)? }
             }
-            State::List => { let row = Row::new(raw); self.list(&row.plain)?; if self.list.len() < self.expected { State::List } else { State::Rows } }
-            State::Rows => { let row = Row::new(raw); self.row(&row.plain, how)? }
+            State::List => { self.list(&Row::new(raw), how)?; if self.list.len() < self.expected { State::List } else { State::Rows } }
+            State::Rows => self.row(&Row::new(raw), how)?,
             State::Skip(n) => {
-                if self.file.header.version >= 3.0 { self.row_of(raw.get(..3)?)?; }
+                if self.file.header.version >= 3.0 { self.row_of(&Row::new(raw), how)?; }
                 else if n == 0 {
                     // Orekit skips one line too many, which matters unless that is an event record too
                     let row = Row::new(raw);
@@ -410,13 +412,15 @@ impl<'a> Reader<'a> {
 
     fn comment(&mut self, row: &Row) { self.file.comments.push((self.line, row.words(0, 60))); }
 
-    fn version(&mut self, row: &Row) -> Option<State> {
-        let line = &row.plain;
+    fn version(&mut self, row: &Row, how: &mut Reading) -> Option<State> {
         if row.label(60)? != "RINEX VERSION / TYPE" { return None; }
         let version = row.real(0, 9)?;
-        if !VERSIONS.iter().any(|v| (version - v).abs() < 1.0e-4) || line.as_bytes()[20] != b'O' { return None; }
+        if !VERSIONS.iter().any(|v| (version - v).abs() < 1.0e-4) {
+            return how.fail(Error::new(Orekit::UnsupportedFileFormatVersion, [version.into(), Part::File, "2.0, 2.1, 2.11, 2.12, 2.2, 3.0, 3.01, 3.02, 3.03, 3.04, 3.05, 4.0, 4.01, 4.02".into()]));
+        }
+        if row.plain.as_bytes()[20] != b'O' { return how.fail(Error::new(Orekit::WrongParsingType, [Part::File])); }
         self.file.header.version = version;
-        self.file.header.system = letter(&line[40..])?;
+        self.file.header.system = how.part(system_of(&row.original(40, 1)))?;
         Some(State::Header(None))
     }
 
@@ -427,7 +431,6 @@ impl<'a> Reader<'a> {
         if list.is_some_and(|l| l != label) { return None; }
         let version = self.file.header.version;
         let (old, new) = (version < 3.0, version >= 4.0);
-        let system = |start| letter(row.text(start, 1));
         let words = |start, width| Some(row.words(start, width));
         let h = &mut self.file.header;
         match label {
@@ -441,7 +444,7 @@ impl<'a> Reader<'a> {
             "APPROX POSITION XYZ" => h.position = Some(row.vector()?),
             "ANTENNA: DELTA H/E/N" => [h.antenna_height, h.eccentricity[0], h.eccentricity[1]] = row.vector()?,
             "ANTENNA: DELTA X/Y/Z" => h.reference_point = Some(row.vector()?),
-            "ANTENNA: PHASECENTER" if !old => h.phase_center = Some((system(0)?, row.words(2, 3), [row.real(5, 9)?, row.real(14, 14)?, row.real(28, 14)?])),
+            "ANTENNA: PHASECENTER" if !old => h.phase_center = Some((system(row, how)?, row.words(2, 3), [row.real(5, 9)?, row.real(14, 14)?, row.real(28, 14)?])),
             "ANTENNA: B.SIGHT XYZ" => h.bore_sight = Some(row.vector()?),
             "ANTENNA: ZERODIR AZI" if !old => h.zero_azimuth = to_radians(row.real(0, 14)?),
             "ANTENNA: ZERODIR XYZ" if !old => h.zero_direction = Some(row.vector()?),
@@ -464,8 +467,8 @@ impl<'a> Reader<'a> {
             }
             "TIME OF LAST OBS" => self.file.header.last = Some(self.date(row, how)?),
             "RCV CLOCK OFFS APPL" => h.clock_applied = row.integer(0, 6)? > 0,
-            "SYS / DCBS APPLIED" if !old => h.code_biases.push(Applied::new(system(0)?, row, 17)),
-            "SYS / PCVS APPLIED" if !old => h.phase_variations.push(Applied::new(system(0)?, row, 17)),
+            "SYS / DCBS APPLIED" if !old => h.code_biases.push(Applied::new(system(row, how)?, row, 17)),
+            "SYS / PCVS APPLIED" if !old => h.phase_variations.push(Applied::new(system(row, how)?, row, 17)),
             "GLONASS COD/PHS/BIS" if !old => for (k, bias) in h.glonass_biases.iter_mut().enumerate() {
                 if !row.text(1 + 13 * k, 3).is_empty() { *bias = row.real(5 + 13 * k, 8)?; }
             },
@@ -476,8 +479,8 @@ impl<'a> Reader<'a> {
             "OBS SCALE FACTOR" if old => self.old_scale(row, how)?,
             "SYS / SCALE FACTOR" if !old => self.scale(row, how)?,
             SHIFT if !old => return self.shift(row, how),
-            "GLONASS SLOT / FRQ #" if !old => self.channels(row)?,
-            "PRN / # OF OBS" => self.counts(row)?,
+            "GLONASS SLOT / FRQ #" if !old => self.channels(row, how)?,
+            "PRN / # OF OBS" => self.counts(row, how)?,
             "END OF HEADER" => return self.end_of_header(how),
             _ => return None,
         }
@@ -485,18 +488,19 @@ impl<'a> Reader<'a> {
     }
 
     fn date(&mut self, row: &Row, how: &mut Reading) -> Option<Epoch> {
-        let scale = self.scale?;
         if row.text(30, 13).is_empty() { self.note(how, NO_SECONDS)?; }
-        row.date(scale, how)
+        // Java looks at the date before it misses the scale
+        let date = row.date(self.scale.unwrap_or(FileScale::Gps), how)?;
+        if self.scale.is_some() { Some(date) } else { how.fail_unchecked("a date before the time of the first observation, which has the time system") }
     }
 
     fn types(&mut self, row: &Row, how: &mut Reading) -> Option<State> {
         let (old, header_system) = (self.file.header.version < 3.0, self.file.header.system);
         let l = &mut self.lists;
         if l.n < 0 {
-            l.system = if old { header_system } else { letter(row.text(0, 1))? };
+            l.system = if old { header_system } else { system(row, how)? };
             l.n = if old { row.integer(0, 6)? } else { row.integer(3, 3)? };
-            if l.system != header_system && header_system != MIXED { return None; }
+            if l.system != header_system && header_system != MIXED { return how.fail(inconsistent(self.line, header_system, l.system)); }
             l.of = l.system;
         }
         let l = &mut self.lists;
@@ -524,7 +528,7 @@ impl<'a> Reader<'a> {
 
     fn old_scale(&mut self, row: &Row, how: &mut Reading) -> Option<()> {
         let (factor, n) = (row.integer(0, 6)?.max(1), row.integer(6, 6)?);
-        if n < 0 { return None; }
+        if n < 0 { return how.fail_unchecked("a negative number of scaled types"); }
         if !(1..=8).contains(&n) { self.note(how, NOT_APPLIED)?; }
         // Orekit also takes the label for types, but has nothing beyond the end of the line
         let types = (0..n as usize).map(|i| 16 + 6 * i).take_while(|&start| start < row.plain.len()).map(|start| ObsType::parse(row.text(start, 2))).collect::<Option<_>>()?;
@@ -537,11 +541,12 @@ impl<'a> Reader<'a> {
         let mut factor = 1;
         let l = &mut self.lists;
         let going_on = l.scaled >= 0;
-        if !going_on { (l.system, factor, l.scaled) = (letter(row.text(0, 1))?, row.integer(2, 4)?, row.integer(8, 2)?); }
+        if !going_on { (l.system, factor, l.scaled) = (system(row, how)?, row.integer(2, 4)?, row.integer(8, 2)?); }
         let n = l.scaled;
         if n == 0 {
             // without a list, all types announced so far
-            l.scaled_types.extend(&self.file.header.types.iter().find(|t| t.0 == l.system)?.1);
+            let Some(types) = self.file.header.types.iter().find(|t| t.0 == l.system) else { return how.fail_unchecked("a scale factor for a system without types of observations") };
+            l.scaled_types.extend(&types.1);
         } else { for start in (11..60).step_by(4) { if (l.scaled_types.len() as i64) < n as i64 { l.scaled_types.push(ObsType::parse(row.text(start, 3))?); } } }
         if n < 0 { self.note(how, NEGATIVE)?; } else if n > 12 || going_on { self.note(how, NOT_APPLIED)?; }
         let l = &mut self.lists;
@@ -555,11 +560,13 @@ impl<'a> Reader<'a> {
     fn shift(&mut self, row: &Row, how: &mut Reading) -> Option<State> {
         let l = &mut self.lists;
         if l.shifted < 0 {
-            l.system = letter(row.text(0, 1))?;
+            l.system = system(row, how)?;
             let name = row.text(2, 3);
             l.shift.observation = if name.is_empty() { None } else {
                 let name = if name.len() < 3 { format!("L{name}") } else { name.into() };
-                Some(match self.own { Some(own) => (own.types)(&name)?.name, None => ObsType::parse(&name).filter(ObsType::exists)? })
+                let known = match self.own { Some(own) => (own.types)(&name).map(|t| t.name), None => ObsType::parse(&name).filter(ObsType::exists) };
+                if known.is_none() { return how.fail_unchecked(format!("unknown type of observation {name}")); }
+                known
             };
             l.shift.correction = row.real(6, 8)?;
             l.shifted = row.integer(16, 2)?;
@@ -568,7 +575,7 @@ impl<'a> Reader<'a> {
         let (n, interrupted) = (l.shifted as i64, l.shift.system != l.system);
         for start in (19..57).step_by(4) {
             if l.shift.satellites.len() as i64 >= n { break; }
-            l.shift.satellites.push(satellite(&row.plain, start, l.system)?);
+            l.shift.satellites.push(SatId::in_row(row, start, Some(l.system), how)?);
         }
         if n < 0 { self.note(how, NEGATIVE)?; return Some(State::Header(None)); }
         if interrupted { self.note(how, INTERRUPTED)?; }
@@ -579,28 +586,30 @@ impl<'a> Reader<'a> {
         Some(State::Header(None))
     }
 
-    fn channels(&mut self, row: &Row) -> Option<()> {
+    fn channels(&mut self, row: &Row, how: &mut Reading) -> Option<()> {
         let n = match self.glonass { Some(n) => n, None => row.integer(0, 3)? };
         // Orekit reads the number again as long as it is negative
         self.glonass = Some(n).filter(|&n| n >= 0);
         for start in (4..60).step_by(7) {
             if self.file.header.channels.len() as i64 >= n as i64 { break; }
-            self.file.header.channels.push((SatId::parse(row.plain.get(start..start + 3)?).ok()?, row.integer(start + 4, 2)?));
+            let channel = row.integer(start + 4, 2)?;
+            self.file.header.channels.push((SatId::in_row(row, start, None, how)?, channel));
         }
         Some(())
     }
 
-    fn counts(&mut self, row: &Row) -> Option<()> {
+    fn counts(&mut self, row: &Row, how: &mut Reading) -> Option<()> {
         let l = &mut self.lists;
-        if !row.text(3, 1).is_empty() { (l.satellite, l.n, l.of) = (Some(SatId::parse(row.plain.get(3..6)?).ok()?), 0, 0); }
+        if !row.text(3, 1).is_empty() { (l.satellite, l.n, l.of) = (Some(SatId::in_row(row, 3, None, how)?), 0, 0); }
         let h = &mut self.file.header;
-        let satellite = l.satellite?;
+        let Some(satellite) = l.satellite else { return how.fail_unchecked("numbers of observations without a satellite") };
         // Orekit looks for the system of the satellite also in version 2, so it cannot read these lines in files of several systems (finding F65)
-        let types = &h.types.iter().find(|t| t.0 == satellite.system)?.1;
+        let Some((_, types)) = h.types.iter().find(|t| t.0 == satellite.system) else { return how.fail_unchecked("numbers of observations for a system without types of observations") };
         for start in (6..=54).step_by(6) {
             if l.n as i64 >= types.len() as i64 { break; }
             if !row.text(start, 6).is_empty() {
-                let (kind, n) = (*types.get(usize::try_from(l.n).ok()?)?, row.integer(start, 6)?);
+                let Some(&kind) = usize::try_from(l.n).ok().and_then(|n| types.get(n)) else { return how.fail_unchecked("numbers of observations after types of observations") };
+                let n = row.integer(start, 6)?;
                 match h.counts.iter_mut().find(|c| (c.0, c.1) == (satellite, kind)) { Some(c) => c.2 = n, None => h.counts.push((satellite, kind, n)) }
             }
             l.n += 1;
@@ -614,7 +623,7 @@ impl<'a> Reader<'a> {
         let h = &self.file.header;
         let place = if h.version < 3.0 { h.version >= 2.2 || h.position.is_some() && !h.antenna_height.is_nan() } else { !h.antenna_height.is_nan() || h.reference_point.is_some() };
         let complete = h.marker_name.is_some() && h.observer.is_some() && h.receiver.is_some() && h.antenna.is_some() && h.first.is_some() && place && !h.types.is_empty();
-        if !complete { return None; }
+        if !complete { return how.fail(Error::new(Orekit::IncompleteHeader, [Part::File])); }
         let mut own = OwnTypes::default();
         for (system, types) in &h.types {
             let known = match self.own {
@@ -624,8 +633,7 @@ impl<'a> Reader<'a> {
                     Some(found) => {
                         own.names.push((*system, found.iter().map(|t| t.name).collect()));
                         if !found.into_iter().all(|t| own.add(t)) {
-                            how.refuse(self.line, "two types with the same name");
-                            return None;
+                            return how.fail(Error::refused(format!("line {}: two types with the same name", self.line)));
                         }
                         types.len()
                     }
@@ -641,7 +649,8 @@ impl<'a> Reader<'a> {
     }
 
     /// The first line of an epoch or of an event record.
-    fn epoch(&mut self, line: &str, how: &mut Reading) -> Option<State> {
+    fn epoch(&mut self, row: &Row, how: &mut Reading) -> Option<State> {
+        let line = &*row.plain;
         let old = self.file.header.version < 3.0;
         if !old && !line.starts_with('>') { return None; }
         let at = if old { 28 } else { 31 };
@@ -650,7 +659,7 @@ impl<'a> Reader<'a> {
         if !(0..7).contains(&flag) { return None; }
         if n < 0 { self.note(how, NEGATIVE)?; }
         if flag < 2 {
-            if self.file.header.satellites.is_some_and(|most| n as i64 > most as i64) { return None; }
+            if let Some(most) = self.file.header.satellites && n > most { return how.fail(Error::new(Orekit::InconsistentNumberOfSats, [self.line.into(), Part::File, n.into(), most.into()])); }
             let clock = if old { field(line, 68, 12)? } else { field(line, 41, 15)? };
             self.epoch.clock = if clock.is_nan() { 0.0 } else { clock };
         } else { self.file.events.push(Event { line: self.line, flag: flag as u32, lines: n.max(0) as u32 }); }
@@ -672,7 +681,7 @@ impl<'a> Reader<'a> {
         self.skipping = flag == 6;
         if old {
             self.list.clear();
-            self.list(line)?;
+            self.list(row, how)?;
             if self.list.len() < n { return Some(State::List); }
         }
         Some(State::Rows)
@@ -690,47 +699,49 @@ impl<'a> Reader<'a> {
     }
 
     /// Satellites in the first line of a version 2 epoch, or in one that goes on.
-    fn list(&mut self, line: &str) -> Option<()> {
+    fn list(&mut self, row: &Row, how: &mut Reading) -> Option<()> {
         let system = self.file.header.system;
         for start in (32..68).step_by(3).take(self.expected - self.list.len()) {
-            let satellite = satellite(line, start, system)?;
-            if satellite.system != system && system != MIXED { return None; }
+            let satellite = SatId::in_row(row, start, Some(system), how)?;
+            if satellite.system != system && system != MIXED { return how.fail(inconsistent(self.line, system, satellite.system)); }
             self.list.push(satellite);
         }
         Some(())
     }
 
     /// The satellite a version 3 line starts with, if its system has observation types.
-    fn row_of(&self, code: &str) -> Option<SatId> {
-        let satellite = SatId::parse(code).ok()?;
-        self.columns[(satellite.system - b'A') as usize].is_some().then_some(satellite)
+    fn row_of(&self, row: &Row, how: &mut Reading) -> Option<SatId> {
+        let satellite = SatId::in_row(row, 0, None, how)?;
+        if self.columns[(satellite.system - b'A') as usize].is_none() { return how.fail_unchecked("a satellite of a system without types of observations"); }
+        Some(satellite)
     }
 
     /// A line with observations.
-    fn row(&mut self, line: &str, how: &mut Reading) -> Option<State> {
+    fn row(&mut self, row: &Row, how: &mut Reading) -> Option<State> {
+        let line = &*row.plain;
         let old = self.file.header.version < 3.0;
         if self.done == self.expected {
             self.note(how, EMPTY)?;
-            if old { return self.lost_row(line); }
+            if old { return self.lost_row(line, how); }
             self.expected += 1;
         }
-        let satellite = if old { self.list[self.done] } else { self.row_of(line.get(..3)?)? };
+        let satellite = if old { self.list[self.done] } else { self.row_of(row, how)? };
         let system = if old { self.file.header.system } else { satellite.system };
         let column = self.columns[(system - b'A') as usize].as_ref()?;
         let total = column.scales.len();
         let next = if old { total.min(self.filled + 5) } else { total };
         if !self.skipping {
-            if next > column.known { return None; }
             let bytes = &line.as_bytes()[if old { 0 } else { 3 }..];
             // room is made at once, so that a blank end costs nothing
             let from = self.file.values.len();
             self.file.values.resize(from + next - self.filled, f64::NAN);
             self.file.flags.resize(from + next - self.filled, 0);
             let mut fields = bytes.chunks(16);
-            for (k, field) in fields.by_ref().take(next - self.filled).enumerate() {
+            for (k, field) in fields.by_ref().take(next.min(column.known).saturating_sub(self.filled)).enumerate() {
                 self.file.values[from + k] = column.scales[self.filled + k] * field_real(&field[..field.len().min(14)])?;
                 if field.len() > 14 { self.file.flags[from + k] = flag(field[14])? << 4 | flag(*field.get(15).unwrap_or(&b' '))?; }
             }
+            if next > column.known { return how.fail_unchecked("a type of observations that nobody knows"); }
             if fields.flatten().any(|&b| b > b' ') { self.note(how, "values beyond the last type")?; }
         }
         self.filled = next;
@@ -738,36 +749,39 @@ impl<'a> Reader<'a> {
         self.filled = 0;
         self.done += 1;
         if !self.skipping {
-            if self.done == 1 { self.open_epoch()?; }
+            if self.done == 1 { self.open_epoch(how)?; }
             self.file.satellites.push(satellite);
-            self.file.starts.push(self.file.values.len().try_into().ok()?);
+            let Ok(end) = self.file.values.len().try_into() else { return how.fail(Error::refused("more than 4,294,967,295 observations")) };
+            self.file.starts.push(end);
         }
         // without types, Orekit takes one line for all satellites of version 2
         Some(if self.done == self.expected || old && total == 0 { State::Epoch { comment: true } } else { State::Rows })
     }
 
     /// The line after a version 2 epoch without satellites, which Orekit reads, but only gives to nobody if there are more types than fit into it.
-    fn lost_row(&self, line: &str) -> Option<State> {
+    fn lost_row(&self, line: &str, how: &mut Reading) -> Option<State> {
         let column = self.columns[(self.file.header.system - b'A') as usize].as_ref()?;
         if !self.skipping {
-            if column.scales.len() <= 5 || column.known < 5 { return None; }
-            for field in line.as_bytes().chunks(16).take(5) {
+            for field in line.as_bytes().chunks(16).take(column.known.min(5)) {
                 field_real(&field[..field.len().min(14)])?;
                 for &b in field.iter().skip(14) { flag(b)?; }
             }
+            if column.scales.len() <= 5 || column.known < 5 { return how.fail_unchecked("observations of no satellite, or of a type that nobody knows"); }
         }
         Some(State::Epoch { comment: true })
     }
 
     /// Adds the epoch, if it fits those before it.
-    fn open_epoch(&mut self) -> Option<()> {
+    fn open_epoch(&mut self, how: &mut Reading) -> Option<()> {
         let (h, date) = (&self.file.header, self.epoch.date);
         if let Some(previous) = self.previous {
             let factor = date.since(previous) / h.interval;
-            if (factor - rint(factor).max(0.0)).abs() > 0.01 { return None; }
+            let wanted = rint(factor).max(0.0);
+            if (factor - wanted).abs() > 0.01 { return how.fail(Error::new(Orekit::InconsistentSamplingDate, [previous.shifted(wanted * h.interval).into(), date.into()])); }
         }
-        let (first, last, now) = (h.first?.chronological(), h.last.unwrap_or(Epoch::FUTURE_INFINITY).chronological(), date.chronological());
-        if now < first.min(last) || now > first.max(last) { return None; }
+        let (start, end) = (h.first?, h.last.unwrap_or(Epoch::FUTURE_INFINITY));
+        let (first, last, now) = (start.chronological(), end.chronological(), date.chronological());
+        if now < first.min(last) || now > first.max(last) { return how.fail(Error::new(Orekit::OutOfRangeDate, [date.into(), start.into(), end.into()])); }
         self.previous = Some(date);
         self.epoch.first_row = self.file.satellites.len() as u32;
         self.file.epochs.push(self.epoch);
@@ -775,12 +789,11 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// A satellite in columns; a blank stands for the letter of `system`.
-fn satellite(line: &str, start: usize, system: u8) -> Option<SatId> {
-    let code = line.get(start..start + 3)?;
-    if !code.starts_with(' ') { return SatId::parse(code).ok(); }
-    SatId::parse(&format!("{}{}", system as char, &code[1..])).ok()
-}
+/// The system at the start of a header line.
+fn system(row: &Row, how: &mut Reading) -> Option<u8> { how.part(system_of(&row.words(0, 1))) }
+
+#[cold]
+fn inconsistent(line: u32, expected: u8, found: u8) -> Error { Error::new(Orekit::InconsistentSatelliteSystem, [line.into(), Part::File, system_name(expected), system_name(found)]) }
 
 /// A number in columns, NaN if blank.
 fn field(line: &str, start: usize, width: usize) -> Option<f64> {

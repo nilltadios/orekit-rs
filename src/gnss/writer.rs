@@ -187,7 +187,8 @@ impl<'a> Writer<'a> {
         let start = self.text.len();
         push(&mut self.text);
         let (length, room) = (self.text.len() - start, to.saturating_sub(self.column));
-        if length > width.min(room) { let field = self.text.split_off(start); return self.too_long(&field, to); }
+        if length > width { let field = self.text.split_off(start); return self.fail(Error::new(Orekit::WidthExceeded, [field.into(), width.into()])); }
+        if length > room { let field = self.text.split_off(start); return self.too_long(&field, to); }
         if length < room { self.text.insert_str(start, &" ".repeat(room - length)); }
         self.column = to;
     }

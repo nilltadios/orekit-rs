@@ -1,6 +1,10 @@
 //! Laser ranging data in the consolidated laser ranging data format (CRD), versions 1 and 2: times of flight and what belongs to them.
-use crate::ephemeris::number;
+use crate::ccsds::token::is_blank;
+use crate::ephemeris::Fields;
+use crate::errors::{Error, Orekit};
+use crate::gnss::Lines;
 use crate::math::fast::to_radians;
+use crate::reading::Reading;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 
 mod write;
@@ -142,95 +146,125 @@ const ALL: &str = "H1 H2 H3 H4 H5 H8 H9 C* 10 11 12 20 21 30 40 41 42 50 60 9*";
 
 impl Crd {
     /// Reads a file. Orekit skips lines of an unknown kind or in the wrong place; here they are errors.
-    pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> {
+    pub fn parse(text: &str, utc: &Utc) -> Result<Self, Error> {
         let mut crd = Self::default();
         let mut pass = Pass::default();
         let mut day = Date::from_j2000_day(0);
-        let mut allowed = "H1";
-        for (i, line) in text.lines().enumerate() {
-            if line.trim_ascii().is_empty() { continue; }
+        let (mut allowed, mut how, mut lines) = ("H1", Reading::strict(), 0);
+        for (i, raw) in Lines(text).enumerate() {
+            lines = i + 1;
+            if raw.trim_matches(is_blank).is_empty() { continue; }
             // Orekit replaces every word that starts with "na", not only "na" (F98 in docs/UPSTREAM-FINDINGS.md)
-            let line = line.replace(" na", " NaN").replace(" -na", " NaN");
-            let fields = Fields(line.split_ascii_whitespace().collect());
+            let line = raw.replace(" na", " NaN").replace(" -na", " NaN");
+            let fields = Fields::of(&line);
             let kind = line.get(..2).unwrap_or("").to_ascii_uppercase();
-            let read = if fields.0[0].len() == 2 && line.starts_with(fields.0[0]) && (kind == "00" || allowed.split(' ').any(|a| is(&kind, a))) { crd.record(&mut pass, &mut day, &kind, &fields, &line, utc) } else { None };
-            read.ok_or_else(|| format!("cannot read CRD line {}: {line}", i + 1))?;
+            if fields.words[0].len() != 2 || !line.starts_with(fields.words[0]) || kind != "00" && !allowed.split(' ').any(|a| is(&kind, a)) { return Err(Error::damaged(format!("line {lines}: an unknown record, or one in the wrong place: {raw}"))); }
+            crd.record(&mut pass, &mut day, &kind, &fields, &line, utc, &mut how).ok_or_else(|| fields.error(&mut how, lines, &line))?;
             if kind == "H9" { return Ok(crd); }
             allowed = if kind == "00" { ALL } else { ORDER.iter().find(|o| is(&kind, o.0)).map_or(DATA, |o| o.1) };
         }
-        Err("the CRD file has no end record".into())
+        Err(Error::new(Orekit::CrdUnexpectedEndOfFile, [lines.into()]))
     }
 
-    fn record(&mut self, pass: &mut Pass, day: &mut Date, kind: &str, f: &Fields, line: &str, utc: &Utc) -> Option<()> {
+    fn record(&mut self, pass: &mut Pass, day: &mut Date, kind: &str, f: &Fields, line: &str, utc: &Utc, how: &mut Reading) -> Option<()> {
         let new = pass.station.version == 2;
         let later = |i: usize| if new { f.number(i) } else { Some(f64::NAN) };
-        let date = |i: usize| {
-            let date = time(*day, f.number(i)?, utc)?;
+        let text = |i: usize| f.text(i).map(String::from);
+        let start = pass.session.start;
+        // read after all the other values, like in Orekit
+        let mut date = |seconds: f64| {
+            let date = how.part(time(*day, seconds, utc))?;
+            let Some(start) = start else { return how.fail_unchecked("a time without the start of the pass") };
             // after midnight
-            Some(if date.since(pass.session.start?) < -36000.0 { date.shifted(86400.0) } else { date })
+            Some(if date.since(start) < -36000.0 { date.shifted(86400.0) } else { date })
         };
         match kind {
             "00" => self.comments.push(line[2..].trim_matches(|c| c <= ' ').to_string()),
             "H1" => {
-                pass.station.format = f.text(1).filter(|t| t.eq_ignore_ascii_case("CRD"))?;
+                let format = f.text(1)?;
                 pass.station.version = f.whole(2)?;
-                for (i, p) in pass.station.production.iter_mut().enumerate() { *p = f.whole(3 + i)?; }
-                Date::new(pass.station.production[0].clamp(-9999, 9999), pass.station.production[1], pass.station.production[2]).ok()?;
+                if !format.eq_ignore_ascii_case("CRD") { return how.fail(Error::new(Orekit::UnexpectedFormatForIlrsFile, ["CRD".into(), format.into()])); }
+                pass.station.format = format.into();
+                for (i, p) in pass.station.production.iter_mut().enumerate().take(3) { *p = f.whole(3 + i)?; }
+                how.part(Date::new(pass.station.production[0].clamp(-9999, 9999), pass.station.production[1], pass.station.production[2]))?;
+                pass.station.production[3] = f.whole(6)?;
             }
             "H2" => {
-                pass.station.name = f.text(1)?;
+                pass.station.name = text(1)?;
                 for (i, c) in pass.station.codes.iter_mut().enumerate() { *c = f.whole(2 + i)?; }
-                pass.station.network = if new { f.text(6)? } else { "na".into() };
+                pass.station.network = if new { text(6)? } else { "na".into() };
             }
-            "H3" => pass.target = Target { name: f.text(1)?, ilrs_id: f.text(2)?, sic: f.text(3)?, norad_id: f.text(4)?, time_scale: f.whole(5)?, class: f.whole(6)?,
-                location: if new { f.maybe(7, -1)? } else { pass.target.location } },
+            "H3" => pass.target = Target { name: text(1)?, ilrs_id: text(2)?, sic: text(3)?, norad_id: text(4)?, time_scale: f.whole(5)?, class: f.whole(6)?,
+                location: if new { maybe(f, 7, -1)? } else { pass.target.location } },
             "H4" => {
-                let mut n = [0; 21];
-                for (i, n) in n.iter_mut().enumerate() { *n = f.whole(1 + i)?; }
-                let date = |d: &[i32]| if d[0].abs() > 9999 { None } else { Some(Scale::Utc(utc).to_epoch(&DateTime::new(d[0], d[1], d[2], d[3], d[4], d[5] as f64).ok()?)) };
-                *day = Date::new(n[1], n[2], n[3]).ok()?;
-                let end = if n[8] == -1 { None } else { Some(date(&n[7..13])?) };
-                if !(0..=4).contains(&n[19]) { return None; }
-                pass.session = Session { data: n[0], start: Some(date(&n[1..7])?), end, release: n[13], corrected: std::array::from_fn(|i| n[14 + i] == 1), range: n[19], quality: n[20] };
+                let data = f.whole(1)?;
+                let six = |first: usize| { let mut n = [0; 6]; for (i, n) in n.iter_mut().enumerate() { *n = f.whole(first + i)?; } Some(n) };
+                let mut date = |[year, month, day, hour, minute, second]: [i32; 6]| {
+                    if year.abs() > 9999 { return how.fail(Error::refused(format!("the year {year}"))); }
+                    Some(Scale::Utc(utc).to_epoch(&how.part(DateTime::new(year, month, day, hour, minute, second as f64))?))
+                };
+                let n = six(2)?;
+                let start = Some(date(n)?);
+                *day = Date { year: n[0], month: n[1], day: n[2] };
+                let n = six(8)?;
+                let end = if n[1] == -1 { None } else { Some(date(n)?) };
+                let release = f.whole(14)?;
+                let mut corrected = [false; 5];
+                for (i, c) in corrected.iter_mut().enumerate() { *c = f.whole(15 + i)? == 1; }
+                let range = f.whole(20)?;
+                if !(0..=4).contains(&range) { return how.fail(Error::new(Orekit::InvalidRangeIndicatorInCrdFile, [range.into()])); }
+                pass.session = Session { data, start, end, release, corrected, range, quality: f.whole(21)? };
             }
-            "H5" => pass.prediction = Some(Prediction { kind: f.whole(1)?, year: f.whole(2)?, date: f.text(3)?, provider: f.text(4)?, sequence: f.whole(5)? }),
+            "H5" => pass.prediction = Some(Prediction { kind: f.whole(1)?, year: f.whole(2)?, date: text(3)?, provider: text(4)?, sequence: f.whole(5)? }),
             "H8" => {
-                if pass.session.end.is_none() { pass.session.end = Some(pass.ranges.last()?.date); }
+                if pass.session.end.is_none() {
+                    let Some(last) = pass.ranges.last() else { return how.fail_unchecked("a pass without an end and without ranges") };
+                    pass.session.end = Some(last.date);
+                }
                 let next = Pass { station: pass.station.clone(), target: pass.target.clone(), ..Pass::default() };
                 self.passes.push(std::mem::replace(pass, next));
                 *day = Date::from_j2000_day(0);
             }
             "10" => {
-                let amplitudes = [f.maybe(8, -1)?, if new { f.maybe(9, -1)? } else { -1 }];
-                let detail = Detail::Full { filter: f.whole(5)?, channel: f.whole(6)?, stop: f.whole(7)?, amplitudes };
-                pass.ranges.push(Range { date: date(1)?, time_of_flight: f.number(2)?, event: f.whole(4)?, system: f.text(3)?, detail });
+                let (seconds, time_of_flight, system, event) = (f.number(1)?, f.number(2)?, text(3)?, f.whole(4)?);
+                let detail = Detail::Full { filter: f.whole(5)?, channel: f.whole(6)?, stop: f.whole(7)?, amplitudes: [maybe(f, 8, -1)?, if new { maybe(f, 9, -1)? } else { -1 }] };
+                pass.ranges.push(Range { date: date(seconds)?, time_of_flight, event, system, detail });
             }
             "11" => {
                 let known = |x: f64, none: f64| if x == none { f64::NAN } else { x };
+                let (seconds, time_of_flight, system, event) = (f.number(1)?, f.number(2)?, text(3)?, f.whole(4)?);
                 let detail = Detail::Normal { window: f.number(5)?, count: f.whole(6)?, rms: known(f.number(7)? * PICO, -PICO), skew: f.number(8)?, kurtosis: f.number(9)?,
                     peak: f.number(10)? * PICO, rate: known(f.number(11)?, -1.0), channel: f.whole(12)?, signal_to_noise: later(13)? };
-                pass.ranges.push(Range { date: date(1)?, time_of_flight: f.number(2)?, event: f.whole(4)?, system: f.text(3)?, detail });
+                pass.ranges.push(Range { date: date(seconds)?, time_of_flight, event, system, detail });
             }
-            "12" => pass.supplements.push(Supplement { date: date(1)?, system: f.text(2)?, values: [f.number(3)? * PICO, f.number(4)?, f.number(5)?, f.number(6)?, later(7)?] }),
+            "12" => {
+                let (seconds, system) = (f.number(1)?, text(2)?);
+                let values = [f.number(3)? * PICO, f.number(4)?, f.number(5)?, f.number(6)?, later(7)?];
+                pass.supplements.push(Supplement { date: date(seconds)?, system, values });
+            }
             "20" => {
-                let weather = Weather { date: date(1)?, pressure: f.number(2)? * 1.0e-3, temperature: f.number(3)?, humidity: f.number(4)?, origin: f.whole(5)? };
+                let seconds = f.number(1)?;
+                let weather = Weather { pressure: f.number(2)? * 1.0e-3, temperature: f.number(3)?, humidity: f.number(4)?, origin: f.whole(5)?, date: date(seconds)? };
                 // of several at the same date, the first counts
                 if let Err(i) = pass.weather.binary_search_by(|w| w.date.cmp(&weather.date)) { pass.weather.insert(i, weather); }
             }
-            "30" => pass.angles.push(Angles { date: date(1)?, azimuth: to_radians(f.number(2)?), elevation: to_radians(f.number(3)?), direction: f.whole(4)?, origin: f.whole(5)?,
-                refraction_corrected: f.whole(6)? == 1, rates: [to_radians(later(7)?), to_radians(later(8)?)] }),
+            "30" => {
+                let seconds = f.number(1)?;
+                pass.angles.push(Angles { azimuth: to_radians(f.number(2)?), elevation: to_radians(f.number(3)?), direction: f.whole(4)?, origin: f.whole(5)?,
+                    refraction_corrected: f.whole(6)? == 1, rates: [to_radians(later(7)?), to_radians(later(8)?)], date: date(seconds)? });
+            }
             "40" | "41" => {
-                let known = f.number(6)?;
+                let (seconds, data, system, points, known) = (f.number(1)?, f.whole(2)?, text(3)?, [maybe(f, 4, -1)?, maybe(f, 5, -1)?], f.number(6)?);
                 let mut values = [if known == -1.0 { f64::NAN } else { known }; 7];
                 for (i, unit) in [PICO, PICO, PICO, 1.0, 1.0, PICO].into_iter().enumerate() { values[1 + i] = f.number(7 + i)? * unit; }
-                let span = if !new { 0 } else if kind == "40" { f.maybe(16, -1)? } else { f.whole(16)? };
-                let calibration = Calibration { date: date(1)?, data: f.whole(2)?, system: f.text(3)?, points: [f.maybe(4, -1)?, f.maybe(5, -1)?], values,
-                    kinds: [f.whole(13)?, f.whole(14)?, f.whole(15)?], span, rate: later(17)? };
+                let kinds = [f.whole(13)?, f.whole(14)?, f.whole(15)?];
+                let span = if !new { 0 } else if kind == "40" { maybe(f, 16, -1)? } else { f.whole(16)? };
+                let calibration = Calibration { data, system, points, values, kinds, span, rate: later(17)?, date: date(seconds)? };
                 if kind == "40" { &mut pass.calibrations } else { &mut pass.calibration_details }.push(calibration);
             }
             "50" => {
-                let peak = if f.0.get(5)?.contains('*') { f64::NAN } else { f.number(5)? * PICO };
-                pass.statistics.push(Statistics { system: f.text(1)?, values: [f.number(2)? * PICO, f.number(3)?, f.number(4)?, peak], quality: f.whole(6)? });
+                let peak = || Some(if f.text(5)?.contains('*') { f64::NAN } else { f.number(5)? * PICO });
+                pass.statistics.push(Statistics { system: text(1)?, values: [f.number(2)? * PICO, f.number(3)?, f.number(4)?, peak()?], quality: f.whole(6)? });
             }
             _ if kind.starts_with('C') => pass.configuration.push(Configuration::read(kind.as_bytes()[1] - b'0', f, new)?),
             // other records are skipped, as in Orekit
@@ -317,43 +351,37 @@ impl Configuration {
         let mut values = Vec::new();
         if kind == 0 { values.push(Value::Number(f.number(2)? * 1.0e-9)); }
         let id = if kind == 0 { 3 } else { 2 };
+        let name = f.text(id)?.to_string();
         for (i, sort) in CONFIGURATIONS[kind as usize].iter().enumerate() {
             let i = id + 1 + i;
             values.push(match *sort {
                 T2 | N2(_) if !new => if matches!(sort, T2) { Value::Text("na".into()) } else { Value::Number(f64::NAN) },
-                T | T2 => Value::Text(f.text(i)?),
+                T | T2 => Value::Text(f.text(i)?.into()),
                 L => { let mut parts: Vec<String> = f.text(i)?.split(',').map(String::from).collect(); while parts.len() > 1 && parts.last().is_some_and(String::is_empty) { parts.pop(); } Value::List(parts) }
-                R => Value::List(f.0.get(i..).unwrap_or(&[]).iter().map(|s| s.to_string()).collect()),
+                R => Value::List(f.words.get(i..).unwrap_or(&[]).iter().map(|s| s.to_string()).collect()),
                 N(unit) | N2(unit) => Value::Number(f.number(i)? * unit),
                 M(unit) => { let x = f.number(i)? * unit; Value::Number(if x == -unit { f64::NAN } else { x }) }
-                I(default) => Value::Whole(f.maybe(i, default)?),
+                I(default) => Value::Whole(maybe(f, i, default)?),
                 W => Value::Whole(f.whole(i)?),
                 B => Value::Whole((f.whole(i)? == 1) as i32),
             });
         }
         // the serial number of the timer
         if let (3, Some(Value::Text(t))) = (kind, values.get_mut(3)) && t.eq_ignore_ascii_case("NaN") { *t = "na".into(); }
-        Some(Self { kind, id: f.text(id)?, values })
+        Some(Self { kind, id: name, values })
     }
 }
 
-/// The words of a line.
-struct Fields<'a>(Vec<&'a str>);
-
-impl Fields<'_> {
-    fn text(&self, i: usize) -> Option<String> { self.0.get(i).map(|s| s.to_string()) }
-    fn number(&self, i: usize) -> Option<f64> { number(self.0.get(i)?) }
-    fn whole(&self, i: usize) -> Option<i32> { self.0.get(i)?.parse().ok() }
-    fn maybe(&self, i: usize, default: i32) -> Option<i32> { if self.0.get(i)?.eq_ignore_ascii_case("NaN") { Some(default) } else { self.whole(i) } }
-}
+/// A whole number that may be missing.
+fn maybe(f: &Fields, i: usize, default: i32) -> Option<i32> { if f.text(i)?.eq_ignore_ascii_case("NaN") { Some(default) } else { f.whole(i) } }
 
 /// A time (s) of a day in UTC; from 86400 on, it is in a leap second.
-fn time(date: Date, seconds: f64, utc: &Utc) -> Option<Epoch> {
+fn time(date: Date, seconds: f64, utc: &Utc) -> Result<Epoch, Error> {
     let t = TimeOffset::from_f64(seconds);
-    if !t.is_finite() || !(0..86401).contains(&t.seconds) { return None; }
+    if !t.is_finite() || !(0..86401).contains(&t.seconds) { return Err(Error::new(Orekit::OutOfRangeSecondsNumberDetail, [t.to_f64().into(), 0.into(), 86401.into()])); }
     let s = t.seconds.min(86399) as i32;
     let second = TimeOffset { seconds: t.seconds - (s - s % 60) as i64, ..t };
-    Some(Scale::Utc(utc).to_epoch(&DateTime { date, hour: s / 3600, minute: s / 60 % 60, second }))
+    Ok(Scale::Utc(utc).to_epoch(&DateTime { date, hour: s / 3600, minute: s / 60 % 60, second }))
 }
 
 #[cfg(test)]

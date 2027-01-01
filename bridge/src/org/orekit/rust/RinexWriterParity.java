@@ -46,6 +46,7 @@ public final class RinexWriterParity {
     static void reportFiles(String what, int fewest) {
         if (written < fewest) { failures++; System.out.println("FAIL only " + written + " files were written"); }
         report(String.format("%s, %d written (%.1f MB), %d refused by both, %d not read", what, written, bytes / 1e6, refused, unread));
+        System.out.println("     " + RustErrors.compared());
         written = refused = unread = 0;
         bytes = 0;
     }
@@ -58,11 +59,12 @@ public final class RinexWriterParity {
     /** Both sides write a file: the bytes must be the same, or both must refuse. */
     static void both(String name, Write java, Write rust) {
         byte[] want = null, got = null;
-        String why = "", reason = "";
-        try { want = java.run(); } catch (IOException | RuntimeException e) { why = e.toString(); }
-        try { got = rust.run(); } catch (IOException e) { reason = e.getMessage(); }
+        String why = "", reason = "", other = null;
+        Exception thrown = null;
+        try { want = java.run(); } catch (IOException | RuntimeException e) { thrown = e; why = e.toString(); }
+        try { got = rust.run(); } catch (IOException e) { reason = e.getMessage(); if (thrown != null) other = RustErrors.difference(thrown, ctx, "x", false); }
         compared++;
-        if (want == null && got == null) { refused++; reasons.add(reason.replaceAll("\"[^\"]*\"|\\d+", "*")); return; }
+        if (want == null && got == null) { refused++; reasons.add(reason.replaceAll("\"[^\"]*\"|\\d+", "*")); if (other != null) fail(name, other); return; }
         if (want == null) { fail(name, "only Orekit refuses it: " + why); return; }
         if (got == null) { fail(name, "only Rust refuses it: " + reason); return; }
         written++;

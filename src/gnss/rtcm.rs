@@ -329,7 +329,7 @@ fn ephemeris(b: &mut Bits, number: i32, rollover: Option<i32>) -> Result<Ephemer
             }
         }
     }
-    let date = |week, seconds| GnssDate::new(week, seconds, calendar, rollover).ok_or(Failure::Week);
+    let date = |week, seconds| GnssDate::new(week, seconds, calendar, rollover).map_err(|_| Failure::Week);
     m.toc = date(week, clock_time)?;
     // the week is found for the time as sent, which may be longer than a week
     m.toe = date(date(week, time)?.week as i32, limited(time, 0.0, WEEK))?;

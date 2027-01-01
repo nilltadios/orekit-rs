@@ -3,9 +3,10 @@
 //! for others because they are too large for its addresses. Refused either way are files whose summary records go round in a circle, which Orekit reads without end, and those whose
 //! arrays have the same values so often that they need far more room than the file.
 
+use crate::errors::{Error, Orekit, Part};
 use crate::reading::Reading;
 
-type Outcome<T> = Result<T, String>;
+type Outcome<T> = Result<T, Error>;
 
 const RECORD: usize = 1024;
 /// Numbers in a record, and characters of a comment record that count.
@@ -59,11 +60,14 @@ fn ascii(bytes: &[u8]) -> String {
     text.trim_matches(|c| c <= ' ').to_string()
 }
 
-/// A record by its number, which begins with 1. As in Orekit, numbers of records are taken modulo 2^22, which only a damaged file needs.
-fn record(file: &[u8], number: i32) -> Outcome<&[u8]> {
+/// A record by its number, which begins with 1, or the error if the file ends within it. As in Orekit, numbers of records are taken modulo 2^22, which only a damaged file needs.
+fn record(file: &[u8], number: i32, incomplete: Orekit) -> Outcome<&[u8]> {
     let start = number.wrapping_sub(1).wrapping_mul(RECORD as i32);
-    usize::try_from(start).ok().and_then(|start| file.get(start..)?.get(..RECORD)).ok_or_else(|| format!("record {number} is missing or not complete"))
+    if i64::from(start.wrapping_add(RECORD as i32)) > file.len() as i64 { return Err(incomplete.into()); }
+    usize::try_from(start).ok().and_then(|start| file.get(start..)?.get(..RECORD)).ok_or_else(|| Error::unchecked(format!("record {number} is missing or not complete")))
 }
+
+fn is_kind(text: &str) -> bool { text.strip_prefix("DAF/").is_some_and(|t| t.chars().count() <= 4 && !t.contains(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'])) }
 
 /// The numbers of 8 bytes from an address to another, which count modulo 2^29.
 fn values(file: &[u8], first: i32, last: i32) -> Option<&[u8]> {
@@ -79,31 +83,31 @@ impl Daf {
 
     /// Reads a file strictly or like Orekit, see [`crate::reading`]. Its problems have no lines.
     pub fn read_with(file: &[u8], how: &mut Reading) -> Outcome<Self> {
-        let head = record(file, 1)?;
+        let head = file.get(..RECORD).ok_or_else(|| Error::unchecked("record 1 is missing or not complete"))?;
         let named = ascii(&head[88..96]).to_ascii_uppercase();
         let order = Order { big_endian: named != "LTL-IEEE" };
         let kind = ascii(&head[..8]);
-        if !kind.starts_with("DAF/") || kind.contains(['\n', '\r']) { return Err(format!("the file has the type {kind}")); }
-        if head[CHECK_AT..CHECK_AT + TRANSFER_CHECK.len()] != *TRANSFER_CHECK { return Err("the file was damaged when it was transferred".into()); }
+        if !is_kind(&kind) { return Err(Error::new(Orekit::InvalidDafFiletypeString, [kind.into()])); }
+        if head[CHECK_AT..CHECK_AT + TRANSFER_CHECK.len()] != *TRANSFER_CHECK { return Err(Error::new(Orekit::InvalidDafFtpstr, [Part::File])); }
         let [doubles, integers, first_summary_record, last_summary_record, first_free_address] = [8, 12, 76, 80, 84].map(|at| order.integer(&head[at..at + 4]));
         let mut daf = Self {
             kind, description: ascii(&head[16..76]), comments: String::new(), first_summary_record, last_summary_record, first_free_address, doubles, integers, arrays: Vec::new(),
         };
-        let mut lose = |fits: bool, what: &'static str| if fits { Ok(()) } else { how.note(0, what).map_err(|_| what) };
+        let mut lose = |fits: bool, what: &'static str| if fits { Ok(()) } else { how.lost(0, what) };
         let sizes = 0..=2 * NUMBERS as i32;
         lose(sizes.contains(&doubles) && sizes.contains(&integers) && integers >= 2, "wrong size of the summaries")?;
         lose(first_summary_record > 1, "wrong place of the first summary")?;
-        for number in 2..first_summary_record.max(2) as usize { daf.read_comment(file.get((number - 1) * RECORD..).filter(|r| !r.is_empty()).ok_or("a comment is missing")?); }
+        for number in 2..first_summary_record.max(2) as usize { daf.read_comment(file.get((number - 1) * RECORD..).filter(|r| !r.is_empty()).ok_or(Orekit::IncompleteDafCommentRecord)?); }
         let known = named == "LTL-IEEE" || named == "BIG-IEEE";
         // without a summary Orekit does not need the order, and takes the first numbers for big endian ones
         lose(known || first_summary_record != 0, "unknown order of bytes")?;
-        if !known && first_summary_record != 0 { return Err(format!("unknown order of bytes {named}")); }
+        if !known && first_summary_record != 0 { return Err(Error::new(Orekit::InvalidDafEndianness, [ascii(&head[88..96]).into()])); }
         let records = file.len() / RECORD;
         let place = |n: i32| (1..=records).contains(&(n as usize));
         let (mut next, mut left, mut room) = (first_summary_record, records, file.len() + MOST);
         while next != 0 {
             lose(place(next), "wrong place of a summary")?;
-            left = left.checked_sub(1).ok_or("the summaries go round in a circle")?;
+            left = left.checked_sub(1).ok_or_else(|| Error::refused("the summaries go round in a circle"))?;
             next = daf.read_arrays(file, next, order, &mut room, &mut lose)?;
         }
         Ok(daf)
@@ -116,24 +120,25 @@ impl Daf {
     }
 
     /// Reads the arrays that a summary record lists. Gives the number of the next one, or 0.
-    fn read_arrays(&mut self, file: &[u8], number: i32, order: Order, room: &mut usize, lose: &mut impl FnMut(bool, &'static str) -> Result<(), &'static str>) -> Outcome<i32> {
-        let (summaries, names) = (record(file, number)?, record(file, number.wrapping_add(1))?);
+    fn read_arrays(&mut self, file: &[u8], number: i32, order: Order, room: &mut usize, lose: &mut impl FnMut(bool, &'static str) -> Outcome<()>) -> Outcome<i32> {
+        let (summaries, names) = (record(file, number, Orekit::IncompleteDafSummaryRecord)?, record(file, number.wrapping_add(1), Orekit::IncompleteDafNameRecord));
         let count = order.double(&summaries[16..24]) as i32;
         // as Orekit counts the bytes of all summaries
-        if !(0..=RECORD as i32 - 24).contains(&count.wrapping_mul(self.summary()).wrapping_mul(8)) { return Err(format!("wrong number of summaries, {count}")); }
+        if !(0..=RECORD as i32 - 24).contains(&count.wrapping_mul(self.summary()).wrapping_mul(8)) { return Err(Error::unchecked(format!("wrong number of summaries, {count}"))); }
+        let names = names?;
         lose(count >= 0, "wrong number of summaries, less than none")?;
         let next = order.double(&summaries[..8]) as i32;
         if count <= 0 { return Ok(next); }
-        let wrong = "wrong size of the summaries";
-        let (doubles, integers, size) = (usize::try_from(self.doubles).map_err(|_| wrong)?, usize::try_from(self.integers).map_err(|_| wrong)?, self.summary() as usize * 8);
-        if doubles > NUMBERS || !(2..=2 * NUMBERS).contains(&integers) || count as usize * size > RECORD - 24 { return Err(wrong.into()); }
+        let wrong = |_| Error::unchecked("wrong size of the summaries");
+        let (doubles, integers, size) = (usize::try_from(self.doubles).map_err(wrong)?, usize::try_from(self.integers).map_err(wrong)?, self.summary() as usize * 8);
+        if doubles > NUMBERS || !(2..=2 * NUMBERS).contains(&integers) || count as usize * size > RECORD - 24 { return Err(Error::unchecked("wrong size of the summaries")); }
         for (summary, name) in summaries[24..].chunks_exact(size).zip(names.chunks_exact(size)).take(count as usize) {
             let (doubles, rest) = summary.split_at(8 * doubles);
             let integers: Vec<i32> = rest.chunks_exact(4).take(integers).map(|b| order.integer(b)).collect();
-            let [.., first, last] = integers[..] else { return Err(wrong.into()) };
-            let values = values(file, first, last).ok_or_else(|| format!("wrong addresses {first} and {last}"))?;
+            let [.., first, last] = integers[..] else { return Err(Error::unchecked("wrong size of the summaries")) };
+            let values = values(file, first, last).ok_or_else(|| Error::unchecked(format!("wrong addresses {first} and {last}")))?;
             lose(first > 0 && last >= 0 && last as usize <= file.len() / 8, "addresses that are too large")?;
-            *room = room.checked_sub(values.len()).ok_or("the arrays have the same values too often")?;
+            *room = room.checked_sub(values.len()).ok_or_else(|| Error::refused("the arrays have the same values too often"))?;
             self.arrays.push(Array { name: ascii(name), doubles: order.doubles(doubles), integers, values: order.doubles(values) });
         }
         Ok(next)
@@ -141,30 +146,36 @@ impl Daf {
 
     /// The file, with all summary records but the last one full, each followed by the values of its arrays.
     pub fn write(&self, order: Order) -> Outcome<Vec<u8>> {
-        if self.arrays.is_empty() { return Err("there are no arrays".into()); }
+        let (needed, reserved) = (if self.comments.is_empty() { 0 } else { self.comments.chars().count() / COMMENT + 1 }, self.first_summary_record.saturating_sub(2).max(0) as usize);
+        if needed > reserved { return Err(Error::new(Orekit::DafInsufficientCommentRecords, [needed.into(), reserved.into()])); }
+        if self.arrays.is_empty() { return Err(Error::unchecked("there are no arrays")); }
+        if !is_kind(&self.kind) { return Err(Error::new(Orekit::InvalidDafFiletypeString, [self.kind.as_str().into()])); }
+        let long = self.description.encode_utf16().count();
+        if long > 60 { return Err(Error::new(Orekit::DafTooLongFiledescriptionString, [long.into()])); }
         if !(0..=NUMBERS as i32).contains(&self.doubles) || !(2..=2 * NUMBERS as i32).contains(&self.integers) {
-            return Err("wrong size of the summaries".into());
+            return Err(Error::refused("wrong size of the summaries"));
         }
         let (nd, ni) = (self.doubles as usize, (self.integers - 2) as usize);
         if self.arrays.iter().any(|a| a.doubles.len() != nd || a.integers.len() < ni) {
-            return Err("array does not match the summary size".into());
+            return Err(Error::refused("array does not match the summary size"));
         }
-        let summaries = usize::try_from(self.summary()).ok().filter(|size| (1..=NUMBERS - 3).contains(size)).map(|size| (NUMBERS - 3) / size).ok_or("wrong size of the summaries")?;
-        let first = usize::try_from(self.first_summary_record).ok().filter(|n| *n > 1).ok_or("wrong place of the first summary")?;
+        let summaries = usize::try_from(self.summary()).ok().filter(|size| (1..=NUMBERS - 3).contains(size)).map(|size| (NUMBERS - 3) / size).ok_or_else(|| Error::refused("wrong size of the summaries"))?;
+        let first = usize::try_from(self.first_summary_record).ok().filter(|n| *n > 1).ok_or_else(|| Error::refused("wrong place of the first summary"))?;
+        let large = || Error::refused("file is too large");
         let batches: Vec<&[Array]> = self.arrays.chunks(summaries).collect();
         let mut places = vec![first];
         for batch in &batches {
-            let add = 2usize.checked_add(batch.iter().map(|a| a.values.len()).sum::<usize>().div_ceil(NUMBERS)).ok_or("file is too large")?;
-            places.push(places.last().unwrap().checked_add(add).ok_or("file is too large")?);
+            let add = 2usize.checked_add(batch.iter().map(|a| a.values.len()).sum::<usize>().div_ceil(NUMBERS)).ok_or_else(large)?;
+            places.push(places.last().unwrap().checked_add(add).ok_or_else(large)?);
         }
         let last = batches.len() - 1;
         let free = places[last].checked_add(1).and_then(|r| r.checked_mul(NUMBERS)).and_then(|n| n.checked_add(batches[last].iter().map(|a| a.values.len()).sum::<usize>())).and_then(|n| n.checked_add(1))
-            .filter(|&n| n <= i32::MAX as usize).ok_or("file is too large")?;
-        let bytes = RECORD.checked_mul(*places.last().unwrap()).ok_or("file is too large")?;
+            .filter(|&n| n <= i32::MAX as usize).ok_or_else(large)?;
+        let bytes = RECORD.checked_mul(*places.last().unwrap()).ok_or_else(large)?;
         let mut out = Vec::new();
-        out.try_reserve_exact(bytes).map_err(|_| "file is too large")?;
+        out.try_reserve_exact(bytes).map_err(|_| large())?;
         self.write_head(&mut out, order, places[last], free);
-        self.write_comments(&mut out)?;
+        self.write_comments(&mut out);
         for (i, batch) in batches.iter().enumerate() {
             let next = if i == last { 0 } else { places[i + 1] };
             self.write_arrays(&mut out, order, batch, [next, if i == 0 { 0 } else { places[i - 1] }]);
@@ -183,10 +194,9 @@ impl Daf {
         out.resize(RECORD, 0);
     }
 
-    fn write_comments(&self, out: &mut Vec<u8>) -> Outcome<()> {
+    fn write_comments(&self, out: &mut Vec<u8>) {
         let text: Vec<u8> = self.comments.chars().map(|c| match c { '\n' => 0, _ if c.is_ascii() => c as u8, _ => b'?' }).collect();
         let records = self.first_summary_record as usize - 2;
-        if !text.is_empty() && text.len() / COMMENT >= records { return Err("there is no room for the comments".into()); }
         for i in 0..records {
             let part = text.get(COMMENT * i..).unwrap_or(&[]);
             let start = out.len();
@@ -195,7 +205,6 @@ impl Daf {
             out.resize(start + COMMENT, b' ');
             out.resize(start + RECORD, 0);
         }
-        Ok(())
     }
 
     /// A record with summaries, one with names, and the values.

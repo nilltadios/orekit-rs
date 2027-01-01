@@ -66,7 +66,7 @@ impl<'a> Source<'a> {
         Some(match self {
             Self::Klobuchar(k) => k.path_delay(date, &path, frequency),
             &Self::Layer { height, content } => path.delay(|_, elevation| 40.3e16 / (frequency * frequency) * (content * slant(elevation, LAYER, height))),
-            Self::Maps(maps, how) => return Some(maps.path_delay(earth, &to_earth, *how, date, &path, frequency)).filter(|d| !d.is_nan()),
+            Self::Maps(maps, how) => return maps.path_delay(earth, &to_earth, *how, date, &path, frequency).ok().filter(|d| !d.is_nan()),
             Self::Message(m) => m.path_delay(&path, frequency),
             Self::NeQuick(m, utc) => return Some(m.path_delay(earth, &to_earth, &m.day(utc, date), &path, frequency)).filter(|d| !d.is_nan()),
         })

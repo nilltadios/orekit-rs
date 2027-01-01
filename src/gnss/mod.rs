@@ -30,6 +30,7 @@ mod observation_writer;
 mod orbit;
 pub mod partials;
 mod rinex;
+pub(crate) use rinex::{scanned, scanned_integer};
 pub mod refit;
 pub mod rtcm;
 pub mod sinex;
@@ -43,6 +44,7 @@ pub use header::{Field, ObsType, Program, Records, SatId};
 pub use writer::{push_decimal, push_scientific, ReceiverClock};
 
 use crate::analytical::{one_orbit, spread, Model};
+use crate::errors::Error;
 use crate::frames::Spin;
 use crate::math::Vector3;
 use crate::time::Epoch;
@@ -156,10 +158,10 @@ fn line_end(text: &[u8]) -> usize {
 /// Brings a value into a range; NaN stays.
 fn limited(x: f64, low: f64, high: f64) -> f64 { if x <= low { low } else if x >= high { high } else { x } }
 
-/// Orbital elements, brought into the ranges that Orekit imposes. `None` if the orbit is not closed.
-fn limited_elements([a, e, i, perigee, node, anomaly]: [f64; 6]) -> Option<[f64; 6]> {
-    if e >= 1.0 { return None; }
-    Some([limited(a, 6378137.0, f64::INFINITY), limited(e, 0.0, 1.0), limited(i, 0.0, std::f64::consts::PI), perigee, node, anomaly])
+/// Orbital elements, brought into the ranges that Orekit imposes. It also gives an orbit with an eccentricity of 1, which is none.
+fn limited_elements([a, e, i, perigee, node, anomaly]: [f64; 6]) -> Result<[f64; 6], Error> {
+    if e >= 1.0 { return Err(Error::refused("an orbit that is not closed")); }
+    Ok([limited(a, 6378137.0, f64::INFINITY), limited(e, 0.0, 1.0), limited(i, 0.0, std::f64::consts::PI), perigee, node, anomaly])
 }
 
 impl Model for StateMessage {

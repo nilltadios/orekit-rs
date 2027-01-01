@@ -1,7 +1,7 @@
 //! Troposphere, ionosphere, refraction, magnetic field, geoid, air density and station displacement for the C interface. Angles are in rad;
 //! a point is latitude (from -pi/2 to pi/2), longitude (from -pi to pi) and altitude (m); a weather is altitude, pressure, temperature, water vapour pressure, mean temperature and
 //! decrease factor.
-use super::Context;
+use super::{errors, Context};
 use crate::reading::Reading;
 use crate::atmosphere::gradient::Instant;
 use crate::atmosphere::msis::{Seasons, Settings};
@@ -234,16 +234,12 @@ pub extern "C" fn orekit_rs_ionex_new() -> *mut Ionex { Box::into_raw(Box::defau
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ionex_free(maps: *mut Ionex) { if !maps.is_null() { drop(unsafe { Box::from_raw(maps) }); } }
 
-/// Adds the maps of an IONEX file. Returns 0, else the number of the bad line, or -1 for the file as a whole; nothing is
-/// added then.
+/// Adds the maps of an IONEX file. Returns 0, or 1 if the file is refused, for a reason that is kept; nothing is added then.
 /// # Safety
 /// `text` must point to `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ionex_add(ctx: &Context, maps: &mut Ionex, text: *const u8, len: usize, how: Option<&mut Reading>) -> i64 {
-    match maps.read(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), &ctx.earth.utc, how.unwrap_or(&mut Reading::strict())) {
-        Ok(()) => 0,
-        Err(line) => if line == 0 { -1 } else { line as i64 },
-    }
+    match maps.read(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), &ctx.earth.utc, how.unwrap_or(&mut Reading::strict())) { Ok(()) => 0, Err(why) => { errors::keep(why); 1 } }
 }
 
 /// The frame at the base of a path; paths with the same base in a row share it.
@@ -261,7 +257,7 @@ pub unsafe extern "C" fn orekit_rs_ionex(maps: &Ionex, radius: f64, flattening: 
     let how = match how { 0 => Interpolation::Nearest, 1 => Interpolation::Linear, 2 => Interpolation::Rotated, _ => return 1 };
     let (d, p) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(paths, n)) };
     let earth = Ellipsoid { radius, flattening };
-    fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, || None, |base, i| maps.path_delay(&earth, at_base(base, &earth, &p[i]), how, d[i], &p[i], frequency));
+    fill_with(unsafe { slice::from_raw_parts_mut(out, n) }, threads, || None, |base, i| maps.path_delay(&earth, at_base(base, &earth, &p[i]), how, d[i], &p[i], frequency).unwrap_or(f64::NAN));
     0
 }
 

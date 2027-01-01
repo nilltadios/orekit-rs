@@ -19,7 +19,7 @@ const PICO_PER_UNIT: f64 = 1.0e12;
 
 impl Crd {
     /// The file again, with the records of each pass sorted by their kinds: Orekit has no such order, as it writes only single records.
-    pub fn write(&self, utc: &Utc) -> Result<String, String> {
+    pub fn write(&self, utc: &Utc) -> Result<String, Error> {
         let mut text = String::new();
         for c in &self.comments { let _ = writeln!(text, "00 {c}"); }
         for pass in &self.passes {
@@ -33,7 +33,7 @@ impl Crd {
 
 impl Pass {
     /// All records but H8.
-    pub fn records(&self, utc: &Utc) -> Result<Vec<String>, String> {
+    pub fn records(&self, utc: &Utc) -> Result<Vec<String>, Error> {
         let mut lines = self.header(utc)?;
         let mut configurations = self.configurations();
         // readers do not take C0 after C1
@@ -50,7 +50,7 @@ impl Pass {
     }
 
     /// H1 to H5 records.
-    pub fn header(&self, utc: &Utc) -> Result<Vec<String>, String> {
+    pub fn header(&self, utc: &Utc) -> Result<Vec<String>, Error> {
         let (h, t, s) = (&self.station, &self.target, &self.session);
         let [year, month, day, hour] = h.production;
         let [id, number, occupancy, scale] = h.codes;
@@ -61,7 +61,7 @@ impl Pass {
         ];
         let mut line = format!("H4 {:2}", s.data);
         for date in [s.start, s.end] {
-            let date = date.ok_or("a pass without start or end")?;
+            let date = date.ok_or_else(|| Error::unchecked("a pass without start or end"))?;
             let t = Scale::Utc(utc).to_date_time(date).rounded_up(utc.minute_duration(date), 0);
             let second = t.second.seconds + (t.second.attos >= 500_000_000_000_000_000) as i64;
             let _ = write!(line, " {:04} {:02} {:02} {:02} {:02} {second:02}", t.date.year, t.date.month, t.date.day, t.hour, t.minute);

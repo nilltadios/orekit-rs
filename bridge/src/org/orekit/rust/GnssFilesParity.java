@@ -105,7 +105,7 @@ public final class GnssFilesParity {
         try (InputStream in = s.getOpener().openStreamOnce()) { return new String(in.readAllBytes(), StandardCharsets.UTF_8); }
     }
 
-    static boolean compact(String text) { return text.lines().findFirst().orElse("").contains("CRINEX VERS"); }
+    static boolean compact(String text) { String first = text.lines().findFirst().orElse(""); return first.length() > 60 && first.substring(60, Math.min(80, first.length())).trim().equals("CRINEX VERS   / TYPE"); }
 
     /** A name by which Orekit's filter knows the format. */
     static String compactName(String text) { return text.startsWith(" ") && text.contains("3.0  ") && text.indexOf("3.0") < 9 || text.startsWith("3.0") ? "AAAA00AAA_R_20190320000_15M_30S_MO.crx" : "aaaa0010.01d"; }
@@ -1197,17 +1197,24 @@ public final class GnssFilesParity {
             return 1;
         } catch (IOException e) {
             compared++;
-            if (java == null) { refusal = why + "; " + e.getMessage(); errors(thrown, false); return 0; }
+            if (java == null) { refusal = why + "; " + e.getMessage(); errors(thrown, name(thrown, kind.kind, text), false); return 0; }
             for (String s : REFUSED) if (e.getMessage().contains(s)) { kept.merge(s, 1, Integer::sum); return 2; }
             fail("only Rust refuses it: " + e.getMessage());
             return 2;
         }
     }
 
-    /** Compares the errors of a file that both refuse. */
-    static void errors(RuntimeException java, boolean strict) {
-        String difference = RustErrors.difference(java, ctx, "x", strict);
+    /** Compares the errors of a file that both refuse, which has this name in those of Orekit. */
+    static void errors(Throwable java, String file, boolean strict) {
+        String difference = RustErrors.difference(java, ctx, file, strict);
         if (difference != null) fail(difference);
+    }
+
+    /** The name of a file in an error: one that is compressed has another name where it is uncompressed than where it is read. */
+    static String name(Throwable java, RustGnssFiles.Kind kind, String text) {
+        if (kind != RustGnssFiles.Kind.OBSERVATIONS || !compact(text)) return "x";
+        String name = compactName(text);
+        return Arrays.stream(java.getStackTrace()).anyMatch(s -> s.getClassName().contains("Hatanaka")) ? name : name.replaceFirst("d$", "o").replaceFirst("crx$", "rnx");
     }
 
     record Kind<T>(RustGnssFiles.Kind kind, Function<String, T> java, BiConsumer<T, RustGnssFiles> compare) { }
@@ -1235,7 +1242,7 @@ public final class GnssFilesParity {
                 : e.getMessage().contains("ends within its header") || e.getMessage().contains("a time system after dates") && TIME_SYSTEM.matcher(text).results().map(m -> m.group(1)).distinct().count() > 1;
             if (java != null && known) { alone.merge(e.getMessage().replaceAll(".*\\((.*?)\\):(?s:.*)|line \\d+.*|\\d+", "$1"), 1, Integer::sum); return 2; }
             if (java != null) fail("only Rust refuses it: " + e.getMessage());
-            else errors(thrown, true);
+            else errors(thrown, name(thrown, kind.kind, text), true);
             if (java == null && !damaged) System.out.println("     both refuse " + name + ": " + why.lines().findFirst().orElse(""));
             return 0;
         }
@@ -1408,8 +1415,11 @@ public final class GnssFilesParity {
                 String text = texts.get(i);
                 if (!compact(text)) continue;
                 byte[] want = null, got = null;
-                try { want = Observations.plain(text).getBytes(StandardCharsets.UTF_8); } catch (RuntimeException e) { }
+                RuntimeException thrown = null;
+                context = names.get(i);
+                try { want = Observations.plain(text).getBytes(StandardCharsets.UTF_8); } catch (RuntimeException e) { thrown = e; }
                 try { got = RustGnssFiles.uncompress(text.getBytes(StandardCharsets.UTF_8)); } catch (IOException e) {
+                    if (thrown != null) errors(thrown, compactName(text), true);
                     // where Orekit writes the epoch at a wrong place
                     if (i >= observed.size() && e.getMessage().contains("a clock offset after an event record")) continue;
                 }

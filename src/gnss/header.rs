@@ -1,7 +1,7 @@
 //! What RINEX observation, clock and antenna files have in common: satellites, observation types, fields in columns.
 use super::custom::Measured;
 use super::rinex::{integer, number, real, text};
-use crate::errors::{Error, Orekit};
+use crate::errors::{Error, Orekit, Part};
 use crate::reading::Reading;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::borrow::Cow;
@@ -15,7 +15,29 @@ pub struct SatId { pub system: u8, pub prn: i16 }
 impl SatId {
     /// From a letter and two digits.
     pub fn parse(code: &str) -> Result<Self, Error> {
-        let (system, digits) = (system_of(code)?, code[1..].trim_matches(blank));
+        Self::numbered(system_of(code)?, &code[1..])
+    }
+
+    /// In three columns of a line; a blank stands for the letter of `system` if there is one. Without a number the line is not as it should be.
+    pub(super) fn in_row(row: &Row, start: usize, system: Option<u8>, how: &mut Reading) -> Option<Self> {
+        let code = row.plain.get(start..start + 3)?;
+        let system = match (system, letter(code)) {
+            (Some(system), _) if code.starts_with(' ') => system,
+            (_, Some(system)) => system,
+            _ => return how.fail(unknown_system(&row.original(start, 1))),
+        };
+        Self::numbered(system, &code[1..]).ok()
+    }
+
+    /// From a field of a line, which is not as it should be if it is empty or has no number.
+    pub(super) fn named(code: &str, how: &mut Reading) -> Option<Self> {
+        if code.is_empty() { return None; }
+        let system = how.part(system_of(code))?;
+        Self::numbered(system, &code[1..]).ok()
+    }
+
+    fn numbered(system: u8, digits: &str) -> Result<Self, Error> {
+        let digits = digits.trim_matches(blank);
         if digits.is_empty() { return Ok(Self { system, prn: -1 }); }
         let shift = match system { b'S' => 100, b'J' => 192, _ => 0 };
         let prn = digits.parse::<i32>().map_err(|_| Error::unchecked("a satellite without a number"))?;
@@ -36,8 +58,16 @@ pub(super) fn letter(s: &str) -> Option<u8> { s.bytes().next().filter(u8::is_asc
 /// The same, or Orekit's error.
 pub(super) fn system_of(s: &str) -> Result<u8, Error> { letter(s).ok_or_else(|| unknown_system(s)) }
 
+/// The name of a system in the texts of errors.
+pub(crate) fn system_name(system: u8) -> Part {
+    Part::Text(match system {
+        b'C' => "BEIDOU", b'E' => "GALILEO", b'G' => "GPS", b'I' => "NAVIC", b'J' => "QZSS", b'M' => "MIXED", b'R' => "GLONASS", b'S' => "SBAS",
+        _ => return format!("USER_DEFINED_{}", system as char).into(),
+    }.into())
+}
+
 #[cold]
-fn unknown_system(s: &str) -> Error { Error::new(Orekit::UnknownSatelliteSystem, [s.chars().next().map_or("\" \"".into(), |c| c.into())]) }
+pub(super) fn unknown_system(s: &str) -> Error { Error::new(Orekit::UnknownSatelliteSystem, [s.chars().next().map_or("\" \"".into(), |c| c.into())]) }
 
 pub(super) fn blank(c: char) -> bool { c <= ' ' }
 

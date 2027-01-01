@@ -1,6 +1,7 @@
 //! Maps of the total electron content, from IONEX files.
 use super::{slant, Path, ToEarth};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::errors::{Error, Hipparchus, Orekit, Part};
 use crate::gnss::{header::{as_java, plain, FileScale}, Lines};
 use crate::math::fast::{normalize_angle, pow, to_radians};
 use crate::math::Vector3;
@@ -51,19 +52,18 @@ pub(super) struct Map { pub(super) date: Epoch, grid: usize, pub(super) content:
 pub(super) const TURN: f64 = 7.292115e-5;
 
 impl Ionex {
-    /// Adds the maps of a file. The error is the number of the line that cannot be used, or 0 if the file as a whole
-    /// cannot. As in Orekit, the value 9999, which stands for no value, is taken as a content.
-    pub fn add(&mut self, text: &str, utc: &Utc) -> Result<(), usize> { self.read(text, utc, &mut Reading::strict()) }
+    /// Adds the maps of a file. As in Orekit, the value 9999, which stands for no value, is taken as a content.
+    pub fn add(&mut self, text: &str, utc: &Utc) -> Result<(), Error> { self.read(text, utc, &mut Reading::strict()) }
 
     /// Adds the maps of a file, strictly or like Orekit, which reads a file without the end of a header with that of the file before, goes on in a map if another one starts in it, takes as many of the
     /// first values as a map has places, maps in any order and grids with lines of any order of size, adds a line at 0 to a grid that ends too early, and says nothing about a file with less than two maps.
-    pub fn read(&mut self, text: &str, utc: &Utc, how: &mut Reading) -> Result<(), usize> {
+    pub fn read(&mut self, text: &str, utc: &Utc, how: &mut Reading) -> Result<(), Error> {
         let mut reader = Reader { header: None, exponent: -1, radius: f64::NAN, height: f64::NAN, count: 1, slanted: false, grid: [None, None], ends: [None; 2], map: None, values: Vec::new(), most: text.len(),
             maps: Vec::new(), grids: Vec::new() };
         let mut read = Ok(());
         for (i, line) in Lines(&plain(text)).enumerate() {
             how.at(i + 1);
-            read = reader.line(line, utc, how).ok_or(i + 1);
+            read = reader.line(line, utc, how).ok_or_else(|| how.error(i + 1, line));
             if read.is_err() { break; }
         }
         // for the files after this one, even if it is an error
@@ -71,16 +71,16 @@ impl Ionex {
         self.header = reader.header.or(self.header);
         read?;
         let unfinished = reader.map.is_some();
-        let mut note = |bad: bool, what: &'static str| if bad { how.at_line(0, what) } else { Ok(()) };
+        let mut note = |bad: bool, what: &'static str| if bad { how.lost(0, what) } else { Ok(()) };
         note(!complete, "a file without the end of its header, which has that of the file before")?;
-        let header = self.header.ok_or(0usize)?;
+        let header = self.header.ok_or_else(|| Error::unchecked("a file without the end of its header, and none before it"))?;
         let maps = reader.maps;
-        if i32::try_from(maps.len()) != Ok(header.count) { return Err(0); }
+        if i32::try_from(maps.len()) != Ok(header.count) { return Err(Error::new(Orekit::InconsistentNumberOfTecMapsInFile, [maps.len().into(), header.count.into()])); }
         note(unfinished, "the file ends within a map")?;
         note(maps.is_empty(), "a file without maps")?;
         let mut dated = Vec::with_capacity(maps.len());
         // Orekit needs the date of a map only next to another one
-        if maps.len() > 1 { for m in maps { dated.push(Map { date: m.0.ok_or(0usize)?, grid: m.1, content: m.2 }); } } else { note(maps.iter().any(|m| m.0.is_none()), "a map without a date")?; }
+        if maps.len() > 1 { for m in maps { dated.push(Map { date: m.0.ok_or_else(|| Error::unchecked("a map without a date"))?, grid: m.1, content: m.2 }); } } else { note(maps.iter().any(|m| m.0.is_none()), "a map without a date")?; }
         note(dated.windows(2).any(|w| w[0].date >= w[1].date), "maps that are not in the order of their dates")?;
         for (i, w) in dated.windows(2).enumerate() { self.pairs.between(w[0].date, w[1].date, Some((self.files.len(), i))); }
         self.ordered = self.pairs.spans().is_sorted_by_key(|s| s.0);
@@ -102,9 +102,9 @@ impl Ionex {
         spans[i].1.or_else(last).map(|(file, map)| (&self.files[file], map))
     }
 
-    /// Delay (m) of a signal of some frequency (Hz), or NaN outside the dates of the maps.
-    pub fn path_delay(&self, earth: &Ellipsoid, to_earth: &ToEarth, how: Interpolation, date: Epoch, path: &Path, frequency: f64) -> f64 {
-        path.delay(|p, elevation| {
+    /// Delay (m) of a signal of some frequency (Hz), which is an error outside the dates of the maps.
+    pub fn path_delay(&self, earth: &Ellipsoid, to_earth: &ToEarth, how: Interpolation, date: Epoch, path: &Path, frequency: f64) -> Result<f64, Error> {
+        let delay = path.delay(|p, elevation| {
             let Some((file, before)) = self.find(date) else { return f64::NAN };
             let receiver = to_earth.position(Vector3::ZERO);
             let sight = (to_earth.position(p) - receiver).normalize();
@@ -112,8 +112,14 @@ impl Ionex {
             let content = file.content(before, how, date, crossing.delta(), crossing.alpha());
             let content = if file.slanted { content } else { content * slant(elevation, file.radius, file.height) };
             40.3e16 / (frequency * frequency) * content
-        })
+        });
+        if delay.is_nan() && self.find(date).is_none() { return Err(Self::no_maps(date)); }
+        Ok(delay)
     }
+
+    /// The error for a date without maps. The names of the files are not kept here, [`Error::in_file`] can put them in.
+    #[cold]
+    fn no_maps(date: Epoch) -> Error { Error::new(Orekit::NoTecDataInFilesForDate, [Part::File, date.into()]) }
 }
 
 /// The point at some altitude on a line of sight, if there is one.
@@ -188,10 +194,12 @@ fn real(line: &str, start: usize, width: usize) -> Option<f64> { as_java(field(l
 
 fn integer(line: &str, start: usize, width: usize) -> Option<i32> { field(line, start, width)?.parse().ok() }
 
-fn date(line: &str, utc: &Utc) -> Option<Epoch> {
+fn date(line: &str, utc: &Utc, how: &mut Reading) -> Option<Epoch> {
     let n = |start| integer(line, start, 6);
-    FileScale::Utc(utc).calendar([n(0)?, n(6)?, n(12)?, n(18)?, n(24)?], real(line, 30, 13)?).ok()
+    how.part(FileScale::Utc(utc).calendar([n(0)?, n(6)?, n(12)?, n(18)?, n(24)?], real(line, 30, 13)?))
 }
+
+const NO_GRID: &str = "a range with more lines than it has room for";
 
 /// The lines of a grid (rad), in increasing order.
 fn axis(line: &str, most: usize, how: &mut Reading) -> Option<Vec<f64>> {
@@ -200,11 +208,12 @@ fn axis(line: &str, most: usize, how: &mut Reading) -> Option<Vec<f64>> {
     let regular = step >= 0.01 && (a - b).abs() >= step && a.abs() <= 360.0 && b.abs() <= 360.0;
     if !regular { how.here("a range that is not one of a grid").ok()?; }
     let count = ((a - b).abs() / step) as i32;
-    let count = count.checked_add(1)? as usize;
+    let Some(count) = count.checked_add(1) else { return how.fail_unchecked(NO_GRID) };
+    let count = count as usize;
     let mut lines = Vec::new();
     let mut v = a.min(b);
     while v <= a.max(b) && lines.len() <= count.min(most) { lines.push(to_radians(v)); v += step; }
-    if lines.len() > count { return None; }
+    if lines.len() > count { return how.fail_unchecked(NO_GRID); }
     if lines.len() < count.min(most) {
         how.here("a grid that ends before its last line, which is at 0 then").ok()?;
         lines.resize(count.min(most), 0.0);
@@ -217,8 +226,8 @@ impl Reader {
     fn line(&mut self, line: &str, utc: &Utc, how: &mut Reading) -> Option<()> {
         // a line of values can be longer than the place of the label
         match line.get(60..).filter(|l| !l.is_empty()).map_or("", |l| l.trim_matches(|c| c <= ' ')) {
-            "EPOCH OF FIRST MAP" => self.ends[0] = Some(date(line, utc)?),
-            "EPOCH OF LAST MAP" => self.ends[1] = Some(date(line, utc)?),
+            "EPOCH OF FIRST MAP" => self.ends[0] = Some(date(line, utc, how)?),
+            "EPOCH OF LAST MAP" => self.ends[1] = Some(date(line, utc, how)?),
             "# OF MAPS IN FILE" => self.count = integer(line, 2, 4)?,
             "BASE RADIUS" => self.radius = how.finite(how.line() as usize, real(line, 2, 6))? * 1000.0,
             "MAPPING FUNCTION" => self.slanted = field(line, 2, 4)? != "NONE",
@@ -227,7 +236,8 @@ impl Reader {
             "LAT1 / LAT2 / DLAT" => self.grid[0] = Some(axis(line, self.most, how)?),
             "LON1 / LON2 / DLON" => self.grid[1] = Some(axis(line, self.most, how)?),
             "END OF HEADER" => {
-                if self.grid.iter().any(Option::is_none) || self.ends.iter().any(Option::is_none) { return None; }
+                if self.grid.iter().any(Option::is_none) { return how.fail(Error::new(Orekit::NoLatitudeLongitudeBoundariesInIonexHeader, [Part::File])); }
+                if self.ends.iter().any(Option::is_none) { return how.fail(Error::new(Orekit::NoEpochInIonexHeader, [Part::File])); }
                 self.header = Some(Header { count: self.count, radius: self.radius, height: self.height, slanted: self.slanted });
             }
             "START OF TEC MAP" => if self.map.is_none() { self.map = Some(None); } else { how.here("a map starts within another one, which goes on").ok()?; },
@@ -236,14 +246,17 @@ impl Reader {
             _ => if let Some(epoch) = &mut self.map {
                 if line.len() > 60 {
                     if line.ends_with("EPOCH OF CURRENT MAP") {
-                        let start = date(line, utc)?;
-                        if start.0.is_nan() { how.refuse(how.line(), "a map without a number for its seconds"); return None; }
+                        let start = date(line, utc, how)?;
+                        if start.0.is_nan() { let line = how.line(); return how.fail(Error::refused(format!("line {line}: a map without a number for its seconds"))); }
                         *epoch = Some(start);
                         return Some(());
                     }
                     if line.ends_with("LAT/LON1/LON2/DLON/H") || line.ends_with("END OF TEC MAP") { return Some(()); }
                 }
-                for start in (0..line.len()).step_by(5) { self.values.push(line.get(start..start + 5)?.trim_matches(|c| c <= ' ').parse().ok()?); }
+                for start in (0..line.len()).step_by(5) {
+                    let Some(value) = line.get(start..start + 5) else { return how.fail_unchecked("a line that ends within a value") };
+                    self.values.push(value.trim_matches(|c| c <= ' ').parse().ok()?);
+                }
             },
         }
         Some(())
@@ -252,9 +265,12 @@ impl Reader {
     /// The files go from the last latitude to the first.
     fn finish(&mut self, how: &mut Reading) -> Option<()> {
         let (epoch, values) = (self.map.take().flatten(), std::mem::take(&mut self.values));
-        let [Some(latitudes), Some(longitudes)] = &self.grid else { return None };
-        let size = latitudes.len().checked_mul(longitudes.len()).filter(|&s| s <= values.len())?;
-        if [latitudes, longitudes].iter().any(|g| g.len() < 2 || g.windows(2).any(|w| w[1] <= w[0])) { return None; }
+        let [Some(latitudes), Some(longitudes)] = &self.grid else { return how.fail_unchecked("a map without a grid") };
+        let Some(size) = latitudes.len().checked_mul(longitudes.len()).filter(|&s| s <= values.len()) else { return how.fail_unchecked("a map with less values than its grid has") };
+        for grid in [latitudes, longitudes] {
+            if grid.len() < 2 { return how.fail(Error::new(Hipparchus::InsufficientDimension, [grid.len().into(), 2.into()])); }
+            if let Some(i) = grid.windows(2).position(|w| w[1] <= w[0]) { return how.fail(Error::new(Hipparchus::NotStrictlyIncreasingSequence, [grid[i + 1].into(), grid[i].into(), (i + 1).into(), i.into()])); }
+        }
         if size < values.len() { how.here("a map with more values than its grid has, which do not count").ok()?; }
         if self.grids.last().is_none_or(|g| g[0] != *latitudes || g[1] != *longitudes) { self.grids.push([latitudes.clone(), longitudes.clone()]); }
         let factor = pow(10.0, self.exponent as f64);

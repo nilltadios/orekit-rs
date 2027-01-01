@@ -22,10 +22,10 @@ impl NavigationFile {
     pub fn write(&self, utc: &Utc, rollover: Option<i32>) -> Result<String, Error> {
         let messages = &self.messages;
         let count = messages.broadcasts.len() + messages.glonass.len() + messages.sbas.len() + self.notices.len();
-        // only in a file that ends before the first line of a message
-        if messages.glonass.iter().chain(&messages.sbas).map(|m| m.date).chain(self.notices.iter().map(|n| n.date)).any(|d| d.0.is_nan()) { return Err(Error::unchecked("a message without a date")); }
         let mut out = Navigation { w: Writer::new(3000 + 700 * count, 60, &self.comments), h: &self.header, utc };
         out.header(rollover);
+        // only in a file that ends before the first line of a message
+        if messages.glonass.iter().chain(&messages.sbas).map(|m| m.date).chain(self.notices.iter().map(|n| n.date)).any(|d| d.0.is_nan()) { out.w.fail(Error::unchecked("a message without a date")); return out.w.finish(); }
         // satellites with civil messages after the same with others
         let mut queues: BTreeMap<(String, bool), Vec<Item>> = BTreeMap::new();
         let mut add = |name: String, civil, item| queues.entry((name, civil)).or_default().push(item);
@@ -100,7 +100,7 @@ impl Navigation<'_> {
             }
             for c in &h.time {
                 let calendar = if h.system == b'C' { Calendar::Beidou } else { Calendar::Gps };
-                let date = c.date.map_or_else(|| GnssDate::new(0, 0.0, calendar, rollover), |date| Some(GnssDate::from_epoch(date, calendar)));
+                let date = c.date.map_or_else(|| GnssDate::new(0, 0.0, calendar, rollover).ok(), |date| Some(GnssDate::from_epoch(date, calendar)));
                 let Some(date) = date else { return w.fail(Error::unchecked("the cycle of week numbers is not known")) };
                 w.left(&c.kind, 5);
                 w.exponent(c.offset[0], 17, 22);
@@ -128,7 +128,11 @@ impl Navigation<'_> {
 
     fn item(&mut self, name: &str, item: &Item) {
         match *item {
-            Item::Kepler(b, d) => self.kepler(name, b, d),
+            Item::Kepler(b, d) => {
+                self.kepler(name, b, d);
+                // only of a file that ends within a message
+                if b.sent.week == GnssDate::NONE.week { self.w.fail(Error::unchecked("a message without its time of transmission")); }
+            }
             Item::Glonass(m, d) => {
                 self.kind("> EPH", name, Some("FDMA"));
                 let time = Scale::Utc(self.utc).to_date_time(m.date);
@@ -204,8 +208,6 @@ impl Navigation<'_> {
 
     fn kepler(&mut self, name: &str, b: &Broadcast, d: &Details) {
         use Message::*;
-        // only of a file that ends within a message
-        if b.sent.week == GnssDate::NONE.week { return self.w.fail(Error::unchecked("a message without its time of transmission")); }
         self.kind("> EPH", name, match b.message { Unnamed => None, Lnav => Some("LNAV"), Cnav => Some("CNAV"), Cnv1 => Some("CNV1"), Cnv2 => Some("CNV2"), Cnv3 => Some("CNV3"),
             Inav => Some("INAV"), Fnav => Some("FNAV"), D1 => Some("D1"), D2 => Some("D2"), L1nv => Some("L1NV") });
         let beidou = b.system == System::Beidou;

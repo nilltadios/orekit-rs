@@ -104,7 +104,7 @@ public final class RustIonosphere {
         public Maps(RustContext context, RustReading how, byte[]... files) throws IOException {
             try { handle = (MemorySegment) IONEX_NEW.invokeExact(); } catch (Throwable t) { throw wrap(t); }
             try (Arena arena = Arena.ofConfined()) {
-                for (int i = 0; i < files.length; i++) line((long) IONEX_ADD.invokeExact(context.handle, handle, arena.allocateFrom(JAVA_BYTE, files[i]), (long) files[i].length, RustReading.handle(how)), "file " + (i + 1));
+                for (int i = 0; i < files.length; i++) if ((long) IONEX_ADD.invokeExact(context.handle, handle, arena.allocateFrom(JAVA_BYTE, files[i]), (long) files[i].length, RustReading.handle(how)) != 0) throw new IOException("file " + (i + 1) + " is refused");
             } catch (IOException e) { close(); throw e; } catch (Throwable t) { throw wrap(t); }
         }
 

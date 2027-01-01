@@ -35,7 +35,7 @@ impl Observations {
     /// The same with the name and time scale of the dates of a system as a program defines them. If there is none for the system of the file, that of GPS is used, and named.
     pub fn write_with(&self, utc: &Utc, clock: Option<ReceiverClock>, scales: &dyn Fn(u8) -> Option<(String, ScaleOf)>) -> Result<String, Error> {
         let h = &self.header;
-        let (name, scale) = match scales(h.system) { Some((_, scale)) => ("   ".to_string(), scale), None => scales(b'G').ok_or_else(|| Error::told("no time scale"))? };
+        let (name, scale) = match scales(h.system) { Some((_, scale)) => ("   ".to_string(), scale), None => scales(b'G').ok_or_else(|| Error::unchecked("no time scale for GPS"))? };
         let scale = scale.file(utc);
         let dates = Dates { scale, clock: clock.filter(|_| !h.clock_applied) };
         let mut w = Writer::new(4000 + 17 * self.values.len() + 60 * self.epochs.len(), 60, &self.comments);

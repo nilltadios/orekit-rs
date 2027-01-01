@@ -36,7 +36,17 @@ public final class GnssParity {
     static void report(String what) {
         if (differ != 0 || compared == 0) failures++;
         System.out.printf("%s %s: %,d values, %,d differ%n", differ == 0 && compared > 0 ? "PASS" : "FAIL", what, compared, differ);
+        if (!RustErrors.COMPARED.isEmpty()) System.out.println("     " + RustErrors.compared());
         compared = differ = 0;
+    }
+
+    /** What Orekit refused the last file for. */
+    static Exception thrown;
+
+    /** Compares the errors of a file that both refuse. */
+    static void errors(String file) {
+        String difference = RustErrors.difference(thrown, ctx, "x", true);
+        if (difference != null) { differ++; System.out.println("     " + file + ": " + difference); }
     }
 
     /** The messages of a file as Orekit gives them, by satellite. */
@@ -178,13 +188,13 @@ public final class GnssParity {
         for (Path file : files) {
             String text = Files.readString(file), name = file.getFileName().toString(), why = null;
             Messages java = null;
-            try { java = java(text); } catch (RuntimeException e) { why = e.getMessage(); }
+            try { java = java(text); } catch (RuntimeException e) { thrown = e; why = e.getMessage(); }
             try (RustGnss rust = new RustGnss(ctx, text.getBytes(StandardCharsets.UTF_8))) {
                 compare(java == null ? new Messages(List.of(), List.of(), List.of()) : java, rust);
                 if (java == null) { System.out.println("     only Orekit refuses it: " + why); differ++; }
             } catch (IOException e) {
                 compared++;
-                if (java != null) { System.out.println("     " + e.getMessage()); differ++; }
+                if (java != null) { System.out.println("     " + e.getMessage()); differ++; } else errors(name);
             }
             if (java == null) { refused++; report(name + " refused by both"); continue; }
             accepted++;
@@ -271,13 +281,13 @@ public final class GnssParity {
                 String text = String.join(R.nextInt(3) == 0 ? "\r\n" : "\n", lines) + "\n";
                 Messages java = null;
                 String why = "";
-                try { java = java(text); } catch (RuntimeException e) { why = e.toString(); }
+                try { java = java(text); } catch (RuntimeException e) { thrown = e; why = e.toString(); }
                 try (RustGnss rust = new RustGnss(ctx, text.getBytes(StandardCharsets.UTF_8))) {
                     if (java == null) { only.merge("Rust only: " + file.getFileName() + " kind " + kind + " line " + at + " [" + lines.get(at) + "] " + why, 1, Integer::sum); compared++; differ++; }
                     else { accepted++; long before = differ; compare(java, rust); if (differ != before) only.merge("differs: " + file.getFileName() + " kind " + kind + " [" + line + "] -> [" + lines.get(at) + "]", 1, Integer::sum); }
                 } catch (IOException e) {
                     compared++;
-                    if (java == null) refused++;
+                    if (java == null) { refused++; errors(file.getFileName() + " line " + at + " [" + line + "] -> [" + (at < lines.size() ? lines.get(at) : "") + "]"); }
                     // deliberate differences
                     else if (!absurd(java)) { only.merge("Orekit only: " + file.getFileName() + " " + e.getMessage(), 1, Integer::sum); differ++; }
                 }
@@ -320,11 +330,11 @@ public final class GnssParity {
             }
             String text = String.join("\n", lines) + "\n";
             Messages java = null;
-            try { java = java(text); } catch (RuntimeException e) { refused++; }
+            try { java = java(text); } catch (RuntimeException e) { thrown = e; refused++; }
             try (RustGnss rust = new RustGnss(ctx, text.getBytes(StandardCharsets.UTF_8))) {
                 compare(java == null ? new Messages(List.of(), List.of(), List.of()) : java, rust);
                 if (java == null) differ++; else read++;
-            } catch (IOException e) { compared++; if (java != null) differ++; if (java != null) System.out.println("     " + file.getFileName() + ": " + e.getMessage()); }
+            } catch (IOException e) { compared++; if (java != null) differ++; if (java != null) System.out.println("     " + file.getFileName() + ": " + e.getMessage()); else errors(file.getFileName().toString()); }
         }
         report("files with other small numbers, " + read + " read and " + refused + " refused by both");
     }
@@ -337,12 +347,12 @@ public final class GnssParity {
             for (int n = 0; n < Math.min(lines.size(), 120); n++) for (boolean within : new boolean[] {false, true}) {
                 String text = String.join("\n", lines.subList(0, n)) + "\n" + (within ? lines.get(n).substring(0, R.nextInt(lines.get(n).length() + 1)) : "");
                 Messages java = null;
-                try { java = java(text); } catch (RuntimeException e) { }
+                try { java = java(text); } catch (RuntimeException e) { thrown = e; }
                 try (RustGnss rust = new RustGnss(ctx, text.getBytes(StandardCharsets.UTF_8))) {
                     compare(java == null ? new Messages(List.of(), List.of(), List.of()) : java, rust);
                     if (java == null) differ++;
                     read++;
-                } catch (IOException e) { refused++; compared++; if (java != null && !absurd(java)) { differ++; System.out.println("     Orekit only: " + file.getFileName() + " cut after line " + n + ": " + e.getMessage()); } }
+                } catch (IOException e) { refused++; compared++; if (java != null && !absurd(java)) { differ++; System.out.println("     Orekit only: " + file.getFileName() + " cut after line " + n + ": " + e.getMessage()); } if (java == null) errors(file.getFileName() + " cut after line " + n); }
             }
         }
         report("files cut after any line or within it, " + read + " read and " + refused + " refused by both");
@@ -400,8 +410,9 @@ public final class GnssParity {
                 for (int i = 0; i < lines.size() && round > 0; i++) if (!original.contains(lines.get(i))) damage += "[" + lines.get(i) + "]";
                 try {
                     java = almanacs(sem, text);
+                    thrown = null;
                     if (java.isEmpty()) java = null;
-                } catch (RuntimeException | IOException | java.text.ParseException e) { why = e.toString(); }
+                } catch (RuntimeException | IOException | java.text.ParseException e) { why = e.toString(); thrown = e; }
                 try (RustGnss rust = new RustGnss(ctx, sem ? RustGnss.Format.SEM : RustGnss.Format.YUMA, text, null)) {
                     accepted++;
                     if (java == null) { differ++; compared++; System.out.println("     only Orekit refuses " + name + ": " + why); continue; }
@@ -409,6 +420,7 @@ public final class GnssParity {
                     if (round == 0) orbits(new ArrayList<>(java), dates(java.getFirst().getDate(), 20, 2));
                 } catch (IOException e) {
                     refused++; compared++;
+                    if (java == null && thrown != null) errors(name + " " + damage);
                     // deliberate differences
                     if (java != null && !absurd(new Messages(new ArrayList<>(java), List.of(), List.of())) && !e.getMessage().contains("within an entry")) { differ++; System.out.println("     only Rust refuses " + name + ": " + e.getMessage() + " " + damage); }
                 }

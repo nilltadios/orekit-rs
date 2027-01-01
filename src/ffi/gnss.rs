@@ -1,4 +1,5 @@
 //! Navigation satellites.
+use super::gnss_files::explain;
 use super::Context;
 use crate::frames::Spin;
 use crate::gnss::{clocks, glonass, propagate, Broadcast, Messages, StateMessage, System};
@@ -24,13 +25,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_read(ctx: &Context, format: i32, text: *
     let rollover = if rollover == i32::MIN { last_day(ctx) } else { Some(rollover) };
     match match format { 0 => Messages::read_rinex(&text, utc, rollover, how), 1 => Messages::read_yuma(&text, rollover, how), _ => Messages::read_sem(&text, rollover, how) } {
         Ok(file) => Box::into_raw(Box::new(file)),
-        Err(e) => {
-            let reason = unsafe { slice::from_raw_parts_mut(reason, room) };
-            let n = e.len().min(room.saturating_sub(1));
-            reason[..n].copy_from_slice(&e.as_bytes()[..n]);
-            if let Some(end) = reason.get_mut(n) { *end = 0; }
-            std::ptr::null_mut()
-        }
+        Err(why) => { unsafe { explain(why, reason, room); } std::ptr::null_mut() }
     }
 }
 

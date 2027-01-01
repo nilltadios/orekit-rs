@@ -598,11 +598,15 @@ public final class DamagedFilesParity {
     static int orbex(String name, String text) { return text(name, text, StandardCharsets.UTF_8, OrbexParity::orekit, (file, how) -> RustOrbex.text(GnssFilesParity.ctx, file, how)); }
 
     /** Compares a reader whose whole result is given as text on both sides. */
-    static int text(String name, String text, java.nio.charset.Charset code, Function<byte[], String> orekit, Text rust) {
+    static int text(String name, String text, java.nio.charset.Charset code, Function<byte[], String> orekit, Text rust) { return text(name, text, code, "x", orekit, rust); }
+
+    /** The same for a file that has a name in the errors of Orekit. */
+    static int text(String name, String text, java.nio.charset.Charset code, String file, Function<byte[], String> orekit, Text rust) {
         byte[] bytes = text.getBytes(code);
         GnssFilesParity.context = name;
         String java = null, why = "";
-        try { java = orekit.apply(bytes); } catch (RuntimeException e) { why = String.valueOf(e.getMessage()); } catch (OutOfMemoryError e) {
+        RuntimeException thrown = null;
+        try { java = orekit.apply(bytes); } catch (RuntimeException e) { why = String.valueOf(e.getMessage()); thrown = e; } catch (OutOfMemoryError e) {
             // up to 8 GB for the codes of a .Z file, and 2 GB for summaries of arrays
             try (RustReading how = RustReading.likeOrekit()) {
                 try { rust.read(bytes, how); } catch (IOException refused) { GnssFilesParity.kept.merge("too much memory for Orekit", 1, Integer::sum); return 2; }
@@ -613,6 +617,7 @@ public final class DamagedFilesParity {
         }
         boolean strict = true;
         try { rust.read(bytes, null); } catch (IOException e) { strict = false; }
+        RustErrors.last(GnssFilesParity.ctx, file);
         try (RustReading how = RustReading.likeOrekit()) {
             String read = rust.read(bytes, how);
             if (java == null) { GnssFilesParity.fail("only Orekit refuses it: " + why); return 0; }
@@ -626,7 +631,7 @@ public final class DamagedFilesParity {
             return 1;
         } catch (IOException e) {
             GnssFilesParity.compared++;
-            if (java == null) { GnssFilesParity.refusal = why + "; " + e.getMessage(); return 0; }
+            if (java == null) { GnssFilesParity.refusal = why + "; " + e.getMessage(); GnssFilesParity.errors(thrown, file, false); return 0; }
             for (String s : GnssFilesParity.REFUSED) if (e.getMessage().contains(s)) { GnssFilesParity.kept.merge(s, 1, Integer::sum); return 2; }
             GnssFilesParity.fail("only Rust refuses it: " + e.getMessage());
             return 2;
@@ -638,7 +643,8 @@ public final class DamagedFilesParity {
         String why = "";
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         GnssFilesParity.context = name;
-        try { java = GnssParity.java(text); } catch (RuntimeException | IOException e) { why = e.toString(); }
+        Exception thrown = null;
+        try { java = GnssParity.java(text); } catch (RuntimeException | IOException e) { why = e.toString(); thrown = e; }
         boolean strict = true;
         try (RustGnss rust = new RustGnss(GnssFilesParity.ctx, bytes)) { } catch (IOException e) { strict = false; }
         try (RustReading how = RustReading.likeOrekit(); RustGnss rust = new RustGnss(GnssFilesParity.ctx, RustGnss.Format.RINEX, bytes, null, how)) {
@@ -651,7 +657,7 @@ public final class DamagedFilesParity {
             return 1;
         } catch (IOException e) {
             GnssFilesParity.compared++;
-            if (java == null) return 0;
+            if (java == null) { GnssFilesParity.errors(thrown, "x", false); return 0; }
             if (GnssParity.absurd(java)) { GnssFilesParity.kept.merge("a week or a time beyond all reason, or an orbit that is not closed", 1, Integer::sum); return 2; }
             GnssFilesParity.fail("only Rust refuses it: " + e.getMessage());
             return 2;
@@ -663,7 +669,8 @@ public final class DamagedFilesParity {
         String why = "";
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         GnssFilesParity.context = name;
-        try { java = GnssParity.almanacs(format == RustGnss.Format.SEM, bytes); } catch (RuntimeException | IOException | java.text.ParseException e) { why = e.toString(); }
+        Exception thrown = null;
+        try { java = GnssParity.almanacs(format == RustGnss.Format.SEM, bytes); } catch (RuntimeException | IOException | java.text.ParseException e) { why = e.toString(); thrown = e; }
         boolean strict = true;
         try (RustGnss rust = new RustGnss(GnssFilesParity.ctx, format, bytes, null)) { } catch (IOException e) { strict = false; }
         try (RustReading how = RustReading.likeOrekit(); RustGnss rust = new RustGnss(GnssFilesParity.ctx, format, bytes, null, how)) {
@@ -676,7 +683,7 @@ public final class DamagedFilesParity {
             return 1;
         } catch (IOException e) {
             GnssFilesParity.compared++;
-            if (java == null) return 0;
+            if (java == null) { GnssFilesParity.errors(thrown, "x", false); return 0; }
             boolean far = text.contains("Infinity") || Arrays.stream(text.split("[^0-9eE.]+")).anyMatch(w -> { try { return Double.parseDouble(w) > 1e12; } catch (NumberFormatException f) { return false; } });
             if (far || GnssParity.absurd(new GnssParity.Messages(new ArrayList<>(java), List.of(), List.of()))) { GnssFilesParity.kept.merge("a week or a time beyond all reason", 1, Integer::sum); return 2; }
             GnssFilesParity.fail("only Rust refuses it: " + e.getMessage());
