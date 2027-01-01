@@ -48,7 +48,7 @@ impl Forces<'_> {
                 Force::Air { atmosphere, ellipsoid, .. } => atmosphere.density(ground.earth, ellipsoid, date, ground.down().position(p), &ground.spin, &mut work.seasons).err(),
                 Force::Light(light) => missing(light.ephemeris, Body::Sun).or_else(|| {
                     let lost = force.acceleration(&satellite, &ground, &mut work.seasons).x.is_nan();
-                    if lost && force.ends_inside() { Some(inside()) } else if lost && force.fails(&satellite, &ground, &mut work.seasons) { Some(Hipparchus::ZeroNorm.into()) } else { None }
+                    if lost && force.ends_inside() { Some(inside()) } else if lost && force.fails(&satellite, &ground, &mut work.seasons) { Some(Hipparchus::CannotNormalizeAZeroNormVector.into()) } else { None }
                 }),
                 Force::Engine(_) => force.fails(&satellite, &ground, &mut work.seasons).then(crate::attitude::no_axes),
                 _ => None,

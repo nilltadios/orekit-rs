@@ -189,6 +189,14 @@ impl Seen<'_> {
     pub(super) fn body_at(&self, center: Center, date: Epoch, at: Moment) -> Vector3 {
         if let (World::Bodies(ephemeris), Node::Body(frame)) = (self.world, self.frame) { ephemeris.position_in(center, frame, at) } else { self.body(center, date) }
     }
+    /// Why there is no way from the frame of a body to that of the motion at a date, if the ephemeris is the reason.
+    #[cold]
+    pub(super) fn missing(&self, from: BodyFrame, date: Epoch) -> Option<Error> {
+        let at = Moment::new(date);
+        let ephemeris = match self.world { World::Bodies(ephemeris) => ephemeris, World::Tree(_, known, _) => known?.ephemeris };
+        let own = if let Node::Body(frame) = self.frame { Some(frame) } else { None };
+        std::iter::once(from).chain(own).find_map(|frame| ephemeris.fault_of(frame, at))
+    }
     /// Position, velocity and acceleration of a center in the frame of the motion.
     pub(super) fn state(&self, center: Center, date: Epoch, at: Moment) -> [Vector3; 3] {
         if let (World::Bodies(ephemeris), Node::Body(frame)) = (self.world, self.frame) { return ephemeris.state_in(center, frame, at); }

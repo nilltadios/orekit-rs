@@ -391,7 +391,10 @@ impl<'a, 'w> Motion<'a, 'w> {
             });
             Some(maneuvers::Firing::starting(date, forward, on))
         }).collect();
-        self.left_range |= self.watchers.iter().flatten().any(Watching::broken);
+        if let Some(why) = self.watchers.iter().flatten().find(|w| w.broken()).map(|w| w.why().cloned()) {
+            self.left_range = true;
+            if self.reason.is_none() { self.reason = why; }
+        }
         // Orekit gets the detectors ready again after that
         restart(&mut self.watchers);
     }
@@ -417,6 +420,8 @@ impl<'a, 'w> Motion<'a, 'w> {
     /// Notes which force has no answer at a state, if one has none.
     #[cold]
     fn blame(&mut self, date: Epoch, y: &State) {
+        if self.reason.is_some() { return; }
+        self.reason = self.free.and_then(|free| free.missing(date));
         if self.reason.is_some() { return; }
         if let Ok(y) = self.variables.to_cartesian(y, self.forces.mu) { self.reason = self.forces.fault(date, &y, &mut self.work); }
     }

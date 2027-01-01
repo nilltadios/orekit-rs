@@ -9,7 +9,7 @@ pub use shooting::{Arc, Patch, Shooting};
 use super::partials::{Along, EpochVariation};
 use super::{integrate, laws, third_body, Failure, Forces, Motion, Outcome, Parameter, State, Steps, Tangent, Variables, Work};
 use crate::attitude::Attitude;
-use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
+use crate::bodies::{BodyAxes, BodyFrame, Center, Ephemeris, Moment};
 use crate::ccsds::Motion as Turn;
 use crate::errors::{Error, Hipparchus, Orekit};
 use crate::events::Watching;
@@ -134,6 +134,16 @@ impl<'a> Free<'a> {
         if !self.seen.same(law) { return None; }
         let earth = self.others.more.map(|m| m.scene.earth).or_else(|| self.others.maneuvers.map(|m| m.earth))?;
         Some((*shape, earth))
+    }
+
+    /// Why one of the pulls has no value at a date, if the ephemeris is the reason.
+    #[cold]
+    pub(super) fn missing(&self, date: Epoch) -> Option<Error> {
+        self.pulls.iter().find_map(|pull| match *pull {
+            Pull::Restricted { .. } | Pull::InertialIn(_) => None,
+            Pull::Absolute { body, .. } | Pull::Relative { body, .. } | Pull::Third { body, .. } => self.seen.missing(BodyFrame::new(body, BodyAxes::Icrf), date),
+            Pull::Inertial(from) => self.seen.missing(from, date),
+        })
     }
 
     /// Why there is no attitude at a state, if there is none: axes that follow the orbit have no direction, for example in a motion straight away from the centre, and
