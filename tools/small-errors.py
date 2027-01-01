@@ -194,7 +194,8 @@ def make(folder, numbers):
     lib = re.sub(r"^//!.*\n", "", open("src/lib.rs").read(), flags=re.M)
     assert "pub mod clocks;" in lib
     open(f"{folder}/src/lib.rs", "w").write("#![allow(warnings)]\n" + lib.replace("pub mod clocks;", "pub mod changed;\npub mod clocks;", 1))
-    put(f"{folder}/tests/replay/main.rs", ("mod casters;\n", ""), ("    assert_eq!(bad, 0);", "    orekit_rs::changed::tell();\n    assert_eq!(bad, 0);"))
+    put(f"{folder}/tests/replay/main.rs", ("    assert_eq!(bad, 0);", "    orekit_rs::changed::tell();\n    assert_eq!(bad, 0);"))
+    put(f"{folder}/tests/replay/casters.rs", ("    assert!(wrong.is_empty(),", "    orekit_rs::changed::tell();\n    if std::env::var_os(\"CHANGED\").is_some() && !wrong.is_empty() { eprintln!(\"DIFFERS {}\", wrong[0]); std::process::exit(9); }\n    assert!(wrong.is_empty(),"))
     # the first difference is enough, and nothing comes after it that could crash
     put(f"{folder}/tests/replay/tape.rs",
         ("    fn differs(&mut self, what: String) {", "    fn differs(&mut self, what: String) {\n        if std::env::var_os(\"CHANGED\").is_some() && self.fingerprints.is_empty() { let _ = std::fs::remove_dir_all(&self.files); eprintln!(\"DIFFERS {what}\"); std::process::exit(9); }"),
@@ -243,14 +244,17 @@ def play(binary, tape, number, limit, folder="tests/tapes"):
     env = dict(os.environ, TAPES=os.path.abspath(folder), TAPE=tape, RUST_MIN_STACK="16777216", CHANGED=str(number))
     start = time.time()
     # an error may also make it run for ever, or take all memory
-    try: p = subprocess.run(["bash", "-c", 'ulimit -v 12000000; ulimit -c 0; exec nice -n 5 "$0" others --exact --nocapture', binary], env=env, capture_output=True, timeout=limit)
+    try: p = subprocess.run(["bash", "-c", 'ulimit -v 12000000; ulimit -c 0; exec nice -n 5 "$0" "$1" --exact --nocapture', binary, "casters::casters" if tape == CASTERS else "others"], env=env, capture_output=True, timeout=limit)
     except subprocess.TimeoutExpired: return "endless", time.time() - start, b""
     return {0: "missed", 9: "tape"}.get(p.returncode, "crash"), time.time() - start, p.stdout if p.returncode == 0 else p.stderr
+
+# the conversations with casters have a test of their own instead of a tape
+CASTERS = "casters"
 
 def attempt(wanted):
     """Tries these errors, batch after batch; while one batch is played the next is built."""
     commit = subprocess.run(["git", "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True).stdout.strip()
-    all_, found, tapes = errors(), results(), sorted(f[:-8] for f in os.listdir("tests/tapes") if f.endswith(".tape.gz"))
+    all_, found, tapes = errors(), results(), sorted(f[:-8] for f in os.listdir("tests/tapes") if f.endswith(".tape.gz")) + [CASTERS]
     batches = [wanted[k:k + BATCH] for k in range(0, len(wanted), BATCH)]
     def built(k):
         file, some, single = build(f"{FOLDER}/library", batches[k], "--test", "replay")
