@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 FOLDER, LIST, RESULTS = "target/small-errors", "tools/small-errors.jsonl", "tools/small-errors-results.txt"
 BATCH = 2000
+PART = f"{FOLDER}/part.txt"
 RANK = ["tape", "java", "both", "crash", "endless", "missed", "reach", "single"]
 
 def errors(): return [json.loads(l) for l in open(LIST)]
@@ -34,22 +35,23 @@ def sign(e): return hashlib.sha256(json.dumps(e[:4]).encode()).hexdigest()[:8]
 def results():
     """Result and commit of each error that has one; later lines count more than earlier ones."""
     found = {}
-    if os.path.exists(RESULTS):
-        for l in open(RESULTS):
+    for path in (RESULTS, PART):
+        if not os.path.exists(path): continue
+        for l in open(path):
             if l[0] == "#": continue
             commit, _, result, *ids = l.split()
             for i in ids: found[i] = (result, commit)
     return found
 
-def keep(found):
-    """Writes all results, sorted, so that few lines change."""
+def keep(found, to=RESULTS):
+    """Writes all results, sorted, so that few lines change. Those of a batch that still runs are in target/ only."""
     of, lines = {sign(e): e[0] for e in errors()}, collections.defaultdict(list)
     for i, (result, commit) in found.items():
         if i in of: lines[of[i], RANK.index(result), commit].append(i)
-    with open(RESULTS + ".new", "w") as f:
+    with open(to + ".new", "w") as f:
         f.write("# Results of tools/small-errors.py: commit, comparison, result, errors. See there.\n")
         for (c, r, commit), ids in sorted(lines.items()): f.write(f"{commit} {c} {RANK[r]} {' '.join(sorted(ids))}\n")
-    os.replace(RESULTS + ".new", RESULTS)
+    os.replace(to + ".new", to)
 
 def blank(text):
     """The text with comments, strings and characters blanked out, so that brackets can be counted."""
@@ -228,9 +230,10 @@ def attempt(wanted):
                 for n, result, tape, text in pool.map(one, some):
                     found[sign(all_[n])] = (result, commit); count[result] += 1
                     print(n, sign(all_[n]), all_[n][0], result, tape, text[:200].decode(errors="replace").split("\n")[0], file=log, flush=True)
-                    if sum(count.values()) % 100 == 0: keep(found)
+                    if sum(count.values()) % 100 == 0: keep(found, PART)
             for n in single: found[sign(all_[n])] = ("single", commit)
             keep(found); os.remove(binary)
+            if os.path.exists(PART): os.remove(PART)
             print(f"  {dict(count)}, {time.time() - start:.0f} s", flush=True)
 
 def main():
