@@ -244,7 +244,7 @@ impl Omm {
 }
 
 /// Year, number and piece of a launch, as in 1998-067A.
-pub(super) fn launch(id: &str) -> Outcome<(i32, i32, &str)> {
+pub fn launch(id: &str) -> Outcome<(i32, i32, &str)> {
     let parts = || {
         let (year, rest) = id.split_once('-')?;
         let (number, piece) = rest.split_at_checked(3)?;

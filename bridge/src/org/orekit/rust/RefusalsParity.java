@@ -85,6 +85,7 @@ public final class RefusalsParity {
         RefusedEarth.add(parts);
         RefusedTles.add(parts);
         RefusedEvents.add(parts);
+        RefusedMessages.add(parts);
         Set<String> wanted = Arrays.stream(args).skip(1).collect(Collectors.toSet());
         try (RustContext context = new RustContext(Setup.orekitData())) {
             long seed = Long.getLong("orekit.seed", 0);
