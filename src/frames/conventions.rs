@@ -191,3 +191,18 @@ fn varying_pole_1996(t: Dual, a: &[Dual; 14]) -> [Dual; 3] {
      Dual::polynomial(&Y_1996, t) + y + t2 * (cos1 * s(-0.00231) + cos_fd * s(-0.00014)),
      sin1 * s(-0.00264) + sin2 * s(-0.00006) + ((t * s(-0.07259) + sin1 * s(0.00074) + sin_fd * s(0.00006)) * t + Dual::constant(s(0.00385))) * t]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_pole_is_that_of_its_date_and_edition() {
+        let dates: Vec<Epoch> = (0..1000).map(|i| Epoch::J2000.shifted(1234.5 * i as f64)).collect();
+        for conventions in [Conventions::Iers1996, Conventions::Iers2003, Conventions::Iers2010] {
+            // another thread has kept nothing
+            let fresh: Vec<_> = dates.iter().map(|&date| std::thread::spawn(move || conventions.pole(date)).join().unwrap()).collect();
+            for _ in 0..2 { for (&date, fresh) in dates.iter().zip(&fresh) { for _ in 0..2 { assert_eq!(conventions.pole(date), *fresh); } } }
+        }
+    }
+}
