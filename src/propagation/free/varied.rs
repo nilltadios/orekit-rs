@@ -51,11 +51,11 @@ fn position_velocity<const N: usize>(t: &Transform, p: Triple<Gradient<N>>, v: T
 
 /// The mapper needs the ordinary attitude. EpochDerivativesEquations then asks for it again in
 /// NumericalGradientConverter, with different rounding and tolerance. Only the values decide both tests.
-pub(in crate::propagation) fn has_rates(shape: crate::ellipsoid::Ellipsoid, state: crate::attitude::State, spin: crate::frames::Spin) -> bool {
+pub(in crate::propagation) fn has_rates(shape: crate::ellipsoid::Ellipsoid, state: crate::attitude::State, spin: crate::frames::Spin) -> Result<(), crate::errors::Error> {
     use crate::attitude::{Motion, Target, facing};
     use crate::coordinates::{FieldPlace, FieldTurn};
     use crate::lof::Number;
-    if Target::Centre(shape).state(state, spin).and_then(|at| facing(state, at)).ok().is_none() { return false; }
+    facing(state, Target::Centre(shape).state(state, spin)?)?;
 
     let satellite = FieldPlace::<Gradient<0>>::fixed([state.position, state.velocity, state.acceleration]);
     let turn = FieldTurn::fixed(&Motion::uniform(spin.rotation, spin.rate));
@@ -82,5 +82,5 @@ pub(in crate::propagation) fn has_rates(shape: crate::ellipsoid::Ellipsoid, stat
     let jerk = Triple::sum([p.dot(v) * -3.0 / p.norm_sq(), -(a.norm() / p.norm())], [a, v]);
     let normal = sight.cross(FieldPlace { position: v, velocity: a, acceleration: jerk }).normalized();
     let axes = [Vector3::PLUS_K, Vector3::PLUS_J].map(|axis| FieldPlace::new(Triple::fixed(axis), Triple::ZERO));
-    FieldTurn::aligning([sight.normalized(), normal], axes, 1.0e-6).is_ok()
+    FieldTurn::aligning([sight.normalized(), normal], axes, 1.0e-6).map(drop)
 }

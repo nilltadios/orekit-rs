@@ -317,6 +317,8 @@ impl<'a> View<'a> {
 
     /// Ends the search if a value is not a number: Orekit finds no direction to a body in the origin. It goes on with a satellite whose position is not a number.
     pub fn known(&self, g: f64) -> f64 { if g.is_nan() && !self.at.p.x.is_nan() { self.fails(Hipparchus::ZeroNorm) } else { g } }
+    /// The same for a function that makes directions one long.
+    pub fn directed(&self, g: f64) -> f64 { if g.is_nan() && !self.at.p.x.is_nan() { self.fails(Hipparchus::CannotNormalizeAZeroNormVector) } else { g } }
 
     /// Position of the satellite in its own frame, as Orekit gives it without the velocity.
     pub fn here(&self) -> Vector3 { self.alone.unwrap_or(self.at.p) }

@@ -191,7 +191,7 @@ impl Measure {
                 if sun.norm() == 0.0 { return s.fails(Hipparchus::CannotNormalizeAZeroNormVector); }
                 let sun = sun.normalize();
                 let along = p.dot(sun);
-                s.known(if along >= 0.0 { p.norm() / radius } else { (p - sun.scale(along)).norm() / radius - 1.0 })
+                s.directed(if along >= 0.0 { p.norm() / radius } else { (p - sun.scale(along)).norm() / radius - 1.0 })
             }
             Self::Beta { sun, frame, limit } => {
                 let (p, v) = s.position_velocity(*frame);
@@ -207,7 +207,7 @@ impl Measure {
                 let beta = atan2(q.dot(y), q.dot(x));
                 let (low, high) = (-PI - beta, PI - beta);
                 // a motion straight up or down has no plane
-                s.known(if beta < low { low } else if beta < high { beta } else { high })
+                s.directed(if beta < low { low } else if beta < high { beta } else { high })
             }
             Self::Separation { beacon, observer, angle } => {
                 let (b, o) = (s.object(beacon, Frame::Own), s.object(observer, Frame::Own));

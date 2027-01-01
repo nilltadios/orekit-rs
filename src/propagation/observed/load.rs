@@ -1,5 +1,5 @@
 //! Numbers that are integrated beside a motion (`SecondaryODE`). They follow its steps, whose size they do not decide, but they may change how it moves.
-use crate::errors::{Error, Orekit};
+use crate::errors::Error;
 use super::{accompany, first, Flow, Host, Jump, Pace, Shown, Silent, Turned};
 use crate::propagation::{Action, Event, Failure, Occurrence, Outcome, Problem, State, Step};
 use crate::propagator::{self, StepHandler, Watch};

@@ -86,12 +86,17 @@ public final class RustErrors {
         if (!(message instanceof Enum<?>) && java instanceof org.orekit.errors.OrekitException && String.valueOf(java.getMessage()).matches("invalid entry .*|unexpected EOF|Unexpected end of ZLIB input stream")) return new Error(OURS, java.getMessage());
         // one that Orekit wraps without a message of its own
         if (!(message instanceof Enum<?>) && java.getCause() instanceof org.orekit.errors.LocalizedException) return of(java.getCause());
+        // what a comparison that gives Orekit no data has to do without
+        if (withoutUtc && message == OrekitMessages.NO_IERS_UTC_TAI_HISTORY_DATA_LOADED) return new Error(OURS, java.getMessage());
         // what the XML parser of Java says is none of Orekit's messages
         if (!(message instanceof Enum<?> m) || java.getCause() instanceof org.xml.sax.SAXException) return null;
         // Orekit wraps some of those of the comparison
         boolean ours = Stream.iterate(java, Objects::nonNull, Throwable::getCause).anyMatch(e -> e.getStackTrace().length > 0 && e.getStackTrace()[0].getClassName().startsWith("org.orekit.rust."));
         return new Error(List.of("INTERNAL_ERROR", "SIMPLE_MESSAGE").contains(m.name()) && ours ? OURS : m.name(), java.getMessage());
     }
+
+    /** Whether the comparison has no leap seconds for Orekit, so that what Orekit says where it needs them is not compared. */
+    static volatile boolean withoutUtc;
 
     /** With -Dtraces each error of Java shows where it comes from. */
     private static final boolean TRACES = Boolean.getBoolean("traces");
@@ -110,7 +115,7 @@ public final class RustErrors {
     /** The same for errors that were taken before. {@code want} is null for an exception without a message of Orekit, {@code java}. */
     static String difference(Error want, Object java, Error got, boolean strict) {
         if (got == null) return "Rust fails without an error\n    Orekit " + (want == null ? java : want);
-        boolean own = want != null && want.name.equals(OURS) || want == null && List.of("UNCHECKED", "REFUSED", "DAMAGED").contains(got.name);
+        boolean own = want != null && (want.name.equals(OURS) || dateless(want, got)) || want == null && List.of("UNCHECKED", "REFUSED", "DAMAGED").contains(got.name);
         boolean same = want != null && want.name.equals(got.name) && alike(want.text, got.text);
         if (!same && !own && !(strict && List.of("DAMAGED", "REFUSED").contains(got.name))) {
             String other = "other error" + "\n    Orekit " + (want == null ? java : want) + "\n    Rust   " + got;
@@ -119,6 +124,14 @@ public final class RustErrors {
         }
         COMPARED.merge(same ? want.name : "(" + got.name + ")", 1, Integer::sum);
         return null;
+    }
+
+    /**
+     * Whether Orekit has asked the forces at a date that is no number, as its integrators do for their first step where the forces at the start have no value, and fails there.
+     * The port says what had no value at the start.
+     */
+    private static boolean dateless(Error want, Error got) {
+        return want.name.equals("NO_DATA_GENERATED") && want.text.contains("NaN") && List.of("NAN_APPEARING_DURING_INTEGRATION", "REFUSED", "ZERO_NORM", "CANNOT_NORMALIZE_A_ZERO_NORM_VECTOR").contains(got.name);
     }
 
     /** The first of the differences of each kind, by the names of the errors. */

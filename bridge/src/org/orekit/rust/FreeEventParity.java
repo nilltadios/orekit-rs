@@ -208,6 +208,7 @@ public final class FreeEventParity {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 1600;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         if (args.length > 2) only = FreeForceParity.kinds(args[2], EventParity.common());
+        RustErrors.withoutUtc = true;
         ForceParity.compare((ctx, planets, field, gravity) -> {
             try (World w = new World()) {
                 AtomicInteger endless = new AtomicInteger();

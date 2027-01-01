@@ -98,9 +98,9 @@ impl Moves {
                 (tree.state(self.frame, to, at, place)[1], place)
             }
             2 => {
-                // Orekit cannot make a Cartesian orbit again that begins at the centre
+                // in the centre Orekit divides zero by zero, and looks in vain for the anomaly of an ellipse
                 let orbit = self.orbit.as_ref().map_err(Error::clone)?;
-                if orbit.variables == Variables::Cartesian && orbit.position == zero { return Err(Error::unchecked("an orbit that begins at the centre")); }
+                if orbit.variables == Variables::Cartesian && orbit.position == zero { return Err(crate::orbits::smooth::no_change(false)); }
                 let now = orbit.shifted(at.since(self.date))?;
                 (tree.orbit_velocity_at(orbit, self.date, self.frame, at, to)?, [now.position, now.velocity, now.acceleration()?])
             }

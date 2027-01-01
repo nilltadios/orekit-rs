@@ -354,8 +354,8 @@ impl Problem<49> for EpochVariation<'_, '_> {
         if let Some((shape, earth)) = self.centre {
             let satellite = crate::attitude::State { position: Vector3::new(y[0], y[1], y[2]), velocity: Vector3::new(y[3], y[4], y[5]), acceleration: Vector3::new(motion[3], motion[4], motion[5]) };
             let spin = self.motion.forces.to_earth_fixed(earth, self.motion.start.shifted(t), &mut self.motion.work);
-            if !super::free::has_rates(shape, satellite, spin) {
-                self.motion.leaves(no_direction());
+            if let Err(why) = super::free::has_rates(shape, satellite, spin) {
+                self.motion.leaves(why);
                 return [f64::NAN; 49];
             }
         }
