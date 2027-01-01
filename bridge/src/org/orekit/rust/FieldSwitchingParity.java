@@ -36,6 +36,12 @@ public final class FieldSwitchingParity {
     private static final int ROW = 13, TIMES = 8, LEGS = 2, WAYS = 4;
     private static final double MU = Constants.EIGEN5C_EARTH_MU;
     private static final Frame GCRF = FramesFactory.getGCRF();
+    /** Two events that are the same one can keep a propagation in one place for days (F351): after so many steps Orekit is stopped, and the port, which does the same, is not asked. The 273 of 400 others that reach their end take at most 136. */
+    private static final int STEPS = 2000;
+    private static final class Endless extends RuntimeException { }
+    /** -Dcase=42 -Dof="first derivative" compares only this case, with the numbers that it has among all. */
+    private static final int ONE = Integer.getInteger("case", -1);
+    private static final String ONLY = System.getProperty("of", "");
 
     private final EnvironmentCheck c = new EnvironmentCheck(616);
     private final SplittableRandom r = c.random;
@@ -85,7 +91,7 @@ public final class FieldSwitchingParity {
     private <T extends CalculusFieldElement<T>> double[] orekit(FieldKind<T> kind, int how, AttitudeProvider law, Frame frame, AbsoluteDate start, double[] place, double[] legs, double[] times) {
         double[] out = new double[LEGS * (TIMES + 1) * ROW * kind.size];
         Arrays.fill(out, Double.NaN);
-        int[] done = {0};
+        int[] done = {0}, steps = {0};
         try {
             Numbers<T> x = new Numbers<>(kind, place);
             FieldAbsoluteDate<T> date = new FieldAbsoluteDate<>(kind.field, start);
@@ -114,6 +120,7 @@ public final class FieldSwitchingParity {
                 int first = leg;
                 p.clearStepHandlers();
                 p.setStepHandler(step -> {
+                    if (++steps[0] > STEPS) throw new Endless();
                     AbsoluteDate a = step.getPreviousState().getDate().toAbsoluteDate(), b = step.getCurrentState().getDate().toAbsoluteDate();
                     for (int i = 0; i < TIMES; i++) {
                         AbsoluteDate at = start.shiftedBy(times[first * TIMES + i]);
@@ -160,9 +167,13 @@ public final class FieldSwitchingParity {
                         threshold, c.uniform(60, 900), after));
                     if (r.nextInt(4) > 0) now = next;
                 }
+                if (ONE >= 0 && (i != ONE || !kind.name.equals(ONLY))) continue;
                 MemorySegment given = arena.allocate(56L * changes.size(), 8);
                 for (int k = 0; k < changes.size(); k++) changes.get(k).write(given, k);
                 long[] code = RustFramedAttitudes.Law.following(laws.stream().map(Usable::rust).toList(), 0, true, List.of()).code();
+                double[] expected;
+                try { expected = orekit(kind, how, law(laws.stream().map(Usable::orekit).toList(), changes, atOnce, near), GCRF, near, place, legs, times); }
+                catch (Endless e) { met.merge("never ends", 1, Integer::sum); continue; }
                 int rc;
                 try {
                     rc = (int) RELAYED.invokeExact(tree.handle, world.ephemeris.handle, kind.code, arena.allocateFrom(JAVA_LONG, code), (long) code.length, RustFrameTree.GCRF, RustTles.epochs(arena, List.of(near)), MU, how,
@@ -170,7 +181,7 @@ public final class FieldSwitchingParity {
                         out.asSlice(8L * want.size() * LEGS * (TIMES + 1) * ROW * kind.size, 8L * LEGS * (TIMES + 1) * ROW * kind.size));
                 } catch (Throwable e) { throw RustTroposphere.wrap(e); }
                 if (rc != 0) c.expect("the laws are understood", false);
-                want.add(orekit(kind, how, law(laws.stream().map(Usable::orekit).toList(), changes, atOnce, near), GCRF, near, place, legs, times));
+                want.add(expected);
                 if (Boolean.getBoolean("names")) { int w = LEGS * (TIMES + 1) * ROW * kind.size, bad = 0, first = -1; for (int j = 0; j < w; j++) if (!MathParity.same(want.getLast()[j], out.getAtIndex(JAVA_DOUBLE, (long) (want.size() - 1) * w + j))) { if (bad++ == 0) first = j / (ROW * kind.size); }
                 System.out.println("NAME " + (bad > 0 ? "BAD row " + first + " " : "ok ") + kind.name + " " + (want.size() - 1) + " how " + how + " at once " + atOnce + " " + changes + " legs " + Arrays.toString(legs) + laws.stream().map(Usable::kind).toList()); }
             }
