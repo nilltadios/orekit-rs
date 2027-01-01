@@ -84,12 +84,54 @@ def functions(text):
         found.append((start, i, bool(re.search(r"\bconst\b", before)), m[1]))
     return found
 
+def smallest(text, old, new):
+    """Where the change is, without what is the same before and after it, and what it puts there; nothing if the text is not there once."""
+    if text.count(old) != 1: return None
+    at, a, b = text.find(old), 0, 0
+    while a < min(len(old), len(new)) and old[a] == new[a]: a += 1
+    while b < min(len(old), len(new)) - a and old[-1 - b] == new[-1 - b]: b += 1
+    return at + a, old[a:len(old) - b], new[a:len(new) - b]
+
+def constants(files, all_, numbers):
+    """Gives each changed constant a twin with the change, and puts a choice of both in all places that use it. Changes the texts in `files`; gives the numbers that this was possible for."""
+    done, twins = set(), collections.defaultdict(list)
+    for n in numbers:
+        path, old, new = all_[n][1:4]
+        text, where = files[path], smallest(files[path], old, new)
+        if not where: continue
+        at, was, now = where
+        for m in re.finditer(r"(?:pub(?:\([a-z: ]+\))? )?const (\w+): ", blank(text)):
+            depth, i = 0, m.end()
+            plain = blank(text[m.start():m.start() + 200000]); i -= m.start()
+            while i < len(plain) and not (plain[i] == ";" and depth == 0): depth += (plain[i] in "([{") - (plain[i] in ")]}"); i += 1
+            end = m.start() + i + 1
+            if m.end() < at and at + len(was) < end and not any(f[0] < m.start() < f[1] for f in functions(text)):
+                twins[path, m[1], m.start(), end].append((n, text[m.start():at] + now + text[at + len(was):end])); break
+    for (path, name, start, end), some in sorted(twins.items(), key=lambda x: (x[0][0], -x[0][2])):
+        item, use = files[path][start:end], re.compile(rf"(?<![\w.])((?:\w+::)*){name}\b(?!\s*[:(!])")
+        # where a constant makes another one, or is named in other files, the choice would not be everywhere
+        places = [m.start() for m in use.finditer(blank(files[path])) if not start <= m.start() < end]
+        bodies = functions(files[path])
+        if not places or not all(any(f[0] < p < f[1] and not f[2] for f in bodies) for p in places): continue
+        if item.startswith("pub") and any(re.search(rf"\b{name}\b", x) for q, x in files.items() if q != path): continue
+        text = files[path]
+        def choice(m):
+            if start <= m.start() < end: return m[0]
+            return "(*(" + "".join(f"if crate::changed::on({n}) {{ &{m[1]}{name}_{n} }} else " for n, _ in some) + f"{{ &{m[0]} }}))"
+        plain, out, last = blank(text), "", 0
+        for m in use.finditer(plain): out += text[last:m.start()] + choice(m); last = m.end()
+        files[path] = (out + text[last:]).replace(item, item + "".join(" " + re.sub(rf"const {name}:", f"const {name}_{n}:", twin, count=1) for n, twin in some), 1)
+        done |= {n for n, _ in some}
+    return done
+
 def changed(text, list_):
     """The text with a copy of a body for each (number, old, new); and the numbers that do not fit."""
     all_, by, left = functions(text), {}, []
     for number, old, new in list_:
-        at = text.find(old)
-        inside = [f for f in all_ if at >= 0 and text.count(old) == 1 and f[0] < at and at + len(old) < f[1]]
+        where = smallest(text, old, new)
+        if not where: left.append(number); continue
+        at, old, new = where
+        inside = [f for f in all_ if f[0] < at and at + len(old) < f[1]]
         if not inside: left.append(number); continue
         f = max(inside, key=lambda f: f[0])
         if f[2]: left.append(number); continue
@@ -139,11 +181,15 @@ def make(folder, numbers):
         shutil.rmtree(f"{folder}/{part}", ignore_errors=True)
         shutil.copytree(part, f"{folder}/{part}", ignore=shutil.ignore_patterns("tapes"))
     for f in ("Cargo.toml", "Cargo.lock"): shutil.copy(f, folder)
+    texts = {os.path.join(d, f): open(os.path.join(d, f)).read() for d, _, names in os.walk("src") for f in names if f.endswith(".rs")}
+    texts.update({all_[n][1]: open(all_[n][1]).read() for n in numbers})
     for n in numbers: files.setdefault(all_[n][1], []).append((n, all_[n][2], all_[n][3]))
     for path, list_ in files.items():
-        text, left = changed(open(path).read(), list_)
+        texts[path], left = changed(texts[path], list_)
         none += left
-        open(f"{folder}/{path}", "w").write(text)
+    fitted = constants(texts, all_, none)
+    none = [n for n in none if n not in fitted]
+    for path, text in texts.items(): open(f"{folder}/{path}", "w").write(text)
     open(f"{folder}/src/changed.rs", "w").write(MODULE)
     lib = re.sub(r"^//!.*\n", "", open("src/lib.rs").read(), flags=re.M)
     assert "pub mod clocks;" in lib
