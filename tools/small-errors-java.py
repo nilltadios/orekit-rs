@@ -26,7 +26,9 @@ def note(all_):
 def record(c, tape, arguments, quota, data, seed):
     """A large tape with fingerprints; whether the comparison finds all bits equal to Orekit's."""
     if os.path.exists(f"{LARGE}/{tape}.tape.gz"): return True
-    env = dict(os.environ, FINGERPRINTS="1", TAPE=tape, TAPE_TO=LARGE, TAPE_DATA=data, JAVA_OPTS="-Xmx3g" + (f" -Dorekit.seed={seed}" if seed else ""))
+    for a in [a for a in arguments if a.startswith("seed=")]: seed, arguments = a[5:], [x for x in arguments if x != a]
+    options, arguments = [a for a in arguments if a.startswith("-D")], [a for a in arguments if not a.startswith("-D")]
+    env = dict(os.environ, FINGERPRINTS="1", TAPE=tape, TAPE_TO=LARGE, TAPE_DATA=data, JAVA_OPTS="-Xmx3g" + (f" -Dorekit.seed={seed}" if seed else "") + "".join(" " + o for o in options))
     if quota != "-": env["QUOTA"] = quota
     try: p = subprocess.run(["tools/record.sh", c + "Parity", *arguments], env=env, capture_output=True, text=True, errors="replace", timeout=int(os.environ.get("LIMIT", 1200)))
     except subprocess.TimeoutExpired: print(f"  {tape}: takes too long", flush=True); return False
@@ -41,9 +43,9 @@ def cases():
     import change_all
     found = {}
     for e in change_all.errors():
-        text, only = e[4].split("|", 1)[0], e[5]
-        # the single case that the script names comes after the number of cases
-        found[S.sign(e)] = ([*(text.split(" ", 1) if text else []), *([only] if only else [])], e[4].split("|", 1)[1])
+        text, options = e[4].split("|", 1)
+        if e[5]: options = (options or "-Xmx2g") + " -Dcase=" + e[5]
+        found[S.sign(e)] = (text.split(), options)
     return found
 
 # these write into a folder that the recording of every comparison empties
@@ -58,7 +60,9 @@ def planned(seeds, names, left):
     if not seeds:
         known, some = cases(), collections.Counter()
         for n in sorted(left):
-            if all_[n][0] in names and S.sign(all_[n]) in known: some[all_[n][0], tuple(known[S.sign(all_[n])][0])] += 1
+            if all_[n][0] in names and S.sign(all_[n]) in known:
+                arguments, options = known[S.sign(all_[n])]
+                some[all_[n][0], (*arguments, *re.findall(r"-D\S+", options))] += 1
         for (c, arguments), _ in some.most_common(): jobs.append((c, f"{c}Parity-c{zlib.crc32(repr(arguments).encode()):08x}", list(arguments), os.environ.get("QUOTA", "4000000"), None))
     return jobs
 
