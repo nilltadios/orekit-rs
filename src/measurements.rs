@@ -190,10 +190,10 @@ impl<'a> Satellite<'a> {
         let a = self.whole_acceleration();
         (Vector3::combine([1.0, dt, 0.5 * dt * dt], [self.position, self.velocity, a]), Vector3::combine([1.0, dt], [self.velocity, a]))
     }
-    /// `None` where Orekit throws because it also moves the state there, though it takes the place from [`Satellite::straight`]. In a minute no orbit is too far for this.
+    /// `None` where Orekit throws because it also moves the state there, though it takes the place from [`Satellite::straight`]. In a minute no orbit is too far for this, but one that is no number always is.
     fn reaches(&self, date: Epoch) -> Option<()> {
         let dt = date.since(self.date);
-        if dt.abs() <= 60.0 { Some(()) } else { self.after(dt).map(|_| ()) }
+        if dt.abs() <= 60.0 && self.position.dot(self.velocity).is_finite() { Some(()) } else { self.after(dt).map(|_| ()) }
     }
     /// The date a state has after a shift to `date`, which goes through a rounded number of seconds.
     fn stamp(&self, date: Epoch) -> Epoch { self.date.shifted(date.since(self.date)) }

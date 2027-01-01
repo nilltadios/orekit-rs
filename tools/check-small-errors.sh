@@ -8351,7 +8351,7 @@ try NamedEstimation $m "Observation { quantity, clock: self.clock.changed(0, now
 # a clock that is ahead by years moves a satellite so far that its orbit cannot be followed
 CASES="120 63"
 m=src/measurements.rs
-try NamedEstimation $m "if dt.abs() <= 60.0 { Some(()) }" "if dt.abs() <= 1e99 { Some(()) }"
+try NamedEstimation $m "if dt.abs() <= 60.0 && " "if dt.abs() <= 1e99 && "
 # ambiguities that are parameters, and how they are fixed at integers
 unset CASES
 CASES="6000 12"
@@ -9531,6 +9531,8 @@ try SeveralEstimation src/math/matrix.rs "any(|d| d.abs() <= threshold) { return
 try Estimation src/estimation/unscented.rs "add(&mut difference, &numbers.noise);" "for (i, row) in difference.iter_mut().enumerate() { row[i] += 1.0; }"
 try Estimation src/estimation/unscented.rs "let mut told = None;" "let mut told = self.last.take();"
 # a corrected orbit that cannot be measured any more
+try Estimation src/measurements/partials.rs "satellite.reaches(dates[1])?;" ""
+try Estimation src/measurements.rs " && self.position.dot(self.velocity).is_finite() {" " {"
 try BuiltEstimation src/estimation/built.rs "corrected.ok_or(Unfit::Measurement(self.count - 1))?" "corrected.unwrap_or_else(|| vec![[f64::NAN; 6]; predicted.len()])"
 try Estimation src/estimation/filter.rs "places.attraction(k, &parameters))).ok_or(" "places.attraction(k, &parameters))).or_else(|| places.estimates(m, others, at)).ok_or("
 try Estimation src/estimation/unscented.rs "self.places.values(m, &values, &states).ok_or(" "self.places.values(m, &values, &states).or_else(|| Some(vec![[0.0; 6]; m.parts().len()])).ok_or("

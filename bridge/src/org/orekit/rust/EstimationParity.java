@@ -737,11 +737,12 @@ public final class EstimationParity {
                 // the first of these ends after a rejected orbit
                 if (degree == 0) for (int i = 67; i < 71; i++) cases.add(narrow(i, start, mu, earth));
                 // a value that is no number makes the orbit one that cannot be measured any more: an error at the same measurement
-                if (degree == 0) for (int i : new int[] {0, 1, 2, 3, 4, 7, 8, 9}) try {
-                    Case c = make(Seeds.random(900 + i), i, start, mu, earth, List.of(), 0);
+                if (degree == 0) for (int k = 0; k < 32; k++) try {
+                    int i = k % 8 + (k % 8 < 5 ? 0 : 2);
+                    Case c = make(Seeds.random(900 + k), i, start, mu, earth, List.of(), 0);
                     // Orekit sees it too, as the measurements are made of the same numbers
-                    c.rust.get(i % 3).value()[0] = Double.NaN;
-                    if (!Double.isNaN(c.measurements().get(i % 3).getObservedValue()[0])) throw new IllegalStateException("Orekit has another value");
+                    c.rust.get(k % 3).value()[0] = Double.NaN;
+                    if (!Double.isNaN(c.measurements().get(k % 3).getObservedValue()[0])) throw new IllegalStateException("Orekit has another value");
                     cases.add(c);
                 } catch (OrekitException e) { }
                 var results = IntStream.range(0, cases.size()).parallel().mapToObj(i -> {
