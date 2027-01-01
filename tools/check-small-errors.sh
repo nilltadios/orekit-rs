@@ -10113,7 +10113,7 @@ try Refusals src/bodies.rs "[tracks().find(|t| t.starts[0].0 == first)?.before(d
 try Refusals src/atmosphere/mod.rs "if sun.x.is_nan() { f64::NAN } else { harris_priester::density(ellipsoid, *exponent, sun, p) }" "harris_priester::density(ellipsoid, *exponent, sun, p)"
 try Refusals src/atmosphere/mod.rs "first.or_else(|| sun(ephemeris)).or_else(|| low(altitude(), 90000.0)).or(last)" "first.or(last).or_else(|| sun(ephemeris)).or_else(|| low(altitude(), 90000.0))"
 try Refusals src/tle/generation.rs "if self.satellite >= 340_000" "if self.satellite > 340_000"
-try Refusals src/tle/generation.rs "if given.a < 0.0 { return Err(not_closed(\"EquinoctialOrbit\")); }" "if !(given.a > 0.0) { return Err(not_closed(\"EquinoctialOrbit\")); }"
+try Refusals src/tle/generation.rs "if given.a < 0.0 { return Err(not_closed(\"EquinoctialOrbit\")); }" "if given.a < 0.0 { return Err(not_closed(\"CircularOrbit\")); }"
 try Refusals src/tle/elements.rs "Date::from_day_of_year(year, day)?" "Date::from_j2000_day(Date { year: year - 1, month: 12, day: 31 }.j2000_day() + day)"
 try Conversion src/analytical/partials/mod.rs "if a.value() > 0.0 { (es * es + ec * ec).sqrt() } else { (-(m2 / (a * mu))).plus(1.0).sqrt() }" "(es * es + ec * ec).sqrt()"
 # why mean elements have no rates, the order in which damaged files fail, and that of the Moon and the barycenter
@@ -10126,7 +10126,12 @@ try DamagedFiles src/gnss/hatanaka.rs "|| self.given > 0 && self.given < self.cu
 try DamagedFiles src/gnss/antenna.rs "if !self.counted { return Err(Error::unchecked(\"an antenna without frequencies\")); }" ""
 try DamagedFiles src/ionosphere/ionex.rs "how.error(i + 1, whole)" "how.error(i + 1, line)"
 try DamagedFiles src/orbex.rs "[second.into(), 0.into(), 86401.into()]" "[second.into(), 0.into(), 86400.into()]"
-try Conversion src/analytical/partials/eckstein_hechler.rs "if s2 < 1.0e-10" "if s2 < 1.0e-9"
+CASES="300 0 INTEGRATED_GLONASS" one 99 PropagatorMatrices src/propagator/kept.rs "near).ok_or_else(|| no_numbers(&self.names[0].0))" "near).ok_or_else(|| never_there(state.date))"
+CASES="400 0 NUMERICAL" one 254 PropagatorBuilder src/propagation/mod.rs "if g.is_nan() { self.left_range = true; self.blame_at(date, &y); }" "self.left_range |= g.is_nan();"
+CASES= one 146 ParametersEstimation src/propagation/faults.rs "(work.failed && y[..6].iter().all(|y| y.is_finite()))" "work.failed"
+CASES=400 one 243 FreeEvent src/propagation/faults.rs "Some(Hipparchus::CannotNormalizeAZeroNormVector.into())" "Some(Hipparchus::ZeroNorm.into())"
+CASES="3000 0 NUMERICAL" one 26 PropagatorEquations src/propagation/mod.rs "            if self.reason.is_none() { self.reason = why; }" "            let _ = why;"
+CASES="300 0 ECKSTEIN" try PropagatorMatrices src/analytical/partials/eckstein_hechler.rs "AlmostEquatorialOrbit, [i.to_degrees().into()]" "AlmostEquatorialOrbit, [i.into()]"
 try Refusals src/bodies.rs "Body::EarthMoon => &[Body::Moon, Body::EarthMoon]" "Body::EarthMoon => &[Body::EarthMoon, Body::Moon]"
 # errors of messages by the CCSDS and of units
 CASES=

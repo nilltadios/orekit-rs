@@ -79,7 +79,7 @@ impl Formula for Kept<'_> {
     /// As in Orekit, equations that came after the propagation have zeros as far as they begin inside or right at the end of the row, and there is no state if one begins beyond it.
     fn also(&self, state: &mut State, near: &mut Option<usize>) -> Result<(), Error> {
         if self.names.is_empty() { return Ok(()); }
-        let (count, both) = self.beside(state.date, near).ok_or_else(|| never_there(state.date))?;
+        let (count, both) = self.beside(state.date, near).ok_or_else(|| no_numbers(&self.names[0].0))?;
         let mut from = 0;
         for (name, dimension) in &self.names {
             if from > count { return Err(no_numbers(name)); }
