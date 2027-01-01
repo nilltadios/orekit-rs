@@ -9,6 +9,11 @@ cd "$(dirname "$0")/.."
 . tools/lock.sh
 # a full build needs 12 GB or more free (its peak was 11.3 GB with four jobs, the system not counted) and a quick one up to 5, so each runs alone; quick ones compile two parts of the library at once instead of four, which take the most memory
 lock build all; jobs=4; if [ "${OREKIT_RS_PROFILE:-}" = quick ]; then jobs=2; else export BUILD_GB="${BUILD_GB:-14}"; fi
+# without that much memory free, a full build would take it from all other programs: it does not begin, unless BUILD_GB says how much it may have
+if [ "${OREKIT_RS_PROFILE:-}" != quick ] && [ -r /proc/meminfo ] && [ "$BUILD_GB" = 14 ]; then
+  free=$(awk '/^MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)
+  if [ "$free" -lt 12 ]; then echo "a full build needs 12 GB of free memory, here are $free GB: use tools/quick.sh, or set BUILD_GB" >&2; exit 1; fi
+fi
 dir=target
 if [ -n "${OREKIT_RS_CPU:-}" ]; then export RUSTFLAGS="-C target-cpu=$OREKIT_RS_CPU ${OREKIT_RS_FLAGS:-}"; dir=target/$OREKIT_RS_CPU; fi
 capped cargo build --features bridge --profile "${OREKIT_RS_PROFILE:-release}" -j $jobs --target-dir "$dir" "$@"
