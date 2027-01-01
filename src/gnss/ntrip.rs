@@ -3,7 +3,7 @@
 //!
 //! ```no_run
 //! use orekit_rs::gnss::ntrip::{Client, Server, Service};
-//! # fn run(utc: orekit_rs::time::Utc) -> Result<(), orekit_rs::gnss::ntrip::Failure> {
+//! # fn run(utc: orekit_rs::time::Utc) -> Result<(), orekit_rs::errors::Error> {
 //! let mut client = Client::new(Server::new("caster.example"), utc, None);
 //! for stream in &client.source_table()?.streams { println!("{}", stream.mount); }
 //! client.observe(1019, None, |mount, message| println!("{mount}: {}", message.number));
@@ -17,6 +17,7 @@
 use super::frames::Frames;
 use super::rtcm::{self, Content};
 use crate::ephemeris::push_fixed;
+use crate::errors::{Error, Orekit};
 use crate::math::fast::{rint, to_degrees};
 use crate::time::Utc;
 use std::collections::BTreeMap;
@@ -28,33 +29,6 @@ mod http;
 pub mod table;
 use http::Trouble;
 pub use table::SourceTable;
-
-/// Why there is no source table, or no stream any more.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Failure {
-    /// The caster cannot be reached, or stops in the middle of an answer; what the system says.
-    Network(String),
-    /// It wants another name or password, or one at all.
-    Authentication,
-    /// It answers something else than the data, for instance that there is no such mount point.
-    Refused(Option<String>),
-    /// It sends another type of data; which one.
-    ContentType(Option<String>),
-    /// The source table does not say what the caster can do.
-    NoFlags,
-    /// This line of the source table cannot be read.
-    Table { line: usize, text: String },
-    /// The caster has no streams at all.
-    NoStreams,
-    /// This mount point has been started before.
-    Started(String),
-    /// The stream needs a position, see [`Client::set_fix`].
-    NoFix,
-    /// A message cannot be read.
-    Message(rtcm::Failure),
-    /// No thread can be started for it; what the system says.
-    Thread(String),
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Proxy { None, /** Name and port. */ Http(String, u16), /** Version 5, without a password. */ Socks(String, u16) }
@@ -75,14 +49,15 @@ impl Server {
     /// Orekit's usual port 2101 and ten seconds.
     pub fn new(host: &str) -> Self { Self { host: host.into(), port: 2101, timeout: Duration::from_secs(10), proxy: Proxy::None, credentials: None } }
 
-    pub fn source_table(&self) -> Result<SourceTable, Failure> {
-        let answer = self.get("", &[]).map_err(Trouble::failure)?.of_type("gnss/sourcetable")?;
-        let mut table = SourceTable { flags: answer.header("Ntrip-Flags").ok_or(Failure::NoFlags)?.to_string(), ..SourceTable::default() };
+    pub fn source_table(&self) -> Result<SourceTable, Error> {
+        let failed = |t: Trouble| t.failure(Orekit::CannotParseSourcetable, &self.host);
+        let answer = self.get("", &[]).map_err(failed)?.of_type("gnss/sourcetable", "caster", &self.host)?;
+        let mut table = SourceTable { flags: answer.header("Ntrip-Flags").ok_or_else(|| Error::new(Orekit::MissingHeader, [self.address().into(), "Ntrip-Flags".into()]))?.to_string(), ..SourceTable::default() };
         let (mut lines, mut bytes, mut n) = (BufReader::new(answer.body), Vec::new(), 0);
-        while lines.read_until(b'\n', &mut bytes).map_err(|e| Trouble::from(e).failure())? > 0 {
+        while lines.read_until(b'\n', &mut bytes).map_err(|e| failed(e.into()))? > 0 {
             for line in super::Lines(&String::from_utf8_lossy(&bytes)) {
                 n += 1;
-                if table.add(n, line)? { return Ok(table); }
+                if table.add(n, line, &self.address())? { return Ok(table); }
             }
             bytes.clear();
         }
@@ -109,10 +84,10 @@ pub enum Service { Rtcm, /** The state space representation of the IGS. */ Igs }
 
 impl Service {
     /// The number of a message without its frame, if it is one of those that can be read.
-    pub fn number(self, data: &[u8]) -> Result<i32, rtcm::Failure> { if self == Self::Igs { rtcm::igs_number(data) } else { rtcm::rtcm_number(data) } }
+    pub fn number(self, data: &[u8]) -> Result<i32, Error> { if self == Self::Igs { rtcm::igs_number(data) } else { rtcm::rtcm_number(data) } }
 
     /// Reads a message without its frame; `rollover` as in [`Content::rtcm`].
-    pub fn read(self, data: &[u8], utc: &Utc, rollover: Option<i32>) -> Result<Message, rtcm::Failure> {
+    pub fn read(self, data: &[u8], utc: &Utc, rollover: Option<i32>) -> Result<Message, Error> {
         let (number, content) = if self == Self::Igs { Content::igs(data)? } else { Content::rtcm(data, utc, rollover)? };
         Ok(Message { number, content })
     }
@@ -129,7 +104,7 @@ type Observer = Arc<dyn Fn(&str, &Message) + Send + Sync>;
 struct Board { observers: BTreeMap<i32, Vec<Observer>>, last: BTreeMap<i32, Arc<Message>> }
 
 #[derive(Default)]
-struct Condition { stop: bool, done: bool, failure: Option<Failure> }
+struct Condition { stop: bool, done: bool, failure: Option<Error> }
 
 /// What the thread of a stream shares with the client.
 struct Monitor { mount: String, board: Mutex<Board>, condition: Mutex<Condition>, change: Condvar }
@@ -175,13 +150,13 @@ struct Reader {
 }
 
 impl Reader {
-    fn run(&self) -> Result<(), Failure> {
+    fn run(&self) -> Result<(), Error> {
         // as in Orekit, messages for which nobody asked before the start are not read later either
         let wanted: Vec<i32> = locked(&self.monitor.board).observers.keys().copied().collect();
         let (mut tries, mut delay) = (0, self.retries.delay);
         while tries < self.retries.most {
             let ended = self.connected(&wanted, || (tries, delay) = (0, self.retries.delay));
-            match ended { Ok(true) => return Ok(()), Err(e) if !e.is_timeout() => return Err(e.failure()), _ => {} }
+            match ended { Ok(true) => return Ok(()), Err(e) if !e.is_timeout() => return Err(e.failure(Orekit::CannotParseGnssData, &self.server.host)), _ => {} }
             self.monitor.wait(Duration::from_millis(rint(delay * 1000.0) as u64), |c| c.stop);
             if self.monitor.is_stopped() { return Ok(()); }
             tries += 1;
@@ -192,9 +167,9 @@ impl Reader {
 
     /// Reads until the caster ends the stream, or, which gives true, somebody stops it.
     fn connected(&self, wanted: &[i32], mut alive: impl FnMut()) -> Result<bool, Trouble> {
-        let fix = self.fix.as_ref().map(|fix| locked(fix).clone().ok_or(Failure::NoFix)).transpose()?;
+        let fix = self.fix.as_ref().map(|fix| locked(fix).clone().ok_or_else(|| Error::new(Orekit::StreamRequiresNmeaFix, [self.monitor.mount.as_str().into()]))).transpose()?;
         let extra: Vec<_> = fix.iter().map(|fix| ("Ntrip-GGA", fix.as_str())).collect();
-        let mut body = self.server.get(&self.monitor.mount, &extra)?.of_type("gnss/data")?.body;
+        let mut body = self.server.get(&self.monitor.mount, &extra)?.of_type("gnss/data", &self.monitor.mount, &self.server.address())?.body;
         let (mut bytes, mut piece) = (Vec::new(), [0; 4096]);
         loop {
             let n = body.read(&mut piece)?;
@@ -203,15 +178,15 @@ impl Reader {
             if self.monitor.is_stopped() { return Ok(true); }
             bytes.extend_from_slice(&piece[..n]);
             let mut frames = Frames::new(&bytes);
-            for data in frames.by_ref() { self.take(data, wanted).map_err(Failure::Message)?; }
+            for data in frames.by_ref() { self.take(data, wanted)?; }
             let used = frames.used();
             bytes.drain(..used);
         }
     }
 
-    fn take(&self, data: &[u8], wanted: &[i32]) -> Result<(), rtcm::Failure> {
+    fn take(&self, data: &[u8], wanted: &[i32]) -> Result<(), Error> {
         if data.is_empty() && self.skip_empty { return Ok(()); }
-        let number = match self.service.number(data) { Err(rtcm::Failure::Unknown(_)) if self.skip_unknown => return Ok(()), number => number? };
+        let number = match self.service.number(data) { Err(e) if self.skip_unknown && e.is(Orekit::UnknownEncodedMessageNumber) => return Ok(()), number => number? };
         if wanted.contains(&0) || wanted.contains(&number) { self.monitor.tell(self.service.read(data, &self.utc, self.rollover)?); }
         Ok(())
     }
@@ -239,7 +214,7 @@ impl Client {
     }
 
     /// The source table, which is asked for only once.
-    pub fn source_table(&mut self) -> Result<&SourceTable, Failure> {
+    pub fn source_table(&mut self) -> Result<&SourceTable, Error> {
         let table = match self.table.take() { Some(table) => table, None => self.server.source_table()? };
         Ok(self.table.insert(table))
     }
@@ -258,10 +233,10 @@ impl Client {
     }
 
     /// Starts to read the stream of a mount point. If it is not to skip messages that are unknown here, the first of them ends it.
-    pub fn start(&mut self, mount: &str, service: Service, needs_fix: bool, skip_unknown: bool) -> Result<(), Failure> {
+    pub fn start(&mut self, mount: &str, service: Service, needs_fix: bool, skip_unknown: bool) -> Result<(), Error> {
         // Orekit has one thread for each stream of the table, and none is an error
-        if self.monitors.is_empty() && self.source_table()?.streams.is_empty() { return Err(Failure::NoStreams); }
-        if self.monitors.iter().any(|m| m.mount == mount) { return Err(Failure::Started(mount.to_string())); }
+        if self.monitors.is_empty() && self.source_table()?.streams.is_empty() { return Err(Error::unchecked("the caster has no streams")); }
+        if self.monitors.iter().any(|m| m.mount == mount) { return Err(Error::new(Orekit::MounpointAlreadyConnected, [mount.into()])); }
         let monitor = Arc::new(Monitor { mount: mount.to_string(), board: Mutex::default(), condition: Mutex::default(), change: Condvar::new() });
         for (number, of, observer) in &self.observers { if of.as_deref().is_none_or(|of| of == mount) { monitor.observe(*number, observer.clone()); } }
         let reader = Reader { server: self.server.clone(), retries: self.retries, service, utc: self.utc.clone(), rollover: self.rollover, fix: needs_fix.then(|| self.fix.clone()), skip_unknown,
@@ -270,17 +245,17 @@ impl Client {
         std::thread::Builder::new().name(format!("ntrip {mount}")).spawn(move || {
             let failure = reader.run().err();
             reader.monitor.change(|c| (c.done, c.failure) = (true, failure));
-        }).map(drop).map_err(|e| Failure::Thread(e.to_string()))
+        }).map(drop).map_err(|e| Error::refused(format!("no thread for a stream: {e}")))
     }
 
     /// The failure of a stream that ended with one, if there is any.
-    pub fn check(&self) -> Result<(), Failure> { self.monitors.iter().find_map(|m| locked(&m.condition).failure.clone()).map_or(Ok(()), Err) }
+    pub fn check(&self) -> Result<(), Error> { self.monitors.iter().find_map(|m| locked(&m.condition).failure.clone()).map_or(Ok(()), Err) }
 
     /// Whether a stream still runs.
     pub fn is_running(&self) -> bool { self.monitors.iter().any(|m| !locked(&m.condition).done) }
 
     /// Ends all streams and waits for them, at most so long: one that waits for its caster ends when something comes. Gives the failure of a stream, if there is any.
-    pub fn stop(&mut self, time: Duration) -> Result<(), Failure> {
+    pub fn stop(&mut self, time: Duration) -> Result<(), Error> {
         for m in &self.monitors { m.change(|c| c.stop = true); }
         let end = Instant::now() + time;
         for m in &self.monitors { m.wait(end.saturating_duration_since(Instant::now()), |c| c.done); }

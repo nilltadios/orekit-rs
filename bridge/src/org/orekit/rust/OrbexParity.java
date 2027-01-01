@@ -80,7 +80,8 @@ public final class OrbexParity {
                 for (int i = 0; i <= n; i++) {
                     byte[] file = i == 0 ? original : i == 1 ? exponent(original) : i == 3 ? new String(original, StandardCharsets.UTF_8).replaceFirst("(\n LIST_OF_REC_TYPES +)[A-Z][^\n]*", "$1").getBytes(StandardCharsets.UTF_8) : i % 2 == 0 ? changed(r, original) : EphemerisFileParity.damaged(original, r, 400);
                     String java = null, rust = null, why = "";
-                    try { java = orekit(file); } catch (RuntimeException e) { }
+                    Exception thrown = null;
+                    try { java = orekit(file); } catch (RuntimeException e) { thrown = e; }
                     try { rust = RustOrbex.text(ctx, file); } catch (IOException e) { why = e.getMessage(); }
                     String reason = why;
                     boolean stricter = STRICTER.stream().anyMatch(reason::contains);
@@ -92,7 +93,12 @@ public final class OrbexParity {
                     else if (java != null && reason.contains("unknown unit")) stricter = reason.matches("(?s).*\\d{10}.*");
                     else if (i == 0) stricter = false;
                     outcomes.merge(java == null ? rust == null ? "refused by both" : "refused by Orekit only" : rust == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
-                    if (java == null && rust == null || java != null && rust == null && stricter) continue;
+                    if (java == null && rust == null) {
+                        String difference = RustErrors.difference(thrown, ctx, "file", true);
+                        if (difference != null && bad++ < 3) System.out.println("  " + path.getFileName() + " " + i + ": " + difference);
+                        continue;
+                    }
+                    if (java != null && rust == null && stricter) continue;
                     String[] a = String.valueOf(java).split("[|\n]", -1), b = String.valueOf(rust).split("[|\n]", -1);
                     values += a.length;
                     if (java != null && java.equals(rust)) continue;
@@ -104,6 +110,7 @@ public final class OrbexParity {
                 System.out.printf("%-4s %s: %s, %,d values, %d files differ%n", bad == 0 ? "PASS" : "FAIL", path.getFileName(), outcomes, values, bad);
             }
         }
+        System.out.println(RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

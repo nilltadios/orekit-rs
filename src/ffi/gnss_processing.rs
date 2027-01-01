@@ -10,6 +10,7 @@ use crate::gnss::{ObsType, SatId};
 use crate::ground::Station;
 use crate::math::Vector3;
 use crate::time::Epoch;
+use super::errors::keep;
 use super::slice;
 
 fn method(id: i32, least: f64) -> Method { match id { 0 => Method::Lambda, 1 => Method::ModifiedLambda, _ => Method::Bootstrapping(least) } }
@@ -133,7 +134,7 @@ pub unsafe extern "C" fn orekit_rs_dop(radius: f64, flattening: f64, place: &[f6
     let none = Dop { satellites: f64::NAN, geometric: f64::NAN, position: f64::NAN, horizontal: f64::NAN, vertical: f64::NAN, time: f64::NAN };
     for (i, o) in out.iter_mut().enumerate() {
         let seen: Vec<Vector3> = positions[i * satellites..(i + 1) * satellites].iter().map(|&p| station.local(p)).collect();
-        *o = Dop::new(&seen, |azimuth| mask.as_ref().map_or(lowest, |m| m.elevation(azimuth))).unwrap_or(none);
+        *o = Dop::new(&seen, |azimuth| mask.as_ref().map_or(lowest, |m| m.elevation(azimuth))).unwrap_or_else(|e| { keep(e); none });
     }
     0
 }

@@ -1,5 +1,5 @@
 //! Precise GNSS orbits and clocks from SP3 files (versions a to d).
-use crate::ephemeris::window;
+use crate::ephemeris::{enough, missed, window};
 use crate::errors::{Error, Orekit, Part};
 use crate::gnss::{header::{as_java, plain}, scanned, scanned_integer, Lines};
 use crate::math::fast::rint;
@@ -160,21 +160,23 @@ impl Sp3 {
         self.satellites.iter().position(|s| s.id == id)
     }
 
-    /// Interpolates with the `samples` nearest points (Orekit uses 7 by default). None outside the data, in a gap, or
+    /// Interpolates with the `samples` nearest points (Orekit uses 7 by default). An error outside the data, in a gap, or
     /// where a stretch has too few points.
-    pub fn state(&self, satellite: usize, date: Epoch, samples: usize) -> Option<Sp3State> {
-        let s = self.satellites.get(satellite)?;
-        if samples == 0 || samples > MAX_SAMPLES { return None; }
-        let points = s.segments.iter().rev().map(|r| &s.samples[r.clone()]).find(|p| p[0].date <= date)?;
-        let points = window(points, samples, date, |p| p.date)?;
+    pub fn state(&self, satellite: usize, date: Epoch, samples: usize) -> Result<Sp3State, Error> {
+        let s = self.satellites.get(satellite).ok_or_else(|| Error::unchecked("no such satellite"))?;
+        let Some(first) = s.segments.first() else { return Err(Orekit::NotEnoughPropagators.into()) };
+        let all = &s.samples[s.segments.iter().rev().find(|r| s.samples[r.start].date <= date).unwrap_or(first).clone()];
+        enough(all.len(), samples as i64)?;
+        if samples > MAX_SAMPLES { return Err(Error::refused(format!("interpolation through {samples} points is not supported"))); }
+        let points = window(all, samples, date, |p| p.date).ok_or_else(|| missed(all, samples, date, |p| p.date))?;
         #[cfg(target_arch = "x86_64")]
         if crate::math::lanes::has_avx2() {
             #[target_feature(enable = "avx2")]
             fn avx2(points: &[Sample], date: Epoch, rates: bool) -> Sp3State { interpolate(points, date, rates) }
             // SAFETY: AVX2 was detected
-            return Some(unsafe { avx2(points, date, self.has_velocity) });
+            return Ok(unsafe { avx2(points, date, self.has_velocity) });
         }
-        Some(interpolate(points, date, self.has_velocity))
+        Ok(interpolate(points, date, self.has_velocity))
     }
 }
 

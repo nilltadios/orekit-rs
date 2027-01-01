@@ -1,17 +1,19 @@
 //! The little of HTTP that casters need: one GET for each connection, with the answers understood as Java's `HttpURLConnection` does.
-use super::{Failure, Proxy, Server};
+use super::{Proxy, Server};
+use crate::errors::{Error, Orekit};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 
 /// The network gives up, or the caster says something that ends the request.
-pub(super) enum Trouble { Network(io::Error), Failure(Failure) }
+pub(super) enum Trouble { Network(io::Error), Failure(Error) }
 
 impl From<io::Error> for Trouble { fn from(e: io::Error) -> Self { Self::Network(e) } }
-impl From<Failure> for Trouble { fn from(f: Failure) -> Self { Self::Failure(f) } }
+impl From<Error> for Trouble { fn from(f: Error) -> Self { Self::Failure(f) } }
 
 impl Trouble {
     pub fn is_timeout(&self) -> bool { matches!(self, Self::Network(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)) }
-    pub fn failure(self) -> Failure { match self { Self::Network(e) => Failure::Network(e.to_string()), Self::Failure(f) => f } }
+    /// The error for what was asked for: `CANNOT_PARSE_SOURCETABLE` or `CANNOT_PARSE_GNSS_DATA`. What the system says about the network is a part that the message does not show.
+    pub fn failure(self, message: Orekit, host: &str) -> Error { match self { Self::Network(e) => Error::new(message, [host.into(), e.to_string().into()]), Self::Failure(f) => f } }
 }
 
 fn cut_off() -> io::Error { io::Error::new(io::ErrorKind::UnexpectedEof, "the answer ends too early") }
@@ -66,14 +68,15 @@ impl Answer {
     /// The last one counts.
     pub fn header(&self, name: &str) -> Option<&str> { self.headers.iter().rev().find(|h| h.0.eq_ignore_ascii_case(name)).map(|h| h.1.as_str()) }
 
-    /// Refuses all but the wanted kind of data.
-    pub fn of_type(self, wanted: &str) -> Result<Self, Failure> {
+    /// Refuses all but the wanted kind of data. `asked` is who may want a password, and `host` the caster.
+    pub fn of_type(self, wanted: &str, asked: &str, host: &str) -> Result<Self, Error> {
+        let text = |s: Option<&str>| s.unwrap_or("null").into();
         match self.code {
             Some(200) => {}
-            Some(401) => return Err(Failure::Authentication),
-            _ => return Err(Failure::Refused(self.reason)),
+            Some(401) => return Err(Error::new(Orekit::FailedAuthentication, [asked.into()])),
+            _ => return Err(Error::new(Orekit::ConnectionError, [host.into(), text(self.reason.as_deref())])),
         }
-        match self.header("Content-Type") { Some(t) if t == wanted => Ok(self), other => Err(Failure::ContentType(other.map(str::to_string))) }
+        match self.header("Content-Type") { Some(t) if t == wanted => Ok(self), other => Err(Error::new(Orekit::UnexpectedContentType, [text(other)])) }
     }
 }
 
@@ -87,9 +90,11 @@ impl Server {
         self.ask(mount, &[extra, &[("Authorization", secret.as_str())]].concat())
     }
 
+    /// The host as it is in addresses of the web.
+    pub(super) fn address(&self) -> String { if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() } }
+
     fn ask(&self, mount: &str, extra: &[(&str, &str)]) -> Result<Answer, Trouble> {
-        let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
-        let (place, path) = (format!("{host}:{}", self.port), format!("/{}", quoted(mount)));
+        let (place, path) = (format!("{}:{}", self.address(), self.port), format!("/{}", quoted(mount)));
         let target = if matches!(self.proxy, Proxy::Http(..)) { format!("http://{place}{path}") } else { path };
         let mut request = format!("GET {target} HTTP/1.1\r\n");
         let usual = [("Ntrip-Version", "Ntrip/2.0"), ("User-Agent", "NTRIP orekit/11.0"), ("Connection", "close"), ("Host", place.as_str()), ("Accept", "*/*")];

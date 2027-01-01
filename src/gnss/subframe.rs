@@ -2,19 +2,9 @@
 //!
 //! As in Orekit, the numbers have the sign their bits have in 32 bits (F115), and `cuc` and `cus` are too large by pi (F116).
 use super::almanac::PI;
-use super::rtcm::{Bits, Failure as End};
+use super::rtcm::Bits;
+use crate::errors::{Error, Orekit};
 use crate::math::fast::scalb;
-
-/// Why a subframe cannot be read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Failure {
-    /// Less than 300 bits.
-    End,
-    /// The parity of a word is wrong; its number from 1.
-    Parity(i32),
-    /// The preamble, the number of the subframe or that of its page is none.
-    Invalid(i32),
-}
 
 /// Times are in seconds and angles in radians.
 #[derive(Clone, Copy, Debug)]
@@ -70,10 +60,12 @@ impl Words {
 }
 
 impl SubFrame {
-    pub fn parse(data: &[u8]) -> Result<Self, Failure> {
+    /// An error for less than 300 bits, a wrong parity of a word, and for a preamble, a number of the subframe or one of its page that is none.
+    pub fn parse(data: &[u8]) -> Result<Self, Error> {
+        let invalid = |value: i32| Error::new(Orekit::InvalidGnssData, [value.into()]);
         let (mut b, mut words) = (Bits { data, at: 0 }, [0; 10]);
-        for w in &mut words { *w = b.int(30).map_err(|_: End| Failure::End)?; }
-        for i in 0..10 { if !parity(if i == 0 { 0 } else { words[i - 1] }, words[i]) { return Err(Failure::Parity(i as i32 + 1)); } }
+        for w in &mut words { *w = b.int(30)?; }
+        for i in 0..10 { if !parity(if i == 0 { 0 } else { words[i - 1] }, words[i]) { return Err(Error::new(Orekit::GnssParityError, [(i + 1).into()])); } }
         let w = Words(words);
         let (number, page) = (w.int(2, 8, 3), w.int(3, 22, 6));
         let content = match (number, page) {
@@ -130,10 +122,10 @@ impl SubFrame {
                 let health = |i: usize| if i == 0 { w.int(8, 6, 6) } else if i < 8 { w.int(9 + (i - 1) / 4, 24 - 6 * ((i - 1) as u32 % 4), 6) } else { 0 };
                 Content::Configuration { anti_spoofing: std::array::from_fn(mode), reserved: [health(0), w.int(10, 8, 4)], health: std::array::from_fn(|i| health(i + 1)) }
             }
-            (4, _) => return Err(Failure::Invalid(page)),
-            _ => return Err(Failure::Invalid(number)),
+            (4, _) => return Err(invalid(page)),
+            _ => return Err(invalid(number)),
         };
-        if w.int(1, 22, 8) != PREAMBLE { return Err(Failure::Invalid(w.int(1, 22, 8))); }
+        if w.int(1, 22, 8) != PREAMBLE { return Err(invalid(w.int(1, 22, 8))); }
         let (data, satellite) = if number > 3 { (w.int(3, 28, 2), page) } else { (0, 0) };
         Ok(Self { message: w.int(1, 8, 14), integrity: w.int(1, 7, 1), time_of_week: w.int(2, 13, 17) * 6, alert: w.int(2, 12, 1), anti_spoofing: w.int(2, 11, 1), number, data, satellite, content })
     }

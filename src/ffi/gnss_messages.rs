@@ -1,7 +1,8 @@
 //! Messages of receivers and correction services.
 use super::Context;
 use crate::gnss::frames::Frames;
-use crate::gnss::rtcm::{Content, Failure, Header};
+use super::errors::keep;
+use crate::gnss::rtcm::{Content, Header};
 use crate::gnss::{Broadcast, StateMessage};
 use crate::time::{Date, Scale};
 use super::slice;
@@ -57,8 +58,8 @@ pub(super) fn values(number: i32, content: &Content) -> Vec<f64> {
 }
 
 /// Reads a message of RTCM 3, or of the IGS if `igs` is not 0. `rollover` as in `orekit_rs_gnss_read`. Writes at most `room` values (see above) and
-/// returns how many there are; the orbit or state of an ephemeris goes to `broadcast` or `state`. Returns -1 if the message ends too early, -2 if
-/// its type is unknown, -3 for too many signals, and -4 if `rollover` is needed and missing.
+/// returns how many there are; the orbit or state of an ephemeris goes to `broadcast` or `state`. Returns -1 if it
+/// cannot be read, and keeps the error.
 /// # Safety
 /// `data` must point to `len` bytes, `out` have space for `room` values, and `broadcast` and `state` for one item each.
 #[unsafe(no_mangle)]
@@ -70,10 +71,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_message(ctx: &Context, igs: i32, data: *
     let rollover = if rollover == i32::MIN { last_day().map(Date::j2000_day) } else { Some(rollover) };
     let (number, content) = match if igs == 0 { Content::rtcm(data, utc, rollover) } else { Content::igs(data) } {
         Ok(read) => read,
-        Err(Failure::End) => return -1,
-        Err(Failure::Unknown(_)) => return -2,
-        Err(Failure::TooMany) => return -3,
-        Err(Failure::Week) => return -4,
+        Err(e) => { keep(e); return -1; }
     };
     match &content {
         Content::Ephemeris(e) => unsafe { broadcast.write(e.broadcast) },
@@ -104,17 +102,15 @@ pub unsafe extern "C" fn orekit_rs_gnss_frames(bytes: *const u8, len: usize, pla
 }
 
 /// Reads a subframe of GPS, of 300 bits. Writes all values in the order of `gnss::subframe`, at most 53, and returns how many there are. Returns -1 if
-/// there are too few bits, -1000 less the number of a word with a wrong parity, and -2000 less a value that is none.
+/// it cannot be read, and keeps the error.
 /// # Safety
 /// `data` must point to `len` bytes, and `out` have space for 53 values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_gps_subframe(data: *const u8, len: usize, out: *mut f64) -> i64 {
-    use crate::gnss::subframe::{Content, Failure, SubFrame};
+    use crate::gnss::subframe::{Content, SubFrame};
     let f = match SubFrame::parse(unsafe { slice::from_raw_parts(data, len) }) {
         Ok(f) => f,
-        Err(Failure::End) => return -1,
-        Err(Failure::Parity(word)) => return -1000 - word as i64,
-        Err(Failure::Invalid(value)) => return -2000 - value as i64,
+        Err(e) => { keep(e); return -1; }
     };
     let mut v = [f.message, f.integrity, f.time_of_week, f.alert, f.anti_spoofing, f.number, f.data, f.satellite].map(f64::from).to_vec();
     let ints = |v: &mut Vec<f64>, x: &[i32]| v.extend(x.iter().map(|&x| x as f64));

@@ -14,7 +14,7 @@ public final class DafParity {
     /** Reasons why only Rust refuses files. */
     static final List<String> STRICTER = List.of("unknown order of bytes", "wrong size", "wrong place", "wrong number", "addresses that are too large", "is missing");
 
-    static DAF read(byte[] file) { return new DAFParser().parse(new DataSource("file.bsp", () -> new ByteArrayInputStream(file))); }
+    static DAF read(byte[] file) { return new DAFParser().parse(new DataSource("x", () -> new ByteArrayInputStream(file))); }
 
     static byte[] written(DAF daf, boolean bigEndian) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -78,6 +78,7 @@ public final class DafParity {
             for (int k = r.nextInt(1, 4); k > 0; k--) copy[r.nextInt(3) == 0 ? r.nextInt(copy.length) : 1024 * r.nextInt(copy.length / 1024 < 4 ? 1 : 4) + r.nextInt(r.nextBoolean() ? 96 : 1024)] = (byte) (r.nextInt(3) == 0 ? r.nextInt(6) : r.nextInt(256));
             return compare("damaged " + i, r.nextInt(9) == 0 ? Arrays.copyOf(copy, r.nextInt(copy.length)) : copy, STRICTER);
         }));
+        System.out.println(RustErrors.compared());
         System.out.println(TimeFilesParity.failures == 0 ? "ALL BIT-IDENTICAL" : TimeFilesParity.failures + " PARTS DIFFER");
         System.exit(TimeFilesParity.failures == 0 ? 0 : 1);
     }

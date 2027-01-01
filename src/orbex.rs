@@ -335,10 +335,10 @@ mod tests {
 %END_ORBEX
 ";
 
-    fn read(text: &str) -> Outcome<Orbex> { Orbex::parse(text, &Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S\n")?) }
+    fn read(text: &str) -> Result<Orbex, String> { Orbex::parse(text, &Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S\n")?).map_err(|e| e.to_string()) }
 
     #[test]
-    fn values_get_their_units() -> Outcome {
+    fn values_get_their_units() -> Result<(), String> {
         let file = read(FILE)?;
         let s = &file.satellites[0];
         assert_eq!((s.orbit[0].position, s.orbit[0].velocity, s.clock[0].rate), ([-1500.0, 2000.0, 3000.0], Some([1.0, 2.0, 3.0]), None));

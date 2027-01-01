@@ -32,14 +32,27 @@ public final class Sp3Parity {
         return new SP3Parser(Constants.EIGEN5C_EARTH_MU, samples, f -> org.orekit.frames.FramesFactory.getGCRF()).parse(new DataSource("x.sp3", () -> new ByteArrayInputStream(text)));
     }
 
+    static RustContext context;
+    /** Why Orekit did not write the last file. */
+    static Exception unwritten;
+    /** Refused files of which the errors differ. */
+    static long others;
+
+    /** Both failed: compares the errors. */
+    static void error(String what, Exception java) {
+        String difference = RustErrors.difference(java, context, "x.sp3", true);
+        if (difference != null && others++ < 5) System.out.println("     " + what + ": " + difference);
+    }
+
     /** A file written by Orekit, or why it cannot be. */
     static String written(SP3 file) {
         StringBuilder out = new StringBuilder();
-        try { new SP3Writer(out, "x.sp3", DataContext.getDefault().getTimeScales()).write(file); } catch (Exception e) { return "refused"; }
+        unwritten = null;
+        try { new SP3Writer(out, "x.sp3", DataContext.getDefault().getTimeScales()).write(file); } catch (Exception e) { unwritten = e; return "refused"; }
         return out.toString();
     }
 
-    static String written(RustSp3 file) { try { return new String(file.write(), StandardCharsets.UTF_8); } catch (IOException e) { return "refused"; } }
+    static String written(RustSp3 file) { try { return new String(file.write(), StandardCharsets.UTF_8); } catch (IOException e) { if (unwritten != null) error("written", unwritten); return "refused"; } }
 
     /** A copy with other digits, flags, accuracies, bases and seconds, mostly one that can be read. */
     static String changed(SplittableRandom r, String text) {
@@ -95,11 +108,12 @@ public final class Sp3Parity {
             String copy = changed(r, text), java = null, rust = null, why = "";
             byte[] bytes = copy.getBytes(StandardCharsets.ISO_8859_1);
             SP3 exact = null;
-            try { exact = java(bytes, 1); java = written(exact); } catch (Exception e) { why = e.getMessage(); }
+            Exception thrown = null;
+            try { exact = java(bytes, 1); java = written(exact); } catch (Exception e) { why = e.getMessage(); thrown = e; }
             try (RustSp3 file = new RustSp3(ctx, bytes)) {
                 rust = written(file);
                 if (exact != null && !dates(exact, file, r)) rust = "other dates";
-            } catch (IOException e) { }
+            } catch (IOException e) { if (thrown != null) error("a copy of " + name, thrown); }
             // Orekit checks more when it reads
             if (java == null) { if (rust != null && !rust.equals("refused") && bad++ < 3) System.out.println("     only Orekit refuses to read a copy of " + name + ": " + why); continue; }
             files++;
@@ -187,12 +201,14 @@ public final class Sp3Parity {
             } catch (OrekitException | OrekitIllegalArgumentException | IOException e) { rust.forEach(RustSp3::close); continue; }
             SP3 a = null;
             // dates that come twice are only noticed when Orekit writes the file
-            try { a = SP3.splice(files); } catch (OrekitException | NullPointerException e) { }
+            Exception thrown = null;
+            try { a = SP3.splice(files); } catch (OrekitException | NullPointerException e) { thrown = e; }
+            unwritten = null;
             String want = a == null ? "refused" : written(a), got = "refused";
             try (RustSp3 b = RustSp3.splice(ctx, rust)) {
                 got = written(b);
                 if (a != null && got.equals(want) && !got.equals("refused")) states += states(r, a, b);
-            } catch (IOException e) { }
+            } catch (IOException e) { if (thrown != null || unwritten != null) error("joined " + name, thrown != null ? thrown : unwritten); }
             rust.forEach(RustSp3::close);
             if (!want.equals("refused")) good++;
             if (!want.equals(got) && bad++ < 3) System.out.println("     " + name + ": " + difference(want, got));
@@ -249,6 +265,30 @@ public final class Sp3Parity {
         return true;
     }
 
+    /** Copies with damage: what both refuse needs the same error, and what both read is compared as it is written. */
+    static void damaged(RustContext ctx, SplittableRandom r, Path folder, int copies) throws Exception {
+        List<byte[]> files = new ArrayList<>();
+        try (var all = Files.list(folder)) { for (Path file : all.filter(f -> f.toString().contains(".sp3")).sorted().toList()) files.add(bytes(file)); }
+        int both = 0, neither = 0;
+        Map<String, Integer> one = new TreeMap<>();
+        for (int i = 0; i < copies; i++) {
+            byte[] text = EphemerisFileParity.damaged(files.get(r.nextInt(files.size())), r, 100);
+            SP3 java = null;
+            Exception thrown = null;
+            try { java = java(text, 1); } catch (Exception e) { thrown = e; }
+            try (RustSp3 rust = new RustSp3(ctx, text)) {
+                if (java == null) { one.merge("only Orekit: " + String.valueOf(thrown.getMessage()).replaceAll("\\d+|(?s)[\n].*", "#"), 1, Integer::sum); continue; }
+                both++;
+                String want = written(java), got = written(rust);
+                if (!want.equals(got) && others++ < 5) System.out.println("     damaged " + i + ": " + difference(want, got));
+            } catch (IOException e) {
+                if (java == null) { neither++; error("damaged " + i, thrown); } else one.merge("only Rust: " + e.getMessage().replaceAll("\\d+|(?s)[:\n].*", "#"), 1, Integer::sum);
+            }
+        }
+        System.out.printf("%,d damaged files: %,d read by both, %,d refused by both%n", copies, both, neither);
+        one.forEach((why, n) -> System.out.println("     refused by " + why + ": " + n));
+    }
+
     static String difference(String java, String rust) {
         String[] a = java.split("\n", -1), b = rust.split("\n", -1);
         int k = 0;
@@ -262,6 +302,7 @@ public final class Sp3Parity {
         int copies = args.length > 0 ? Integer.parseInt(args[0]) : 100;
         SplittableRandom r = Seeds.random(3);
         try (RustContext ctx = new RustContext(data); Arena arena = Arena.ofConfined(); var list = Files.list(folder)) {
+            context = ctx;
             int n = Math.max(40, Math.min(3000, copies * 2 / 5));
             MemorySegment out = arena.allocate(88L * 3000, 8);
             for (Path file : list.filter(f -> f.toString().contains(".sp3")).sorted().toList()) {
@@ -269,7 +310,7 @@ public final class Sp3Parity {
                 SP3 java;
                 try { java = java(text, 7); } catch (Exception e) {
                     try (RustSp3 rust = new RustSp3(ctx, text)) { System.out.println("note " + file.getFileName() + ": only Orekit rejects it: " + e.getMessage()); }
-                    catch (IOException x) { }
+                    catch (IOException x) { error(file.getFileName().toString(), e); }
                     continue;
                 }
                 files++;
@@ -306,9 +347,9 @@ public final class Sp3Parity {
                 // one epoch more or less than there are
                 for (int more : new int[] {1, -1}) {
                     byte[] wrong = new String(text, StandardCharsets.ISO_8859_1).replaceFirst("(?<=\\.\\d{1,14}) +\\d+(?= +\\S)", String.format(" %7d", java.getHeader().getNumberOfEpochs() + more)).getBytes(StandardCharsets.ISO_8859_1);
-                    boolean read = false;
-                    try { java(wrong, 7); read = true; } catch (Exception e) { }
-                    try (RustSp3 rust = new RustSp3(ctx, wrong)) { if (!read) { bad++; System.out.println("     read with a wrong number of epochs"); } } catch (IOException e) { if (read) bad++; }
+                    Exception thrown = null;
+                    try { java(wrong, 7); } catch (Exception e) { thrown = e; }
+                    try (RustSp3 rust = new RustSp3(ctx, wrong)) { if (thrown != null) { bad++; System.out.println("     read with a wrong number of epochs"); } } catch (IOException e) { if (thrown == null) bad++; else error("another number of epochs", thrown); }
                     compared++;
                 }
                 String again = written(java);
@@ -326,6 +367,9 @@ public final class Sp3Parity {
             }
             if (joined(ctx, r, "gbm19500_truncated.sp3 with others", pairs) != 0) failures++;
             if (joins < 200) { System.out.println("FAIL only " + joins + " files joined"); failures++; }
+            damaged(ctx, r, folder, 20 * copies);
+            System.out.println((others == 0 ? "PASS " : "FAIL ") + RustErrors.compared());
+            if (others != 0) failures++;
             byte[] text = bytes(folder.resolve("gbm18432.sp3.Z"));
             double[] best = {1e18, 1e18, 1e18, 1e18};
             double sum = 0;

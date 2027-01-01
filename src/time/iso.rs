@@ -102,7 +102,7 @@ mod tests {
 
     #[test]
     fn forms_of_a_time() {
-        let time = |t: &str| DateTime::parse(&format!("2003-01-01T{t}")).map(|(d, z)| (d.hour, d.minute, d.second.seconds, d.second.attos, z));
+        let time = |t: &str| DateTime::parse(&format!("2003-01-01T{t}")).map(|(d, z)| (d.hour, d.minute, d.second.seconds, d.second.attos, z)).ok();
         assert_eq!(time("12:30:05.25"), Some((12, 30, 5, 250_000_000_000_000_000, 0)));
         assert_eq!(time("123005,25Z"), time("12:30:05.25"));
         assert_eq!(time("12:30-01:30"), Some((12, 30, 0, 0, -90)));

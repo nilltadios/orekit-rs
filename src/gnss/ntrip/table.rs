@@ -1,7 +1,7 @@
 //! What a caster offers: its source table.
 use super::super::Lines;
-use super::Failure;
 use crate::ephemeris::number;
+use crate::errors::{Error, Orekit};
 use crate::math::fast::to_radians;
 
 /// The records of a caster, in their order.
@@ -67,21 +67,30 @@ pub enum Constellation { Gps, Glonass, Galileo, Beidou, Qzss, Sbas, Irnss, /** N
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format { Rtcm2, Rtcm3, RtcmSapos, Cmr, CmrPlus, SaposAdv, Rtca, Raw, Rinex, Sp3, Binex }
 
-impl Authentication { fn of(s: &str) -> Option<Self> { Some(match s { "N" => Self::None, "B" => Self::Basic, "D" => Self::Digest, _ => return None }) } }
-impl Carrier { fn of(s: &str) -> Option<Self> { Some(match s.parse::<i32>().ok()? { 0 => Self::No, 1 => Self::L1, 2 => Self::L1L2, _ => return None }) } }
+fn unknown(message: Orekit, word: &str) -> Error { Error::new(message, [word.into()]) }
+
+impl Authentication {
+    fn of(s: &str) -> Result<Self, Error> { Ok(match s { "N" => Self::None, "B" => Self::Basic, "D" => Self::Digest, _ => return Err(unknown(Orekit::UnknownAuthenticationMethod, s)) }) }
+}
+impl Carrier {
+    fn of(s: &str) -> Result<Self, Error> { Ok(match s.parse::<i32>() { Ok(0) => Self::No, Ok(1) => Self::L1, Ok(2) => Self::L1L2, _ => return Err(unknown(Orekit::UnknownCarrierPhaseCode, s)) }) }
+}
 impl Constellation {
-    fn of(s: &str) -> Option<Self> {
-        Some(match s { "GPS" => Self::Gps, "GLO" => Self::Glonass, "GAL" => Self::Galileo, "BDS" => Self::Beidou, "QZS" => Self::Qzss, "SBAS" => Self::Sbas, "IRS" => Self::Irnss, "" => Self::None, _ => return None })
+    fn of(s: &str) -> Result<Self, Error> {
+        Ok(match s {
+            "GPS" => Self::Gps, "GLO" => Self::Glonass, "GAL" => Self::Galileo, "BDS" => Self::Beidou, "QZS" => Self::Qzss, "SBAS" => Self::Sbas, "IRS" => Self::Irnss, "" => Self::None,
+            _ => return Err(unknown(Orekit::UnknownNavigationSystem, s)),
+        })
     }
 }
 impl Format {
-    fn of(s: &str) -> Option<Self> {
+    fn of(s: &str) -> Result<Self, Error> {
         let version = |v: &str| s.strip_prefix(v).is_some_and(|rest| rest.bytes().all(|b| b == b'.' || b.is_ascii_digit()));
-        Some(match s {
+        Ok(match s {
             _ if version("RTCM 2") => Self::Rtcm2, _ if version("RTCM 3") => Self::Rtcm3, "RTCM SAPOS" => Self::RtcmSapos, "CMR" => Self::Cmr,
             // Orekit takes the plus sign for "one or more of these blanks", and so refuses tables with "CMR +" (finding F468)
             _ if s.strip_prefix("CMR").is_some_and(|rest| rest.bytes().all(|b| b == b' ')) => Self::CmrPlus, "SAPOS-AdV" => Self::SaposAdv,
-            "RTCA" => Self::Rtca, "RAW" => Self::Raw, "RINEX" => Self::Rinex, "SP3" => Self::Sp3, "BINEX" => Self::Binex, _ => return None,
+            "RTCA" => Self::Rtca, "RAW" => Self::Raw, "RINEX" => Self::Rinex, "SP3" => Self::Sp3, "BINEX" => Self::Binex, _ => return Err(unknown(Orekit::UnknownDataFormat, s)),
         })
     }
 }
@@ -109,65 +118,69 @@ impl Fields {
         }
         Self(fields)
     }
-    fn text(&self, i: usize) -> Option<String> { self.0.get(i).cloned() }
-    fn int(&self, i: usize) -> Option<i32> { self.0.get(i)?.parse().ok() }
-    fn flag(&self, i: usize) -> Option<bool> { Some(self.int(i)? != 0) }
-    fn angle(&self, i: usize) -> Option<f64> { number(self.0.get(i)?).map(to_radians) }
-    fn misc(&self) -> Option<String> { self.0.last().cloned() }
+    fn get(&self, i: usize) -> Result<&str, Error> { self.0.get(i).map(String::as_str).ok_or_else(|| Error::unchecked("a record of a source table with too few fields")) }
+    fn text(&self, i: usize) -> Result<String, Error> { self.get(i).map(String::from) }
+    fn int(&self, i: usize) -> Result<i32, Error> { self.get(i)?.parse().map_err(|_| not_a_number()) }
+    fn flag(&self, i: usize) -> Result<bool, Error> { Ok(self.int(i)? != 0) }
+    fn angle(&self, i: usize) -> Result<f64, Error> { number(self.get(i)?).map(to_radians).ok_or_else(not_a_number) }
+    fn misc(&self) -> String { self.0.last().cloned().unwrap_or_default() }
 }
 
+fn not_a_number() -> Error { Error::unchecked("a field of a source table that is not a number") }
+
 impl Caster {
-    pub fn parse(line: &str) -> Option<Self> {
+    /// The first wrong field counts, as in the other records, where Orekit looks at the texts last.
+    pub fn parse(line: &str) -> Result<Self, Error> {
         let f = Fields::new(line);
-        Some(Self { host: f.text(1)?, port: f.int(2)?, identifier: f.text(3)?, operator: f.text(4)?, takes_fix: f.flag(5)?, country: f.text(6)?, latitude: f.angle(7)?, longitude: f.angle(8)?,
-            fallback: (f.text(9)?, f.int(10)?), misc: f.misc()? })
+        Ok(Self { port: f.int(2)?, takes_fix: f.flag(5)?, latitude: f.angle(7)?, longitude: f.angle(8)?, fallback: (f.text(9)?, f.int(10)?),
+            host: f.text(1)?, identifier: f.text(3)?, operator: f.text(4)?, country: f.text(6)?, misc: f.misc() })
     }
 }
 
 impl Network {
     /// Fields that are missing at the end are empty.
-    pub fn parse(line: &str) -> Option<Self> {
+    pub fn parse(line: &str) -> Result<Self, Error> {
         let f = Fields::new(line);
         let last = |i| f.text(i).unwrap_or_default();
-        Some(Self { identifier: f.text(1)?, operator: f.text(2)?, authentication: Authentication::of(f.0.get(3)?)?, fees: f.0.get(4)? == "Y", network_address: last(5), stream_address: last(6),
-            registration_address: last(7), misc: f.misc()? })
+        Ok(Self { authentication: Authentication::of(f.get(3)?)?, fees: f.get(4)? == "Y", identifier: f.text(1)?, operator: f.text(2)?, network_address: last(5), stream_address: last(6),
+            registration_address: last(7), misc: f.misc() })
     }
 }
 
 impl DataStream {
-    pub fn parse(line: &str) -> Option<Self> {
+    pub fn parse(line: &str) -> Result<Self, Error> {
         let f = Fields::new(line);
-        let messages = split(f.0.get(4)?, ',').into_iter().filter(|m| !m.is_empty()).map(|m| {
+        let format = Format::of(f.get(3)?)?;
+        let messages = split(f.get(4)?, ',').into_iter().filter(|m| !m.is_empty()).map(|m| {
             let interval = m.strip_suffix(')').and_then(|m| m.split_once('('))
                 .filter(|(name, n)| !name.is_empty() && !name.contains(')') && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-            Some(match interval { Some((name, n)) => (name.to_string(), Some(n.parse().ok()?)), None => (m.to_string(), None) })
-        }).collect::<Option<_>>()?;
-        Some(Self { mount: f.text(1)?, identifier: f.text(2)?, format: Format::of(f.0.get(3)?)?, messages, carrier: Carrier::of(f.0.get(5)?)?,
-            systems: split(f.0.get(6)?, '+').into_iter().map(Constellation::of).collect::<Option<_>>()?, network: f.text(7)?, country: f.text(8)?, latitude: f.angle(9)?, longitude: f.angle(10)?,
-            needs_fix: f.flag(11)?, networked: f.flag(12)?, generator: f.text(13)?, compression: f.text(14)?, authentication: Authentication::of(f.0.get(15)?)?, fees: f.0.get(16)? == "Y", rate: f.int(17)?,
-            misc: f.misc()? })
+            Ok(match interval { Some((name, n)) => (name.to_string(), Some(n.parse().map_err(|_| not_a_number())?)), None => (m.to_string(), None) })
+        }).collect::<Result<_, Error>>()?;
+        Ok(Self { format, messages, carrier: Carrier::of(f.get(5)?)?, systems: split(f.get(6)?, '+').into_iter().map(Constellation::of).collect::<Result<_, _>>()?, latitude: f.angle(9)?, longitude: f.angle(10)?,
+            needs_fix: f.flag(11)?, networked: f.flag(12)?, authentication: Authentication::of(f.get(15)?)?, fees: f.get(16)? == "Y", rate: f.int(17)?,
+            mount: f.text(1)?, identifier: f.text(2)?, network: f.text(7)?, country: f.text(8)?, generator: f.text(13)?, compression: f.text(14)?, misc: f.misc() })
     }
 }
 
 impl SourceTable {
-    /// Reads the text of a table; the flags are not part of it.
-    pub fn parse(text: &str) -> Result<Self, Failure> {
+    /// Reads the text of a table that came from a caster; the flags are not part of it.
+    pub fn parse(text: &str, caster: &str) -> Result<Self, Error> {
         let mut table = Self::default();
-        for (n, line) in Lines(text).enumerate() { if table.add(n + 1, line)? { break; } }
+        for (n, line) in Lines(text).enumerate() { if table.add(n + 1, line, caster)? { break; } }
         Ok(table)
     }
 
     /// Takes a line; true at the end of the table.
-    pub(super) fn add(&mut self, n: usize, line: &str) -> Result<bool, Failure> {
+    pub(super) fn add(&mut self, n: usize, line: &str, caster: &str) -> Result<bool, Error> {
         let line = line.trim_matches(|c| c <= ' ');
         if line.is_empty() { return Ok(false); }
-        let added = match line.get(..3) {
-            Some("CAS") => Caster::parse(line).map(|r| self.casters.push(r)),
-            Some("NET") => Network::parse(line).map(|r| self.networks.push(r)),
-            Some("STR") => DataStream::parse(line).map(|r| self.streams.push(r)),
+        match line.get(..3) {
+            Some("CAS") => self.casters.push(Caster::parse(line)?),
+            Some("NET") => self.networks.push(Network::parse(line)?),
+            Some("STR") => self.streams.push(DataStream::parse(line)?),
             _ if line.starts_with("ENDSOURCETABLE") => return Ok(true),
-            _ => None,
-        };
-        added.map(|()| false).ok_or_else(|| Failure::Table { line: n, text: line.to_string() })
+            _ => return Err(Error::new(Orekit::SourcetableParseError, [caster.into(), n.into(), line.into()])),
+        }
+        Ok(false)
     }
 }

@@ -2,15 +2,16 @@
 //! [`EphemerisFile`].
 use super::{EphemerisFile, Frame, Point, Satellite, Segment};
 use crate::attitude::{Motion, Table};
+use crate::errors::{Error, Orekit};
 use crate::frames;
 use crate::time::Epoch;
 
 /// How many points are used for one interpolation unless there is a reason for others.
 pub const USUAL_SAMPLES: usize = 2;
 
-fn check(points: usize, samples: usize) -> Result<(), String> {
-    if points == 0 { return Err("no states".into()); }
-    if samples < 2 { return Err(format!("interpolation through {samples} points")); }
+fn check(points: usize, samples: i64) -> Result<(), Error> {
+    if points == 0 { return Err(Error::new(Orekit::NullArgument, ["states".into()])); }
+    if samples < 2 { return Err(Error::new(Orekit::NotEnoughData, [samples.into()])); }
     Ok(())
 }
 
@@ -25,11 +26,11 @@ impl EphemerisFile {
 
     /// Consecutive states of a satellite, between which positions and velocities are interpolated through `samples` of them. Returns the number of the segment. Whether there are enough states
     /// shows only when it is asked, as in Orekit.
-    pub fn add_segment(&mut self, satellite: usize, frame: Frame, samples: usize, points: Vec<Point>) -> Result<usize, String> {
+    pub fn add_segment(&mut self, satellite: usize, frame: Frame, samples: i64, points: Vec<Point>) -> Result<usize, Error> {
         check(points.len(), samples)?;
-        let of = self.satellites.get_mut(satellite).ok_or("no such satellite")?;
+        let of = self.satellites.get_mut(satellite).ok_or_else(|| Error::unchecked("no such satellite"))?;
         of.segments.push(self.segments.len());
-        self.segments.push(Segment::new(frame, [points[0].date, points[points.len() - 1].date], samples as i64, 1, points));
+        self.segments.push(Segment::new(frame, [points[0].date, points[points.len() - 1].date], samples, 1, points));
         Ok(self.segments.len() - 1)
     }
 
@@ -51,7 +52,7 @@ pub struct AttitudeSegment {
     /// How a message made of this says that it is interpolated.
     pub method: String,
     /// How many attitudes are used for one interpolation: only their rotations, also their rates, or also their accelerations if `conditions` is 1, 2 or 3.
-    pub samples: usize,
+    pub samples: i64,
     pub conditions: usize,
     pub points: Vec<(Epoch, Motion)>,
 }
@@ -63,7 +64,7 @@ impl AttitudeSegment {
     pub fn stop(&self) -> Epoch { self.points[self.points.len() - 1].0 }
 
     /// The attitudes in between; `None` if there are too few of them.
-    pub fn table(&self) -> Option<Table> { Table::new(self.points.clone(), self.samples, self.conditions) }
+    pub fn table(&self) -> Option<Table> { Table::new(self.points.clone(), usize::try_from(self.samples).ok()?, self.conditions) }
 }
 
 impl AttitudeFile {
@@ -73,9 +74,9 @@ impl AttitudeFile {
         self.satellites.push((id.into(), Vec::new()));
     }
 
-    pub fn add_segment(&mut self, id: &str, segment: AttitudeSegment) -> Result<(), String> {
+    pub fn add_segment(&mut self, id: &str, segment: AttitudeSegment) -> Result<(), Error> {
         check(segment.points.len(), segment.samples)?;
-        self.satellites.iter_mut().find(|s| s.0 == id).ok_or("no such satellite")?.1.push(segment);
+        self.satellites.iter_mut().find(|s| s.0 == id).ok_or_else(|| Error::unchecked("no such satellite"))?.1.push(segment);
         Ok(())
     }
 

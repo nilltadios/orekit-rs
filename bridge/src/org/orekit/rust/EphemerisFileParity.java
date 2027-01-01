@@ -206,14 +206,19 @@ public final class EphemerisFileParity {
         for (boolean all : new boolean[] {false, true}) {
             StringBuilder text = new StringBuilder();
             String got;
+            Exception failure = null;
             try {
                 if (java instanceof CPF cpf) new CPFWriter(cpf.getHeader(), TimeScalesFactory.getUTC(), all).write(text, cpf);
                 else new StreamingIIRVFileWriter(text, all ? IIRVMessage.IncludeMessageMetadata.ALL_VECTORS : IIRVMessage.IncludeMessageMetadata.FIRST_VECTOR_ONLY).writeIIRVMessage(((IIRVEphemerisFile) java).getIIRV());
             } catch (IOException | RuntimeException e) {
                 if (java instanceof IIRVEphemerisFile iirv && iirv.getIIRV().getVectors().stream().anyMatch(EphemerisFileParity::hasZero)) continue;
-                text.replace(0, text.length(), "cannot be written"); if (differ == 0) System.out.println("  Orekit: " + e);
+                text.replace(0, text.length(), "cannot be written");
+                failure = e;
             }
-            try { got = new String(rust.write(all), StandardCharsets.UTF_8); } catch (IOException e) { got = "cannot be written"; }
+            try { got = new String(rust.write(all), StandardCharsets.UTF_8); } catch (IOException e) {
+                got = "cannot be written";
+                if (failure != null) error(failure, ctx, "", false);
+            }
             sameText(text.toString(), got);
         }
         if (java instanceof IIRVEphemerisFile iirv && iirv.getIIRV().getVectors().stream().noneMatch(EphemerisFileParity::hasZero)) {
@@ -295,17 +300,21 @@ public final class EphemerisFileParity {
     static void interpolate(Arena arena, String what, List<AbsoluteDate> dates, Supplier<BoundedPropagator> java, Frame target, boolean accelerations, Interpolation rust) {
         MemorySegment out = arena.allocate(72L * dates.size(), 8);
         BoundedPropagator p = null;
-        try { p = java.get(); } catch (RuntimeException e) { }
+        RuntimeException failure = null;
+        try { p = java.get(); } catch (RuntimeException e) { failure = e; }
         boolean usable = true;
         try { rust.run(dates.size(), RustTles.epochs(arena, dates), out); } catch (IllegalArgumentException e) { usable = false; }
         same(what + " can be interpolated", p != null, usable);
+        if (p == null && !usable) error(failure, ctx, "", false);
         if (p == null || !usable) return;
         for (int i = 0; i < dates.size(); i++) {
             PVCoordinates pv = null;
-            try { pv = p.getPVCoordinates(dates.get(i), target); } catch (RuntimeException e) { }
+            try { pv = p.getPVCoordinates(dates.get(i), target); } catch (RuntimeException e) { failure = e; }
             if (pv != null && !accelerations) pv = new PVCoordinates(pv.getPosition(), pv.getVelocity(), Vector3D.NaN);
             state(what + " at " + dates.get(i), pv, out, 9L * i);
         }
+        // the error of the last date without a state
+        if (failure != null) error(failure, ctx, "", false);
     }
 
     static Frame itrf(Format format) { return format == Format.CPF ? tidalItrf : GroundParity.itrf; }
@@ -342,11 +351,18 @@ public final class EphemerisFileParity {
         }
     }
 
+    /** Both failed: compares the errors. */
+    static void error(Exception java, RustContext in, String file, boolean strict) {
+        String difference = RustErrors.difference(java, in, file, strict);
+        if (difference != null && differ++ == 0) first = difference;
+    }
+
     /** Compares one file; returns what happened to it. */
     static String compare(Input f, int n) {
         EphemerisFile<?, ?> java = null;
         String refused = null;
-        try { java = java(f); } catch (RuntimeException e) { refused = String.valueOf(e.getMessage()).lines().findFirst().orElse("") + (e instanceof org.orekit.errors.OrekitException ? "" : " (" + e.getClass().getSimpleName() + ")"); }
+        RuntimeException failure = null;
+        try { java = java(f); } catch (RuntimeException e) { failure = e; refused = String.valueOf(e.getMessage()).lines().findFirst().orElse("") + (e instanceof org.orekit.errors.OrekitException ? "" : " (" + e.getClass().getSimpleName() + ")"); }
         try (RustEphemerisFile rust = rust(f); Arena arena = Arena.ofConfined()) {
             if (java == null && f.format == Format.CPF && refused.contains("ArrayIndexOutOfBounds")) return "only Orekit refuses it: empty comment";
             if (java == null) {
@@ -359,7 +375,7 @@ public final class EphemerisFileParity {
             if (segments(java).stream().flatMap(s -> s.getCoordinates().stream()).allMatch(p -> p.getDate() != null)) states(arena, f, java, rust, n);
             return "read by both";
         } catch (IOException e) {
-            if (java == null) return "refused by both: " + e.getMessage();
+            if (java == null) { error(failure, ctx, f.name, f.format != Format.OEM); return "refused by both: " + e.getMessage(); }
             if (STRICTER.stream().noneMatch(e.getMessage()::contains) && differ++ == 0) first = "only Rust refuses it: " + e.getMessage();
             return "only Rust refuses it: " + e.getMessage();
         }
@@ -470,6 +486,7 @@ public final class EphemerisFileParity {
         if (!numbers(100 * copies)) failed++;
         if (!madeUp(20 * copies)) failed++;
         if (!rearranged(files, 40 * copies)) failed++;
+        System.out.println("orbit messages: " + RustErrors.compared());
         System.out.printf("%,d messages written by both%n", written);
         System.out.printf("%,d orbit messages read like Orekit, but not strictly%n", noted);
         for (Input f : List.of(large(Format.OEM), large(Format.CPF), large(Format.STK))) if (!speed(f)) failed++;
@@ -540,7 +557,8 @@ public final class EphemerisFileParity {
                 new Vector3D(speed * v[3], speed * v[4], speed * v[5])));
         }
         IIRVEphemerisFile want = null;
-        try { want = builder.buildEphemerisFile(points); } catch (RuntimeException e) { }
+        RuntimeException failure = null;
+        try { want = builder.buildEphemerisFile(points); } catch (RuntimeException e) { failure = e; }
         try (Arena arena = Arena.ofConfined(); RustEphemerisFile settings = rust(like)) {
             try (RustEphemerisFile got = settings.withStates(points.size(), states(arena, points))) {
                 same("a message of states", want != null, true);
@@ -556,7 +574,10 @@ public final class EphemerisFileParity {
                         sameText(text.toString(), new String(other.write(all), StandardCharsets.UTF_8));
                     }
                 }
-            } catch (IOException e) { same("a message of states", want == null ? "refused" : "made", "refused"); }
+            } catch (IOException e) {
+                same("a message of states", want == null ? "refused" : "made", "refused");
+                if (failure != null) error(failure, ctx, "", false);
+            }
         }
     }
 

@@ -1,10 +1,12 @@
 //! Streams of casters.
 use super::ccsds::Text;
 use super::crd::Lines;
+use super::errors::line as failed;
 use super::gnss_messages::values;
 use super::Context;
-use crate::gnss::ntrip::{fix, Client, Failure, Message, Proxy, Server, Service, SourceTable};
-use crate::gnss::rtcm::{self, Content};
+use crate::gnss::ntrip::{fix, Client, Message, Proxy, Server, Service, SourceTable};
+use crate::errors::Error;
+use crate::gnss::rtcm::Content;
 use std::collections::BTreeMap;
 use super::slice;
 use std::sync::{Arc, Mutex};
@@ -17,24 +19,6 @@ fn message(m: &Message) -> String {
     out.whole(&[m.number]).number(&values(m.number, &m.content)).text("orbit");
     match &m.content { Content::Ephemeris(e) => { out.whole(words(&e.broadcast)); } Content::Glonass(g) => { out.whole(words(&g.state)); } _ => {} }
     out.0
-}
-
-fn failure(f: &Failure) -> String {
-    match f {
-        Failure::Network(_) => "network".into(),
-        Failure::Authentication => "authentication".into(),
-        Failure::Refused(why) => format!("refused {}", why.as_deref().unwrap_or("null")),
-        Failure::ContentType(t) => format!("type {}", t.as_deref().unwrap_or("null")),
-        Failure::NoFlags => "no flags".into(),
-        Failure::Table { line, text } => format!("table {line} {text}"),
-        Failure::NoStreams => "no streams".into(),
-        Failure::Started(mount) => format!("started {mount}"),
-        Failure::NoFix => "no fix".into(),
-        Failure::Message(rtcm::Failure::End) => "end".into(),
-        Failure::Message(rtcm::Failure::Unknown(_)) => "unknown".into(),
-        Failure::Message(f) => format!("{f:?}"),
-        Failure::Thread(_) => "thread".into(),
-    }
 }
 
 fn table(t: &SourceTable, out: &mut Lines) {
@@ -74,7 +58,7 @@ fn session(ctx: &Context, text: &str) -> Option<String> {
     for line in text.lines() {
         let words: Vec<&str> = line.split('\t').collect();
         let word = |i: usize| words.get(i).copied();
-        let mut end = |name: &str, r: Result<(), Failure>| { out.line(name).text(r.map_or_else(|f| failure(&f), |()| "good".into())); };
+        let mut end = |name: &str, r: Result<(), Error>| { out.line(name).text(r.map_or_else(|e| failed(e, Some(&ctx.earth.utc)), |()| "good".into())); };
         match words[0] {
             "server" => { client.server.host = word(1)?.into(); client.server.port = word(2)?.parse().ok()?; client.server.timeout = Duration::from_millis(word(3)?.parse().ok()?); }
             "proxy" => { let place = (word(2)?.to_string(), word(3)?.parse().ok()?); client.server.proxy = if word(1)? == "1" { Proxy::Http(place.0, place.1) } else { Proxy::Socks(place.0, place.1) }; }
@@ -91,7 +75,7 @@ fn session(ctx: &Context, text: &str) -> Option<String> {
                 let (heard, name) = (heard.clone(), word(1)?.to_string());
                 client.observe(word(2)?.parse().ok()?, word(3), move |mount, m| heard.lock().unwrap().entry(format!("{name} {mount}")).or_default().push_str(&message(m)));
             }
-            "table" => match client.source_table() { Ok(t) => table(t, &mut out), Err(f) => { out.line("table").text(failure(&f)); } },
+            "table" => match client.source_table() { Ok(t) => table(t, &mut out), Err(e) => { out.line("table").text(failed(e, Some(&ctx.earth.utc))); } },
             "start" => { let r = client.start(word(1)?, if word(2)? == "1" { Service::Igs } else { Service::Rtcm }, word(3)? == "1", word(4)? == "1"); end("start", r); }
             "wait" => while client.is_running() { std::thread::sleep(Duration::from_millis(1)); },
             "stop" => { let r = client.stop(Duration::from_millis(word(1)?.parse().ok()?)); end("stop", r); }

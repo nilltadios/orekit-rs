@@ -102,6 +102,7 @@ public final class MadeFilesParity {
             List<List<TimeStampedPVCoordinates>> points = new ArrayList<>();
             List<List<AbsoluteDate>> times = new ArrayList<>();
             boolean refused = false;
+            RuntimeException failure = null;
             for (Segment s : plan) {
                 if (s.anew() || !satellites.containsKey(s.satellite())) satellites.put(s.satellite(), file.addSatellite("satellite " + s.satellite()));
                 times.add(times(r.nextInt(1, 12)));
@@ -111,9 +112,9 @@ public final class MadeFilesParity {
                     if (s.samples() == 2 && r.nextInt(3) == 0) satellites.get(s.satellite()).addNewSegment(states);
                     else if (r.nextBoolean()) satellites.get(s.satellite()).addNewSegment(states, s.samples());
                     else satellites.get(s.satellite()).addNewSegment(states, earth, s.samples());
-                } catch (RuntimeException e) { refused = true; }
+                } catch (RuntimeException e) { refused = true; if (failure == null) failure = e; }
             }
-            if (r.nextInt(30) == 0) { points.set(0, List.of()); try { satellites.get(plan.getFirst().satellite()).addNewSegment(List.of(), 2); } catch (RuntimeException e) { refused = true; } }
+            if (r.nextInt(30) == 0) { points.set(0, List.of()); try { satellites.get(plan.getFirst().satellite()).addNewSegment(List.of(), 2); } catch (RuntimeException e) { refused = true; failure = e; } }
             try (RustEphemerisFile rust = RustMadeFiles.orbits(ctx, plan, points); Arena arena = Arena.ofConfined()) {
                 same("file " + k + " can be made", refused, false);
                 if (refused) continue;
@@ -145,10 +146,13 @@ public final class MadeFilesParity {
                     for (Target t : List.of(Target.GCRF, Target.ITRF)) if (java.getSegments().stream().allMatch(s -> s.getFrame().isPseudoInertial()))
                         ask(arena, "satellite in " + t, dates, java::getPropagator, t == Target.GCRF ? frames[0] : frames[3], false, (n, e, o) -> rust.states(number, t, n, e, o));
                 }
-            } catch (IOException e) { same("file " + k + " can be made", refused, true); }
+            } catch (IOException e) { same("file " + k + " can be made", refused, true); error(failure); }
         }
         report("ephemerides made of states");
     }
+
+    /** Both refused it: compares the errors. */
+    static void error(RuntimeException java) { same("error", null, java == null ? null : RustErrors.difference(java, EphemerisFileParity.ctx, "", false)); }
 
     static void ask(Arena arena, String what, List<AbsoluteDate> dates, java.util.function.Supplier<BoundedPropagator> java, Frame to, boolean accelerations, EphemerisFileParity.Interpolation rust) {
         EphemerisFileParity.compared = EphemerisFileParity.differ = 0;
@@ -167,6 +171,7 @@ public final class MadeFilesParity {
             List<List<TimeStampedAngularCoordinates>> points = new ArrayList<>();
             List<List<AbsoluteDate>> times = new ArrayList<>();
             boolean refused = false;
+            RuntimeException failure = null;
             for (Segment s : plan) {
                 if (s.anew() || !satellites.containsKey(s.satellite())) satellites.put(s.satellite(), file.addSatellite("satellite " + s.satellite()));
                 times.add(times(r.nextInt(1, 12)));
@@ -177,13 +182,14 @@ public final class MadeFilesParity {
                     return state(d, gcrf, new Attitude(gcrf, turn));
                 }).toList();
                 points.add(states.stream().map(x -> x.getAttitude().getOrientation()).toList());
-                try { satellites.get(s.satellite()).addNewSegment(states, "LINEAR", s.samples(), AngularDerivativesFilter.values()[s.conditions() - 1]); } catch (RuntimeException e) { refused = true; }
+                try { satellites.get(s.satellite()).addNewSegment(states, "LINEAR", s.samples(), AngularDerivativesFilter.values()[s.conditions() - 1]); } catch (RuntimeException e) { refused = true; if (failure == null) failure = e; }
             }
             List<AbsoluteDate> dates = asked(times);
             for (int satellite : satellites.keySet()) {
                 long[] span = new long[4];
                 double[][] got = RustMadeFiles.attitudes(plan, points, satellite, dates, span);
                 same("attitudes " + k + " can be made", refused, got == null);
+                if (refused && got == null) error(failure);
                 if (refused || got == null) break;
                 var java = satellites.get(satellite);
                 same("span", List.of(pair(java.getStart()), pair(java.getStop())), List.of(List.of(span[0], span[1]), List.of(span[2], span[3])));
@@ -320,10 +326,12 @@ public final class MadeFilesParity {
         START = new AbsoluteDate(2024, 2, 28, TimeScalesFactory.getUTC());
         GroundParity.frames();
         try (RustContext ctx = new RustContext(data)) {
+            EphemerisFileParity.ctx = ctx;
             orbits(ctx, passes);
             attitudes(passes);
             sp3(ctx, Math.max(4, Math.min(14, passes / 50)));
         }
+        System.out.println(RustErrors.compared());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " TESTS FAILED, VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

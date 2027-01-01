@@ -162,7 +162,7 @@ fn damage(text: &str, mut read: impl FnMut(&str)) {
 fn damaged_files_do_not_panic() {
     let utc = &utc();
     // what is read strictly has no problems, and is the same when reading like Orekit
-    fn both<T>(read: impl Fn(&mut Reading) -> Result<T, String>, describe: impl Fn(&T) -> String) {
+    fn both<T>(read: impl Fn(&mut Reading) -> Result<T, crate::errors::Error>, describe: impl Fn(&T) -> String) {
         let (mut strict, mut lenient) = (Reading::strict(), Reading::like_orekit());
         let (first, second) = (read(&mut strict).map(|f| describe(&f)), read(&mut lenient).map(|f| describe(&f)));
         if let Ok(first) = first { assert_eq!((Ok(first), lenient.problems()), (second, &[][..])); } else { assert!(second.is_err() || !lenient.problems().is_empty()); }

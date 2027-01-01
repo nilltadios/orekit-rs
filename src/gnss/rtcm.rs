@@ -4,6 +4,7 @@
 //! A field that says "no data" is not a number here, where Orekit loses the whole message (F113).
 use super::almanac::PI;
 use super::{limited, limited_elements, Broadcast, Calendar, GnssDate, SatId, StateMessage, System, WEEK};
+use crate::errors::{Error, Orekit};
 use crate::math::fast::{pow, scalb};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::collections::BTreeMap;
@@ -11,17 +12,29 @@ use std::collections::BTreeMap;
 /// No data.
 const NAN: f64 = f64::NAN;
 
-/// Why a message cannot be read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Failure {
+/// Why a message cannot be read, small enough for each of its fields.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Failure {
     /// It ends too early.
     End,
     /// Not one of the messages known here; its number.
     Unknown(i32),
-    /// More than 64 pairs of satellites and signals.
-    TooMany,
+    /// More than 64 pairs of satellites and signals; their number.
+    TooMany(u32),
     /// A week number needs a date to tell its cycle, see [`GnssDate::new`].
     Week,
+}
+
+impl From<Failure> for Error {
+    #[cold]
+    fn from(why: Failure) -> Self {
+        match why {
+            Failure::End => Orekit::EndOfEncodedMessage.into(),
+            Failure::Unknown(number) => Self::new(Orekit::UnknownEncodedMessageNumber, [number.to_string().into()]),
+            Failure::TooMany(pairs) => Self::new(Orekit::TooLargeDataType, [pairs.into()]),
+            Failure::Week => Self::refused("the cycle of week numbers is not known"),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -143,7 +156,7 @@ pub(super) struct Bits<'a> { pub data: &'a [u8], pub at: usize }
 
 impl Bits<'_> {
     fn take(&mut self, n: u32) -> Result<u64, Failure> {
-        if n > 64 { return Err(Failure::TooMany); }
+        if n > 64 { return Err(Failure::TooMany(n)); }
         let mut value = 0;
         for _ in 0..n {
             let byte = self.data.get(self.at / 8).ok_or(Failure::End)?;
@@ -220,7 +233,7 @@ fn galileo_accuracy(index: i32) -> f64 {
 impl Content {
     /// A message of RTCM 3, without its frame (preamble, length and checksum), and its number. `rollover` tells cycles of week numbers, see
     /// [`GnssDate::new`].
-    pub fn rtcm(data: &[u8], utc: &Utc, rollover: Option<i32>) -> Result<(i32, Self), Failure> {
+    pub fn rtcm(data: &[u8], utc: &Utc, rollover: Option<i32>) -> Result<(i32, Self), Error> {
         let number = rtcm_number(data)?;
         let mut b = Bits { data, at: 12 };
         Ok((number, match number {
@@ -232,7 +245,7 @@ impl Content {
     }
 
     /// A message of the IGS, without its frame, and its number.
-    pub fn igs(data: &[u8]) -> Result<(i32, Self), Failure> {
+    pub fn igs(data: &[u8]) -> Result<(i32, Self), Error> {
         let number = igs_number(data)?;
         let mut b = Bits { data, at: 23 };
         Ok((number, if number == 201 { Self::Ionosphere(ionosphere(&mut b)?) } else { Self::Corrections(igs_corrections(&mut b, number)?) }))
@@ -240,19 +253,19 @@ impl Content {
 }
 
 /// The number of a message of RTCM 3, if it is one of those that can be read.
-pub(super) fn rtcm_number(data: &[u8]) -> Result<i32, Failure> {
+pub(super) fn rtcm_number(data: &[u8]) -> Result<i32, Error> {
     match (Bits { data, at: 0 }).int(12)? {
         number @ (1019 | 1020 | 1042 | 1044..=1046 | 1077 | 1087 | 1097 | 1107 | 1117 | 1127 | 1057 | 1058 | 1060 | 1063 | 1064 | 1066 | 1240 | 1241 | 1243) => Ok(number),
-        number => Err(Failure::Unknown(number)),
+        number => Err(Failure::Unknown(number).into()),
     }
 }
 
 /// The same for one of the IGS.
-pub(super) fn igs_number(data: &[u8]) -> Result<i32, Failure> {
+pub(super) fn igs_number(data: &[u8]) -> Result<i32, Error> {
     // after the number of RTCM and the version
     match (Bits { data, at: 15 }).int(8)? {
         number if number == 201 || (21..=127).contains(&number) && (1..=7).contains(&(number % 20)) => Ok(number),
-        number => Err(Failure::Unknown(number)),
+        number => Err(Failure::Unknown(number).into()),
     }
 }
 

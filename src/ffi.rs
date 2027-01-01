@@ -850,5 +850,5 @@ pub unsafe extern "C" fn orekit_rs_sp3_satellites(file: &Sp3, ids: *mut [u8; 3])
 pub unsafe extern "C" fn orekit_rs_sp3_states(file: &Sp3, satellite: usize, samples: usize, n: usize, epochs: *const Epoch, out: *mut Sp3State) {
     let (epochs, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(out, n)) };
     const NONE: Sp3State = Sp3State { position: [f64::NAN; 3], clock: f64::NAN, velocity: [f64::NAN; 3], clock_rate: f64::NAN, acceleration: [f64::NAN; 3] };
-    for (o, &e) in out.iter_mut().zip(epochs) { *o = file.state(satellite, e, samples).unwrap_or(NONE); }
+    for (o, &e) in out.iter_mut().zip(epochs) { *o = file.state(satellite, e, samples).unwrap_or_else(|error| { errors::keep(error); NONE }); }
 }

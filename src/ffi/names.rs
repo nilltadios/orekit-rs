@@ -290,12 +290,13 @@ unsafe fn give<P: Points>(tree: &mut Growing, placed: Result<Placed<P>, impl std
     let placed = match placed { Ok(p) => p, Err(e) => return tree.fail(e) };
     let (to, t) = (tree.frames[to as usize], &tree.tree);
     for (o, &date) in out.iter_mut().zip(dates) {
-        *o = match what {
+        let found = match what {
             0 => placed.state(t, to, date).map(|s| s.map(|[x, y, z]| Vector3::new(x, y, z))),
             1 => placed.position(t, to, date).map(|p| [p, NOTHING, NOTHING]),
             2 => placed.velocity(t, to, date).map(|v| [NOTHING, v, NOTHING]),
-            _ => placed.orbit(t, date).and_then(|(o, _)| Some([o.position, o.velocity, o.acceleration().ok()?])),
-        }.unwrap_or([NOTHING; 3]);
+            _ => placed.orbit(t, date).and_then(|(o, _)| Ok([o.position, o.velocity, o.acceleration()?])),
+        };
+        *o = found.unwrap_or_else(|e| { super::errors::keep(e); [NOTHING; 3] });
     }
     0
 }
