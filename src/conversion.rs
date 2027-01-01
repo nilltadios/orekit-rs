@@ -309,14 +309,15 @@ impl Unknowns<'_> {
                 dates.map(|d| mean.shifted(d.since(self.start)).map(|o| [o.position, o.velocity])).collect()
             }
             (Model::BrouwerLyddane(field, _), _) => {
+                // elements of the same set keep their kind of angle
                 let k = orbit.convert(Variables::Keplerian(Anomaly::Mean))?;
-                let k = Keplerian::new(k.values, Anomaly::Mean);
+                let k = Keplerian::new(k.values, k.variables.angle().ok_or_else(other_model)?);
                 let model = BrouwerLyddane::from_osculating(self.start, k, orbit.mu, field, m2.ok_or_else(other_model)?, BrouwerLyddane::SEARCH)?;
                 analytical(&model, dates, |dt| brouwer_lyddane::check(&model.osculating(dt)))
             }
             (Model::EcksteinHechler(field), _) => {
                 let c = orbit.convert(Variables::Circular(Anomaly::Mean))?;
-                let c = Circular::new(c.values, Anomaly::Mean);
+                let c = Circular::new(c.values, c.variables.angle().ok_or_else(other_model)?);
                 analytical(&EcksteinHechler::from_osculating(self.start, c, field, EcksteinHechler::SEARCH)?, dates, |_| Ok(()))
             }
             (&Model::Dsst(forces, [given, wanted], ref integrator), Parameters::Mean(named, kept)) => {
