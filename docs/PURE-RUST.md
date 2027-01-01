@@ -255,12 +255,12 @@ All are recorded and pass. 407 tapes, 117 MB with their pieces. The last column 
 
 ## Bringing the bridge back
 
-Commit `c20abb5d0` of this repository is the last one with the bridge: `bridge/` (the comparisons and `UpstreamFindings.java`), the C interface (`tests/replay/ffi`, built with the feature `bridge`), and the tools that need Java:
+Commit `a61be0998` of this repository is the last one with the bridge: `bridge/` (the comparisons and `UpstreamFindings.java`), the C interface (`tests/replay/ffi`, built with the feature `bridge`), and the tools that need Java:
 `build.sh`, `quick.sh`, `java.sh`, `parity.sh`, `record.sh`, `make_test_data.py`, `cut_tape.py`, `thin_tape.py`, `check_tapes.py`, `gen_replay_table.py`, `check-small-errors.sh` and others.
 
 To compare with a newer Orekit, or to record something new:
 
-1. `git worktree add ../with-bridge c20abb5d0`. Its README says what it needs: JDK 25, a compiled checkout of Orekit, orekit-data, and where `tools/env.sh` looks for them.
+1. `git worktree add ../with-bridge a61be0998`. Its README says what it needs: JDK 25, a compiled checkout of Orekit, orekit-data, and where `tools/env.sh` looks for them.
 2. For the library as it is now, copy `src` there and put these lines back into `src/lib.rs`: `#[cfg(feature = "bridge")] #[path = "../tests/replay/ffi/mod.rs"] pub mod ffi;`. Where the public interface has changed, `tests/replay/calls` shows how the
    functions call it now; those in `tests/replay/ffi` are the same with `#[unsafe(no_mangle)]` and `extern "C"`.
 3. `tools/build.sh`, then `tools/parity.sh` for all comparisons or `tools/java.sh <Comparison>Parity`. With another Orekit the differences are what has changed there, or what the port still lacks.
