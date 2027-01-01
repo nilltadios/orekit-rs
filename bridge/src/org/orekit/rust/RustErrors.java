@@ -213,8 +213,11 @@ public final class RustErrors {
     /** What a detector or another thing of Java without a name of its own is called is not compared. */
     private static String nameless(String line) { return line.replaceAll("(?:[\\w$]+[./])+[\\w$/]+@[0-9a-f]{1,8}\\b", "an event detector"); }
 
-    /** With derivatives Orekit fails to put the values into the message of a root that is not found, and shows its pattern (NEW-15). */
+    private static final Pattern OBJECT = Pattern.compile("(?<=duplicated abscissa )[\\w.$]+@[0-9a-f]+(?= causes)"), ABSCISSA = Pattern.compile("(?<=duplicated abscissa )\\S+(?= causes)");
+
+    /** With derivatives Orekit fails to put the values into the message of a root that is not found, and shows its pattern (NEW-15); for two states at a date it names an object (NEW-16). */
     private static boolean alike(String java, String rust) {
+        if (OBJECT.matcher(java).find()) return ABSCISSA.matcher(java).replaceAll("").equals(ABSCISSA.matcher(rust).replaceAll(""));
         String pattern = OrekitMessages.FIND_ROOT.getSourceString().replace('\n', ' '), known = java.replace('\n', ' ');
         return known.endsWith(pattern) ? rust.contains(" failed to find root between ") : whole(nameless(java)).equals(whole(rust));
     }

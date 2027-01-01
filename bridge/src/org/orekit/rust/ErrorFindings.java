@@ -4,7 +4,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
-import org.hipparchus.analysis.differentiation.GradientField;
+import org.hipparchus.analysis.differentiation.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.ode.nonstiff.ClassicalRungeKuttaIntegrator;
 import org.orekit.data.*;
@@ -24,7 +24,7 @@ import org.orekit.time.*;
 import org.orekit.time.clocks.ClockOffset;
 import org.orekit.utils.*;
 
-/** Messages of Orekit that say something wrong, and errors without one: NEW-3 to NEW-15 in docs/UPSTREAM-FINDINGS.md. Only Orekit is used. */
+/** Messages of Orekit that say something wrong, and errors without one: NEW-3 to NEW-16 in docs/UPSTREAM-FINDINGS.md. Only Orekit is used. */
 public final class ErrorFindings {
     interface Try { Object run() throws Exception; }
     static void show(String what, Try t) {
@@ -100,6 +100,11 @@ public final class ErrorFindings {
             var p = new FieldKeplerianPropagator<>(same);
             p.addEventDetector(new FieldNodeDetector<>(same, FramesFactory.getGCRF()).withMaxIter(1));
             return p.propagate(new FieldAbsoluteDate<>(field, date.shiftedBy(6000)));
+        });
+        show("two orbits at the same date", () -> new OrbitHermiteInterpolator(2, FramesFactory.getGCRF()).interpolate(date, List.of(orbit, orbit)));
+        show("the same with derivatives", () -> {
+            FieldOrbit<Gradient> same = new FieldCartesianOrbit<>(GradientField.getField(1), orbit);
+            return new FieldOrbitHermiteInterpolator<Gradient>(2, FramesFactory.getGCRF()).interpolate(same.getDate(), List.of(same, same));
         });
         SpacecraftState state = new SpacecraftState(new AbsolutePVCoordinates(FramesFactory.getGCRF(), date, PVCoordinates.ZERO));
         show("CR3BPMultipleShooter.setEpochFreedom", () -> { new CR3BPMultipleShooter(List.of(state, state), List.of(new NumericalPropagator(new ClassicalRungeKuttaIntegrator(1))), List.of(), 1, 1).setEpochFreedom(0, true); return ""; });

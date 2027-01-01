@@ -12,6 +12,7 @@ use crate::time::{Epoch, TimeOffset};
 
 mod covariances;
 mod encounters;
+mod tables;
 mod ways;
 
 /// The words of a question after its name.
@@ -64,6 +65,11 @@ fn answer(ctx: &Context, name: &str, mut q: Words) -> Result<(), Error> {
         "covariance" => covariances::changed(q, &ctx.earth.utc, false),
         "field covariance" => covariances::changed(q, &ctx.earth.utc, true),
         "between" => covariances::between(q),
+        "joined tables" => tables::joined(),
+        "attitude table" => tables::attitudes(q),
+        "states with covariances" => tables::states(q),
+        "mean orbit with derivatives" => tables::theory(q),
+        "state with derivatives" => tables::state(q, &ctx.earth.utc),
         "path" => ways::path(q, false),
         "field path" => ways::path(q, true),
         "impulses" => ways::impulses(q, false),

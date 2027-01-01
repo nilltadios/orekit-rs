@@ -1,6 +1,6 @@
 //! Orbits that also know how their elements change, as Orekit's `Orbit`: when forces other than the attraction of the
 //! central body act, the rates of the elements hold their acceleration.
-use super::smooth::{anomaly_on, argument, kepler_ahead, no_argument, no_hyperbola, Origin, Smooth};
+use super::smooth::{anomaly_on, argument, kepler_ahead, no_argument, no_change, no_hyperbola, Origin, Smooth};
 use super::field::{FieldElements, FieldOrbit};
 use super::{cartesian, mean_motion, no_angle, Anomaly, Circular, Elements, Equinoctial, Keplerian, Partials};
 use crate::errors::{Error, Hipparchus, Orekit};
@@ -415,7 +415,15 @@ impl Orbit {
     }
 
     /// Whether Orekit can move the orbit to a date at all. One that is no number has no solution of Kepler's equation, for which only Keplerian elements do not look.
-    pub(crate) fn moves_to(&self, date: Epoch) -> bool { !date.0.is_nan() || matches!(self.variables, Variables::Keplerian(_)) }
+    pub(crate) fn moves_to(&self, date: Epoch) -> Result<(), Error> {
+        if !date.0.is_nan() { return Ok(()); }
+        Err(match self.variables {
+            Variables::Keplerian(_) => return Ok(()),
+            Variables::Cartesian => no_change(self.semi_major_axis() < 0.0),
+            Variables::Circular(_) => no_argument(Origin::Latitude),
+            Variables::Equinoctial(_) => no_argument(Origin::Longitude),
+        })
+    }
 
     /// The same without rounding the time, as Orekit does if it is exact.
     pub(crate) fn shifted_by(&self, dt: f64) -> Result<Self, Error> { self.moved(dt, dt == 0.0) }

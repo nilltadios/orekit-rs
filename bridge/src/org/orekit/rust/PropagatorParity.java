@@ -80,6 +80,8 @@ public final class PropagatorParity {
         void mark(long what) { all.add(what); }
         /** What failed, by the place where it is marked. */
         final TreeMap<Integer, String> errors = new TreeMap<>();
+        /** Where an integration was to start at an infinite date, for which the port has an error of its own. Orekit ends somewhere on the way. */
+        final Set<Integer> endless = new HashSet<>();
         void failed(Throwable e) {
             // states that are not numbers are refused by the port alone
             errors.put(all.size(), Script.NOT_NUMBERS.equals(e.getMessage()) ? RustErrors.line(new IllegalStateException()) : RustErrors.line(e));
@@ -246,9 +248,8 @@ public final class PropagatorParity {
                 if (number != 8 && number != 11 && !data) log.cut(before);
                 // handlers that heard of a beginning which the port refuses stay at work in Orekit, so that others which join them hear of it too
                 else if (log.lost >= 0) { log.cut(log.lost); stopped = true; }
-                // the port has an error of its own for a start without end, but an ephemeris that was kept says so in Orekit too
-                boolean said = e instanceof OrekitIllegalArgumentException x && x.getSpecifier() == OrekitMessages.CANNOT_START_PROPAGATION_FROM_INFINITY;
-                log.failed(endless && kind.integrates() && !said ? new IllegalStateException(e.toString()) : e);
+                if (endless && kind.integrates()) log.endless.add(log.all.size());
+                log.failed(e);
                 refused++;
                 // Orekit goes on after a state that is not a number, and the port does not
                 if (ends && NOT_NUMBERS.equals(e.getMessage())) p = null;
@@ -478,6 +479,7 @@ public final class PropagatorParity {
                 return (method == null ? "" : "by " + method + ": ") + story.subList(0, k + 1) + ", number " + (i - from.get(k)) + ": java=" + text(want, i) + " rust=" + text(got, i) + " (" + want.length + " and " + got.length + " numbers)";
             }
             for (var e : log.errors.entrySet()) {
+                if (log.endless.contains(e.getKey()) && "!REFUSED".equals(errors.get(e.getKey()))) continue;
                 String other = RustErrors.difference(e.getValue(), errors.get(e.getKey()));
                 if (other != null) return (method == null ? "" : "by " + method + ": ") + story.subList(0, 1 + (int) from.stream().filter(k -> k > 0 && k <= e.getKey()).count()) + ": " + other;
             }

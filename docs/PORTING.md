@@ -822,7 +822,8 @@ messages, made from the Java classes by `tools/gen_messages.sh`.
 
 - An `Error` is as large as a pointer, and what belongs to it is only put together where something failed. The text is made when it is asked for: `to_string()` is English with dates in TAI, `text(language, utc)` is Orekit's
   `getMessage(Locale)`. With leap seconds dates are in UTC, as `AbsoluteDate.toString` writes them with data; without, in TAI, as it does without data.
-- In one place the text is not Orekit's: with derivatives the error of a root that is not found (`FIND_ROOT`) shows only its pattern in Java (NEW-15), and the port fills in the dates and values.
+- In two places the text is not Orekit's: with derivatives the error of a root that is not found (`FIND_ROOT`) shows only its pattern in Java (NEW-15), and the port fills in the dates and values; and the error of two states at the
+  same date names a Java object there (NEW-16), and the number in the port.
 - Where the forces have no value at the start of a motion without a central body, Orekit asks them once more at a date that is no number, since the first step has no length, and may fail there with an error about that date
   (`NO_DATA_GENERATED`). `propagate_free` and what uses it tell what had no value at the start.
 - The class of Java's exception is not kept, since the message says more, and neither is the exception that caused it: where Orekit passes on the text of a cause (`SIMPLE_MESSAGE`), the port has that text.
@@ -957,7 +958,6 @@ compared with Java. `tools/coverage.py` reads this section, so its counts are th
 | estimation/sequential | rare case | KalmanEstimatorUtil 19, SemiAnalyticalKalmanModel 2, SemiAnalyticalUnscentedKalmanModel 5 |
 | files/ccsds/definitions | access | CelestialBodyFrame 63, CenterName 5, OdMethodFacade 2, OnOff 2, PocMethodType 45 |
 | files/ccsds/definitions | declaration | CcsdsFrameMapper 7 |
-| files/ccsds/definitions | failure | OdMethodFacade 2 |
 | files/ccsds/definitions | hands on | BodyFacade 5 |
 | files/ccsds/definitions | rare case | OdMethodFacade 2 |
 | files/ccsds/definitions | text and equality | OrekitCcsdsFrameMapper 4 |

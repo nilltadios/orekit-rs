@@ -182,6 +182,7 @@ pub struct Change { past: i32, future: i32, increasing: i32, decreasing: i32, co
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_attitude_sequence(ctx: &Context, watcher: &Watcher, fleet: &Moving, span: &[Epoch; 2], first: i32, laws: *const Law, count: usize,
     changes: *const Change, n: usize, epochs: *const Epoch, out: *mut [f64; 10]) -> i32 {
+    super::errors::forget();
     let orbits = unsafe { [fleet.orbits(), watcher.others.orbits()] };
     let grids = grids(false, span[0], span[1]);
     let Some((detectors, scene)) = (unsafe { watcher.read(&ctx.earth, &grids, &orbits[1]) }) else { return 1 };
@@ -196,7 +197,7 @@ pub unsafe extern "C" fn orekit_rs_attitude_sequence(ctx: &Context, watcher: &Wa
     let line = match (Sequence { first, switches: &switches, dates: &dates }).run(unsafe { fleet.fleet(&orbits[0]) }, scene, span[0], span[1]) {
         Ok(line) => line,
         Err(Failed::Switch(_)) => return 1,
-        Err(_) => return 2,
+        Err(why) => { super::errors::note(0, why); return 2; }
     };
     let mu = fleet.mu;
     let (epochs, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts_mut(out, n)) };

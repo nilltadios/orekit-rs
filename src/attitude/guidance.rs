@@ -206,7 +206,7 @@ pub(super) fn state(orbit: &Orbit) -> Result<State, Error> { Ok(State { position
 impl Around for Here<'_, '_, '_> {
     fn satellite(&mut self) -> Result<State, Error> {
         // Orekit moves the orbit to the date first
-        if let From::Course(Course::Orbit(orbit), _) = self.from && !orbit.moves_to(self.date) { return Err(no_date()); }
+        if let From::Course(Course::Orbit(orbit), _) = self.from { orbit.moves_to(self.date)?; }
         match self.from {
             From::Course(course, start) if start == self.date => course.state(),
             From::Course(course, start) => course.later(self.date.since(start)),
@@ -224,15 +224,11 @@ impl Around for Here<'_, '_, '_> {
     fn earth(&mut self) -> Spin { *self.earth.get_or_insert_with(|| (self.world.earth)(self.date)) }
     fn body(&mut self, body: Body) -> Result<State, Error> {
         // no body is anywhere at a date that is no number
-        if self.date.0.is_nan() { return Err(no_date()); }
+        if self.date.0.is_nan() { return Err(Error::new(Orekit::NoDataGenerated, [self.date.into()])); }
         let [position, velocity, acceleration] = self.world.ephemeris.ok_or_else(no_body)?.motion(body, Moment::new(self.date));
         Ok(State { position, velocity, acceleration })
     }
 }
-
-/// Nothing is anywhere at a date that is no number, for which Orekit has no message.
-#[cold]
-fn no_date() -> Error { Error::unchecked("the date is not a number") }
 
 /// The guidance of one propagation.
 pub(crate) struct Guide<'a> { plan: &'a Guidance, line: Timeline, forward: bool, sky: Option<(Sky<'a>, Frame)>, pub watching: Watching<'a>,

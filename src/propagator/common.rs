@@ -4,7 +4,7 @@ use crate::propagation::Failure;
 use super::equations::{places, Companion};
 use super::matrices::Wanted;
 use super::provided::{fill, Provided};
-use super::{Numbers, Path, State, World, nowhere};
+use super::{Numbers, Path, State, World};
 use crate::analytical::flight::Spans;
 use crate::attitude::{self, Around, Law, Motion};
 use crate::bodies::{Body, Moment};
@@ -173,7 +173,7 @@ struct Here<'x, 'a> { site: Site<'x, 'a>, date: Epoch, path: &'x Path }
 impl Around for Here<'_, '_> {
     fn satellite(&mut self) -> Result<attitude::State, Error> {
         // Orekit moves the orbit to the date first
-        if let Path::Orbit(orbit) = self.path && !orbit.moves_to(self.date) { return Err(nowhere(self.date)); }
+        if let Path::Orbit(orbit) = self.path { orbit.moves_to(self.date)?; }
         self.path.motion()
     }
     fn earth(&mut self) -> Spin {
@@ -197,7 +197,7 @@ impl Around for Here<'_, '_> {
         // no body is anywhere at a date that is no number
         let Site { world, frame, .. } = self.site;
         let ephemeris = world.ephemeris.ok_or_else(attitude::no_body)?;
-        if self.date.0.is_nan() { return Err(nowhere(self.date)); }
+        if self.date.0.is_nan() { return Err(Error::new(Orekit::NoDataGenerated, [self.date.into()])); }
         let [position, velocity, acceleration] = if frame == Tree::GCRF { ephemeris.motion(body, Moment::new(self.date)) } else { world.tree.center(ephemeris, body.into(), frame, self.date) };
         Ok(attitude::State { position, velocity, acceleration })
     }

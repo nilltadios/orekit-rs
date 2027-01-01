@@ -309,7 +309,7 @@ public final class AttitudeParity {
     static void sequences(RustContext ctx, RustEphemeris planets, OneAxisEllipsoid earth, boolean atOnce, int cases, int n) throws Exception {
         Tally t = new Tally("laws that follow each other" + (atOnce ? " at once" : ""));
         List<String> kinds = EventParity.common();
-        int failed = 0, refused = 0, attitude = 0, turns = 0, backward = 0, endless = 0;
+        int failed = 0, refused = 0, attitude = 0, turns = 0, backward = 0, endless = 0, unlike = 0;
         // in some more all laws change at the same event, the second time from the first law to itself
         int all = cases + (atOnce ? 40 : 0);
         for (int k = 0; k < all; k++) {
@@ -351,9 +351,9 @@ public final class AttitudeParity {
                 switches.add(atOnce ? RustAttitudes.Switch.atOnce(a.rust(), up, down, past, future) : new RustAttitudes.Switch(a.rust(), up, down, past, future, duration, filter));
             }
             if (atOnce) quick.resetActiveProvider(laws.get(first).java); else slow.resetActiveProvider(laws.get(first).java);
-            String error = null;
+            String error = null, reason = null;
             try { new KeplerianPropagator(satellite.orbit(), sequence, EventParity.MU).propagate(from, to); }
-            catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException | org.orekit.errors.OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { error = EventParity.reasons(e); }
+            catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException | org.orekit.errors.OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { error = EventParity.reasons(e); reason = RustErrors.line(e); }
             if (calls[0] > CALLS) { endless++; System.out.println("INFO sequence " + k + " does not end in Orekit: " + chosen + ", " + error); continue; }
             // as in EventParity: Orekit cannot compute the motion of the nadir for some orbits, which is needed in Orekit only
             if (error != null && error.contains("is larger than the maximum (0)")) { refused++; continue; }
@@ -377,6 +377,8 @@ public final class AttitudeParity {
             AngularCoordinates[] got;
             try (Arena arena = Arena.ofConfined(); var m = EventParity.Models.of(ctx, arena, List.of(satellite)); var o = EventParity.Models.of(ctx, arena, others)) {
                 got = RustAttitudes.sequence(new RustEvents.Scene(ctx, earth, planets).with(o.fleet()), m.fleet(), from, to, laws.stream().map(Both::rust).toList(), first, switches, dates);
+                String other = got == null && reason != null ? RustErrors.difference(reason, RustErrors.noted(ctx).get(0)) : null;
+                if (other != null && unlike++ < 5) System.out.println("sequence " + k + ": " + other);
             } catch (IllegalArgumentException e) {
                 if (chosen.stream().noneMatch(List.of("one direction", "enabled", "not", "and", "or")::contains)) throw e;
                 attitude++;
@@ -385,6 +387,8 @@ public final class AttitudeParity {
             for (int i = 0; i < dates.size(); i++) t.add("sequence " + k + (back ? " backward" : "") + ", date " + i, error != null ? null : java(sequence, satellite.orbit(), dates.get(i)), got == null ? NOTHING : values(got[i]));
         }
         t.end(", " + all + " sequences (" + backward + " backward) with " + turns + " changes, " + failed + " fail in Orekit, " + refused + " left out, " + attitude + " refused by Rust for events of the attitude inside of a filter, " + endless + " without end");
+        failures += unlike;
+        System.out.println((unlike == 0 ? "PASS" : "FAIL") + " sequences: " + unlike + " other errors, " + RustErrors.compared());
     }
 
     static LofOffset offset(LOFType type, SplittableRandom r) {

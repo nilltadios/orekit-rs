@@ -46,6 +46,7 @@ try() { # test, file, text to replace (must occur once), new text
   # two stations of a turn-around range that both have a delay in the ionosphere
   [[ $test == Estimation && $2 =~ rposition ]] && cases=17
   [[ $test == InitialOrbit ]] && cases=3000
+  [[ $test == Refusals ]] && cases=3000
   # a step without length during a burst, or a rhythm that ends where it starts, are rare
   [[ $test == Generation && $3 =~ \>=\ 0\.0 ]] && cases=2000
   # one case of 4000 has a last step as short as a rounding error in which a measurement is made, and some of 20000 have that among
@@ -10077,16 +10078,16 @@ CASES=
 try Interpolation src/interpolation.rs "return Err(too_few(n, self.points));" "return Err(too_few(self.points, n));"
 try Interpolation src/interpolation.rs "return Err(beyond(date, first, last));" "return Err(beyond(date, last, first));"
 try Aim src/control/aim.rs "if v.norm() == 0.0 { Err(Hipparchus::CannotNormalizeAZeroNormVector.into()) }" "if v.norm() == 0.0 { Err(Hipparchus::ZeroNorm.into()) }"
-try Stored src/stored.rs "[n.into(), many.into()]" "[many.into(), n.into()]"
-try Stored src/stored.rs "if parts.is_empty() { Err(Orekit::NotEnoughPropagators.into()) }" "if parts.is_empty() { Err(Orekit::NotEnoughAttitudeProviders.into()) }"
+try Refusals src/stored.rs "[n.into(), many.into()]" "[many.into(), n.into()]"
+try Refusals src/stored.rs "if parts.is_empty() { Err(Orekit::NotEnoughPropagators.into()) }" "if parts.is_empty() { Err(Orekit::NotEnoughAttitudeProviders.into()) }"
 try Aim src/control/aim.rs "self.mu.ok_or_else(|| Orekit::UndefinedOrbit.into())" "self.mu.ok_or_else(|| Orekit::UndefinedAbsolutePvcoordinates.into())"
-try Propagator src/attitude/sequence.rs "[window.into(), threshold.into()]" "[threshold.into(), window.into()]"
-try Propagator src/attitude/table.rs "[rows.len().into(), samples.into()]" "[samples.into(), rows.len().into()]"
-try Propagator src/propagator/integrated.rs "if from.mass <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [from.mass.into()])); }" "if from.mass <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [(-from.mass).into()])); }"
+try Attitude src/attitude/sequence.rs "[window.into(), threshold.into()]" "[threshold.into(), window.into()]"
+try Refusals src/attitude/table.rs "[rows.len().into(), samples.into()]" "[samples.into(), rows.len().into()]"
+try PropagatorEquations src/propagator/integrated.rs "if from.mass <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [from.mass.into()])); }" "if from.mass <= 0.0 { return Err(Error::new(Orekit::NotPositiveSpacecraftMass, [(-from.mass).into()])); }"
 try Propagator src/propagator/formula.rs "return Err(Orekit::CannotStartPropagationFromInfinity.into());" "return Err(Orekit::InitialStateNotSpecifiedForOrbitPropagation.into());"
-try FieldPropagator src/propagation/field/zonal.rs "[name.into(), (tries + 1).into()]" "[name.into(), tries.into()]"
-try FieldPropagator src/propagation/field/eckstein_hechler.rs "Orekit::AlmostEquatorialOrbit, [i.value().to_degrees().into()]" "Orekit::AlmostEquatorialOrbit, [i.value().into()]"
-try FieldPropagator src/propagation/field/state.rs "[date.into(), turned.into()]" "[turned.into(), date.into()]"
+try Refusals src/propagation/field/zonal.rs "[name.into(), (tries + 1).into()]" "[name.into(), tries.into()]"
+try Refusals src/propagation/field/eckstein_hechler.rs "Orekit::AlmostEquatorialOrbit, [i.value().to_degrees().into()]" "Orekit::AlmostEquatorialOrbit, [i.value().into()]"
+try Refusals src/propagation/field/state.rs "[date.into(), turned.into()]" "[turned.into(), date.into()]"
 try FreeMotion src/propagation/free.rs "Error::new(Orekit::InertialForceModelMissing, [tree.name(places.frame()).into()])" "unsuitable(tree.name(places.frame()).to_string())"
 # values that are not kept any more, an unknown proxy, and which of several errors of a propagation comes
 CASES=

@@ -53,7 +53,7 @@ impl Orbiting {
 
     fn moving_as(&self, [p, v, a]: [Vector3; 3]) -> Result<Orbit, Error> {
         // Orekit goes on with such states, and fails nowhere or much later
-        if p.x.is_nan() { return Err(Error::refused("a state that is not a number, where no elements of a navigation satellite were found")); }
+        if p.x.is_nan() || v.x.is_nan() { return Err(Error::refused("a state that is not a number, where no elements of a navigation satellite were found")); }
         // where the acceleration is not that of a Keplerian motion, Orekit computes the rate of the anomaly from the mean one, which has no solution for some extreme hyperbolas
         Orbit::from_motion(Variables::Keplerian(Anomaly::Eccentric), p, v, a, self.mu).and_then(|o| {
             let [a, e, ..] = o.values;

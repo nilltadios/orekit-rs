@@ -2033,7 +2033,7 @@ file nor the line is named, as they are for other lines that cannot be read. The
 next calls give what was in it before. The 6 bytes `1f 9d 90 61 00 02` are the letter `a` and such a code: `gzip -d` gives the one letter, Orekit the letter, a byte 2 and then zeros, of which the first 100 were looked at, and reading on ends in an `ArrayIndexOutOfBoundsException` (index 4096).
 Other files that were cut off there end in "corrupted file" or are read with wrong contents. The port refuses them with an error of its own.
 
-**NEW-10. Messages of CCSDS that lack a key are refused without the name of the file.** Run `tools/java.sh ErrorFindings`, also for the findings up to NEW-15. `CCSDS_MISSING_KEYWORD` has two parts, the key and the file. Twelve places give the key alone: one in
+**NEW-10. Messages of CCSDS that lack a key are refused without the name of the file.** Run `tools/java.sh ErrorFindings`, also for the findings up to NEW-16. `CCSDS_MISSING_KEYWORD` has two parts, the key and the file. Twelve places give the key alone: one in
 `CartesianCovariance`, nine in `CdmRelativeMetadata`, one in `AdditionalParameters` and one in `CdmMetadata`. An OPM whose covariance has no `CZ_Z` is refused with "missing mandatory key CZ_Z in CCSDS file {1}". The port gives the same texts.
 
 **NEW-11. An OCM around a body that Orekit does not know is refused even if it has a `GM`.** With `CENTER_NAME = PHOBOS` and `GM = 42828.37` in its perturbations, the error is "the central body gravitational coefficient cannot be retrieved from the ODM", as it is without the `GM`.
@@ -2049,6 +2049,9 @@ and one method of the shooter; the others were seen in the source. Where the por
 
 **NEW-15. With derivatives, the error of a root that is not found has no dates and values.** `FieldEventState` gives `FIND_ROOT` the values of the event function as field elements. The message wants a `Number` there, which `Gradient` and the other derivatives are not (`Binary64` is one), so `MessageFormat` throws. `OrekitException`
 then shows the pattern itself in every language: "{0} failed to find root between {1} (g={2,number,0.0##############E0}) and …". The same search without derivatives names the dates and the values. The port has these in its text in both cases.
+
+**NEW-16. With derivatives, the error of two states at the same date names an object instead of the date.** `FieldHermiteInterpolator` gives `DUPLICATED_ABSCISSA_DIVISION_BY_ZERO` the field element itself, and the message shows whatever `toString()` says. `Gradient` has none of its own, so two orbits at the same date in
+`FieldOrbitHermiteInterpolator` give "duplicated abscissa org.hipparchus.analysis.differentiation.Gradient@72 causes division by zero". Without derivatives the text has the number. The port has it in both cases.
 
 ## Wasted work (seen in the source, not timed separately)
 
