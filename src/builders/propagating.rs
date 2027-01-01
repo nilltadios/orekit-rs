@@ -350,7 +350,12 @@ impl<'a> PropagatorBuilder<'a> {
         fn checked<'a, F: Formula + Clone + 'a>(made: Analytical<'a, F>, sure: bool) -> Result<Analytical<'a, F>, Error> { if sure { made.sure() } else { Ok(made) } }
         let (world, frame, law, mass) = (self.world, self.frame(), self.law.clone(), self.mass);
         Ok(match (&self.start, &self.recipe) {
-            (Start::Message(f, ..), _) => Box::new(checked(Analytical::navigation(world, frame, f.message().ok_or_else(no_builder)?, law, mass)?, sure)?),
+            (Start::Message(f, ..), _) => {
+                let satellite = f.message().ok_or_else(no_builder)?;
+                // Orekit first makes an orbit of the elements, which not all of them have
+                Orbit::new(Variables::Keplerian(Anomaly::Mean), satellite.message.elements, satellite.mu)?;
+                Box::new(checked(Analytical::navigation(world, frame, satellite, law, mass)?, sure)?)
+            }
             (Start::Tle(f), _) => self.impelled(checked(Analytical::tle(world, frame, Sgp4::new(f.tle(&world.earth.utc)), law, mass)?, sure)?),
             (Start::Orbit(f), recipe) => {
                 let theory = match recipe {
