@@ -5,6 +5,7 @@ use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::FrameName;
 use super::ocm::{names, Field, History};
+use super::ocm_states::satellite;
 use super::odm::User;
 use super::times::{Counter, Times};
 use super::token::*;
@@ -152,6 +153,9 @@ impl Acm {
             sensors: r.sensors, user: r.user.filter(|u| !u.values.is_empty()), motions,
         })
     }
+
+    /// The name under which Orekit has the attitudes.
+    pub fn satellite(&self) -> &str { satellite(&self.metadata) }
 
     /// Attitude of the object as Orekit computes it: that of the last line before the date, turned on with its rate. Without
     /// rates the result is NaN. Fails if Orekit cannot convert some attitude; None outside of the dates.

@@ -4,7 +4,7 @@ use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::{Center, FrameName};
 use super::ocm_states::geodetic;
-use super::odm::User;
+use super::odm::{User, UNKNOWN_GM};
 use super::times::{Counter, Times};
 use super::token::*;
 use crate::reading::Reading;
@@ -202,8 +202,9 @@ impl Ocm {
     /// The same, strictly or like Orekit, see [`crate::reading`].
     pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, mu: f64, how: &mut Reading) -> Result<Self, String> {
         let noted = Cell::default();
+        let times = times.into();
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, times.into(), how, &noted), metadata: None, histories: Default::default(), open: Default::default(), blocks: Default::default(), user: None,
+            core: Core::new(bytes, &FORMAT, times, how, &noted), metadata: None, histories: Default::default(), open: Default::default(), blocks: Default::default(), user: None,
         };
         r.read(bytes)?;
         let metadata = r.metadata.take().ok_or("message without data")?;
@@ -211,11 +212,15 @@ impl Ocm {
         let open = r.open[TRAJECTORIES].as_ref();
         open.map_or(Ok(()), |(h, _)| check_body(&h.metadata))?;
         let any_trajectory = open.is_some() || !r.histories[TRAJECTORIES].is_empty();
+        let mu = if mu.is_nan() { r.histories[TRAJECTORIES].iter().rev().map(|h| times.center_gm(&h.metadata)).find(|mu| !mu.is_nan()).unwrap_or(mu) } else { mu };
+        // the perturbations come too late for trajectories that are finished
+        if mu.is_nan() && !r.histories[TRAJECTORIES].is_empty() { return Err(UNKNOWN_GM.into()); }
         let [trajectories, covariances, maneuvers] = r.histories;
         for (part, all) in [&trajectories, &covariances, &maneuvers].into_iter().enumerate() { for h in all { plan(part, &h.metadata)?; } }
         let [physical, perturbations, determination] = r.blocks;
         if let Some(d) = &determination { d.require(&["OD_ID", "OD_METHOD", "OD_EPOCH"])?; }
-        let parsed = perturbations.as_ref().and_then(|p| p.number("GM")).filter(|_| any_trajectory);
+        let parsed = perturbations.as_ref().and_then(|p| p.number("GM")).filter(|gm| any_trajectory && !gm.is_nan());
+        if any_trajectory && parsed.is_none() && mu.is_nan() { return Err(UNKNOWN_GM.into()); }
         Ok(Self {
             header: r.core.finish_header(), metadata, physical, covariances, maneuvers, perturbations, determination, user: r.user.filter(|u| !u.values.is_empty()),
             mu: parsed.unwrap_or(if any_trajectory { mu } else { f64::NAN }), given_mu: mu, trajectories,
@@ -246,7 +251,7 @@ impl Ocm {
 
     fn orbit(&self, orbit: impl Elements) -> Result<[f64; 9], String> {
         let mu = self.given_mu;
-        if mu.is_nan() { return Err("the gravitational parameter is not known".into()); }
+        if mu.is_nan() { return Err(UNKNOWN_GM.into()); }
         if orbit.refused() { return Err("impossible elements".into()); }
         let (p, v) = orbit.position_velocity(mu);
         let r2 = p.norm_sq();

@@ -11,7 +11,7 @@ import java.util.stream.*;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.geometry.euclidean.threed.Rotation;
 import org.orekit.attitudes.*;
-import org.orekit.bodies.OneAxisEllipsoid;
+import org.orekit.bodies.*;
 import org.orekit.data.DataSource;
 import org.orekit.files.ccsds.definitions.*;
 import org.orekit.files.ccsds.ndm.*;
@@ -99,6 +99,16 @@ public final class CcsdsParity {
     /** Which units count, and what is not read as it is, see {@link RustCcsds} and {@link MessageSettingsParity}. */
     static ParsedUnitsBehavior units = ParsedUnitsBehavior.CONVERT_COMPATIBLE;
     static String changes = "";
+    /** Whether the parsers are not given a gravitational parameter, so that it comes from the message or its center; and those of all centers. */
+    static boolean withoutMu;
+    private static double[] gm;
+
+    private static double[] gm() {
+        CelestialBodies b = (data == null ? org.orekit.data.DataContext.getDefault() : data).getCelestialBodies();
+        if (gm == null) gm = Stream.of(b.getMercury(), b.getVenus(), b.getEarthMoonBarycenter(), b.getMars(), b.getJupiter(), b.getSaturn(), b.getUranus(), b.getNeptune(), b.getPluto(), b.getMoon(), b.getSun(), b.getEarth(),
+            b.getSolarSystemBarycenter()).mapToDouble(CelestialBody::getGM).toArray();
+        return gm;
+    }
 
     static ParserBuilder parsers() {
         ParserBuilder b = (data == null ? new ParserBuilder() : new ParserBuilder(data)).withMissionReferenceDate(mission).withParsedUnitsBehavior(units);
@@ -107,8 +117,10 @@ public final class CcsdsParity {
     static WriterBuilder writers() { return (data == null ? new WriterBuilder() : new WriterBuilder(data)).withMissionReferenceDate(mission); }
 
     static Object java(Input f) {
-        DataSource source = new DataSource(f.name, () -> new ByteArrayInputStream(f.text));
-        ParserBuilder builder = parsers().withMu(MU).withDefaultMass(MASS);
+        // some from a source of characters
+        DataSource source = f.text.length % 7 == 0 && StandardCharsets.US_ASCII.newEncoder().canEncode(new String(f.text, StandardCharsets.ISO_8859_1))
+            ? new DataSource(f.name, () -> new StringReader(new String(f.text, StandardCharsets.US_ASCII))) : new DataSource(f.name, () -> new ByteArrayInputStream(f.text));
+        ParserBuilder builder = (withoutMu ? parsers() : parsers().withMu(MU)).withDefaultMass(MASS);
         return switch (f.kind) {
             case OPM -> builder.buildOpmParser().parseMessage(source);
             case OMM -> builder.buildOmmParser().parseMessage(source);
@@ -129,9 +141,11 @@ public final class CcsdsParity {
     /** Read like Orekit; reading strictly must refuse the same message if and only if something was noted. */
     static RustCcsds rust(Input f) throws IOException {
         try (RustReading how = RustReading.likeOrekit()) {
-            RustCcsds read = new RustCcsds(ctx, f.kind, f.text, MU, MASS, mission, how, units, changes);
+            double mu = withoutMu ? Double.NaN : MU;
+            double[] gm = withoutMu ? gm() : null;
+            RustCcsds read = new RustCcsds(ctx, f.kind, f.text, mu, MASS, mission, how, units, changes, gm);
             String strict = null;
-            try { new RustCcsds(ctx, f.kind, f.text, MU, MASS, mission, null, units, changes).close(); } catch (IOException e) { strict = e.getMessage(); }
+            try { new RustCcsds(ctx, f.kind, f.text, mu, MASS, mission, null, units, changes, gm).close(); } catch (IOException e) { strict = e.getMessage(); }
             if ((strict == null) != how.problems().isEmpty() && differ++ == 0) first = "strictly: " + strict + ", but the problems are " + how.problems();
             how.problems().stream().map(RustReading.Problem::what).distinct().forEach(p -> problems.merge(p, 1, Integer::sum));
             return read;
@@ -578,7 +592,7 @@ public final class CcsdsParity {
             case Acm m -> AcmWriter.KVN_PADDING_WIDTH;
             default -> 0;
         };
-        Generator generator = style == Style.TEXT ? new KvnGenerator(out, width, "", offset, 0)
+        Generator generator = style.isText() ? new KvnGenerator(out, width, "", offset, style.column())
             : new XmlGenerator(out, XmlGenerator.DEFAULT_INDENT, "", offset, style == Style.XML_WITH_UNITS, XmlGenerator.NDM_XML_V3_SCHEMA_LOCATION);
         WriterBuilder b = writers();
         switch (message) {
@@ -608,7 +622,7 @@ public final class CcsdsParity {
         if (java instanceof Ndm n && n.getConstituents().stream().anyMatch(Cdm.class::isInstance)) return ", with a CDM that Orekit cannot write";
         double offset = random.nextBoolean() ? 0 : Math.pow(10, random.nextDouble(0, 6));
         Set<String> outcomes = new TreeSet<>();
-        for (Style style : Style.values()) if (style != Style.TEXT || !(java instanceof Ndm)) outcomes.add(written(java, rust, style, offset));
+        for (Style style : Style.values()) if (!style.isText() || !(java instanceof Ndm)) outcomes.add(written(java, rust, style, offset));
         return String.join("", outcomes);
     }
 
@@ -644,8 +658,8 @@ public final class CcsdsParity {
             case Omm m -> sgp4(m, rust);
             case Aem m -> attitudes(m, rust);
             case Apm m -> attitudes(m, rust);
-            case Ocm m -> tables(m, rust);
-            case Acm m -> tables(m, rust);
+            case Ocm m -> { tables(m, rust); m.getSatellites().keySet().forEach(name -> same("satellite", name, rust.satellite())); }
+            case Acm m -> { tables(m, rust); m.getSatellites().keySet().forEach(name -> same("satellite", name, rust.satellite())); }
             case Tdm m -> { for (int i = 0; i < m.getSegments().size(); i++) if (m.getSegments().get(i).getData() == null) same("observations", 0L, rust.table(i) == null ? null : rust.table(i).rows()); else observations(m.getSegments().get(i).getData(), rust.table(i)); }
             case Oem m -> segments(m, rust);
             case Ndm m -> {
@@ -679,7 +693,10 @@ public final class CcsdsParity {
             return "read by both" + written(java, rust);
         } catch (IOException e) {
             if (java == null) return "refused by both: " + e.getMessage();
-            if (STRICTER.stream().noneMatch(e.getMessage()::contains) && differ++ == 0) first = "only Rust refuses it: " + e.getMessage();
+            if (STRICTER.stream().noneMatch(e.getMessage()::contains) && differ++ == 0) {
+                first = "only Rust refuses it: " + e.getMessage();
+                if (System.getProperty("trace") != null) System.out.println(f.name + ":\n" + new String(f.text, StandardCharsets.UTF_8));
+            }
             return "only Rust refuses it: " + e.getMessage();
         }
     }
@@ -982,6 +999,7 @@ public final class CcsdsParity {
         words.accept("DATA_QUALITY", org.orekit.files.ccsds.ndm.tdm.DataQuality.values());
         words.accept("MODE", org.orekit.files.ccsds.ndm.tdm.TrackingMode.values());
         words.accept("INTERPOLATION|INTERPOLATION_METHOD", org.orekit.files.ccsds.ndm.odm.oem.InterpolationMethod.values());
+        words.accept("OD_METHOD", new String[] {"BWLS : OREKIT", "SF:ODTK", "ANOTHER: TOOL", "ANOTHER", "A : B : C", "BWLS :", ": OREKIT", "bwls: orekit"});
         words.accept("OCM_DATA_ELEMENTS|ACM_DATA_ELEMENTS|MAN_COMPOSITION|MAN_PURPOSE|EPHEMERIS_NAME|SOLVE_STATES|MAN_ID|SENSORS_USED", new String[] {"A", "A,B", "A, B,", "A,,B", ",A", "A , B", "TIME_ABSOLUTE,THR_X,THR_Y,THR_Z", ",", "NONE"});
     }
     /** Entries that belong together, behind one that is in the same block. */
@@ -1057,9 +1075,29 @@ public final class CcsdsParity {
     /** A message whose blocks have no lines with data, and lack some entries. */
     static byte[] emptied(byte[] file) {
         String text = new String(file, StandardCharsets.UTF_8);
-        if (text.contains("</")) return file;
+        if (text.contains("</")) return withoutContent(text).getBytes(StandardCharsets.UTF_8);
         int missing = random.nextInt(1, 60);
         return text.lines().filter(l -> l.contains("=") ? random.nextInt(60) >= missing / 10 : l.strip().matches("[A-Z]+_(START|STOP)|COMMENT.*|")).collect(Collectors.joining("\n", "", "\n")).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** A message in XML where one or two of the elements that have others have nothing or only blanks instead: then they are read like a value. */
+    static String withoutContent(String text) {
+        List<String> lines = new ArrayList<>(text.lines().toList());
+        for (int k = random.nextInt(1, 3); k > 0; k--) {
+            int[] starts = IntStream.range(0, lines.size()).filter(i -> lines.get(i).strip().matches("<\\w+( [^<>]*)?(?<!/)>")).toArray();
+            if (starts.length == 0) break;
+            int start = starts[random.nextInt(starts.length)];
+            String end = "</" + lines.get(start).strip().replaceAll("[<>]| .*", "") + ">";
+            int stop = IntStream.range(start, lines.size()).filter(i -> lines.get(i).strip().equals(end)).findFirst().orElse(-1);
+            if (stop < 0) continue;
+            lines.subList(start + 1, stop).clear();
+            switch (random.nextInt(4)) {
+                case 0 -> lines.set(start, lines.get(start) + lines.remove(start + 1).strip());
+                case 1 -> lines.add(start + 1, "<COMMENT>nothing else</COMMENT>");
+                default -> { }
+            }
+        }
+        return String.join("\n", lines) + "\n";
     }
 
     /**
@@ -1221,7 +1259,7 @@ public final class CcsdsParity {
     /** Attitudes with elements and rates of some type, covariances and an attitude determination, all with made-up numbers. */
     static Input attitudes(AttitudeElementsType type, RateElementsType rate) {
         int n = type.getUnits().size(), m = rate.getUnits().size();
-        StringBuilder s = new StringBuilder("CCSDS_ACM_VERS = 2.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nOBJECT_NAME = A\nTIME_SYSTEM = " + one(List.of("UTC", "TAI", "TDB"))
+        StringBuilder s = new StringBuilder("CCSDS_ACM_VERS = 2.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\n" + one(List.of("OBJECT_NAME = A\n", "OBJECT_NAME = A\n", "INTERNATIONAL_DESIGNATOR = 2021-001A\n", "OBJECT_DESIGNATOR = 22444\n", "")) + "TIME_SYSTEM = " + one(List.of("UTC", "TAI", "TDB"))
             + "\nEPOCH_TZERO = 2016-12-31T23:59:50.25\nMETA_STOP\n");
         // sometimes all blocks begin at the same date
         boolean together = random.nextInt(4) == 0;
@@ -1337,7 +1375,7 @@ public final class CcsdsParity {
      * in metadata that do not end, and with each other word that it can have. Then those with entries that belong together.
      */
     static int singly(List<Input> files, int part) {
-        List<Input> changed = new ArrayList<>();
+        List<Input> changed = new ArrayList<>(), belonging = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (Input f : files) {
             List<String> lines = new String(f.text, StandardCharsets.UTF_8).lines().toList(), blocks = blocks(lines);
@@ -1345,7 +1383,7 @@ public final class CcsdsParity {
                 if (!key(lines.get(at)).equals(all.getFirst())) continue;
                 List<String> x = new ArrayList<>(lines);
                 together(x, at, all);
-                changed.add(new Input(f.kind, f.name, String.join("\n", x).getBytes(StandardCharsets.UTF_8)));
+                belonging.add(new Input(f.kind, f.name, String.join("\n", x).getBytes(StandardCharsets.UTF_8)));
                 break;
             }
             for (int at = 0; at < lines.size(); at++) {
@@ -1386,7 +1424,7 @@ public final class CcsdsParity {
                 }
             }
         }
-        List<Input> some = IntStream.range(0, changed.size()).filter(i -> i % part == 0).mapToObj(changed::get).toList();
+        List<Input> some = Stream.concat(belonging.stream(), IntStream.range(0, changed.size()).filter(i -> i % part == 0).mapToObj(changed::get)).toList();
         var next = some.iterator();
         return madeUp("copies with a change at one entry", some.size(), true, next::next);
     }

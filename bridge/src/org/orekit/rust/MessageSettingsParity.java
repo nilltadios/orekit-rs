@@ -9,6 +9,7 @@ import org.orekit.files.ccsds.ndm.ParsedUnitsBehavior;
 import org.orekit.files.ccsds.ndm.adm.acm.*;
 import org.orekit.files.ccsds.utils.lexical.*;
 import org.orekit.rust.CcsdsParity.Input;
+import org.orekit.rust.RustCcsds.Kind;
 import org.orekit.time.AbsoluteDate;
 import org.orekit.utils.TimeStampedAngularCoordinates;
 
@@ -106,6 +107,8 @@ public final class MessageSettingsParity {
                 byte[] text = i == 0 ? f.text() : otherUnits(f.text(), random);
                 CcsdsParity.units = units;
                 CcsdsParity.changes = filtered ? changes(f.text(), random) : "";
+                // the port has no use for it in an OEM and reads one whose center is not known
+                CcsdsParity.withoutMu = i % 3 == 1 && f.kind() != Kind.OEM;
                 long before = CcsdsParity.differ;
                 String outcome = CcsdsParity.compare(new Input(f.kind(), f.name(), text));
                 if (before == 0 && CcsdsParity.differ > 0) System.out.println("--- " + f.name() + ", " + outcome + ", first: " + CcsdsParity.first + "; changes:\n" + CcsdsParity.changes);
@@ -117,6 +120,7 @@ public final class MessageSettingsParity {
                 good ? "" : "; first: " + CcsdsParity.first);
         }
         CcsdsParity.units = ParsedUnitsBehavior.CONVERT_COMPATIBLE;
+        CcsdsParity.withoutMu = false;
         // messages with comments of their own, whose parts go through the filter twice
         List<Input> xml = CcsdsParity.xml();
         failed += CcsdsParity.madeUp("NDM with parts changed", 40 * copies, () -> {
@@ -129,6 +133,13 @@ public final class MessageSettingsParity {
         CcsdsParity.changes = "";
         failed += CcsdsParity.madeUp("ACM in XML", 20 * copies, () -> inXml(random));
         failed += CcsdsParity.madeUp("NDM with ACM", 10 * copies, () -> CcsdsParity.several(java.util.stream.Stream.generate(() -> inXml(random)).limit(3).toList()));
+        // tables in XML, which Orekit's tests have for few kinds of messages; Orekit loses some values when it writes, but what is left is a message
+        List<Input> tables = new ArrayList<>();
+        for (Input f : files) if (f.kind() == Kind.OCM) try {
+            String text = CcsdsParity.write(CcsdsParity.java(f), RustCcsds.Style.XML, 0);
+            if (text.contains("<cov>") || text.contains("<man>")) tables.add(new Input(f.kind(), f.name(), text.getBytes(StandardCharsets.UTF_8)));
+        } catch (java.io.IOException | RuntimeException e) { /* one with an error */ }
+        failed += CcsdsParity.madeUp("OCM in XML", 2 * copies, () -> { Input f = tables.get(random.nextInt(tables.size())); return new Input(f.kind(), f.name(), otherUnits(f.text(), random)); });
         long differ = elements(random, 2000 * copies);
         if (differ > 0) failed++;
         System.out.printf("%s numbers of an ACM for motions: %,d differ%n", differ == 0 ? "PASS" : "FAIL", differ);
