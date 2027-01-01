@@ -184,7 +184,7 @@ impl Measure {
                 let a: Angles = Sunlight::hidden(body, *radius, p.into(), s.object(light, *by).into());
                 // Orekit refuses points inside the body and those that are not numbers
                 let g = (if *umbra { a.separation - a.earth + a.sun } else { a.separation - a.earth - a.sun }) + margin;
-                if p.x.is_nan() { s.fail() } else if g.is_nan() && Sunlight::is_inside(body, Triple::from(p)) { s.fails(Orekit::PointInsideEllipsoid) } else { s.known(g) }
+                if p.x.is_nan() { s.fail() } else if g.is_nan() && Sunlight::is_inside::<f64>(body, p.into()) { s.fails(Orekit::PointInsideEllipsoid) } else { s.known(g) }
             }
             Self::Cylinder { sun, radius } => {
                 let (sun, p) = (s.object(sun, Frame::Own).normalize(), s.here());
