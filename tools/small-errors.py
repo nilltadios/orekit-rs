@@ -23,12 +23,13 @@ tools/small-errors-results.txt has the results: commit, comparison, result, then
   java     the recorded answers miss it, but the comparison with Java notices it
   both     the comparison with Java misses it too
 Needs 8 GB of memory."""
-import collections, hashlib, json, os, re, shutil, subprocess, sys, threading, time
+import collections, hashlib, itertools, json, os, re, shutil, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 FOLDER, LIST, RESULTS = "target/small-errors", "tools/small-errors.jsonl", "tools/small-errors-results.txt"
 SAME = "tools/small-errors-same.jsonl"
-BATCH = 2000
+# the compiler needs 6 GB for a thousand
+BATCH = 1000
 PART = f"{FOLDER}/part.txt"
 RANK = ["tape", "java", "both", "crash", "endless", "missed", "reach", "single"]
 
@@ -205,11 +206,13 @@ def make(folder, numbers):
 def cargo(folder, *command):
     # one build at a time in all copies of this repository, as with tools/cargo.sh
     return subprocess.run(["bash", "-c", f'. "{os.getcwd()}/tools/lock.sh"; lock build all; capped cargo "$@"', "-", *command, f"-j{os.cpu_count()}", "--message-format=json"], cwd=folder,
-        env=dict(os.environ, CARGO_TARGET_DIR=os.path.abspath(f"{FOLDER}/target")), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.splitlines()
+        env=dict(os.environ, CARGO_TARGET_DIR=os.path.abspath(f"{FOLDER}/target")), stdout=subprocess.PIPE, stderr=open(f"{FOLDER}/cargo.txt", "w"), text=True).stdout.splitlines()
 
-def not_compiling(folder, *what):
+def not_compiling(folder, lines):
+    """The errors in which the compiler finds a mistake, by what it said."""
     bad, others = set(), []
-    for l in cargo(folder, "check", *what):
+    for l in lines:
+        if l[:1] != "{": continue
         m = json.loads(l).get("message")
         if not isinstance(m, dict) or m.get("level") != "error" or not m["spans"]: continue
         span = next((s for s in m["spans"] if s["is_primary"]), m["spans"][0])
@@ -227,17 +230,20 @@ def build(folder, numbers, *what):
     some, single = list(numbers), set()
     while True:
         bad = set(make(folder, some))
-        if not bad: bad = not_compiling(folder, *what)
+        if not bad: bad = not_compiling(folder, cargo(folder, "check", *what))
+        if not bad:
+            lines = cargo(folder, "test" if "--test" in what else "build", *what, "--profile", "quick", *(["--no-run"] if "--test" in what else []))
+            bad = not_compiling(folder, lines)   # some mistakes are found only when code is made
         if not bad: break
         single |= bad; some = [n for n in some if n not in bad]
     kind = '"replay"' if "--test" in what else '"orekit_rs"'
-    for l in cargo(folder, "test" if "--test" in what else "build", *what, "--profile", "quick", *(["--no-run"] if "--test" in what else [])):
+    for l in lines:
         if kind not in l: continue
         m = json.loads(l)
         if m.get("executable"): return m["executable"], some, single
         for f in m.get("filenames") or []:
             if f.endswith((".so", ".dylib")) and "--test" not in what: return f, some, single
-    sys.exit("does not build")
+    raise RuntimeError("does not build: " + open(f"{FOLDER}/cargo.txt").read()[-2000:])
 
 def play(binary, tape, number, limit, folder="tests/tapes"):
     """What a tape shows with this error, and how long it took."""
@@ -251,46 +257,56 @@ def play(binary, tape, number, limit, folder="tests/tapes"):
 # the conversations with casters have a test of their own instead of a tape
 CASTERS = "casters"
 
-def attempt(wanted):
-    """Tries these errors, batch after batch; while one batch is played the next is built."""
+def attempt(wanted, ready=()):
+    """Tries these errors, batch after batch; while one batch is played the next is built. Of some the program may be ready."""
     commit = subprocess.run(["git", "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True).stdout.strip()
     all_, found, tapes = errors(), results(), sorted(f[:-8] for f in os.listdir("tests/tapes") if f.endswith(".tape.gz")) + [CASTERS]
-    batches = [wanted[k:k + BATCH] for k in range(0, len(wanted), BATCH)]
-    def built(k):
-        file, some, single = build(f"{FOLDER}/library", batches[k], "--test", "replay")
-        to = f"{FOLDER}/replay-{k}"; shutil.copy(file, to)
-        return os.path.abspath(to), some, single
+    # the errors of a function in different batches: each is a copy of the function
+    count = -(-len(wanted) // BATCH)
+    batches = [wanted[k::count] for k in range(count)]
+    def built(list_, name):
+        """The programs for these errors: one, or more when it is too much for one."""
+        try: file, some, single = build(f"{FOLDER}/library", list_, "--test", "replay")
+        except RuntimeError as e:
+            if len(list_) < 100: raise
+            print(f"batch {name} of {len(list_)} errors is divided, it {str(e)[-300:]}", flush=True)
+            return built(list_[::2], name + "a") + built(list_[1::2], name + "b")
+        to = f"{FOLDER}/replay-{name}"; shutil.copy(file, to)
+        return [(os.path.abspath(to), some, single)]
     workers = int(os.environ.get("WORKERS", os.cpu_count()))
     with ThreadPoolExecutor(1) as builder, ThreadPoolExecutor(workers) as pool:
-        coming = [builder.submit(built, k) for k in range(len(batches))]
-        for k, b in enumerate(coming):
-            binary, some, single = b.result()
-            start = time.time()
-            usual, reach = {}, collections.defaultdict(list)
-            for tape, (status, seconds, out) in zip(tapes, pool.map(lambda t: play(binary, t, "reach", 900), tapes)):
-                if status != "missed": sys.exit(f"{tape} fails without an error: {status} {out[-2000:].decode(errors='replace')}")
-                usual[tape] = seconds
-                for n in re.search(rb"REACHED ?(.*)", out)[1].split(): reach[int(n)].append(tape)
-            print(f"batch {k + 1} of {len(batches)}: {len(some)} errors, {len(single)} single, {sum(n not in reach for n in some)} not reached, all tapes take {sum(usual.values()):.0f} s, {time.time() - start:.0f} s here", flush=True)
-            def one(n):
-                own, worst, seen = all_[n][0] + "Parity", "missed" if n in reach else "reach", []
-                # an error that stops one comparison stops most others too: twelve tapes are enough to see whether an answer differs somewhere
-                for t in sorted(reach[n], key=lambda t: (t.split("-")[0] != own, usual[t])):
-                    if len(seen) >= 12: break
-                    status, _, text = play(binary, t, n, max(20, 10 * usual[t]))
-                    if status == "tape": return n, "tape", t, text
-                    if status != "missed": seen.append(status); worst = status if worst != "crash" else worst
-                return n, worst, "", b""
-            count = collections.Counter()
-            with open(f"{FOLDER}/log.txt", "a") as log:
-                for n, result, tape, text in pool.map(one, some):
-                    found[sign(all_[n])] = (result, commit); count[result] += 1
-                    print(n, sign(all_[n]), all_[n][0], result, tape, text[:200].decode(errors="replace").split("\n")[0], file=log, flush=True)
-                    if sum(count.values()) % 100 == 0: keep(found, PART)
-            for n in single: found[sign(all_[n])] = ("single", commit)
-            keep(found); os.remove(binary)
-            if os.path.exists(PART): os.remove(PART)
-            print(f"  {dict(count)}, {time.time() - start:.0f} s", flush=True)
+        try:
+            coming = [builder.submit(built, list_, str(k + 1)) for k, list_ in enumerate(batches)]
+            for k, binary, some, single in itertools.chain(((-1, *one) for one in ready), ((k, *one) for k, b in enumerate(coming) for one in b.result())):
+                start = time.time()
+                usual, reach = {}, collections.defaultdict(list)
+                for tape, (status, seconds, out) in zip(tapes, pool.map(lambda t: play(binary, t, "reach", 900), tapes)):
+                    if status != "missed": sys.exit(f"{tape} fails without an error: {status} {out[-2000:].decode(errors='replace')}")
+                    usual[tape] = seconds
+                    for n in re.search(rb"REACHED ?(.*)", out)[1].split(): reach[int(n)].append(tape)
+                print(f"batch {k + 1} of {len(batches)}: {len(some)} errors, {len(single)} single, {sum(n not in reach for n in some)} not reached, all tapes take {sum(usual.values()):.0f} s, {time.time() - start:.0f} s here", flush=True)
+                def one(n):
+                    own, worst, seen = all_[n][0] + "Parity", "missed" if n in reach else "reach", []
+                    # an error that stops one comparison stops most others too: twelve tapes are enough to see whether an answer differs somewhere
+                    for t in sorted(reach[n], key=lambda t: (t.split("-")[0] != own, usual[t])):
+                        if len(seen) >= 12: break
+                        status, _, text = play(binary, t, n, max(20, 10 * usual[t]))
+                        if status == "tape": return n, "tape", t, text
+                        if status != "missed": seen.append(status); worst = status if worst != "crash" else worst
+                    return n, worst, "", b""
+                count = collections.Counter()
+                with open(f"{FOLDER}/log.txt", "a") as log:
+                    for n, result, tape, text in pool.map(one, some):
+                        found[sign(all_[n])] = (result, commit); count[result] += 1
+                        print(n, sign(all_[n]), all_[n][0], result, tape, text[:200].decode(errors="replace").split("\n")[0], file=log, flush=True)
+                        if sum(count.values()) % 100 == 0: keep(found, PART)
+                for n in single: found[sign(all_[n])] = ("single", commit)
+                keep(found); os.remove(binary)
+                if os.path.exists(PART): os.remove(PART)
+                print(f"  {dict(count)}, {time.time() - start:.0f} s", flush=True)
+        except BaseException:
+            builder.shutdown(wait=False, cancel_futures=True)   # not after all the builds that are still to come
+            raise
 
 def main():
     args = sys.argv[1:] or ["count"]
