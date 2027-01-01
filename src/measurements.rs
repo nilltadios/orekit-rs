@@ -23,7 +23,7 @@ pub(crate) use partials::after_steps;
 pub use participants::{Now, Participant, Role};
 pub use partials::{measure_with_derivatives, measure_with_parameters, AMBIGUITY, PARAMETERS};
 
-use crate::clocks::{Offset, Reading};
+use crate::clocks::Reading;
 use crate::bodies::{Body, Moment};
 use crate::displacement::{displacement, Displacement};
 use crate::ellipsoid::Ellipsoid;
@@ -64,14 +64,12 @@ impl<'a> Clock<'a> {
 
     /// An error where a model has no offset.
     fn offset(&self, date: Epoch) -> Result<f64, Error> {
-        match self { Self::Terms(c) => Ok(ahead(c.terms, date.since(c.reference))), Self::Model(..) => self.modelled(date).map(|o| o.bias) }
+        match self { Self::Terms(c) => Ok(ahead(c.terms, date.since(c.reference))), Self::Model(model, others) => model.offset(date, others).map(|o| o.bias) }
     }
 
     fn rate(&self, date: Epoch) -> Result<f64, Error> {
-        match self { Self::Terms(c) => Ok(faster(c.terms, date.since(c.reference))), Self::Model(..) => self.modelled(date).map(|o| o.rate) }
+        match self { Self::Terms(c) => Ok(faster(c.terms, date.since(c.reference))), Self::Model(model, others) => model.offset(date, others).map(|o| o.rate) }
     }
-
-    fn modelled(&self, date: Epoch) -> Result<Offset<f64>, Error> { if let Self::Model(model, others) = self { model.clock.offset_by(&date.into(), &|t| t.now(others)) } else { Err(no_model()) } }
 
     /// The same with the current terms, of which the first is that number of the [`PARAMETERS`].
     pub(crate) fn changed(self, first: usize, now: &Current<'a>) -> Self {
@@ -91,10 +89,6 @@ impl<'a> Clock<'a> {
         all
     }
 }
-
-/// The clock has terms instead of a model.
-#[cold]
-fn no_model() -> Error { Error::told("the clock is no model") }
 
 /// Which of the numbers that are to be found each of the [`PARAMETERS`] is, and what these numbers are now.
 #[derive(Clone, Copy)]
@@ -140,7 +134,7 @@ impl<'a> Satellite<'a> {
 
     /// On an orbit whose elements also change by other forces, if its rates say so.
     pub(crate) fn moving(orbit: &Orbit, date: Epoch, clock: Clock<'a>) -> Result<Self, Error> {
-        let Variables::Equinoctial(kind) = orbit.variables else { return Err(Error::told("the satellite has no equinoctial elements")) };
+        let Variables::Equinoctial(kind) = orbit.variables else { return Err(Error::refused("the satellite has no equinoctial elements")) };
         let (acceleration, extra) = if orbit.forced { (orbit.acceleration()?, Some(orbit.extra_acceleration()?)) } else { (Vector3::ZERO, None) };
         let elements = Some(Moved { orbit: Equinoctial::new(orbit.values, kind), again: None, extra, from_place: false });
         Ok(Self { date, position: orbit.position, velocity: orbit.velocity, acceleration, mu: orbit.mu, clock, elements })
@@ -149,7 +143,7 @@ impl<'a> Satellite<'a> {
     /// Two-body motion, and what other forces add if their acceleration stays the same.
     fn at(&self, date: Epoch) -> Result<(Vector3, Vector3), Error> {
         let dt = date.since(self.date);
-        match self.elements { Some(Moved { again, .. }) => Ok(again.ok_or_else(|| Error::told("signals of a satellite on such elements are followed with derivatives only"))?.shifted(self.mu, dt).position_velocity(self.mu)), None => self.after(dt).map(|s| (s.position, s.velocity)) }
+        match self.elements { Some(Moved { again, .. }) => Ok(again.ok_or_else(|| Error::refused("signals of a satellite on such elements are followed with derivatives only"))?.shifted(self.mu, dt).position_velocity(self.mu)), None => self.after(dt).map(|s| (s.position, s.velocity)) }
     }
 
     /// Position and velocity as they follow from the elements, which other forces make differ in the last digits from those that it was moved to. Orekit takes these for some corrections.

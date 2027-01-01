@@ -97,7 +97,7 @@ impl Columns {
             let missed = columns.missed.take();
             if missed.is_empty() { return Ok((result?, columns)); }
             // one that is not among them would be missed again and again
-            if !missed.iter().all(|n| numbers.contains(n)) { return Err(Error::told("a measurement depends on a number that it does not name")); }
+            if !missed.iter().all(|n| numbers.contains(n)) { return Err(Error::refused("a measurement depends on a number that it does not name")); }
             columns.numbers = numbers.iter().copied().filter(|n| columns.numbers.contains(n) || missed.contains(n)).collect();
         }
     }
@@ -134,21 +134,20 @@ pub(super) enum Running<'a, const N: usize> { Terms { reference: Epoch, terms: [
 impl<const N: usize> Running<'_, N> {
     /// An error where a model has no offset, or no derivatives of it.
     pub fn offset(&self, date: Moment<N>) -> Result<Gradient<N>, Error> {
-        match self { Self::Terms { reference, terms } => Ok(ahead(*terms, date.since(Moment::still(*reference)))), Self::Model { .. } => self.modelled(date).map(|o| o.bias) }
+        match self { Self::Terms { reference, terms } => Ok(ahead(*terms, date.since(Moment::still(*reference)))), Self::Model { model, others, unknowns } => modelled(model, others, unknowns, date).map(|o| o.bias) }
     }
 
     pub fn rate(&self, date: Moment<N>) -> Result<Gradient<N>, Error> {
-        match self { Self::Terms { reference, terms } => Ok(faster(*terms, date.since(Moment::still(*reference)))), Self::Model { .. } => self.modelled(date).map(|o| o.rate) }
+        match self { Self::Terms { reference, terms } => Ok(faster(*terms, date.since(Moment::still(*reference)))), Self::Model { model, others, unknowns } => modelled(model, others, unknowns, date).map(|o| o.rate) }
     }
+}
 
-    fn modelled(&self, date: Moment<N>) -> Result<Offset<Gradient<N>>, Error> {
-        let Self::Model { model, others, unknowns } = self else { return Err(super::no_model()) };
-        let variable = |t: &Term| {
-            let value = t.now(others);
-            match (t.variable(), unknowns.columns) { (Some(n), Some(c)) => Gradient::variable(unknowns.first + c.of(n).unwrap_or(c.spare), value), _ => number(value) }
-        };
-        model.clock.offset_with_derivatives(&When { date: date.date, shift: date.shift }, &variable)
-    }
+fn modelled<const N: usize>(model: &Reading, others: &[f64], unknowns: &Unknowns<'_>, date: Moment<N>) -> Result<Offset<Gradient<N>>, Error> {
+    let variable = |t: &Term| {
+        let value = t.now(others);
+        match (t.variable(), unknowns.columns) { (Some(n), Some(c)) => Gradient::variable(unknowns.first + c.of(n).unwrap_or(c.spare), value), _ => number(value) }
+    };
+    model.offset_with_derivatives(&When { date: date.date, shift: date.shift }, &variable)
 }
 
 /// A date that depends on the state: `shift` holds the derivatives (s) and has no value.

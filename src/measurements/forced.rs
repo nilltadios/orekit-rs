@@ -103,7 +103,7 @@ impl<const N: usize> Ellipse<N> {
     /// The same as Orekit converts it from a Cartesian orbit.
     pub fn converted(p: V<N>, v: V<N>, a: V<N>, mu: f64) -> Result<Self, Error> {
         let whole = Self::through((p, v), a, mu)?;
-        let Some([_, ex, ey, _, _, longitude]) = whole.rates.and_then(|r| r.of) else { return Err(Error::told("no other forces act")) };
+        let Some([_, ex, ey, _, _, longitude]) = whole.rates.and_then(|r| r.of) else { return Err(Error::refused("no other forces act")) };
         let rated = |v: V<N>, d: V<N>| Axis::<Rated<N, true>>(from_fn(|i| Rated { v: v.0[i], d: d.0[i] }));
         let (q, w) = (rated(p, v), rated(v, a));
         let square = |u: Axis<Rated<N, true>>| { let [x, y, z] = u.0; x.square() + y.square() + z.square() };

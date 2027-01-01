@@ -217,7 +217,7 @@ pub(super) fn other_size(wanted: usize, given: usize) -> Error { Error::new(Orek
 pub(super) fn no_measurements() -> Error { Error::unchecked("there are no measurements") }
 
 #[cold]
-pub(super) fn no_parts() -> Error { Error::told("a measurement has no parts, or is of a satellite that is not looked for") }
+pub(super) fn no_parts() -> Error { Error::unchecked("a measurement has no parts, or is of a satellite that is not looked for") }
 
 /// The part of an estimate that has the derivatives for satellite `k`.
 pub(super) fn about<'a>(o: &Observation, e: &'a Estimates, k: usize) -> Option<&'a Estimate> { if o.of[0] == k { Some(&e.0) } else { e.1.as_ref().filter(|_| o.of[1] == k) } }

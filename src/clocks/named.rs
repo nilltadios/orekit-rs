@@ -55,6 +55,8 @@ pub struct Reading {
     pub clock: Clock<Term>,
     /// The term for the bias, or an error if there is not exactly one with such a name.
     pub bias: Result<Term, Error>,
+    /// The names of the first terms of all polynomials if one of these lacks its reference date, otherwise none.
+    names: Vec<String>,
 }
 
 impl Clock<Term> {
@@ -73,18 +75,27 @@ impl Clock<Term> {
     /// term does not need otherwise (F407 in `docs/UPSTREAM-FINDINGS.md`), or if any with more terms has none, also where another model counts.
     pub fn offset_with_derivatives<const N: usize>(&self, at: &When<Gradient<N>>, variable: &impl Fn(&Term) -> Gradient<N>) -> Result<Offset<Gradient<N>>, Error> {
         if !self.has_dates() { return Err(super::undated()); }
-        if !self.is_complete(at.date) { return Err(Error::unchecked("derivatives of a polynomial without terms or without a reference date")); }
-        self.offset_by(at, variable)
+        self.offset_at(at, variable, true)
+    }
+}
+
+impl Reading {
+    /// The offset with the values that the numbers to be found have now.
+    pub fn offset(&self, date: Epoch, others: &[f64]) -> Result<Offset<f64>, Error> {
+        self.clock.offset_by(&date.into(), &|t| t.now(others)).map_err(|why| self.named(why, Some(date)))
     }
 
-    /// Whether all polynomials that count at this date have a reference date, which is that of the first term.
-    fn is_complete(&self, date: Epoch) -> bool {
-        match self {
-            Self::Polynomial { reference, .. } => reference.is_some(),
-            Self::Aggregated(spans) => spans[..spans.partition_point(|s| s.0 <= date)].last().and_then(|s| s.1.as_ref()).is_none_or(|c| c.is_complete(date)),
-            Self::Sum(pair) | Self::Difference(pair) => pair.iter().all(|c| c.is_complete(date)),
-            Self::Constant(_) | Self::Sampled(_) => true,
-        }
+    /// The same with derivatives, see [`Clock::offset_with_derivatives`].
+    pub fn offset_with_derivatives<const N: usize>(&self, at: &When<Gradient<N>>, variable: &impl Fn(&Term) -> Gradient<N>) -> Result<Offset<Gradient<N>>, Error> {
+        self.clock.offset_with_derivatives(at, variable).map_err(|why| self.named(why, None))
+    }
+
+    /// The error with the name of the parameter that it is about.
+    #[cold]
+    fn named(&self, why: Error, date: Option<Epoch>) -> Error {
+        if !why.is(Orekit::NoReferenceDateForParameter) { return why; }
+        let name = self.clock.undated_at(date, &mut 0).and_then(|i| self.names.get(i));
+        name.map_or(why, |name| Error::new(Orekit::NoReferenceDateForParameter, [name.as_str().into()]))
     }
 }
 
@@ -142,7 +153,19 @@ impl Model {
 
     /// The model with the values that the parameters have now. `number` tells which of the numbers that are to be found a parameter is, if it is one.
     pub fn read(&self, all: &Drivers, number: &impl Fn(&Driver) -> Option<usize>) -> Reading {
-        Reading { clock: self.clock(all, number), bias: self.term(all, 0).map(|id| Term { value: all[id].value(), found: number(&all[id]), varies: true }) }
+        let clock = self.clock(all, number);
+        let names = if clock.has_dates() { Vec::new() } else { self.firsts(all) };
+        Reading { clock, names, bias: self.term(all, 0).map(|id| Term { value: all[id].value(), found: number(&all[id]), varies: true }) }
+    }
+
+    /// The names of the first terms of all polynomials.
+    fn firsts(&self, all: &Drivers) -> Vec<String> {
+        match self {
+            Self::Constant(_) | Self::Sampled(_) => Vec::new(),
+            Self::Polynomial(terms) => vec![terms.first().map_or(String::new(), |&id| all[id].name.clone())],
+            Self::Aggregated(spans) => spans.iter().filter_map(|s| s.1.as_ref()).flat_map(|m| m.firsts(all)).collect(),
+            Self::Sum(pair) | Self::Difference(pair) => pair.iter().flat_map(|m| m.firsts(all)).collect(),
+        }
     }
 
     fn clock(&self, all: &Drivers, number: &impl Fn(&Driver) -> Option<usize>) -> Clock<Term> {

@@ -117,7 +117,7 @@ impl Medium<'_> {
 
 /// The troposphere is asked for where there is only the ionosphere, or the later delay where the first one is none.
 #[cold]
-fn no_medium() -> Error { Error::told("no delay of this kind") }
+fn no_medium() -> Error { Error::refused("no delay of this kind") }
 
 impl Path<'_> {
     /// Change of the measurement by a satellite there.
