@@ -23,13 +23,15 @@ tools/small-errors-results.txt has the results: commit, comparison, result, then
   java     the recorded answers miss it, but the comparison with Java notices it
   both     the comparison with Java misses it too
 Needs 8 GB of memory."""
-import collections, hashlib, itertools, json, os, re, shutil, subprocess, sys, threading, time
+import collections, functools, hashlib, itertools, json, os, re, shutil, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 FOLDER, LIST, RESULTS = "target/small-errors", "tools/small-errors.jsonl", "tools/small-errors-results.txt"
 SAME = "tools/small-errors-same.jsonl"
 # the compiler needs 6 GB for a thousand
 BATCH = 1000
+# how long an error is tried with the tapes of other comparisons, the short ones first; without it a missed error takes minutes
+SECONDS = float(os.environ.get("SECONDS_FOR_OTHERS", "inf"))
 PART = f"{FOLDER}/part.txt"
 RANK = ["tape", "java", "both", "crash", "endless", "missed", "reach", "single"]
 
@@ -57,11 +59,13 @@ def keep(found, to=RESULTS):
         for (c, r, commit), ids in sorted(lines.items()): f.write(f"{commit} {c} {RANK[r]} {' '.join(sorted(ids))}\n")
     os.replace(to + ".new", to)
 
+@functools.lru_cache(None)
 def blank(text):
     """The text with comments, strings and characters blanked out, so that brackets can be counted."""
     pattern = r'//[^\n]*|/\*.*?\*/|b?r(#*)".*?"\1|b?"(?:\\.|[^"\\])*"|b?\'(?:\\[^\n]{1,8}?|[^\\\'\n])\''
     return re.sub(pattern, lambda m: re.sub(r"[^\n]", " ", m[0]), text, flags=re.S)
 
+@functools.lru_cache(None)
 def functions(text):
     """Start and end of the bodies of all functions, with the braces; whether the compiler evaluates them; and their names."""
     plain, found = blank(text), []
@@ -93,36 +97,82 @@ def smallest(text, old, new):
     while b < min(len(old), len(new)) - a and old[-1 - b] == new[-1 - b]: b += 1
     return at + a, old[a:len(old) - b], new[a:len(new) - b]
 
+ITEM = re.compile(r"(?:pub(?:\([a-z: ]+\))? )?(?:const|static) (\w+): ")
+
+@functools.lru_cache(None)
+def items(text):
+    """The constants outside of functions: start, end and name; but not those of a trait, which cannot get a twin."""
+    plain, found, bodies = blank(text), [], functions(text)
+    for m in ITEM.finditer(plain):
+        # <const N: usize> is none
+        if plain[:m.start()].rstrip()[-1:] in tuple("<,") or any(f[0] < m.start() < f[1] for f in bodies): continue
+        depth, i = 0, m.end()
+        while i < len(plain) and not (plain[i] == ";" and depth == 0): depth += (plain[i] in "([{") - (plain[i] in ")]}"); i += 1
+        # the head of the block around it
+        depth, k = 0, m.start() - 1
+        while k >= 0 and not (plain[k] == "{" and depth == 0): depth += (plain[k] == "}") - (plain[k] == "{"); k -= 1
+        head = plain[max(plain.rfind(c, 0, max(k, 0)) for c in ";{}") + 1:k] if k >= 0 else ""
+        if not re.search(r"\btrait\b|\bimpl\b.*\bfor\b", head, flags=re.S): found.append((m.start(), i + 1, m[1]))
+    return found
+
 def constants(files, all_, numbers):
-    """Gives each changed constant a twin with the change, and puts a choice of both in all places that use it. Changes the texts in `files`; gives the numbers that this was possible for."""
-    done, twins = set(), collections.defaultdict(list)
+    """Gives each changed constant a twin with the change, NAME__n, and puts a choice of both in all places that use it; constants that are made of it get a twin too. Changes the texts in
+    `files`; gives the numbers that this was possible for."""
+    twins, places, imports, done = collections.defaultdict(dict), collections.defaultdict(set), collections.defaultdict(set), set()
+    def uses(path, name):
+        """Where this constant is used, in all files: path, place, the path before the name; and the places in `use`."""
+        out, named = [], []
+        below = re.sub(r"(/mod)?\.rs$", "/", path)
+        module = [x for x in re.sub(r"(/mod)?\.rs$", "", path).split("/")][-1]
+        for q, text in files.items():
+            if name not in text: continue
+            plain = blank(text)
+            statements = [(m.start(), m.end()) for m in re.finditer(r"\buse [^;]*;", plain)]
+# imported by its name or with all others of its module
+            mine = [plain[a:b] for a, b in statements if re.search(rf"\b{module}::", plain[a:b]) or q.startswith(below) and "super::" in plain[a:b]]
+            own = q == path or not re.search(rf"\b(?:const|static) {name}:", plain) and any(re.search(rf"\b{name}\b|::\*|[{{ ]\*", x) for x in mine)
+            for m in re.finditer(rf"(?<![\w.])((?:\w+::)*)({name})\b(?!\s*[:(!])", plain):
+                before = m[1].split("::")[-2] if m[1] else None
+                if any(a < m.start() < b for a, b in statements):
+                    if q != path: named.append((q, m.start(2)))
+                elif before in (module, "Self", "super", "self") and (q == path or before == module) or before is None and own or before and q == path: out.append((q, m.start(), m[1]))
+        return out, named
     for n in numbers:
         path, old, new = all_[n][1:4]
-        text, where = files[path], smallest(files[path], old, new)
-        if not where: continue
+        where = smallest(files[path], old, new)
+        item = where and next((x for x in items(files[path]) if x[0] < where[0] and where[0] + len(where[1]) < x[1]), None)
+        if not item: continue
         at, was, now = where
-        for m in re.finditer(r"(?:pub(?:\([a-z: ]+\))? )?const (\w+): ", blank(text)):
-            depth, i = 0, m.end()
-            plain = blank(text[m.start():m.start() + 200000]); i -= m.start()
-            while i < len(plain) and not (plain[i] == ";" and depth == 0): depth += (plain[i] in "([{") - (plain[i] in ")]}"); i += 1
-            end = m.start() + i + 1
-            if m.end() < at and at + len(was) < end and not any(f[0] < m.start() < f[1] for f in functions(text)):
-                twins[path, m[1], m.start(), end].append((n, text[m.start():at] + now + text[at + len(was):end])); break
-    for (path, name, start, end), some in sorted(twins.items(), key=lambda x: (x[0][0], -x[0][2])):
-        item, use = files[path][start:end], re.compile(rf"(?<![\w.])((?:\w+::)*){name}\b(?!\s*[:(!])")
-        # where a constant makes another one, or is named in other files, the choice would not be everywhere
-        places = [m.start() for m in use.finditer(blank(files[path])) if not start <= m.start() < end]
-        bodies = functions(files[path])
-        if not places or not all(any(f[0] < p < f[1] and not f[2] for f in bodies) for p in places): continue
-        if item.startswith("pub") and any(re.search(rf"\b{name}\b", x) for q, x in files.items() if q != path): continue
-        text = files[path]
-        def choice(m):
-            if start <= m.start() < end: return m[0]
-            return "(*(" + "".join(f"if crate::changed::on({n}) {{ &{m[1]}{name}_{n} }} else " for n, _ in some) + f"{{ &{m[0]} }}))"
-        plain, out, last = blank(text), "", 0
-        for m in use.finditer(plain): out += text[last:m.start()] + choice(m); last = m.end()
-        files[path] = (out + text[last:]).replace(item, item + "".join(" " + re.sub(rf"const {name}:", f"const {name}_{n}:", twin, count=1) for n, twin in some), 1)
-        done |= {n for n, _ in some}
+        mine, sites, named = {(path, item): files[path][item[0]:at] + now + files[path][at + len(was):item[1]]}, set(), set()
+        todo, fits = [(path, item)], True
+        while todo and fits:
+            q, (start, end, name) = todo.pop()
+            found, more = uses(q, name); named |= {(r, a, name) for r, a in more}
+            for r, a, before in found:
+                if r == q and start <= a < end: continue
+                inside = next((x for x in items(files[r]) if x[0] < a < x[1]), None)
+                body = [f for f in functions(files[r]) if f[0] < a < f[1]]
+                if inside:
+                    if (r, inside) not in mine: mine[r, inside] = files[r][inside[0]:inside[1]]; todo.append((r, inside))
+                    mine[r, inside] = re.sub(rf"(?<![\w.])((?:\w+::)*){name}\b(?!\s*[:(!])", rf"\g<1>{name}__{n}", mine[r, inside])
+                elif body and not any(f[2] for f in body): sites.add((r, a, before, name))
+                else: fits = False
+        if not fits or not sites: continue
+        done.add(n)
+        for (r, x), text in mine.items(): twins[r, x][n] = re.sub(rf"(const|static) {x[2]}:", rf"\1 {x[2]}__{n}:", text, count=1)
+        for site in sites: places[site].add(n)
+        for site in named: imports[site].add(n)
+    edits = collections.defaultdict(list)
+    for (q, x), some in twins.items(): edits[q].append((x[1], x[1], "".join(" " + text for _, text in sorted(some.items()))))
+    for (q, a, before, name), some in places.items():
+        edits[q].append((a, a + len(before + name), "(*(" + "".join(f"if crate::changed::on({n}) {{ &{before}{name}__{n} }} else " for n in sorted(some)) + f"{{ &{before}{name} }}))"))
+    for (q, a, name), some in imports.items():
+        # inside of braces the twins stand beside it, else it gets braces
+        alone = files[q][:a].rstrip().endswith("::")
+        names = ", ".join([name] + [f"{name}__{n}" for n in sorted(some)])
+        edits[q].append((a, a + len(name), "{" + names + "}" if alone else names))
+    for q, list_ in edits.items():
+        for a, b, text in sorted(list_, reverse=True): files[q] = files[q][:a] + text + files[q][b:]
     return done
 
 def changed(text, list_):
@@ -216,7 +266,7 @@ def not_compiling(folder, lines):
         m = json.loads(l).get("message")
         if not isinstance(m, dict) or m.get("level") != "error" or not m["spans"]: continue
         span = next((s for s in m["spans"] if s["is_primary"]), m["spans"][0])
-        on, text = r"crate::changed::on\((\d+)\)", open(f"{folder}/{span['file_name']}", "rb").read()
+        on, text = r"(?:crate::changed::on\(|[A-Z0-9]__)(\d+)\b", open(f"{folder}/{span['file_name']}", "rb").read()
         # the copy of a body that the place is in comes after its number; a choice between constants is in the place itself
         inside = re.findall(on, text[span["byte_start"]:span["byte_end"]].decode(errors="replace"))
         found = inside or re.findall(on, text[:span["byte_start"]].decode())[-1:]
@@ -286,10 +336,11 @@ def attempt(wanted, ready=()):
                     for n in re.search(rb"REACHED ?(.*)", out)[1].split(): reach[int(n)].append(tape)
                 print(f"batch {k + 1} of {len(batches)}: {len(some)} errors, {len(single)} single, {sum(n not in reach for n in some)} not reached, all tapes take {sum(usual.values()):.0f} s, {time.time() - start:.0f} s here", flush=True)
                 def one(n):
-                    own, worst, seen = all_[n][0] + "Parity", "missed" if n in reach else "reach", []
+                    own, worst, seen, others = all_[n][0] + "Parity", "missed" if n in reach else "reach", [], 0
                     # an error that stops one comparison stops most others too: twelve tapes are enough to see whether an answer differs somewhere
                     for t in sorted(reach[n], key=lambda t: (t.split("-")[0] != own, usual[t])):
-                        if len(seen) >= 12: break
+                        if t.split("-")[0] != own: others += usual[t]
+                        if len(seen) >= 12 or others > SECONDS: break
                         status, _, text = play(binary, t, n, max(20, 10 * usual[t]))
                         if status == "tape": return n, "tape", t, text
                         if status != "missed": seen.append(status); worst = status if worst != "crash" else worst
