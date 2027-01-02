@@ -130,3 +130,7 @@
 ["src/analytical/partials/eckstein_hechler.rs", "self.elements::<Timely<T>>(0.0).map(Flow::now);", "self.elements::<Timely<T>>(1.0).map(Flow::now);", "Only asked of a model that does not move: without rates, nothing depends on the time."]
 ["src/math/special.rs", "T::from(B[0]);", "T::from(B[1]);", "The function is only asked for 0.5, where both coefficients give the same bits."]
 ["src/ccsds/aem.rs", "Vec::new(), width: 4,", "Vec::new(), width: 5,", "Only a segment without attitudes keeps this width, and it has no values to divide into rows."]
+["src/time/calendar.rs", "let cycles = (self.year - 2000).div_euclid(400);", "let cycles = (self.year - 2000) / 400;", "The day is counted from the years 1600 to 1999 instead of 2000 to 2399, and four centuries later every date of the Gregorian calendar comes 146097 days later"]
+["src/tle/field.rs", "time = time + dt;", "time = T::from(time.value() + dt);", "The steps are plain numbers, so that the time never has derivatives"]
+["src/tle/field.rs", "let left = (t - time).value();", "let left = t.value() - time.value();", "Only the value of the difference is used, and the value of a difference is the difference of the values"]
+["src/coordinates.rs", "ratio * 4.0 * pv", "ratio * pv * 4.0", "A multiplication by 4 is exact, whatever it is done before"]
