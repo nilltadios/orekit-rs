@@ -828,6 +828,8 @@ messages, made from the Java classes by `tools/gen_messages.sh`.
   was asked for lately (`Watching::exact`).
 - Where the forces have no value at the start, Orekit asks for the attitude and the forces once more at a date that is no number, since the first step has no length, and may fail there with an error about that date
   (`NO_DATA_GENERATED`), or because an attitude law cannot move the orbit to it (`UNABLE_TO_COMPUTE_HYPERBOLIC_ECCENTRIC_ANOMALY`). The port tells what had no value at the start, or that no number came out.
+- A navigation satellite can come to an eccentricity of 1 while its orbit is fitted, where it has no velocity. Orekit goes on with what is not a number, and may fail at the next orbit that it makes from that
+  (`ORBIT_ANOMALY_OUT_OF_HYPERBOLIC_RANGE`). The port stops at the state and says so.
 - The class of Java's exception is not kept, since the message says more, and neither is the exception that caused it: where Orekit passes on the text of a cause (`SIMPLE_MESSAGE`), the port has that text.
 - `errors::Own` has what is none of Orekit's: `Refused` where Orekit does something that the port does not, `Unchecked` where Java ends with an exception that says nothing of use (`NullPointerException`, an index out of
   range), `Endless` where Orekit never ends, `Damaged` for files that Orekit reads while losing or making up data, or ends with such an exception, and `Told` for what functions of the caller say.

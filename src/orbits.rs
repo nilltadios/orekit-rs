@@ -494,6 +494,9 @@ mod tests {
             let check = |a| Keplerian::new([a, 1.0, 0.9, 0.4, 1.1, m], Anomaly::Mean).check();
             assert!(check(-3e7).unwrap_err().is(Orekit::OrbitAnomalyOutOfHyperbolicRange));
             assert!(check(3e7).is_ok());
+            // as Orekit says with an axis that is not a number, for which it solves the equation of an ellipse
+            let far = PI * if m < 0.0 { if m < -1.0 { -127.0 } else { -1.0 } } else if m > 1.0 { 29.0 } else { 1.0 };
+            assert_eq!(check(f64::NAN).unwrap_err(), beyond_hyperbola(far, 1.0), "{m}");
         }
     }
 }

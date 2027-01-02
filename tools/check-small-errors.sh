@@ -9732,7 +9732,6 @@ try BuiltEstimation $m "self.builder.set_numbers(&self.builder.numbers())?;
 try BuiltEstimation $m "let orbit = Orbit::from_motion(Variables::Cartesian, orbit.position" "let orbit = Orbit::from_motion(orbit.variables, orbit.position"
 try BuiltEstimation $m "if kind != Variables::Cartesian { change = Some" "if false { change = Some"
 CASES= try "BuiltEstimation 40 NAVIGATION" src/estimation/built.rs "builder.columns().unwrap_or_default();" "builder.columns().ok_or_else(no_derivatives)?;"
-CASES= try "BuiltEstimation 40 NAVIGATION" src/orbits.rs "if a < 0.0 { PI.copysign(self.anomaly) } else { PI * (2.0 * (self.anomaly / (2.0 * PI)).floor() + 1.0) }" "if a < 0.0 { PI.copysign(self.anomaly) } else { self.angle(Anomaly::True) }"
 unset CASES
 unset CASES
 CASES="10000 604 MEAN"
@@ -10138,7 +10137,7 @@ CASES=120 one 82 FreeForce src/propagation/sunlight.rs "(!satellite.x.is_nan()).
 CASES= one 961 FreeForce src/forces/light.rs "if both.earth.value().is_nan() { return Err(j); }" ""
 CASES= one 3578 FreeForce src/forces/mod.rs "=> !s.p.x.is_nan() && law.has_no_axes(s.turned(law, ground.spin.rotation))," "=> false,"
 try FreePartials src/propagation/free.rs "if motion.gave_up(&Err::<(), _>(Failure::NoDerivatives)) { return motion.why(); }" ""
-try FreePartials src/propagation/faults.rs "force.dark_varied(&Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY, seen: self.seen.as_ref() }, earth)" "None"
+CASES= one 28 FreePartials src/propagation/faults.rs "force.dark_varied(&Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY, seen: self.seen.as_ref() }, earth)" "None"
 CASES= try FlightMatrices src/analytical/flight.rs "self.unplaced = if orbit.position.x.is_nan() { orbit.converges().err() } else { None };" ""
 CASES= one 1493 FreePartials src/events/varied.rs "let Self::Eclipse { by, body, .. } = self else { return None };" "let Self::Eclipse { by, body, .. } = self else { return None }; if !body.radius.is_nan() { return None; }"
 CASES=500 try DamagedFiles src/gnss/rinex.rs "Err(why) => { self.open.get_or_insert(why); }" "Err(why) => return self.how.fail(why),"
