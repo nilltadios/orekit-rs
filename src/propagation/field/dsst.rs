@@ -46,6 +46,10 @@ pub enum MeanForce<'a> {
 /// Orekit then has no coefficients, or not those that are asked for.
 fn no_terms() -> Error { Error::unchecked("the terms of this force are not known here") }
 
+/// Orekit interpolates between no dates at all.
+#[cold]
+fn no_dates() -> Error { Hipparchus::EmptyInterpolationSample.into() }
+
 impl<'a> MeanForce<'a> {
     /// The same force of numerical propagation, for drag and sunlight.
     fn whole<T: Term + Scalar>(&self) -> Option<Arc<dyn Force<T> + 'a>> { match self { Self::Drag(air) => Some(air.clone()), Self::Light(light, _) => Some(light.clone()), _ => None } }
@@ -210,8 +214,7 @@ impl<'a, T: Term + Scalar> Acting<'a, T> {
     fn resonant_now(&self, slot: &Slot<T>) -> Result<Option<(Vec<(i32, i32)>, Vec<usize>)>, Error> {
         let (Some(Work::Tesseral(t)), Angle::Earth(old)) = (&self.work, &slot.angle) else { return Ok(None) };
         let now = t.angles();
-        // Orekit interpolates between none for a resonance that is new
-        let places = now.iter().map(|a| old.iter().position(|o| o == a)).collect::<Option<Vec<_>>>().ok_or_else(|| Error::from(Hipparchus::EmptyInterpolationSample))?;
+        let places = now.iter().map(|a| old.iter().position(|o| o == a)).collect::<Option<Vec<_>>>().ok_or_else(no_dates)?;
         Ok(Some((now, places)))
     }
 
@@ -222,7 +225,7 @@ impl<'a, T: Term + Scalar> Acting<'a, T> {
         let since: Vec<T> = slot.dates.iter().map(|d| d.since(at)).collect();
         let (own, places) = match self.resonant_now(slot)? {
             Some((now, places)) => (Angle::Earth(now).names(2 * places.len()), places.iter().flat_map(|&k| [2 * k, 2 * k + 1]).collect()),
-            None => { let count = slot.terms.first().ok_or_else(no_terms)?.len(); (slot.angle.names(count), (0..count).collect::<Vec<_>>()) }
+            None => { let count = slot.terms.first().ok_or_else(no_dates)?.len(); (slot.angle.names(count), (0..count).collect::<Vec<_>>()) }
         };
         let force = match &self.force {
             MeanForce::Tesseral(..) => TESSERAL.into(),
@@ -242,7 +245,7 @@ impl<'a, T: Term + Scalar> Acting<'a, T> {
     fn sum(&self, tree: &FieldTree<'_, T>, spans: &Spans<T>, orbit: &FieldOrbit<T>, frame: Frame) -> Result<[T; 6], Error> {
         let (at, spans) = (orbit.at, spans.borrow());
         let slot = spans.at(&at);
-        let count = slot.terms.first().ok_or_else(no_terms)?.len();
+        let count = slot.terms.first().ok_or_else(no_dates)?.len();
         let of = |kind| orbit.get(Element::Longitude(kind));
         let longitudes = [of(Anomaly::Mean)?, of(Anomaly::Eccentric)?, of(Anomaly::True)?];
         let since: Vec<T> = slot.dates.iter().map(|d| d.since(&at)).collect();

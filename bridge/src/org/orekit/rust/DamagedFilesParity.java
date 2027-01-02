@@ -442,7 +442,7 @@ public final class DamagedFilesParity {
     static int arrays(String name, String text) {
         // Orekit would not end, or take up to 2 GB
         try (RustReading how = RustReading.likeOrekit()) { RustDaf.text(text.getBytes(BYTES), how); } catch (IOException e) {
-            if (e.getMessage().endsWith("in a circle") || e.getMessage().matches("wrong number of summaries, -?\\d{4,}") || e.getMessage().matches("wrong (size of the|number of) summaries.*") && IntStream.of(8, 12).anyMatch(at -> numbers(text.getBytes(BYTES)).getInt(at) / (1 << 14) != 0)) { GnssFilesParity.kept.merge("not given to Orekit: " + e.getMessage().replaceFirst(",.*", ""), 1, Integer::sum); return 2; }
+            if (e.getMessage().endsWith("in a circle") || e.getMessage().matches(".*wrong number of summaries, -?\\d{4,}") || e.getMessage().matches(".*wrong (size of the|number of) summaries.*") && IntStream.of(8, 12).anyMatch(at -> numbers(text.getBytes(BYTES)).getInt(at) / (1 << 14) != 0)) { GnssFilesParity.kept.merge("not given to Orekit: " + e.getMessage().replaceFirst(",.*", ""), 1, Integer::sum); return 2; }
         }
         return text(name, text, BYTES, file -> new String(DafParity.text(DafParity.read(file)), StandardCharsets.UTF_8), RustDaf::text);
     }

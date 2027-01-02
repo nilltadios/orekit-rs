@@ -7354,7 +7354,9 @@ try FieldDsstPropagator src/dsst/third_body.rs "let c2 = c.square();" "let c2 = 
 try FieldDsstPropagator src/propagation/field/numerical.rs "let told = if last { steps.last(&leg)" "let told = if let Err(why) = leg.current() { Err(why) } else if last { steps.last(&leg)"
 CASES="20 seed=7"
 try FieldDsstPropagator src/propagation/field/numerical.rs "if !self.seen.is_empty() { self.here(at)?; }" ""
-CASES=1 try FieldDsstPropagator src/propagation/field/dsst.rs "ok_or_else(|| Error::from(Hipparchus::EmptyInterpolationSample))?" "ok_or_else(no_terms)?"
+CASES=1 try FieldDsstPropagator src/propagation/field/dsst.rs "let count = slot.terms.first().ok_or_else(no_dates)?.len();
+        let of" "let count = slot.terms.first().ok_or_else(no_terms)?.len();
+        let of"
 unset CASES
 # one: the only case to run, of some thousand, and then what try gets
 one() { checked=${checked// $2:$CASES / }; JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dcase=$1" try "${@:2}"; }

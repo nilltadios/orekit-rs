@@ -41,7 +41,7 @@ public final class DafParity {
     static Stream<TimeFilesParity.Outcome> compare(String name, byte[] file, List<String> stricter) {
         // Orekit would not end, or take up to 2 GB
         try { RustDaf.text(file); } catch (IOException e) {
-            if (e.getMessage().endsWith("in a circle") || e.getMessage().matches("wrong (size of the summaries|number of summaries, \\d{4,})")) return Stream.of(new TimeFilesParity.Outcome("not given to Orekit", 0, null));
+            if (e.getMessage().endsWith("in a circle") || e.getMessage().matches(".*wrong (size of the summaries|number of summaries, \\d{4,})")) return Stream.of(new TimeFilesParity.Outcome("not given to Orekit", 0, null));
         }
         DAF[] daf = {null};
         var first = TimeFilesParity.compare(name, stricter, () -> text(daf[0] = read(file)), () -> RustDaf.text(file).getBytes(StandardCharsets.UTF_8));
