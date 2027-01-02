@@ -359,7 +359,8 @@ def attempt(wanted, ready=()):
             coming = [builder.submit(built, list_, str(k + 1)) for k, list_ in enumerate(batches)]
             for k, binary, some, single in itertools.chain(((-1, *one) for one in ready), ((k, *one) for k, b in enumerate(coming) for one in b.result())):
                 if not binary:
-                    for n in single: found[sign(all_[n])] = ("single", commit)
+                    for n in single:
+                        if sign(all_[n]) not in found: found[sign(all_[n])] = ("single", commit)
                     keep(found); continue
                 start = time.time()
                 usual, reach = {}, collections.defaultdict(list)
@@ -384,7 +385,8 @@ def attempt(wanted, ready=()):
                         found[sign(all_[n])] = (result, commit); count[result] += 1
                         print(n, sign(all_[n]), all_[n][0], result, tape, text[:200].decode(errors="replace").split("\n")[0], file=log, flush=True)
                         if sum(count.values()) % 100 == 0: keep(found, PART)
-                for n in single: found[sign(all_[n])] = ("single", commit)
+                for n in single:
+                    if sign(all_[n]) not in found: found[sign(all_[n])] = ("single", commit)   # an earlier result stays
                 keep(found); os.remove(binary)
                 if os.path.exists(PART): os.remove(PART)
                 print(f"  {dict(count)}, {time.time() - start:.0f} s", flush=True)
