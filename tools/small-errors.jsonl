@@ -9727,3 +9727,5 @@
 ["IersTables", "src/tessellation/java_map.rs", "root = self.hang(root, parent, x); }\n        }\n        self.buckets[b].1 = true;", "root = self.hang(root, parent, x); }\n        }\n        self.buckets[b].1 = false;"]
 ["IersTables", "src/tessellation/java_map.rs", "(self.entries[r].parent, self.entries[p].parent) = (e.parent, r);\n        if e.parent == NONE { self.entries[r].red = false;", "(self.entries[r].parent, self.entries[p].parent) = (e.parent, r);\n        if e.parent == NONE { self.entries[r].red = true;"]
 ["FieldTle", "src/tle/model.rs", "map(|(m, o)| propagate_row_best(m, dates, o)).sum::<usize>()", "map(|(m, o)| propagate_row_best(m, dates, o)).max().unwrap_or(0)"]
+["Effects", "src/orbits/equinoctial.rs", "if p.cross(v) == Vector3::ZERO { return None; }", "if p.cross(v) == Vector3::ZERO && mu < 0.0 { return None; }"]
+["Effects", "src/orbits/orbit.rs", "self.position.cross(self.velocity) == Vector3::ZERO { return None; }", "self.position.cross(self.velocity) == Vector3::ZERO && self.mu < 0.0 { return None; }"]
