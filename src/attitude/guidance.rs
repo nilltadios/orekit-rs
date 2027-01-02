@@ -230,6 +230,11 @@ impl Around for Here<'_, '_, '_> {
     }
 }
 
+/// Whether a transition can last so long (s).
+fn lasting(duration: f64) -> Result<(), Error> {
+    if duration > 0.0 && duration.is_finite() { Ok(()) } else { Err(Error::new(Orekit::NotStrictlyPositive, [duration.into()])) }
+}
+
 /// The guidance of one propagation.
 pub(crate) struct Guide<'a> { plan: &'a Guidance, line: Timeline, forward: bool, sky: Option<(Sky<'a>, Frame)>, pub watching: Watching<'a>,
     /// Whether it matters which attitudes were asked for before, by a law or a frame that remembers.
@@ -238,7 +243,7 @@ pub(crate) struct Guide<'a> { plan: &'a Guidance, line: Timeline, forward: bool,
 impl<'a> Guide<'a> {
     /// An error if a detector, a change or a law cannot be used. `seen` is for motion without a central body.
     pub fn new(plan: &'a Guidance, scene: &'a Scene<'a>, sky: Option<(Sky<'a>, Frame)>, seen: Option<Seen<'a>>, mu: f64, start: Epoch, forward: bool) -> Result<Self, Error> {
-        if plan.changes.iter().any(|c| matches!(c.ahead(forward), Some(Duration::Asked(_)))) { return Err(Error::new(Orekit::BackwardPropagationNotSupportedByTransitionModel, ["Duration::Asked".into()])); }
+        plan.changes.iter().filter_map(|c| match c.turning.as_ref()?.duration { Duration::Fixed(d) => Some(d), Duration::Asked(_) => None }).try_for_each(lasting)?;
         let tree = sky.as_ref().map(|s| s.0.tree);
         plan.all().try_for_each(|law| law.check(tree))?;
         let mut watching = Watching::new(scene, None, &plan.detectors)?;
@@ -306,19 +311,20 @@ impl<'a> Guide<'a> {
     pub fn frozen(&self, k: usize) -> bool { self.plan.changes.get(k).is_none_or(|c| c.turning.is_none()) && self.watching.frozen(k) }
 
     /// The function of event `k`; `y` is Cartesian and `a` the semi-major axis if elements are integrated.
-    pub fn switch(&mut self, k: usize, date: Epoch, y: &Values, a: Option<f64>, course: &Course, attitude: Motion) -> f64 {
+    pub fn switch(&mut self, k: usize, date: Epoch, y: &Values, a: Option<f64>, course: &Course, attitude: Motion) -> Result<f64, Error> {
         let ahead = self.plan.changes.get(k).and_then(|c| c.ahead(self.forward));
-        let Some(Duration::Fixed(d)) = ahead else {
+        let Some(duration) = ahead else {
             self.watching.turned = Some(attitude.rotation);
-            return self.watching.value(k, date, y, a);
+            return Ok(self.watching.value(k, date, y, a));
         };
+        let Duration::Fixed(d) = duration else { return Err(Error::new(Orekit::BackwardPropagationNotSupportedByTransitionModel, ["Duration::Asked".into()])) };
         // backward the event ends the transition, so what counts is the state where it starts
-        let Ok(([p, v], alone)) = course.passing(-d) else { return f64::NAN };
+        let ([p, v], alone) = course.passing(-d)?;
         self.watching.turned = Some(attitude.shifted(-d).rotation);
         self.watching.alone = Some(alone);
         let g = self.watching.value(k, date.shifted(-d), &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], None);
         self.watching.alone = None;
-        g
+        Ok(g)
     }
 
     /// Notes event `k`, `t` seconds after the start, and says what to do.
@@ -330,7 +336,7 @@ impl<'a> Guide<'a> {
         if !(if increasing { change.increasing } else { change.decreasing }) || !self.line.is_law(date, now) { return Ok(action); }
         let Some(turning) = change.turning.as_ref().filter(|_| now != next) else { self.add(Phase::Law(next), date); return Ok(action) };
         let duration = match &turning.duration { Duration::Fixed(d) => *d, Duration::Asked(ask) => ask(date, course.state()?, mass, attitude)? };
-        if !duration.is_finite() { return Err(Error::refused("the transition has no end")); }
+        lasting(duration)?;
         let other = date.shifted(if self.forward { duration } else { -duration });
         let earth = (world.earth)(other);
         let from = match &turning.path { Some(path) => From::Path(path), None => From::Course(course, date) };

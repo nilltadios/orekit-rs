@@ -26,7 +26,7 @@ impl Light<'_> {
         let r2 = from_sun.norm_sq();
         let flux = match &self.shadow {
             Shadow::Limbs(all) => {
-                let lit = if around_sun(x.at, sun) { Gradient::ONE } else { self.unhidden(all, x.at, x.p, earth) };
+                let lit = if around_sun(x.at, sun) { Gradient::ONE } else { self.unhidden(all, x.at, x.p, earth).unwrap_or(Gradient::constant(f64::NAN)) };
                 // inside a body, which panels in the dark would not show
                 if x.at.seen.is_some() && lit.v.is_nan() { return Triple([lit; 3]); }
                 from_sun.scale(lit * self.reference / r2 / r2.sqrt())

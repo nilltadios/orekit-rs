@@ -284,6 +284,7 @@ impl Force<'_> {
             Self::Light(light) => light.fails(s),
             Self::Solar(_) => !s.p.x.is_nan() && !s.v.x.is_nan() && self.acceleration(s, ground, seasons).x.is_nan(),
             Self::Engine(e) => !s.p.x.is_nan() && e.attitude.as_ref().is_some_and(|law| law.has_no_axes(s.turned(law, ground.spin.rotation))),
+            Self::Empirical(Empirical { direction: Direction::Following(_, law), .. }) => !s.p.x.is_nan() && law.has_no_axes(s.turned(law, ground.spin.rotation)),
             Self::Air { atmosphere, ellipsoid, .. } => atmosphere.refuses(ground.earth, ellipsoid, s.date, ground.down().position(s.p), &ground.spin, seasons),
             _ => false,
         }

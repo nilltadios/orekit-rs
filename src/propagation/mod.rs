@@ -813,7 +813,7 @@ impl<'a> Motion<'a, '_> {
     fn switch_law(&mut self, k: usize, date: Epoch, y: &State) -> Option<f64> {
         let (at, a) = self.cartesian(y)?;
         let (slope, attitude) = (self.slope, self.turn_law(k, date, y)?);
-        self.guided(y, Some(&slope), |guide, orbit, _| Ok(guide.switch(k, date, &at, a, orbit, attitude)))
+        self.guided(y, Some(&slope), |guide, orbit, _| guide.switch(k, date, &at, a, orbit, attitude))
     }
     /// The attitude that such an event is shown.
     fn turn_law(&mut self, k: usize, date: Epoch, y: &State) -> Option<attitude::Motion> {

@@ -72,7 +72,10 @@ impl Path for OrbitPath {
     }
     fn position(&self, date: Epoch) -> Vector3 { self.orbit.position_after(date.since(self.date)).unwrap_or(UNKNOWN) }
     fn route(&self) -> Route<'_> { Route::Orbit(&self.orbit, self.date) }
-    fn fault(&self, date: Epoch) -> Option<Error> { self.orbit.shifted(date.since(self.date)).and_then(|o| o.acceleration()).err() }
+    fn fault(&self, date: Epoch) -> Option<Error> {
+        let dt = date.since(self.date);
+        self.orbit.shifted(dt).and_then(|o| o.acceleration()).err().or_else(|| self.orbit.position_after(dt).err())
+    }
 }
 
 /// A satellite on an orbit that goes on from a date with constant acceleration by other forces than the attraction of the central body.

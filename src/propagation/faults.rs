@@ -51,7 +51,7 @@ impl Forces<'_> {
                 }),
                 Force::Solar(solar) => missing(solar.ephemeris, Body::Sun)
                     .or_else(|| force.fails(&satellite, &ground, &mut work.seasons).then(|| Hipparchus::CannotNormalizeAZeroNormVector.into())),
-                Force::Engine(_) => force.fails(&satellite, &ground, &mut work.seasons).then(crate::attitude::no_axes),
+                Force::Engine(_) | Force::Empirical(_) => force.fails(&satellite, &ground, &mut work.seasons).then(crate::attitude::no_axes),
                 _ => None,
             };
             if why.is_some() { return why; }

@@ -72,7 +72,7 @@ impl Light<'_> {
             // the Sun is the origin, and Orekit fails to find the direction to it
             Shadow::Cone { .. } | Shadow::Cylinder { .. } if s.seen.is_some() && sun == Vector3::ZERO => return Vector3::new(f64::NAN, f64::NAN, f64::NAN),
             Shadow::Limbs(all) => {
-                let lit: f64 = if around_sun(s, sun) { 1.0 } else { self.unhidden(all, s, s.p.into(), earth) };
+                let lit: f64 = if around_sun(s, sun) { 1.0 } else { self.unhidden(all, s, s.p.into(), earth).unwrap_or(f64::NAN) };
                 // panels would make nothing of it
                 if lit.is_nan() { return Vector3::new(lit, lit, lit); }
                 from_sun.scale(lit * self.reference / r2 / r2.sqrt())
@@ -124,25 +124,24 @@ impl Light<'_> {
     pub(super) fn dark<T: Real>(&self, s: &Satellite, p: Triple<T>, earth: Rotation) -> Option<Error> {
         let Shadow::Limbs(all) = &self.shadow else { return None };
         if around_sun(s, s.body(self.ephemeris, Body::Sun)) { return None; }
-        let hiding = all.iter().find(|h| self.angles(h, s, p, earth).earth.value().is_nan())?;
+        let hiding = &all[self.unhidden(all, s, p, earth).err()?];
         let Triple([x, y, z]) = seen_from(&self.frame_from::<T>(hiding.place, s, earth), p);
         Sunlight::no_limb(&hiding.shape, Vector3::new(x.value(), y.value(), z.value()))
     }
 
-    /// Fraction of the Sun's disk that is visible.
-    pub(super) fn unhidden<T: Real>(&self, all: &[Hiding], s: &Satellite, p: Triple<T>, earth: Rotation) -> T {
+    /// Fraction of the Sun's disk that is visible, or the number of a body of which the satellite sees no limb.
+    pub(super) fn unhidden<T: Real>(&self, all: &[Hiding], s: &Satellite, p: Triple<T>, earth: Rotation) -> Result<T, usize> {
         let angles: Vec<Angles<T>> = all.iter().map(|h| self.angles(h, s, p, earth)).collect();
-        // inside a body
-        if angles.iter().any(|a| a.earth.value().is_nan()) { return T::constant(f64::NAN); }
+        if let Some(k) = angles.iter().position(|a| a.earth.value().is_nan()) { return Err(k); }
         let sun = angles[0].sun * angles[0].sun;
         let mut sum = T::ZERO;
         for (i, a) in angles.iter().enumerate() {
             let lit = lit_fraction(a);
-            if lit.value() == 0.0 { return T::ZERO; }
+            if lit.value() == 0.0 { return Ok(T::ZERO); }
             sum = sum + lit;
             for (j, b) in angles.iter().enumerate().skip(i + 1) {
                 let other = lit_fraction(b);
-                if other.value() == 0.0 { return T::ZERO; }
+                if other.value() == 0.0 { return Ok(T::ZERO); }
                 if other.value() == 1.0 { continue; }
                 // what the second body hides of the first one is not lost twice
                 let first = match s.seen {
@@ -150,10 +149,12 @@ impl Light<'_> {
                     None => self.frame(all[i].place, s.date, earth).inverse().then(&self.frame(all[j].place, s.date, earth)).position(Vector3::ZERO),
                 };
                 let both = Sunlight::hidden(&all[j].shape, all[i].shape.radius, seen_from(&self.frame_from::<T>(all[j].place, s, earth), p), first.into());
+                // also where two bodies are at the same place
+                if both.earth.value().is_nan() { return Err(j); }
                 sum = sum - (T::ONE - lit_fraction(&both)) * (both.sun * both.sun) / sun;
             }
         }
-        sum - T::constant((all.len() - 1) as f64)
+        Ok(sum - T::constant((all.len() - 1) as f64))
     }
 
     pub(super) fn events(&self) -> Vec<Event> {

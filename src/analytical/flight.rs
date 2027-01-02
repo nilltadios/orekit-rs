@@ -77,6 +77,8 @@ pub struct Flight {
     legs: Spans<Leg>,
     /// The initial state; `None` if it is the one of two-line elements or of a message.
     given: Option<Start>,
+    /// Why that state has no position, for two-body motion.
+    unplaced: Option<Error>,
     /// Small changes that are added to the motion, one after the other, if this is one of Orekit's `AdapterPropagator`s.
     effects: Option<Vec<SmallEffect>>,
     /// Whether there is no state at the start of the flight without them. Orekit begins there for each state, so it gives none at all.
@@ -97,7 +99,7 @@ pub(crate) struct Placed { pub state: State, pub facing: Option<Orbit> }
 impl Flight {
     /// From an osculating orbit; not for two-line elements and navigation satellites.
     pub fn new(theory: Theory, state: &State) -> Result<Self, Error> {
-        let mut flight = Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass: state.mass }), given: None, effects: None, stuck: false, start: state.date, below: state.date };
+        let mut flight = Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass: state.mass }), given: None, unplaced: None, effects: None, stuck: false, start: state.date, below: state.date };
         flight.reset_initial(state, None)?;
         Ok(flight)
     }
@@ -113,7 +115,7 @@ impl Flight {
         Self::whole(Theory::Navigation(Box::new(satellite), frame), mass, start)
     }
 
-    fn whole(theory: Theory, mass: f64, start: Epoch) -> Self { Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass }), given: None, effects: None, stuck: false, start, below: start } }
+    fn whole(theory: Theory, mass: f64, start: Epoch) -> Self { Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass }), given: None, unplaced: None, effects: None, stuck: false, start, below: start } }
 
     /// Copies of flights one after the other, each with the first and the last date of its use, as in Orekit's `AggregateBoundedPropagator`: a flight is used
     /// from its first date up to that of the next one, also after its last date, and the earliest one also before. Of two with the same first date the later in
@@ -183,6 +185,7 @@ impl Flight {
             Theory::Kepler(mu) => {
                 let orbit = mean_angle(orbit, *mu)?;
                 self.given = given(&orbit);
+                self.unplaced = if orbit.position.x.is_nan() { orbit.converges().err() } else { None };
                 Path::Kepler(date, orbit)
             }
             Theory::BrouwerLyddane(field, m2) => {

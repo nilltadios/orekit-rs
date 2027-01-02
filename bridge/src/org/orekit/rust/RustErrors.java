@@ -86,6 +86,9 @@ public final class RustErrors {
         if (!(message instanceof Enum<?>) && java instanceof org.orekit.errors.OrekitException && String.valueOf(java.getMessage()).matches("invalid entry .*|unexpected EOF|Unexpected end of ZLIB input stream")) return new Error(OURS, java.getMessage());
         // one that Orekit wraps without a message of its own
         if (!(message instanceof Enum<?>) && java.getCause() instanceof org.orekit.errors.LocalizedException) return of(java.getCause());
+        // what functions of the comparison say, and the names of their classes
+        if (message instanceof org.hipparchus.exception.DummyLocalizable && java.getStackTrace()[0].getClassName().startsWith("org.orekit.rust.")) return new Error(OURS, java.getMessage());
+        if (message == OrekitMessages.BACKWARD_PROPAGATION_NOT_SUPPORTED_BY_TRANSITION_MODEL) return new Error(message.toString(), java.getMessage().replace("model Varying ", "model Duration::Asked "));
         // what a comparison that gives Orekit no data has to do without
         if (withoutUtc && message == OrekitMessages.NO_IERS_UTC_TAI_HISTORY_DATA_LOADED) return new Error(OURS, java.getMessage());
         // what the XML parser of Java says is none of Orekit's messages
