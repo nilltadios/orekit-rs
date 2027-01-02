@@ -160,7 +160,8 @@ public final class DataParity {
         if (depth < 3) for (int n = r.nextInt(3); n > 0; n--) { Path at = folder.resolve(pick(r, NAMES)); if (!Files.exists(at)) fill(r, at, depth + 1); }
     }
 
-    static final Path TREES = Path.of("target/data-parity").toAbsolutePath();
+    /** Each run has a folder of its own, since tools/parity.sh runs several at once. */
+    static final Path TREES = Path.of("target/data-parity", Long.toString(ProcessHandle.current().pid())).toAbsolutePath();
 
     static boolean kept;
 

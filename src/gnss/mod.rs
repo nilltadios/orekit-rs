@@ -47,6 +47,7 @@ use crate::analytical::{one_orbit, spread, Model};
 use crate::errors::Error;
 use crate::frames::Spin;
 use crate::math::Vector3;
+use crate::orbits::{Anomaly, Elements, Keplerian};
 use crate::time::Epoch;
 
 const WEEK: f64 = 604800.0;
@@ -158,10 +159,14 @@ fn line_end(text: &[u8]) -> usize {
 /// Brings a value into a range; NaN stays.
 fn limited(x: f64, low: f64, high: f64) -> f64 { if x <= low { low } else if x >= high { high } else { x } }
 
-/// Orbital elements, brought into the ranges that Orekit imposes. It also gives an orbit with an eccentricity of 1, which is none.
+/// Orbital elements, brought into the ranges that Orekit imposes. It also gives an orbit with an eccentricity of 1, which is none, unless that is one of its own errors.
 fn limited_elements([a, e, i, perigee, node, anomaly]: [f64; 6]) -> Result<[f64; 6], Error> {
-    if e >= 1.0 { return Err(Error::refused("an orbit that is not closed")); }
-    Ok([limited(a, 6378137.0, f64::INFINITY), limited(e, 0.0, 1.0), limited(i, 0.0, std::f64::consts::PI), perigee, node, anomaly])
+    let elements = [limited(a, 6378137.0, f64::INFINITY), limited(e, 0.0, 1.0), limited(i, 0.0, std::f64::consts::PI), perigee, node, anomaly];
+    if e >= 1.0 {
+        Keplerian::new(elements, Anomaly::Mean).check()?;
+        return Err(Error::refused("an orbit that is not closed"));
+    }
+    Ok(elements)
 }
 
 impl Model for StateMessage {

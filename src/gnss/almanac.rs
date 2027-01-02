@@ -37,7 +37,7 @@ impl Messages {
     pub fn read_yuma(text: &str, rollover: Option<i32>, how: &mut Reading) -> Result<Self, Error> {
         let mut out = Self::default();
         let mut fields: Vec<(String, &str)> = Vec::new();
-        let mut last = 0;
+        let (mut last, mut entries) = (0, 0);
         for (i, line) in Lines(text).enumerate() {
             last = i + 1;
             // empty parts at the end do not count
@@ -46,12 +46,18 @@ impl Messages {
                 fields.push((trimmed(key).to_lowercase(), trimmed(value)));
             }
             if fields.len() < KEYS.len() { continue; }
-            out.broadcasts.push(yuma_entry(&fields, rollover, how).ok_or_else(|| how.left().unwrap_or_else(|| Error::new(Orekit::NotASupportedYumaAlmanacFile, [Part::File])))?);
-            fields.clear();
+            match yuma_entry(&fields, rollover, how) {
+                Some(entry) => out.broadcasts.push(entry),
+                None => match how.left() {
+                    Some(why) if !why.is_orekit() => how.later(why),
+                    why => return Err(why.unwrap_or_else(|| Error::new(Orekit::NotASupportedYumaAlmanacFile, [Part::File]))),
+                }
+            }
+            (entries, fields) = (entries + 1, Vec::new());
         }
         let what = if !fields.is_empty() { "the file ends within an entry" } else { NONE };
-        if !fields.is_empty() || out.broadcasts.is_empty() { how.lost(last, what)?; }
-        Ok(out)
+        if !fields.is_empty() || entries == 0 { how.lost(last, what)?; }
+        how.unless_later(out)
     }
 
     /// Reads a SEM almanac.
@@ -81,12 +87,15 @@ impl Messages {
             let ([e, i, node_rate], [root, node, perigee], [mean, a0, a1]) = (three()?, three()?, three()?);
             let (health, _configuration) = (integer(tokens()?)?, integer(tokens()?)?);
             // a time outside the week chooses the cycle, but is then brought into the week
-            let week = GnssDate::new(week, seconds, Calendar::Gps, rollover)?.week as i32;
-            let toe = GnssDate::new(week, limited_time(seconds), Calendar::Gps, rollover)?;
-            out.broadcasts.push(entry(prn, health, toe, toe, [root * root, e, PI * (0.30 + i), PI * perigee, PI * node, PI * mean], PI * node_rate, [a0, a1])?);
+            let toe = GnssDate::new(week, seconds, Calendar::Gps, rollover).and_then(|first| GnssDate::new(first.week as i32, limited_time(seconds), Calendar::Gps, rollover));
+            match toe.and_then(|toe| entry(prn, health, toe, toe, [root * root, e, PI * (0.30 + i), PI * perigee, PI * node, PI * mean], PI * node_rate, [a0, a1])) {
+                Ok(entry) => out.broadcasts.push(entry),
+                Err(why) if why.is_orekit() => return Err(why),
+                Err(why) => how.later(why),
+            }
         }
-        if out.broadcasts.is_empty() { how.lost(1, NONE)?; }
-        Ok(out)
+        if count <= 0 { how.lost(1, NONE)?; }
+        how.unless_later(out)
     }
 }
 

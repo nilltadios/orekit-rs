@@ -33,6 +33,8 @@ pub struct Reading {
     problems: Vec<Problem>,
     /// The error that a line has, for the one who knows the line.
     error: Option<Error>,
+    /// An error that only this library has, where Orekit reads on.
+    later: Option<Error>,
     /// The line being read, for readers that count here.
     line: u32,
     /// Lines of the file before the part that is read.
@@ -84,6 +86,13 @@ impl Reading {
         self.error = Some(error.into());
         None
     }
+
+    /// Keeps an error that only this library has, where Orekit reads on: it counts if no error of Orekit follows.
+    #[cold]
+    pub(crate) fn later(&mut self, error: Error) { self.later.get_or_insert(error); }
+
+    /// What was read, or the error that was kept.
+    pub(crate) fn unless_later<T>(&mut self, read: T) -> Result<T, Error> { self.later.take().map_or(Ok(read), Err) }
 
     /// Ends the reading where Java does so without a message of Orekit.
     #[cold]

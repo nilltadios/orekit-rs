@@ -12,6 +12,7 @@ use crate::dsst::tesseral::{turn, Tesseral};
 use crate::dsst::third_body::ThirdBody;
 use crate::dsst::zonal::Zonal;
 use crate::dsst::{j2_squared, Auxiliary, Harmonics, Kind};
+use crate::errors::Hipparchus;
 use crate::coordinates::{FieldTurn, Triple};
 use crate::frames::{FieldStaticTransform, FieldTree, Frame};
 use crate::math::hermite::FieldHermite;
@@ -209,7 +210,8 @@ impl<'a, T: Term + Scalar> Acting<'a, T> {
     fn resonant_now(&self, slot: &Slot<T>) -> Result<Option<(Vec<(i32, i32)>, Vec<usize>)>, Error> {
         let (Some(Work::Tesseral(t)), Angle::Earth(old)) = (&self.work, &slot.angle) else { return Ok(None) };
         let now = t.angles();
-        let places = now.iter().map(|a| old.iter().position(|o| o == a)).collect::<Option<Vec<_>>>().ok_or_else(no_terms)?;
+        // Orekit interpolates between none for a resonance that is new
+        let places = now.iter().map(|a| old.iter().position(|o| o == a)).collect::<Option<Vec<_>>>().ok_or_else(|| Error::from(Hipparchus::EmptyInterpolationSample))?;
         Ok(Some((now, places)))
     }
 

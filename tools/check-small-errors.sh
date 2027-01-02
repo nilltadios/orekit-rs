@@ -3401,7 +3401,7 @@ m=src/gnss/orbit.rs
 try Gnss $m "(1.0 / (d * (d + 1.0)))" "(1.0 / (d * (d + 1.0001)))"
 CASES=filled
 m=src/gnss/mod.rs
-try Gnss $m 'if e >= 1.0 { return Err(Error::refused("an orbit that is not closed")); }' 'if e >= 0.9 { return Err(Error::refused("an orbit that is not closed")); }'
+try Gnss $m '    if e >= 1.0 {' '    if e >= 0.9 {'
 CASES=glonass
 m=src/gnss/glonass.rs
 try Gnss $m "t * 2.23603658710194e-2" "t * 2.33603658710194e-2"
@@ -6598,7 +6598,7 @@ try DamagedFiles $m "self.dates.start = h.start;
                 h.end" "h.end"
 m=src/gnss/almanac.rs
 CASES="3000 - almanacs"
-try DamagedFiles $m "GnssDate::new(week, limited_time(seconds), Calendar::Gps, rollover)?;" "GnssDate::new(week, seconds, Calendar::Gps, rollover)?;"
+try DamagedFiles $m "GnssDate::new(first.week as i32, limited_time(seconds), Calendar::Gps, rollover)" "GnssDate::new(first.week as i32, seconds, Calendar::Gps, rollover)"
 try DamagedFiles $m "limited_time(values[3].unwrap_or(0.0))" "limited_time(values[3]?)"
 m=src/orbex.rs
 CASES="3000 - orbex"
@@ -7354,6 +7354,7 @@ try FieldDsstPropagator src/dsst/third_body.rs "let c2 = c.square();" "let c2 = 
 try FieldDsstPropagator src/propagation/field/numerical.rs "let told = if last { steps.last(&leg)" "let told = if let Err(why) = leg.current() { Err(why) } else if last { steps.last(&leg)"
 CASES="20 seed=7"
 try FieldDsstPropagator src/propagation/field/numerical.rs "if !self.seen.is_empty() { self.here(at)?; }" ""
+CASES=1 try FieldDsstPropagator src/propagation/field/dsst.rs "ok_or_else(|| Error::from(Hipparchus::EmptyInterpolationSample))?" "ok_or_else(no_terms)?"
 unset CASES
 # one: the only case to run, of some thousand, and then what try gets
 one() { checked=${checked// $2:$CASES / }; JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dcase=$1" try "${@:2}"; }
@@ -10141,7 +10142,10 @@ CASES= one 577 FreePartials src/propagation/free.rs "if motion.gave_up(&Err::<()
 CASES= one 28 FreePartials src/propagation/faults.rs "force.dark_varied(&Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY, seen: self.seen.as_ref() }, earth)" "None"
 CASES= try FlightMatrices src/analytical/flight.rs "self.unplaced = if orbit.position.x.is_nan() { orbit.converges().err() } else { None };" ""
 CASES= one 1493 FreePartials src/events/varied.rs "let Self::Eclipse { by, body, .. } = self else { return None };" "let Self::Eclipse { by, body, .. } = self else { return None }; if !body.radius.is_nan() { return None; }"
-CASES=500 try DamagedFiles src/gnss/rinex.rs "Err(why) => { self.open.get_or_insert(why); }" "Err(why) => return self.how.fail(why),"
+CASES=500 try DamagedFiles src/gnss/rinex.rs "Err(why) => self.how.later(why) }" "Err(why) => return self.how.fail(why) }"
+CASES=3000 try DamagedFiles src/gnss/mod.rs "        Keplerian::new(elements, Anomaly::Mean).check()?;" ""
+CASES=3000 try DamagedFiles src/gnss/rinex.rs "    Some(GnssDate::new(week, seconds, calendar, rollover).unwrap_or_else(|why| { how.later(why); GnssDate::NONE }))" "    how.part(GnssDate::new(week, seconds, calendar, rollover))"
+CASES=3000 try DamagedFiles src/gnss/almanac.rs "Err(why) if why.is_orekit() => return Err(why)," "Err(why) if true => return Err(why),"
 CASES= try Almanac src/dsst.rs "self.forces.zonal.is_some() || self.forces.tesseral.is_some() || self.j2" "self.zonal.is_some() || self.tesseral.is_some() || self.j2"
 CASES= try AttitudeFlights src/propagation/mod.rs "if !known && let Ok(y) = self.variables" "if false && let Ok(y) = self.variables"
 CASES= try AttitudeFlights src/propagation/mod.rs "if let Some(Some(Err(why))) = lost { self.reason.get_or_insert(why); }" ""

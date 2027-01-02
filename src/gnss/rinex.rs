@@ -32,14 +32,13 @@ impl NavigationFile {
 
     /// The same, strictly or like Orekit, see [`crate::reading`].
     pub fn read(text: &str, utc: &Utc, rollover: Option<i32>, how: &mut Reading) -> Result<Self, Error> {
-        let mut reader = Reader { how, utc, rollover, version: 0.0, file: Self::default(), system: None, klobuchar: [None; 2], number: 0, state: State::Version, open: None };
+        let mut reader = Reader { how, utc, rollover, version: 0.0, file: Self::default(), system: None, klobuchar: [None; 2], number: 0, state: State::Version };
         for line in Lines(text) {
             reader.number += 1;
             if reader.line(line).is_none() { return Err(reader.how.error(reader.number as usize, line)); }
         }
-        let open = reader.open.take();
         let file = reader.finish()?;
-        open.map_or(Ok(file), Err)
+        how.unless_later(file)
     }
 
     fn add_glonass(&mut self, m: StateMessage, d: GlonassDetails) { self.messages.glonass.push(m); self.glonass.push(d); }
@@ -61,8 +60,6 @@ struct Reader<'a> {
     /// Of the line.
     number: u32,
     state: State,
-    /// An orbit that is not closed is only refused at the end, since Orekit reads on.
-    open: Option<Error>,
 }
 
 const EMPTY: &str = "an empty line where a message should begin";
@@ -449,7 +446,7 @@ impl Reader<'_> {
             Record::Kepler(mut b, mut d) => {
                 let done = self.kepler(&mut b, &mut d, f, n)?;
                 if done {
-                    match limited_elements(b.elements) { Ok(elements) => b.elements = elements, Err(why) => { self.open.get_or_insert(why); } }
+                    match limited_elements(b.elements) { Ok(elements) => b.elements = elements, Err(why) if why.is_orekit() => return self.how.fail(why), Err(why) => self.how.later(why) }
                     self.file.messages.broadcasts.push(b);
                     self.file.details.push(d);
                 }
@@ -574,7 +571,7 @@ fn date_time(line: &str, how: &mut Reading) -> Option<DateTime> {
 }
 
 fn dated(how: &mut Reading, week: i32, seconds: f64, calendar: Calendar, rollover: Option<i32>) -> Option<GnssDate> {
-    how.part(GnssDate::new(week, seconds, calendar, rollover))
+    Some(GnssDate::new(week, seconds, calendar, rollover).unwrap_or_else(|why| { how.later(why); GnssDate::NONE }))
 }
 
 
