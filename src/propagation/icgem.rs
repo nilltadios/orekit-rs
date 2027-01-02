@@ -261,6 +261,7 @@ impl GravityFile {
         Ok(file)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn header(&mut self, tab: &[&str], version: &mut f64, sigmas: &mut Option<usize>, in_header: &mut bool, wanted: (usize, usize), fits: &dyn Fn(usize, usize) -> bool, how: &mut Reading) -> Option<()> {
         if tab[0] == "end_of_head" { *in_header = false; }
         let Some(&value) = tab.get(1) else { return Some(()) };

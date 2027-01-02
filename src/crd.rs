@@ -166,6 +166,7 @@ impl Crd {
         Err(Error::new(Orekit::CrdUnexpectedEndOfFile, [lines.into()]))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn record(&mut self, pass: &mut Pass, day: &mut Date, kind: &str, f: &Fields, line: &str, utc: &Utc, how: &mut Reading) -> Option<()> {
         let new = pass.station.version == 2;
         let later = |i: usize| if new { f.number(i) } else { Some(f64::NAN) };

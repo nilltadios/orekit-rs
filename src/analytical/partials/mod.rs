@@ -138,6 +138,7 @@ pub(crate) type Equinoctial<T> = [T; 6];
 
 /// Mean elements for which `theory` gives the osculating ones; see [`super::mean_elements`]. Only the values decide when it stops. The differences count `damping`
 /// times, which is 1 if nothing else is said.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn mean_elements<T: Varying, E>(name: &str, osculating: E, target: Equinoctial<T>, radius: f64, search: Search, damping: f64,
     theory: impl Fn(&E) -> Result<Equinoctial<T>, Error>, convert: impl Fn(&Equinoctial<T>) -> E) -> Result<E, Error> {
     let [a, ex, ey, hx, hy, _] = target.map(T::value);
