@@ -385,3 +385,23 @@ pub fn fly_all(flights: &mut [Flight], scene: &Scene, rough: Option<&Scene>, wat
     });
     out.into_iter().flatten().collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each frame has its own way from the Earth.
+    #[test]
+    fn from_the_earth_to_each_frame() {
+        let utc = crate::time::Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let earth = crate::frames::Earth { utc, eop: crate::frames::Eop::EMPTY };
+        let scene = Scene { earth: &earth, grids: None, ellipsoid: crate::ellipsoid::Ellipsoid::WGS84, ephemeris: None, others: crate::events::Fleet::NONE, attitude: Attitude::Fixed(Rotation::IDENTITY), magnetic: [None; 2] };
+        let (date, p) = (Epoch::J2000.shifted(1.0e8), Vector3::new(7.0e6, -2.0e6, 3.0e6));
+        let [a, b] = [Inertial::Gcrf, Inertial::Eme2000].map(|frame| {
+            let (found, exact) = (to_inertial(frame, &Sky::new(date), &scene, date).rotation.apply(p), frame.from_earth(&earth, date).rotation.apply(p));
+            assert!(found.distance(exact) < 1e-7, "{}", found.distance(exact));
+            found
+        });
+        assert!((0.1..10.0).contains(&a.distance(b)));
+    }
+}

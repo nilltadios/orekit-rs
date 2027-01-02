@@ -91,3 +91,17 @@ impl<'a> Hulls<'a> {
     /// Whether any shape depends on the attitude.
     pub(super) fn turns(&self) -> bool { self.shapes.values().flatten().any(|s| s.hull.turns()) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_shapes_change() {
+        let shape = || Exposed::sphere(3.0, crate::parameters::SequenceBuilder::new("drag coefficient", 1.0, [0.0, 10.0], Some(2.0)).build().unwrap());
+        assert!(!Hulls::always(shape()).changes());
+        let mut two = Models::always(shape(), &["drag coefficient"]);
+        two.after(shape(), Epoch::J2000, crate::time::Scale::Tai);
+        assert!(Hulls::following(two).changes());
+    }
+}
