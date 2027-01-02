@@ -4,14 +4,39 @@ use super::field_tree::field_tree;
 use super::fields::{for_kind, Numbers, Results, Row};
 use super::tree::Growing;
 use crate::control::field::{FieldEquations, FieldTerm};
+use crate::control::own::{pull, Acceleration};
 use crate::control::Cost;
+use crate::coordinates::Triple;
+use crate::math::scalar::Scalar;
 use crate::propagation::field::AtOrigin;
-use crate::time::FieldEpoch;
+use crate::time::{Epoch, FieldEpoch};
 use super::slice;
 
-/// `kind` 0 is the attraction of the origin, 1 that of the origin of a frame, 2 the same less its attraction on the origin, 3 the second zonal harmonic of a body with a frame, and 4 the frame of the state seen from an inertial one.
+/// `kind` 0 is the attraction of the origin, 1 that of the origin of a frame, 2 the same less its attraction on the origin, 3 the second zonal harmonic of a body with a frame, 4 the frame of the state seen from an inertial one, and 5 [`Dragged`].
 #[repr(C)]
 pub struct Pull { kind: i32, frame: i32, gm: f64, radius: f64, j2: f64 }
+
+/// An acceleration as a user may write one: an attraction that swings with the date, and a resistance that is less farther out.
+struct Dragged { gm: f64, radius: f64 }
+
+impl Acceleration for Dragged {
+    fn at<T: Scalar>(&self, date: &FieldEpoch<T>, p: Triple<T>, v: Triple<T>) -> Triple<T> {
+        let (r, swing) = (p.norm(), (date.since_epoch(Epoch::J2000) * 1e-4).cos() * 0.1 + 1.0);
+        p.scale((r * r * r).inverse() * -self.gm * swing) + v.scale((r / -self.radius).exp() * v.norm() * -1e-9)
+    }
+}
+
+/// The part of [`Dragged`] in the adjoint equations for plain numbers: for each item six rates and the Hamiltonian.
+/// # Safety
+/// `dates` must point to `n` dates, `x` to 12 numbers for each of them, state and adjoint variables, and `out` to 7.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_own_pull(gm: f64, radius: f64, n: usize, dates: *const [i64; 2], x: *const [[f64; 6]; 2], out: *mut [f64; 7]) {
+    let (dates, x, out) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts(x, n), slice::from_raw_parts_mut(out, n)) };
+    for ((date, [y, adjoint]), out) in dates.iter().zip(x).zip(out) {
+        let ([a, b, c, d, e, f], hamiltonian) = pull(&Dragged { gm, radius }, epoch(*date), y, adjoint);
+        *out = [a, b, c, d, e, f, hamiltonian];
+    }
+}
 
 /// Position, velocity, mass, their adjoint variables, flow, thrust, weight, and what the date is shifted by.
 const GIVEN: usize = 18;
@@ -28,12 +53,14 @@ pub unsafe extern "C" fn orekit_rs_field_control(tree: &Growing, kind: i32, cost
         let (x, dates, out) = unsafe { (slice::from_raw_parts(x, n * GIVEN * T::SIZE), slice::from_raw_parts(dates, n), slice::from_raw_parts_mut(out, n * RESULTS * T::SIZE)) };
         let tree = field_tree::<T>(growing);
         let bodies: Vec<AtOrigin> = pulls.iter().map(|p| AtOrigin(growing.frames[p.frame as usize])).collect();
-        let terms: Vec<FieldTerm<T>> = pulls.iter().zip(&bodies).map(|(&Pull { kind, gm, radius, j2, .. }, body)| match kind {
+        let own: Vec<Dragged> = pulls.iter().map(|p| Dragged { gm: p.gm, radius: p.radius }).collect();
+        let terms: Vec<FieldTerm<T>> = pulls.iter().zip(&bodies).zip(&own).map(|((&Pull { kind, gm, radius, j2, .. }, body), own)| match kind {
             0 => FieldTerm::Kepler(gm),
             1 => FieldTerm::Single { body, gm },
             2 => FieldTerm::Third { body, gm },
             3 => FieldTerm::J2 { axes: body.0, gm, radius, j2 },
-            _ => FieldTerm::Inertial(body.0),
+            4 => FieldTerm::Inertial(body.0),
+            _ => FieldTerm::Own(own),
         }).collect();
         for ((x, date), out) in x.chunks_exact(GIVEN * T::SIZE).zip(dates).zip(out.chunks_exact_mut(RESULTS * T::SIZE)) {
             let (mut x, mut r) = (Numbers(x), Results(out));

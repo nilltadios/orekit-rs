@@ -10,7 +10,7 @@ use crate::bodies::{Body, Moment};
 use crate::math::fast::normalize_angle;
 use crate::math::gradient::Triple;
 use crate::propagation::{Forces, Parameter, Work};
-use crate::time::Epoch;
+use crate::time::{Epoch, TimeOffset};
 use std::array::from_fn;
 use std::cmp::Ordering;
 use std::f64::consts::PI;
@@ -277,6 +277,8 @@ impl<'a, T: Term> Orbit<'a, T> {
         let (x, one) = (self.x, T::ONE);
         // the satellite moves along its orbit, at the same date
         let dt = (self.true_to_mean(l) - x.longitude) / self.n;
+        // Orekit moves an orbit of plain numbers by whole attoseconds, which shows within some seconds of the satellite
+        let dt = T::either(|| dt.moved_to(TimeOffset::held(dt.value())), || dt);
         let [a, k, h, q, p, longitude] = self.given;
         let size = a.abs();
         let there = if dt.is_zero() { longitude } else { longitude + dt * T::either(|| self.n, || (size.inverse() * self.mu).sqrt() / size) };

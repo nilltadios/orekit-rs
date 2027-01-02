@@ -1,4 +1,5 @@
 use crate::math::fast::rint;
+use std::cmp::Ordering;
 use std::ops::{Add, Neg, Sub};
 
 const ATTOS: i64 = 1_000_000_000_000_000_000;
@@ -7,7 +8,9 @@ const ATTOS: i64 = 1_000_000_000_000_000_000;
 ///
 /// NaN and infinities use negative attosecond markers, with the values Java Orekit uses,
 /// so both sides of the bridge can exchange the raw pair.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+///
+/// Infinite ones are before and after all finite ones, and NaN is the greatest of all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct TimeOffset { pub seconds: i64, pub attos: i64 }
 
@@ -37,6 +40,13 @@ impl TimeOffset {
         else { Self { seconds: whole as i64, attos } }
     }
 
+    /// What is left of a number of seconds after rounding to whole attoseconds and back, as where Orekit takes a plain number for a duration: the last digit can be another one.
+    #[inline]
+    pub(crate) fn held(t: f64) -> f64 {
+        // from a second on, both roundings together are less than half of the last digit
+        if (1.0..1e15).contains(&t.abs()) { t } else { Self::from_f64(t).to_f64() }
+    }
+
     /// Nearest double, computed from the closest whole second to limit rounding.
     #[inline]
     pub fn to_f64(self) -> f64 {
@@ -58,19 +68,49 @@ impl TimeOffset {
         Self { seconds: t.div_euclid(ATTOS as i128) as i64, attos: t.rem_euclid(ATTOS as i128) as i64 }
     }
 
-    /// Exact product with a non-negative factor.
-    pub fn mul(self, p: i64) -> Self {
+    /// Exact product with a non-negative factor, of which the caller knows that it fits.
+    pub(crate) fn mul(self, p: i64) -> Self {
         debug_assert!(p >= 0);
         if !self.is_finite() { return if p == 0 { Self::NAN } else { self }; }
         Self::from_total(self.total() * p as i128)
     }
 
-    /// The product, or nothing where Orekit has an error because it could be too large: that depends on the parts of both factors.
+    /// The product, or nothing where Orekit has an error: for a negative factor, and where the product could be too large, which depends on the parts of both factors.
+    pub fn times(self, p: i64) -> Option<Self> { if p < 0 { None } else { self.mul_checked(p) } }
+
+    /// The sum of times that are each taken so often, which may be a negative number here. `None` where [`Self::times`] is.
+    pub fn sum_of(products: &[(i64, Self)]) -> Option<Self> {
+        let each = |&(p, t): &(i64, Self)| if p < 0 { Some(-t.times(p.wrapping_neg())?) } else { t.times(p) };
+        let mut all = products.iter().map(each);
+        let first = all.next().unwrap_or(Some(Self::new(0, 0)))?;
+        all.try_fold(first, |sum, t| Some(sum + t?))
+    }
+
+    /// The same for a factor of any sign, of which only the size counts.
     pub(crate) fn mul_checked(self, p: i64) -> Option<Self> {
         const SPLIT: u64 = 1_000_000_000;
         let (p, s) = (p.unsigned_abs(), if !self.is_finite() { 0 } else if self.seconds < 0 { (-self).seconds.unsigned_abs() } else { self.seconds as u64 });
         let high = (p / SPLIT) * (s % SPLIT) + (p % SPLIT) * (s / SPLIT);
-        ((p < SPLIT || s < SPLIT) && high < SPLIT).then(|| self.mul(p as i64))
+        if p >= SPLIT && s >= SPLIT || high >= SPLIT { return None; }
+        let abs = if self.is_finite() && self.seconds < 0 { -self } else { self };
+        // Orekit does not notice that this can be too large for a whole number of 64 bits (F499 in docs/UPSTREAM-FINDINGS.md)
+        if self.is_finite() && (p / SPLIT) * (abs.attos as u64 % SPLIT) + (p % SPLIT) * (abs.attos as u64 / SPLIT) > i64::MAX as u64 {
+            let wrong = Self::from_total(abs.total() * p as i128 - (1i128 << 64) * SPLIT as i128);
+            return Some(if self.seconds < 0 { -wrong } else { wrong });
+        }
+        Some(self.mul(p as i64))
+    }
+
+    /// The order that Orekit's `compareTo` gives. It is that of [`Ord`], except that an infinite one equals the finite ones with the last or first second that there is when it is asked
+    /// about them, and not when they are asked about it.
+    pub fn compare_to(self, o: Self) -> Ordering {
+        if !self.is_finite() && !self.is_nan() && o.is_finite() { self.seconds.cmp(&o.seconds) } else { self.cmp(&o) }
+    }
+
+    #[cold]
+    fn cmp_special(self, o: Self) -> Ordering {
+        let place = |t: Self| if t.is_finite() { 1 } else if t.is_nan() { 3 } else if t.seconds < 0 { 0 } else { 2 };
+        place(self).cmp(&place(o))
     }
 
     /// Quotient by a positive divisor. The sub-attosecond remainder is dropped the way Java Orekit
@@ -96,8 +136,14 @@ impl TimeOffset {
     pub fn parse(s: &str) -> Option<Self> { Self::parse_any(s.trim()).filter(|t| t.is_finite() && s.contains(|c: char| c.is_ascii_digit())) }
 
     /// The same for numbers that may be too large for a duration: like Orekit, which has an infinite one for some and digits that are not those of the number for others. A sign,
-    /// a point or an exponent on its own is zero.
+    /// a point or an exponent on its own is zero. What is infinite or no number has the text that Orekit writes for it.
     pub fn parse_any(s: &str) -> Option<Self> {
+        match s {
+            "-∞" => return Some(Self::NEG_INFINITY),
+            "+∞" => return Some(Self::POS_INFINITY),
+            _ if s.eq_ignore_ascii_case("NaN") => return Some(Self::NAN),
+            _ => {}
+        }
         let (negative, body) = match s.as_bytes().first()? { b'-' => (true, &s[1..]), b'+' => (false, &s[1..]), _ => (false, s) };
         let (mantissa, power) = body.split_once(['e', 'E']).unwrap_or((body, ""));
         let (whole, part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
@@ -128,6 +174,17 @@ impl TimeOffset {
     }
 }
 
+impl Ord for TimeOffset {
+    #[inline]
+    fn cmp(&self, o: &Self) -> Ordering {
+        if self.attos < 0 || o.attos < 0 { return self.cmp_special(*o); }
+        self.seconds.cmp(&o.seconds).then(self.attos.cmp(&o.attos))
+    }
+}
+impl PartialOrd for TimeOffset {
+    #[inline]
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> { Some(self.cmp(o)) }
+}
 impl Add for TimeOffset {
     type Output = Self;
     #[inline]
@@ -163,5 +220,50 @@ mod tests {
     fn closest_second_wraps_as_in_orekit() {
         let offset = TimeOffset::new(i64::MAX, ATTOS / 2 + 1);
         assert_eq!(offset.to_f64().to_bits(), (i64::MIN as f64).to_bits());
+    }
+
+    #[test]
+    fn plain_numbers_lose_what_is_below_an_attosecond() {
+        assert_eq!(TimeOffset::held(1e-6 / 3.0), 3.33333333333e-7);
+        assert_eq!(TimeOffset::held(-1e-19), 0.0);
+        assert_eq!(TimeOffset::held(1234.5), 1234.5);
+        assert!(TimeOffset::held(f64::NAN).is_nan());
+        assert_eq!(TimeOffset::held(-1e30), f64::NEG_INFINITY);
+    }
+
+    #[test]
+    fn plain_numbers_from_a_second_on_stay() {
+        let mut bits = 1u64;
+        let check = |t: f64| for t in [t, -t] { assert_eq!(TimeOffset::from_f64(t).to_f64().to_bits(), t.to_bits(), "{t:e}"); };
+        for power in 0..50 {
+            let start = f64::from(power).exp2();
+            for k in 0..64 { check(f64::from_bits(start.to_bits() + k)); check(f64::from_bits((2.0 * start).to_bits() - 1 - k)); }
+            for part in [0.25, 0.5, 0.75].map(|part| start + part) { for k in 0..64 { check(f64::from_bits(part.to_bits() + k)); check(f64::from_bits((part.to_bits() - k).max(start.to_bits()))); } }
+            for _ in 0..40_000 {
+                bits = bits.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                check(f64::from_bits(start.to_bits() | bits >> 12));
+            }
+        }
+    }
+
+    #[test]
+    fn order_of_special_values() {
+        let (last, first) = (TimeOffset::new(i64::MAX, 5), TimeOffset::new(i64::MIN, 5));
+        let sorted = [TimeOffset::NEG_INFINITY, first, TimeOffset::ZERO, last, TimeOffset::POS_INFINITY, TimeOffset::NAN];
+        for (i, a) in sorted.iter().enumerate() { for (j, b) in sorted.iter().enumerate() { assert_eq!(a.cmp(b), i.cmp(&j)); } }
+        assert_eq!(last.compare_to(TimeOffset::POS_INFINITY), Ordering::Less);
+        assert_eq!(TimeOffset::POS_INFINITY.compare_to(last), Ordering::Equal);
+        assert_eq!(TimeOffset::NEG_INFINITY.compare_to(first), Ordering::Equal);
+    }
+
+    #[test]
+    fn products_that_orekit_refuses() {
+        let t = TimeOffset::new(1_000_000_000, 0);
+        assert_eq!(t.times(1_000_000_000), None);
+        assert_eq!(t.times(-1), None);
+        assert_eq!(t.times(999_999_999), Some(TimeOffset::new(999_999_999_000_000_000, 0)));
+        // numbers of Orekit, which loses 2^64 ns here
+        let t = TimeOffset::new(0, 999_999_999_999_999_998);
+        assert_eq!(t.times(8_801_211_426_567_599_550), Some(TimeOffset::new(8_801_211_408_120_855_458, 688_025_530_864_800_900)));
     }
 }

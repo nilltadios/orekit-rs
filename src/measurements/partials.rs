@@ -189,6 +189,7 @@ impl<const N: usize> Orbit<N> {
     pub fn fixed(s: &Satellite) -> Self { Self { p: s.position.into(), v: s.velocity.into(), ..Self::whole(s, 0) } }
     pub fn shifted(self, dt: Gradient<N>) -> Option<Self> {
         let date = self.date.later(dt);
+        if self.mu == 0.0 { return Some(self.straight(dt)); }
         if let Some(e) = self.elements { return self.on(if dt == Gradient::ZERO { e.anew() } else { self.moved(e, dt)? }, date); }
         if dt == Gradient::ZERO { return Some(Self { date, ..self }); }
         let mu = number(self.mu);
@@ -202,8 +203,8 @@ impl<const N: usize> Orbit<N> {
     }
     /// The same, but moved by its position and velocity whatever the state is given by.
     pub fn by_position(self) -> Self { Self { elements: None, ..self } }
-    /// The same, but moved by the central attraction only.
-    pub fn by_attraction(self) -> Self { Self { a: Triple([Gradient::ZERO; 3]), ..self } }
+    /// The same, but moved by the central attraction only, if there is one.
+    pub fn by_attraction(self) -> Self { if self.mu == 0.0 { self } else { Self { a: Triple([Gradient::ZERO; 3]), ..self } } }
     fn moved(self, e: Ellipse<N>, dt: Gradient<N>) -> Option<Ellipse<N>> { self.pushed(e)?.map_or_else(|| e.shifted(dt), |a| e.pushed(a, dt)) }
     /// The acceleration by other forces.
     fn pushed(self, e: Ellipse<N>) -> Option<Option<V<N>>> { if self.extra.is_some() { Some(self.extra) } else { e.extra() } }
@@ -213,11 +214,14 @@ impl<const N: usize> Orbit<N> {
     }
     pub fn position(self, at: Moment<N>) -> Option<V<N>> {
         let dt = at.since(self.date);
-        match self.elements {
+        if self.mu == 0.0 { return Some(if dt == Gradient::ZERO { self.p } else { self.p + (self.v + self.a.scale(dt / 2.0)).scale(dt) }); }
+        let p = match self.elements {
             // as Orekit without the rates there, for which an iteration may never settle
             Some(e) if dt != Gradient::ZERO => match self.pushed(e)? { Some(a) => e.pushed_position(a, dt), None => Some(e.shifted(dt)?.place()?.0) },
             _ => Some(self.shifted(dt)?.p),
-        }
+        };
+        // for a date without derivatives Orekit turns it into the same frame by all operations, which changes signs of zeros
+        if at.shift == Gradient::ZERO { p.map(|p| Triple(apply([Gradient::ONE, Gradient::ZERO, Gradient::ZERO, Gradient::ZERO], p.0.map(|x| Gradient::ZERO + x)))) } else { p }
     }
     /// Later with the same acceleration all the way, instead of on an orbit.
     pub fn straight(self, dt: Gradient<N>) -> Self {
@@ -229,6 +233,7 @@ impl<const N: usize> Orbit<N> {
         let whole = date.date.since_exact(self.date.date);
         let rest = date.since(self.date) - number(whole.to_f64());
         let (first, date) = (number(whole.to_f64()), Moment { date: self.date.date.shifted_exact(whole), ..self.date });
+        if self.mu == 0.0 { return Some(Self { date, ..self.straight(rest).straight(first) }); }
         // Orekit does this even for no time at all
         if let Some(e) = self.elements { return Self { elements: Some(self.moved(e, first)?), extra: None, date, ..self }.shifted(rest); }
         Self { date, ..self.shifted(first)? }.shifted(rest)
@@ -380,7 +385,7 @@ impl<const N: usize> Turn<N> {
     }
     fn inverse(self) -> Self {
         let back = revert(self.rotation);
-        Self { rotation: back, rate: Triple([Gradient::ZERO; 3]) - Triple(apply(back, self.rate.0)) }
+        Self { rotation: back, rate: Triple(apply(back, self.rate.0.map(|x| -x))) }
     }
 }
 
@@ -395,7 +400,7 @@ impl<const N: usize> Shift<N> {
     }
 }
 
-/// A station whose clock and offset may be variables. `origin` is where it is if nothing moves it, and `shift` how the Earth is turned if that matters.
+/// A station whose clock and offset may be variables. `origin` is where it is if nothing moves it, and `shift` how the Earth is turned for a station that looks at that.
 pub(super) struct Place<'a, const N: usize> { observer: &'a Observer<'a>, earth: &'a Earth, origin: V<N>, clock: Running<'a, N>, shift: Option<Shift<N>> }
 
 /// Rotation from GCRF to the Earth-fixed frame.
@@ -404,11 +409,18 @@ fn to_itrf<const N: usize>(earth: &Earth, date: Moment<N>) -> [Gradient<N>; 4] {
     turned(quaternion(spin.rotation), V::from(spin.rate).0, date.shift)
 }
 
+/// The same and its opposite. Orekit has no derivatives of a change of frame where the date has none, and else composes it with none, which matters for the signs of zeros.
+fn to_itrf_and_back<const N: usize>(earth: &Earth, date: Moment<N>) -> [[Gradient<N>; 4]; 2] {
+    let (there, one) = (to_itrf(earth, date), quaternion(Rotation::IDENTITY));
+    if date.shift == Gradient::ZERO { [there, revert(there)].map(|q| q.map(|x| number(x.v))) } else { [compose(there, one), compose(one, revert(there))] }
+}
+
 impl<'a, const N: usize> Place<'a, N> {
     /// The first of its variables has number `i`: three of the clock, then the offsets. Those of the shift of the Earth may be anywhere, or none.
     pub fn new(observer: &'a Observer<'a>, earth: &'a Earth, unknowns: Unknowns<'a>, i: usize, shift: Option<[usize; EarthShift::COUNT]>) -> Self {
         let variable = shift.filter(|s| s.iter().any(|&k| unknowns.has(k)));
-        let shift = (observer.moves.is_some() && (observer.shift().is_some() || variable.is_some())).then(|| {
+        // Orekit turns the Earth for these stations also if it is not turned at all, which matters for the signs of zeros
+        let shift = observer.moves.is_some().then(|| {
             let known = observer.shift.values();
             Shift { dates: observer.shift.dates(), values: from_fn(|k| variable.map_or(number(known[k]), |v| unknowns.number(v[k], known[k]))) }
         });
@@ -442,8 +454,10 @@ impl<'a, const N: usize> Place<'a, N> {
     fn turning(&self, origin: V<N>, spin: Spin, date: Moment<N>) -> (V<N>, V<N>) {
         let rate = V::from(spin.rate);
         let back = self.known_from(Turn { rotation: turned(quaternion(spin.rotation), rate.0, date.shift), rate }, date);
-        let p = Triple(apply(back.rotation, origin.0));
-        (p, Triple([Gradient::ZERO; 3]) - back.rate.cross(p))
+        // Orekit adds the place of the center, which is zero, and turns the velocity on the Earth, which is zero too: both can change the signs of zeros
+        let none = Triple([Gradient::ZERO; 3]);
+        let p = Triple(apply(back.rotation, (origin + none).0));
+        (p, Triple(apply(back.rotation, none.0)) - back.rate.cross(p))
     }
 
     /// The change from the real frame of the Earth, given that from the known one.
@@ -464,7 +478,7 @@ impl<'a, const N: usize> Place<'a, N> {
         let south = east.cross(zenith).normalize();
         let axes = from_axes([east.normalize().0, south.opposite().0, south.cross(east).normalize().0]);
         let origin = if self.observer.moves.is_none() { geodetic::position(ellipsoid, place) } else { origin };
-        let back = self.known_from(Turn { rotation: revert(to_itrf(self.earth, date)), rate: Triple([Gradient::ZERO; 3]) }, date).rotation;
+        let back = self.known_from(Turn { rotation: to_itrf_and_back(self.earth, date)[1], rate: Triple([Gradient::ZERO; 3]) }, date).rotation;
         Triple(apply(compose(back, revert(axes)), apply(axes, origin)))
     }
 }
@@ -598,10 +612,11 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
         }
         Kind::AzimuthElevation { near } => {
             let emission = date.later(-signal.from(date, false)?);
-            let itrf = to_itrf(earth, date);
-            let back = revert(itrf);
-            let place = geodetic::normalized(geodetic::coordinates(&observer.ellipsoid, apply(itrf, receiver.0)));
-            let receiver = Triple(apply(back, geodetic::position(&observer.ellipsoid, place)));
+            let [itrf, back] = to_itrf_and_back(earth, date);
+            // adding no translation matters for the signs of zeros
+            let moved = |p: [Gradient<N>; 3]| p.map(|x| Gradient::ZERO + x);
+            let place = geodetic::normalized(geodetic::coordinates(&observer.ellipsoid, apply(itrf, moved(receiver.0))));
+            let receiver = Triple(apply(back, moved(geodetic::position(&observer.ellipsoid, place))));
             let sight = Signal { receiver, ..signal }.sight(emission)?.normalize();
             let ((sp, cp), (sl, cl)) = (place[0].sin_cos(), place[1].sin_cos());
             let along = |x: [Gradient<N>; 3]| sight.dot(Triple(apply(back, x)));
@@ -616,8 +631,8 @@ fn in_order<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, sate
                 let varies = m.shift.d.iter().any(|&d| d != 0.0);
                 if axes == Rotation::IDENTITY && varies { v } else { Triple(apply(if varies { moving } else { still }, v.0)) }
             };
-            // Orekit takes the satellite in the other frame here but not the station; the result is an estimate only
-            let guess = delay(receiver, date, Gradient::ZERO, false, |d| Some(turn(d, orbit.position(d)?)))?;
+            // Orekit takes the satellite in the other frame here but not the station; the result is an estimate only. Without a central body it forgets that frame (F233 in docs/UPSTREAM-FINDINGS.md)
+            let guess = delay(receiver, date, Gradient::ZERO, false, |d| orbit.position(d).map(|p| if orbit.mu == 0.0 { p } else { turn(d, p) }))?;
             let emission = date.later(-guess);
             let sight = turn(date, signal.sight(emission)?.normalize());
             let [x, y, z] = sight.0;

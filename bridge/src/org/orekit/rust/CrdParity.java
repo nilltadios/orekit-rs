@@ -69,7 +69,7 @@ public final class CrdParity {
             for (var s : b.getRangeSupplementData()) l.add("supplement", s.getDate(), s.getSystemConfigurationId(), s.getTroposphericRefractionCorrection(), s.getCenterOfMassCorrection(), s.getNdFilterValue(), s.getTimeBiasApplied(), s.getRangeRate());
             var weather = b.getMeteoData().getData();
             for (var w : weather) l.add("weather", w.getDate(), w.getPressure(), w.getTemperature(), w.getHumidity(), w.getOriginOfValues());
-            if (!weather.isEmpty()) for (var d : dates) { var w = b.getMeteoData().getMeteo(d); l.add("weather", w.getDate(), w.getPressure(), w.getTemperature(), w.getHumidity(), w.getOriginOfValues()); }
+            for (var d : dates) { var w = b.getMeteoData().getMeteo(d); if (w != null) l.add("weather", w.getDate(), w.getPressure(), w.getTemperature(), w.getHumidity(), w.getOriginOfValues()); }
             for (var a : b.getAnglesData()) l.add("angles", a.getDate(), a.getAzimuth(), a.getElevation(), a.getDirectionFlag(), a.getOriginIndicator(), a.isRefractionCorrected(), a.getAzimuthRate(), a.getElevationRate());
             for (var c : b.getCalibrationData()) calibration(l, "calibration", c);
             for (var c : b.getCalibrationDetailData()) calibration(l, "detail", c);

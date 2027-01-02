@@ -137,3 +137,30 @@ fn a_chain_of_frames_needs_little_stack() {
     };
     std::thread::Builder::new().stack_size(1 << 29).spawn(work).unwrap().join().unwrap();
 }
+
+/// A tree with so many frames that each follow an orbit in the one before, and the last of them.
+fn following(utc: &Utc, levels: usize) -> (Tree<'_>, Frame) {
+    let (mut tree, mut top) = (Tree::new(utc), Tree::GCRF);
+    let orbit = Orbit::from_motion(Variables::Cartesian, Vector3::new(7e6, 0.0, 0.0), Vector3::new(0.0, 5300.0, 5300.0), Vector3::ZERO, 3.986004415e14).unwrap();
+    for k in 0..levels { top = tree.orbital(Tree::GCRF, Lof::from_name("LVLH_CCSDS").unwrap(), on_orbit(top, orbit, Epoch::J2000), format!("level {k}")); }
+    (tree, top)
+}
+
+#[test]
+fn long_chains_of_frames_do_not_fill_the_stack() {
+    use crate::frames::{FieldStaticTransform, FieldTree};
+    use crate::math::gradient::Gradient;
+    let (utc, date) = (utc(), Epoch::J2000.shifted(100.0));
+    let (tree, top) = following(&utc, 5000);
+    // a thread with little stack gets what one with much has
+    let little = || std::thread::scope(|s| std::thread::Builder::new().stack_size(1 << 20).spawn_scoped(s, || tree.transform::<FullTransform>(Tree::GCRF, top, date)).unwrap().join().unwrap());
+    let change = little();
+    assert!(change.translation.x.is_finite() && change.turn.rate.y.is_finite());
+    assert_eq!(change, tree.transform::<FullTransform>(Tree::GCRF, top, date));
+    let (tree, top) = following(&utc, 51);
+    let mut tree = FieldTree::new(&tree);
+    let at = crate::time::FieldEpoch::from(date).shifted_by(Gradient::<1>::variable(0, 1.0));
+    assert!(matches!(tree.transform::<FieldStaticTransform<_>>(Tree::GCRF, top, &at), Err(FrameError::LongChain { frames: 51, most: 50, .. })));
+    tree.allow_chains(51);
+    assert!(tree.transform::<FieldStaticTransform<_>>(Tree::GCRF, top, &at).is_ok());
+}

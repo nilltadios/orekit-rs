@@ -23,7 +23,7 @@ pub(crate) mod poisson;
 mod realizations;
 mod series;
 mod shift;
-mod sidereal;
+pub(crate) mod sidereal;
 mod tables;
 mod transform;
 mod tree;

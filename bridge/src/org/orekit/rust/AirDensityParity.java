@@ -169,6 +169,8 @@ public final class AirDensityParity {
             }
 
             var cssi = new CssiSpaceWeatherData(new DataSource(Setup.weather(data).toFile()), utc);
+            // one that keeps the days between two dates, also if the later one came first
+            var wide = new CssiSpaceWeatherData(new DataSource(Setup.weather(data).toFile()), new org.orekit.models.earth.atmosphere.data.CssiSpaceWeatherDataLoader(utc), utc, 5, 100 * 86400.0, 30 * 86400.0);
             List<AbsoluteDate> when = c.dates(n, 1957, 2070, utc);
             for (int i = 0; i < n; i += 3) when.set(i, new AbsoluteDate(2026, 6, 1, utc).shiftedBy(c.uniform(0, 400) * 86400));
             // in leap seconds, and where the file goes from one day to the next, from observations to predictions or months, or ends
@@ -187,7 +189,8 @@ public final class AirDensityParity {
             RustAirDensity.indices(context, weather, n, RustTles.epochs(c.arena, when), out);
             c.compare("indices for DTM2000 from space weather", n, out, i -> orNaN(4, () -> {
                 AbsoluteDate d = when.get(i);
-                return new double[] {cssi.getInstantFlux(d), cssi.getMeanFlux(d), cssi.getThreeHourlyKP(d), cssi.get24HoursKp(d)};
+                CssiSpaceWeatherData of = i % 2 == 0 ? cssi : wide;
+                return new double[] {of.getInstantFlux(d), of.getMeanFlux(d), of.getThreeHourlyKP(d), of.get24HoursKp(d)};
             }));
         }
         c.finish();

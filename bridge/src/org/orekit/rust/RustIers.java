@@ -34,13 +34,19 @@ public final class RustIers {
 
     private static int count(IERSConventions c) { return switch (c) { case null -> 0; case IERS_1996 -> 1996; case IERS_2003 -> 2003; case IERS_2010 -> 2010; }; }
 
+    /** Dates, and the derivatives of each, as a number of a kind that is zero. */
+    public record Dates(List<AbsoluteDate> dates, FieldKind<?> kind, double[] shifts) { }
+
     /** Without conventions there is no sidereal time. */
-    private static MemorySegment dates(Arena arena, IERSConventions conventions, TimeScale ut1, List<AbsoluteDate> dates) {
-        MemorySegment all = arena.allocate(24, 8);
+    private static MemorySegment dates(Arena arena, IERSConventions conventions, TimeScale ut1, Dates at) {
+        List<AbsoluteDate> dates = at.dates;
+        MemorySegment all = arena.allocate(40, 8);
         all.set(JAVA_INT, 0, count(conventions));
         all.set(JAVA_INT, 4, dates.size());
         all.set(ADDRESS, 8, arena.allocateFrom(JAVA_LONG, dates.stream().flatMapToLong(d -> LongStream.of(d.getSeconds(), d.getAttoSeconds())).toArray()));
         all.set(ADDRESS, 16, arena.allocateFrom(JAVA_DOUBLE, dates.stream().mapToDouble(d -> ut1.offsetFromTAI(d).toDouble()).toArray()));
+        all.set(ADDRESS, 24, arena.allocateFrom(JAVA_DOUBLE, at.shifts));
+        all.set(JAVA_INT, 32, at.kind.code);
         return all;
     }
 
@@ -50,11 +56,11 @@ public final class RustIers {
         return take(a -> (MemorySegment) POLYNOMIALS.invokeExact((int) variable, unit.ordinal(), a.allocateFrom(JAVA_BYTE, bytes), (long) bytes.length));
     }
 
-    public static byte[] arguments(byte[] file, IERSConventions conventions, TimeScale ut1, List<AbsoluteDate> dates) throws IOException {
+    public static byte[] arguments(byte[] file, IERSConventions conventions, TimeScale ut1, Dates dates) throws IOException {
         return take(a -> (MemorySegment) ARGUMENTS.invokeExact(dates(a, conventions, ut1, dates), a.allocateFrom(JAVA_BYTE, file), (long) file.length));
     }
 
-    public static byte[] series(byte[] arguments, IERSConventions conventions, TimeScale ut1, List<AbsoluteDate> dates, List<Columns> columns, List<byte[]> tables) throws IOException {
+    public static byte[] series(byte[] arguments, IERSConventions conventions, TimeScale ut1, Dates dates, List<Columns> columns, List<byte[]> tables) throws IOException {
         ByteArrayOutputStream text = new ByteArrayOutputStream();
         text.writeBytes(arguments);
         for (byte[] t : tables) { text.write(0); text.writeBytes(t); }

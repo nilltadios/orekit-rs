@@ -91,6 +91,7 @@ ForceParity 2000000 22
 ForcePartialsParity 2000000 9
 ForcedShiftParity 2000000 9100
 FormulaPolesParity 2000000 1999
+FrameChainParity 2000000
 FrameFitParity 2000000 6
 FrameParity 2000000 2155
 FrameTreeParity 2000000 41

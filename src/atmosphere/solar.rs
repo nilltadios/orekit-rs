@@ -32,7 +32,7 @@ impl Indexed {
     /// Adds a file SOLFSMY.TXT. If it is not `whole`, its days count, but not the first and last date.
     pub(crate) fn add_fluxes(&mut self, text: &str, whole: bool, utc: &Utc, how: &mut Reading) -> Result<(), String> {
         let read = self.read_fluxes(text, utc, how);
-        self.fluxes.sort_by_key(|f| f.0.chronological());
+        self.fluxes.sort_by_key(|f| f.0);
         self.fluxes.dedup_by_key(|f| f.0);
         read?;
         if !whole { return Ok(()); }
@@ -61,7 +61,7 @@ impl Indexed {
     fn read_fluxes(&mut self, solfsmy: &str, utc: &Utc, how: &mut Reading) -> Result<(), String> {
         // only if they matter
         let mut seen = BTreeSet::new();
-        let mut again = |date: Epoch, how: &Reading| !how.is_strict() && !seen.insert(date.chronological());
+        let mut again = |date: Epoch, how: &Reading| !how.is_strict() && !seen.insert(date);
         for (i, line) in Lines(solfsmy).enumerate().filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
             let mut read = || -> Option<_> {
                 // year, day of the year, Julian day, 8 values, sources
@@ -141,8 +141,8 @@ impl SolarIndices {
 
 /// The entries around a date and their weights.
 fn between<T>(table: &[(Epoch, T)], date: Epoch) -> Option<([&(Epoch, T); 2], [f64; 2])> {
-    let next = table.partition_point(|e| e.0.chronological() <= date.chronological());
-    if next == 0 || date.chronological() > table[table.len() - 1].0.chronological() { return None; }
+    let next = table.partition_point(|e| e.0 <= date);
+    if next == 0 || date > table[table.len() - 1].0 { return None; }
     let i = (next - 1).min(table.len() - 2);
     let (a, b) = (&table[i], &table[i + 1]);
     let dt = b.0.since(a.0);

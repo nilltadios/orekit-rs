@@ -81,8 +81,7 @@ public final class ForcedShiftParity {
                 if (Double.isNaN(java[i][0]) && !Double.isNaN(java[i][42])) only++;
                 for (int j = 0; j < VALUES; j++) {
                     double rust = out.getAtIndex(JAVA_DOUBLE, (long) VALUES * i + j);
-                    // Orekit turns the position alone into the same frame, which changes signs of zeros
-                    if (!(j < 42 ? MathParity.same(java[i][j], rust) : MathParity.same(java[i][j] + 0.0, rust + 0.0)) && bad++ < 5) System.out.printf("  case %d %s, value %d: Orekit %s, Rust %s%n", i, Arrays.toString(cases[i]), j, java[i][j], rust);
+                    if (!MathParity.same(java[i][j], rust) && bad++ < 5) System.out.printf("  case %d %s, value %d: Orekit %s, Rust %s%n", i, Arrays.toString(cases[i]), j, java[i][j], rust);
                 }
             }
             System.out.printf("%s satellites moved twice by elements with rates, with derivatives: %,d values, %,d differ (Orekit throws for %d of %d, but gives %d of them a position)%n", bad == 0 ? "PASS" : "FAIL", (long) VALUES * n, bad, none, n, only);

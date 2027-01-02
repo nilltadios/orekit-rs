@@ -15,13 +15,15 @@ pub struct Style {
     pub xml: bool,
     /// Whether numbers in XML have the names of their units.
     pub units: bool,
+    /// Where the names of units begin in the text format, at least; 0 if it has none.
+    pub column: usize,
     /// Dates of an OCM or ACM up to this time (s) from EPOCH_TZERO are written as seconds from it.
     pub offset: f64,
 }
 
 impl Style {
-    pub const TEXT: Self = Self { xml: false, units: false, offset: 0.0 };
-    pub const XML: Self = Self { xml: true, units: true, offset: 0.0 };
+    pub const TEXT: Self = Self { xml: false, units: false, column: 0, offset: 0.0 };
+    pub const XML: Self = Self { xml: true, units: true, column: 0, offset: 0.0 };
 }
 
 pub struct Writer<'u> {
@@ -170,9 +172,16 @@ impl<'u> Writer<'u> {
     /// Writes a key, its unit in the notation of messages, and what `put` adds as its value.
     pub fn leaf(&mut self, key: &str, unit: &str, put: impl FnOnce(&mut Self)) {
         if !self.style.xml {
+            let start = self.text.len();
             self.pad(key);
             self.text.push_str(" = ");
             put(self);
+            if !unit.is_empty() && self.style.column > 0 {
+                // as Java counts characters
+                let length = self.text[start..].encode_utf16().count();
+                self.text.extend(std::iter::repeat_n(' ', self.style.column.saturating_sub(length)));
+                let _ = write!(self.text, "[{unit}]");
+            }
             self.text.push('\n');
             return;
         }
@@ -256,7 +265,7 @@ impl<'u> Writer<'u> {
     pub fn value(&mut self, block: &Block, name: &str, label: &str) -> bool {
         let Some(i) = block.table.position(name) else { return false };
         let unit = match block.table.keys[i].kind {
-            Type::Number(u) | Type::Numbers(u) | Type::Vector(u) if self.style.xml && self.style.units && u != "1" => units::in_messages(u).unwrap_or_default(),
+            Type::Number(u) | Type::Numbers(u) | Type::Vector(u) if (if self.style.xml { self.style.units } else { self.style.column > 0 }) && u != "1" => units::in_messages(u).unwrap_or_default(),
             _ => String::new(),
         };
         let scale = block.table.unit(i).scale;

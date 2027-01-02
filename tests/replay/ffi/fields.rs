@@ -159,6 +159,8 @@ impl Results<'_> {
     }
     /// `n` numbers that are none, where there is no result.
     pub fn nothing<T: Row>(&mut self, n: usize) { for _ in 0..n { self.put(T::from(f64::NAN)); } }
+    /// No numbers in the rest of the row, as where a kind of something has an unknown number.
+    pub fn unknown(&mut self) { std::mem::take(&mut self.0).fill(f64::NAN); }
     /// The end of the row, which must be full.
     pub fn end(self) { assert!(self.0.is_empty(), "{} doubles are missing", self.0.len()); }
 }

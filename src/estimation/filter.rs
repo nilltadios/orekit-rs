@@ -1,4 +1,5 @@
 //! Extended Kalman filter, as `KalmanEstimator`.
+use super::noise::is_square;
 use super::smoother::{unscaled, Predicted, Step};
 use super::several::{about, At, Numbers, Picture, Places};
 use super::timings::Timings;
@@ -65,7 +66,8 @@ pub struct Filtered {
 }
 
 impl<'a> Filter<'a> {
-    /// Starts from orbits in GCRF. There are errors for each satellite; `others` has those of the numbers of the observations if the first ones are not about them.
+    /// Starts from orbits in GCRF. There are errors for each satellite; `others` has those of the numbers of the observations if the first ones are not about them. With matrices of another size than
+    /// there are unknowns, each measurement gives [`Unfit::Stuck`].
     pub fn new(sought: &'a [Sought<'a>], errors: &'a [Errors<'a>], others: Option<Errors<'a>>) -> Self {
         let (places, unknowns) = Places::new(sought);
         let covariance = scaled(&places.together(|k| errors[k].covariance.to_vec(), others.map(|o| o.covariance)), &unknowns);
@@ -91,6 +93,15 @@ impl<'a> Filter<'a> {
     pub fn matrices(&self) -> Option<Matrices> {
         let scales: Vec<f64> = self.unknowns.iter().map(|u| u.scale).collect();
         self.last.as_ref().map(|(m, sigma)| m.unscaled(&scales, sigma))
+    }
+
+    /// Whether this can be measured, and the errors have a row and a column for each unknown.
+    pub(super) fn check(&self, m: &Measurement) -> Result<(), Unfit> {
+        self.places.have(&[*m])?;
+        let fits = |errors: &Errors, n: usize| is_square(errors.covariance, n) && errors.noise.size() == Some(n);
+        let others = self.places.count - self.places.known;
+        let each = self.errors.iter().zip(self.places.sought).all(|(errors, s)| s.own() == 0 || fits(errors, s.own() + if self.others.is_some() { 0 } else { others }));
+        if each && self.others.is_none_or(|o| fits(&o, others)) { Ok(()) } else { Err(Unfit::Stuck) }
     }
 
     /// Adds to the covariance of a prediction what has come since the last measurement. `at` tells where each satellite is.
@@ -119,7 +130,7 @@ impl<'a> Filter<'a> {
 
     /// Goes on to the date of a measurement and corrects the orbits and the parameters by it. Gives the result for each part. After an error, the filter is as before.
     pub fn update(&mut self, m: &Measurement) -> Result<Vec<Filtered>, Unfit> {
-        self.places.have(&[*m])?;
+        self.check(m)?;
         let (places, unknowns) = (&self.places, &self.unknowns);
         let others = &self.parameters[places.known - places.orbits..];
         // how the errors of the unknowns grow
@@ -278,6 +289,16 @@ mod tests {
             // the first guess was up to 90 m off
             let first = &filter.smoothed()[0];
             assert!(first.date == start && (0..6).all(|i| (first.values[i] - truth[i]).abs() < [0.5, 5e-4][i / 3]));
+            // matrices of another size are refused, whichever it is
+            let (good, small, large) = (diagonal(100.0, 0.1), vec![vec![1.0; 5]; 5], vec![vec![1.0; 7]; 7]);
+            let observation = Observation { quantity: Quantity::Position, date: start, value: truth[..6].try_into().unwrap(), sigma: [1.0; 6], weight: [1.0; 6], covariance: None, of: [0; 2], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None };
+            for (covariance, noise, right) in [(&good, &good, true), (&small, &good, false), (&large, &good, false), (&good, &small, false), (&good, &large, false)] {
+                let errors = [Errors { covariance, noise: Noise::Constant(noise) }];
+                let mut filter = Filter::new(&sought, &errors, None);
+                let m = Measurement::One(&observation);
+                let done = if let Some(s) = &spread { filter.update_unscented(&m, s) } else { filter.update(&m) };
+                assert!(if right { done.is_ok() } else { matches!(done, Err(Unfit::Stuck)) });
+            }
         }
     }
 }

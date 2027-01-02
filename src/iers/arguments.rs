@@ -2,7 +2,10 @@
 use super::polynomial::{blanks, Polynomial, PolynomialUnit};
 use crate::frames::Conventions;
 use crate::frames::poisson::{polynomial_rate, Arguments};
-use crate::time::Epoch;
+use crate::frames::sidereal;
+use crate::math::scalar::Scalar;
+use crate::time::{Epoch, FieldEpoch};
+use std::f64::consts::PI;
 
 /// Names of the arguments: those of the Moon and the Sun, then those of the planets.
 const NAMES: [&str; 14] = ["l", "l'", "F", "D", "Ω", "LMe", "LVe", "LE", "LMa", "LJ", "LSa", "LU", "LNe", "pA"];
@@ -11,6 +14,10 @@ const NAMES: [&str; 14] = ["l", "l'", "F", "D", "Ω", "LMe", "LVe", "LE", "LMa",
 /// general precession.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NutationArguments { pub coefficients: [Vec<f64>; 14] }
+
+/// Fundamental arguments (rad) and their rates (rad/s) at a date with derivatives, in the order of [`Arguments`], and the Julian centuries since J2000.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldArguments<T> { pub tc: T, pub angle: [T; 15], pub rate: [T; 15] }
 
 impl NutationArguments {
     /// Reads a file with lines such as `F5 ≡ Ω = 125.04455501° − 6962890.5431″t + 7.4722″t²`; other lines are skipped, and the last of several lines for an argument counts.
@@ -43,6 +50,14 @@ impl NutationArguments {
         let mut all = self.at(date);
         (all.angle[0], all.rate[0]) = (sidereal.angle[0], sidereal.rate[0]);
         all
+    }
+
+    /// The arguments at a date with derivatives. The mean sidereal time needs conventions and UT1-TAI in seconds, which has no derivatives here, as in Orekit; without them it is NaN.
+    pub fn at_date<T: Scalar>(&self, date: &FieldEpoch<T>, sidereal: Option<(Conventions, f64)>) -> FieldArguments<T> {
+        let tc = sidereal::centuries(date);
+        let first = sidereal.map_or([T::ZERO + f64::NAN; 2], |(c, ut1_tai)| [c.sidereal_time_at(date, ut1_tai) + T::from(PI), c.sidereal_rate_at(date, ut1_tai)]);
+        let all = |first: T, f: fn(&[f64], T) -> T| std::array::from_fn(|k| if k == 0 { first } else { f(&self.coefficients[k - 1], tc) });
+        FieldArguments { tc, angle: all(first[0], sidereal::polynomial), rate: all(first[1], sidereal::polynomial_rate) }
     }
 }
 

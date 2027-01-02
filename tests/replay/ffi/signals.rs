@@ -29,7 +29,7 @@ const MU: f64 = 3.986004415e14;
 
 /// How many choices (0), numbers for a mover (1), given numbers (2) and results (3) there are.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_signal_count(what: i32) -> usize { [CHOICES, MOVER, GIVEN, RESULTS][what as usize] }
+pub extern "C" fn orekit_rs_signal_count(what: i32) -> usize { [CHOICES, MOVER, GIVEN, RESULTS].get(what as usize).copied().unwrap_or(0) }
 
 /// Something that moves.
 struct Moves { what: i32, frame: Frame, state: State, orbit: Option<Orbit>, date: Epoch }

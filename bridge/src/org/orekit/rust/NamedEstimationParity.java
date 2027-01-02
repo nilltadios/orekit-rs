@@ -269,7 +269,8 @@ public final class NamedEstimationParity {
 
     static void open(Path data, AbsoluteDate start) throws Exception {
         ground = earth();
-        Moving.open(data, ground, start.shiftedBy(-10 * 86400), start.shiftedBy(30 * 86400));
+        // the terms of a clock can put a reception years away, where Orekit has the tides too
+        Moving.open(data, ground, new AbsoluteDate(1955, 1, 1, TimeScalesFactory.getUTC()), new AbsoluteDate(2045, 1, 1, TimeScalesFactory.getUTC()));
         var planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), start.shiftedBy(-90 * 86400), start.shiftedBy(90 * 86400));
         scene = new Scene("two-body", ground, null, MU, new RustPropagation.Settings(null, planets, Set.of(), false, null, 4, MU, Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1));
     }

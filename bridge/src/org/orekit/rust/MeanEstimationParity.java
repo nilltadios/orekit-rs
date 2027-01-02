@@ -158,6 +158,8 @@ public final class MeanEstimationParity {
             if (apart && j >= size - names.size() && k < size - names.size()) covariance[j][k] = covariance[k][j] = 0;
             noise[j][k] = noise[k][j] = i % 5 == 0 ? 0 : 1e-6 * covariance[j][k];
         }
+        // matrices with fewer rows than there are unknowns, which Orekit fills with zeros
+        if (size > 6 && !apart && i % 4 == 1) for (int j = 0; j < size; j++) covariance[j][size - 1] = covariance[size - 1][j] = noise[j][size - 1] = noise[size - 1][j] = 0;
         double[] local = sigma.clone();
         for (int j = 0; j < 6; j++) local[j] = error * (j < 3 ? e[0] : Math.sqrt(set.mu() / e[0]));
         var guess = new Job(new Mean(truth.date(), e, truth.mass()), truth.date(), tolerances, real.area(), area, real.dragArea(), drag, real.values());
@@ -199,11 +201,14 @@ public final class MeanEstimationParity {
         var builder = builder(c.guess, c.scale, c.kind, set, models);
         for (var d : builder.getPropagationParametersDrivers().getDrivers()) d.setSelected(c.parameters.contains(d.getName()));
         int orbit = 6 + c.parameters.size(), all6 = c.covariance.length;
-        var provider = EstimationParity.provider(c.apart ? part(c.covariance, 0, orbit) : c.covariance, c.apart ? part(c.noise, 0, orbit) : c.noise, c.growing, orbit);
+        int rows = c.apart ? orbit : (int) IntStream.range(0, all6).filter(j -> c.covariance[j][j] != 0).count();
+        var provider = EstimationParity.provider(part(c.covariance, 0, rows), part(c.noise, 0, rows), c.growing, orbit);
         var ofNumbers = c.apart ? EstimationParity.provider(part(c.covariance, orbit, all6), part(c.noise, orbit, all6), null, 0) : null;
         List<ObservedMeasurement<?>> all = new ArrayList<>(c.plans.stream().<ObservedMeasurement<?>>map(c.java).toList()), given = List.copyOf(all);
         var seen = new ParameterDriversList();
         for (String name : c.names) for (var m : given) for (var d : m.getParametersDrivers()) if (d.getName().equals(name)) seen.add(d);
+        // what does not change with time needs no date, and gets that of the filter
+        for (var d : seen.getDrivers()) if (d.getName().startsWith("bias")) d.setReferenceDate(null);
         double[][] after = new double[all.size()][];
         KalmanObserver observer = new KalmanObserver() {
             @Override public void evaluationPerformed(KalmanEstimation e) {
@@ -281,6 +286,8 @@ public final class MeanEstimationParity {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 100;
         // a title has spaces
         String titles = String.join(" ", args).replaceFirst("\\S+ ?", "");
+        // -Dcase=1 runs this one only
+        int only = Integer.getInteger("case", -1);
         boolean compared = false;
         var data = Setup.orekitData();
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
@@ -304,7 +311,7 @@ public final class MeanEstimationParity {
                 Settings set = world.settings(name);
                 // one more for every 20 has a tiny step at the last measurement, one loses the satellite there, and two have stations that move
                 int more = (n + 19) / 20, known = name.equals("all 6x6") && !extended ? 1 : 0, total = n + 4 * more + known;
-                var results = IntStream.range(0, total).parallel().mapToObj(i -> {
+                var results = IntStream.range(0, total).filter(i -> only < 0 || i == only).parallel().mapToObj(i -> {
                     // the last one ends on a hyperbola, whose semi-major axis Orekit makes zero
                     boolean hyperbola = known > 0 && i == total - 1;
                     var r = hyperbola ? Seeds.random(title.hashCode() + 1_000_003L * 1277) : Seeds.random(title.hashCode() + 1_000_003L * i);

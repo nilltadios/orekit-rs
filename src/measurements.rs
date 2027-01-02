@@ -34,7 +34,7 @@ use crate::math::gradient::Real;
 use crate::math::{Rotation, Vector3};
 use crate::orbits::{cartesian, Anomaly, Elements, Equinoctial, Orbit};
 use crate::propagation::Variables;
-use crate::time::Epoch;
+use crate::time::{Epoch, TimeOffset};
 
 /// Speed of light (m/s).
 pub const C: f64 = 299_792_458.0;
@@ -106,7 +106,8 @@ fn ahead<T: Real>([a, b, c]: [T; 3], t: T) -> T { (c * t + b) * t + a }
 /// Rate of [`ahead`].
 fn faster<T: Real>([_, b, c]: [T; 3], t: T) -> T { c * 2.0 * t + b }
 
-/// A satellite in GCRF. Its acceleration may be left at zero if there are no forces but the central attraction.
+/// A satellite in GCRF. Its acceleration may be left at zero if there are no forces but the central attraction. With an attraction `mu` of zero there is no central body, and it keeps its acceleration
+/// all the time, as Orekit's `AbsolutePVCoordinates`.
 #[derive(Clone, Copy, Debug)]
 pub struct Satellite<'a> { pub date: Epoch, pub position: Vector3, pub velocity: Vector3, pub acceleration: Vector3, pub mu: f64, pub clock: Clock<'a>,
     /// If it has elements rather than a position and velocity.
@@ -144,8 +145,11 @@ impl<'a> Satellite<'a> {
     /// Two-body motion, and what other forces add if their acceleration stays the same.
     fn at(&self, date: Epoch) -> Option<(Vector3, Vector3)> {
         let dt = date.since(self.date);
+        if self.is_free() { return Some(if dt == 0.0 { (self.position, self.velocity) } else { self.straight(dt) }); }
         match self.elements { Some(Moved { again, .. }) => Some(again?.shifted(self.mu, dt).position_velocity(self.mu)), None => self.after(dt).map(|s| (s.position, s.velocity)) }
     }
+
+    fn is_free(&self) -> bool { self.mu == 0.0 }
 
     /// Position and velocity as they follow from the elements, which other forces make differ in the last digits from those that it was moved to. Orekit takes these for some corrections.
     fn by_elements(&self) -> (Vector3, Vector3) {
@@ -155,12 +159,17 @@ impl<'a> Satellite<'a> {
     /// All of it `dt` seconds later.
     pub fn after(&self, dt: f64) -> Option<Self> {
         let date = self.date.shifted(dt);
+        if self.is_free() {
+            let (position, velocity) = self.straight(dt);
+            return Some(Self { date, position, velocity, ..*self });
+        }
         if dt == 0.0 {
             let (position, velocity) = self.by_elements();
             return Some(Self { date, position, velocity, ..*self });
         }
         if let Some(Moved { orbit, extra, .. }) = self.elements {
             if orbit.refused() { return None; }
+            let dt = TimeOffset::held(dt);
             let there = orbit.shifted(self.mu, dt);
             let Some(extra) = extra else { return Some(Self::on(there, date, self.mu, self.clock)); };
             let (p, v) = there.position_velocity(self.mu);
@@ -181,7 +190,7 @@ impl<'a> Satellite<'a> {
     }
     /// The central attraction if no acceleration is given.
     fn whole_acceleration(&self) -> Vector3 {
-        if self.acceleration.norm_sq() != 0.0 { return self.acceleration; }
+        if self.is_free() || self.acceleration.norm_sq() != 0.0 { return self.acceleration; }
         let r2 = self.position.norm_sq();
         self.position.scale(-self.mu / (r2 * r2.sqrt()))
     }

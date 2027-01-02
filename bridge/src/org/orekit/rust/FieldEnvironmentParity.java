@@ -142,6 +142,14 @@ public final class FieldEnvironmentParity {
                 at = new GeodeticPoint(side * bright.getDelta(), bright.getAlpha() + lag + (side < 0 ? FastMath.PI : 0), h);
             }
             Vector3D q = earth.transform(at);
+            if (model == 3 && r.nextInt(20) == 0) {
+                // on the other side of the Earth than the bulge, so exactly that the cosine is -1 in some cases
+                date = noon;
+                shift = 0;
+                Vector3D d = bright.normalize();
+                double cos = FastMath.cos(FastMath.toRadians(30)), sin = FastMath.sin(FastMath.toRadians(30));
+                q = new Vector3D(d.getX() * cos - d.getY() * sin, d.getX() * sin + d.getY() * cos, d.getZ()).normalize().scalarMultiply(-6378137 - h);
+            }
             if (r.nextInt(80) == 0) q = new Vector3D(0, 0, FastMath.copySign(earth.getC() + h, q.getZ()));
             // exactly where the lower atmosphere of NRLMSISE-00 ends, which only happens over a pole
             if (low && r.nextInt(8) == 0) {

@@ -31,7 +31,7 @@ const LOOKS: [usize; 2] = [10, 3 + 1 + 3 + 3 + 9];
 
 /// How many numbers are taken (`what` 0) and given (1) for each item by [`orekit_rs_field_axes`] (`of` 0), [`orekit_rs_field_shapes`] (1) and [`orekit_rs_field_looks`] (2).
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_ground_count(of: i32, what: i32) -> usize { [AXES, SHAPES, LOOKS][of as usize][what as usize] }
+pub extern "C" fn orekit_rs_field_ground_count(of: i32, what: i32) -> usize { [AXES, SHAPES, LOOKS].get(of as usize).and_then(|counts| counts.get(what as usize)).copied().unwrap_or(0) }
 
 fn change<T: Row>(t: Option<FieldTransform<T>>, r: &mut Results) { match t { Some(t) => { r.place(t.place); r.turn(t.turn); } None => r.nothing::<T>(19) } }
 fn vector<T: Row>(v: Option<Triple<T>>, r: &mut Results) { match v { Some(v) => r.vector(v), None => r.nothing::<T>(3) } }

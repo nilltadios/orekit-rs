@@ -3,7 +3,6 @@
 use crate::math::Vector3;
 use crate::orbits::cartesian::shifted;
 use crate::orbits::{convert_anomaly, Anomaly, Circular, Elements, Equinoctial, Keplerian};
-use crate::time::TimeOffset;
 use super::slice;
 
 fn coordinates((p, v): (Vector3, Vector3)) -> [f64; 6] { [p.x, p.y, p.z, v.x, v.y, v.z] }
@@ -22,8 +21,7 @@ fn to_elements<E: Elements>(orbit: bool, kind: Anomaly, mu: f64, x: &[f64; 6]) -
 fn shift<E: Elements>(kind: Anomaly, mu: f64, x: &[f64; 7]) -> [f64; 12] {
     let k = E::new([x[0], x[1], x[2], x[3], x[4], x[5]], kind);
     if k.refused() { return [f64::NAN; 12]; }
-    // Orekit goes through its exact durations
-    let k = k.shifted(mu, TimeOffset::from_f64(x[6]).to_f64());
+    let k = k.shifted_by_number(mu, x[6]);
     let mut out = [0.0; 12];
     out[..6].copy_from_slice(&k.elements());
     out[5] = k.angle(kind);

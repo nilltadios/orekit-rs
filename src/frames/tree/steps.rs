@@ -28,10 +28,14 @@ pub trait Provider {
     fn dated(&self, tree: &Tree<'_>, date: Epoch) -> (Epoch, FullTransform) { (date, self.full(tree, date)) }
     #[doc(hidden)]
     fn kind(&self) -> Kind<'_> { Kind::Plain }
+    /// Whether it never asks `tree`.
+    #[doc(hidden)]
+    fn is_alone(&self) -> bool { false }
 }
 
 impl<F: Fn(Epoch) -> FullTransform> Provider for F {
     fn full(&self, _: &Tree<'_>, date: Epoch) -> FullTransform { self(date) }
+    fn is_alone(&self) -> bool { true }
 }
 
 /// What the steps at one date share, computed at most once.
@@ -60,7 +64,7 @@ impl<'t> At<'t> {
 }
 
 /// How much a change of frame contains: [`StaticTransform`], [`Transform`] or [`FullTransform`].
-pub trait Level: Detail + sealed::Sealed {
+pub trait Level: Detail + Send + sealed::Sealed {
     #[doc(hidden)]
     const MOVING: bool;
     #[doc(hidden)]
@@ -151,12 +155,14 @@ impl<'a> Tree<'a> {
                 T::from(StaticTransform { translation: Vector3::ZERO, rotation: Rotation::from_axis_angle(Vector3::PLUS_K, angle, Convention::FrameTransform) }.into())
             }),
             Way::Body(ephemeris, frame) => T::step(ephemeris, *frame, *at.moment.get_or_init(|| Moment::new(at.date))),
-            Way::Given(provider) => T::given(&**provider, self, at.date),
+            Way::Given(provider) => { let date = at.date; self.with_room(frame, || T::given(&**provider, self, date)).unwrap_or(T::UNDEFINED) }
         }
     }
 
     /// Whether a change from the frame above is not a number only because of the formula that the user gave for a body: Orekit throws no exception then.
-    pub(super) fn is_by_formula<T: Level>(&self, frame: Frame, date: Epoch) -> bool {
+    pub(super) fn is_by_formula<T: Level>(&self, frame: Frame, date: Epoch) -> bool { self.with_room(frame, || self.comes_from_formula::<T>(frame, date)).unwrap_or(false) }
+
+    fn comes_from_formula<T: Level>(&self, frame: Frame, date: Epoch) -> bool {
         fn seen<T: Level>(tree: &Tree<'_>, from: Frame, to: Frame, date: Epoch) -> bool {
             let (change, undefined) = tree.checked::<T>(from, to, date);
             change.is_undefined() && !undefined

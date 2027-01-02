@@ -119,36 +119,6 @@ public final class ForceEstimationParity {
         }
     }
 
-    /**
-     * Orekit's integrator, which goes on after a step that is much too long. Hipparchus also multiplies the stages that only interpolation needs by their weights of 0, so that
-     * an infinite force there ends the propagation with "NaN appears during integration", although the step would be rejected and tried again with a shorter one (F290).
-     */
-    static final class Steady extends DormandPrince853IntegratorBuilder {
-        static final LongAdder saved = new LongAdder();
-        Steady(double tolerance) { super(0.001, 300, tolerance); }
-        @Override protected DormandPrince853Integrator buildIntegrator(double[][] tolerances) {
-            return integrator(getMinStep(), getMaxStep(), tolerances);
-        }
-        static DormandPrince853Integrator integrator(double min, double max, double[][] tolerances) {
-            return new DormandPrince853Integrator(min, max, tolerances[0], tolerances[1]) {
-                @Override protected double estimateError(double[][] slopes, double[] from, double[] to, double h) {
-                    double error = super.estimateError(slopes, from, to, h);
-                    if (!Double.isNaN(error)) return error;
-                    double[] b = getB(), end = from.clone();
-                    for (int j = 0; j < end.length; j++) {
-                        double sum = slopes[0][j] * b[0];
-                        for (int k = 1; k < 12; k++) sum += slopes[k][j] * b[k];
-                        end[j] += h * sum;
-                    }
-                    double real = super.estimateError(slopes, from, end, h);
-                    if (!(real >= 1)) return error;
-                    saved.increment();
-                    return real;
-                }
-            };
-        }
-    }
-
     static void compare(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, int cases) {
         // one more for every 20 meets a shadow while an engine starts or stops
         int edges = cases + (cases + 19) / 20;
@@ -246,7 +216,7 @@ public final class ForceEstimationParity {
             for (int way = 0; way < 3; way++) {
                 // forces that no estimator has touched
                 World fresh = World.draw(drawn, series, around, light, air, burn, edge);
-                var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(guess, scale), new Steady(tolerance));
+                var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(guess, scale), new DormandPrince853IntegratorBuilder(0.001, 300, tolerance));
                 builder.setMass(500);
                 builder.setAttitudeProvider(law(Seeds.random(turned)));
                 for (ForceModel f : fresh.all) builder.addForceModel(f);
@@ -299,7 +269,6 @@ public final class ForceEstimationParity {
                 if (!first.isEmpty() && Arrays.stream(bad).sum() < 100000) System.out.printf("     case %d, %s %s, parameters %s: %s%n", i, w.forces.stream().map(Both::name).toList(), (light ? "and usual sunlight" : "") + (air ? " and usual drag" : "") + (burn == null ? "" : " and a usual burn"), chosen, first);
             }
         });
-        System.out.println("steps with an infinite force that Orekit alone would not get over: " + Steady.saved.sum());
         for (int way = 0; way < WAYS.length; way++) report(WAYS[way] + " with " + parameters[0] + " parameters in " + (total - parameters[1]) + " cases, " + parameters[2] + " with the change of the density by formulas", bad[way], all[way], String.format(" (Orekit throws in %d, and stops for the turning of the satellite in %d; %d refused since it loses the derivatives)", none[way], lost[way], refused[way]));
     }
 
@@ -329,7 +298,7 @@ public final class ForceEstimationParity {
     /** Whether Orekit has no result of a fit, or of an extended filter that starts with a covariance. */
     private static boolean fails(CartesianOrbit o, AttitudeProvider law, ForceModel force, List<String> chosen, List<Observation> seen, double[][] covariance) {
         double[] given = force.getParametersDrivers().stream().mapToDouble(ParameterDriver::getValue).toArray();
-        var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(o, 10), new Steady(1));
+        var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(o, 10), new DormandPrince853IntegratorBuilder(0.001, 300, 1));
         builder.setMass(500);
         builder.setAttitudeProvider(law);
         builder.addForceModel(force);

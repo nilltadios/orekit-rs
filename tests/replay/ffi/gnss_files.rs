@@ -144,6 +144,16 @@ pub extern "C" fn orekit_rs_gnss_file_table(file: &GnssFile, table: i32, size: &
     start
 }
 
+/// Sets number, type and version of the receiver, which are between tabs, in a RINEX navigation file that is to be written.
+/// # Safety
+/// `text` must point to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_gnss_file_set_receiver(file: &mut GnssFile, text: *const u8, len: usize) {
+    let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
+    let mut parts = text.split('\t').map(String::from);
+    if let GnssFile::Navigation(f) = file { f.header.receiver = Some(std::array::from_fn(|_| parts.next().unwrap_or_default())); }
+}
+
 /// Sets the format version in which a RINEX file is written.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_gnss_file_set_version(file: &mut GnssFile, version: f64) {

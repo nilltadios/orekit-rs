@@ -13,6 +13,7 @@ pub mod field;
 pub use equations::{Equations, Term};
 mod jet;
 mod integration;
+pub mod own;
 pub use integration::Method;
 mod shooting;
 pub use aim::{field::{FieldAim, FieldImpulse}, Aim, Mean, Theory};

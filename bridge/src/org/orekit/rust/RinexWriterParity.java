@@ -259,6 +259,14 @@ public final class RinexWriterParity {
             long before = GnssParity.differ;
             contents(java, rust);
             if (GnssParity.differ != before) fail(name, "the messages differ");
+            if (chance(2)) {
+                // one that is too long now and then
+                String[] words = IntStream.range(0, 3).mapToObj(i -> word(chance(40) ? 22 : 20)).toArray(String[]::new);
+                java.getHeader().setReceiverNumber(words[0]);
+                java.getHeader().setReceiverType(words[1]);
+                java.getHeader().setReceiverVersion(words[2]);
+                rust.setReceiver(words[0], words[1], words[2]);
+            }
             for (double version : versions) {
                 java.getHeader().setFormatVersion(version);
                 rust.setVersion(version);
@@ -332,6 +340,9 @@ public final class RinexWriterParity {
         }
         return s.toString();
     }
+
+    /** Whether random headers may scale more than twelve types at once, which Orekit does not apply when it reads them (F61) and for which the port refuses a file unless it is asked to go on. */
+    static boolean longScales;
 
     /** An observation file with most lines that a header can have. */
     static String randomObservations() {
@@ -411,8 +422,11 @@ public final class RinexWriterParity {
         if (!old) for (char c : systems) {
             List<String> listed = types.get(c);
             for (int n = R.nextInt(3); n > 0; n--) {
-                int k = chance(4) ? Math.min(listed.size(), 12) : R.nextInt(Math.min(listed.size(), 12) + 1);
-                h.add(line(String.format("%c %4d  %2s%s", c, pick(List.of(1, 10, 100, 1000)), k == 0 ? "" : k, k == 0 ? "" : " " + String.join(" ", listed.subList(0, k))), "SYS / SCALE FACTOR"));
+                int k = chance(4) ? Math.min(listed.size(), 12) : longScales && chance(4) ? listed.size() : longScales && listed.size() > 13 && chance(2) ? R.nextInt(13, listed.size()) : R.nextInt(Math.min(listed.size(), 12) + 1);
+                StringBuilder b = new StringBuilder(String.format("%c %4d  %2s", c, pick(List.of(1, 10, 100, 1000)), k == 0 ? "" : k));
+                // twelve in a line
+                for (int i = 0; i < k; i++) b.append(i > 0 && i % 12 == 0 ? "\n          " : "").append(' ').append(listed.get(i));
+                h.add(Arrays.stream(b.toString().split("\n")).map(l -> line(l, "SYS / SCALE FACTOR")).collect(Collectors.joining()));
             }
             if (chance(3)) {
                 int k = R.nextInt(23);
@@ -767,6 +781,7 @@ public final class RinexWriterParity {
     }
 
     public static void main(String[] args) throws IOException {
+        longScales = true;
         Locale.setDefault(Locale.US);
         ctx = new RustContext(Setup.orekitData());
         int rounds = args.length > 0 ? Integer.parseInt(args[0]) : 1500;

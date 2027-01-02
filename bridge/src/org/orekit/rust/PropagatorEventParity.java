@@ -33,7 +33,7 @@ public final class PropagatorEventParity {
     /** What the detectors of one propagator share, and where events were. */
     static final class Hearing {
         /** No propagation may change the state or meet events more often: Orekit goes on for ever if an event comes back at once each time. */
-        static final int MOST = 60, EVENTS = 400, VALUES = 30_000;
+        static final int PATIENCE = Integer.getInteger("patience", 1), MOST = 60 * PATIENCE, EVENTS = 400 * PATIENCE, VALUES = 30_000 * PATIENCE;
         /** How often detectors were asked for their values. */
         int values;
         final Script s;

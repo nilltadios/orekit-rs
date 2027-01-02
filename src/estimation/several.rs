@@ -24,7 +24,7 @@ impl<'a> Sought<'a> {
     }
 
     /// How many of the unknowns are of its orbit and its forces.
-    fn own(&self) -> usize { self.found.iter().filter(|f| **f).count() + self.model.parameters.len() }
+    pub(super) fn own(&self) -> usize { self.found.iter().filter(|f| **f).count() + self.model.parameters.len() }
 }
 
 /// What an estimator takes at once: an observation, or several as in `MultiplexedMeasurement`, which are all taken at the date of the first one. In Orekit, these are left out together or not at all, whatever
@@ -152,9 +152,9 @@ impl<'a> Places<'a> {
             let at: Vec<usize> = self.coordinates(k).map(|(_, i)| i).chain(self.parameters[k].iter().map(|p| p.column)).chain(self.known..self.count).collect();
             for (i, &row) in at.iter().enumerate() { for (j, &column) in at.iter().enumerate() {
                 all[row][column] = match others {
-                    Some(others) if i >= own && j >= own => others[i - own][j - own],
+                    Some(others) if i >= own && j >= own => others.get(i - own).and_then(|row| row.get(j - own)).copied().unwrap_or(0.0),
                     Some(_) if i >= own || j >= own => 0.0,
-                    _ => part.get(i).map_or(0.0, |row| row[j]),
+                    _ => part.get(i).and_then(|row| row.get(j)).copied().unwrap_or(0.0),
                 };
             } }
         }

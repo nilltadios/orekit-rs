@@ -325,6 +325,8 @@ impl Reader<'_> {
             }
             _ if self.first => return Ok(false),
             "segment" => {}
+            // an element with nothing but blanks is an entry
+            "relativeMetadataData" => self.core.next = State::Structure,
             "relativeStateVector" => self.core.next = State::Metadata,
             "odParameters" | "additionalParameters" | "stateVector" | "covarianceMatrix" | "userDefinedParameters" => {
                 self.comments.as_mut().ok_or("data without metadata")?.closed = true;

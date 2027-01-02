@@ -16,7 +16,7 @@ const PLAIN: usize = 8;
 
 /// How many numbers the functions of places (0, 1) and turns (2, 3) take and give for each item, and how many plain ones they take (4).
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_coordinate_count(what: i32) -> usize { [PLACES, PLACE_RESULTS, TURNS, TURN_RESULTS, PLAIN][what as usize] }
+pub extern "C" fn orekit_rs_field_coordinate_count(what: i32) -> usize { [PLACES, PLACE_RESULTS, TURNS, TURN_RESULTS, PLAIN].get(what as usize).copied().unwrap_or(0) }
 
 fn places<T: Row>(x: &mut Numbers, date: Epoch, exact: TimeOffset, p: &[f64; PLAIN], r: &mut Results) {
     let b: [FieldPlace<T>; 4] = std::array::from_fn(|_| x.place());

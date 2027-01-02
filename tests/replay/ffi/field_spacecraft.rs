@@ -27,7 +27,7 @@ const NAMES: [&str; 3] = ["one", "two", "three"];
 
 /// How many numbers a state takes (0), how many choices (1), and what [`orekit_rs_field_spacecraft`] (2) and [`orekit_rs_field_spacecraft_between`] (3) give for each item.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_spacecraft_count(what: i32) -> usize { [GIVEN, CHOICES, RESULTS, STATE][what as usize] }
+pub extern "C" fn orekit_rs_field_spacecraft_count(what: i32) -> usize { [GIVEN, CHOICES, RESULTS, STATE].get(what as usize).copied().unwrap_or(0) }
 
 /// A state as it is given; none where its orbit cannot be made. As in Orekit path and attitude need not match if there is an orbit.
 pub(super) fn read<T: Row>(growing: &Growing, x: &mut Numbers, dates: [Epoch; 2], choices: &[i32; CHOICES]) -> Option<FieldState<T>> {
@@ -39,8 +39,8 @@ pub(super) fn read<T: Row>(growing: &Growing, x: &mut Numbers, dates: [Epoch; 2]
     let [numbers, slopes]: [[[T; 3]; 3]; 2] = std::array::from_fn(|_| std::array::from_fn(|_| x.some()));
     let &[way, set, angle, frame, seen_from, ..] = choices;
     let [at, turned_at] = [(dates[0], shift), (dates[1], turn_shift)].map(|(date, shift)| FieldEpoch::from(date).shifted_by(shift));
-    let [frame, seen_from] = [frame, seen_from].map(|f| growing.frames[f as usize]);
-    let elements = FieldElements { variables: Variables::from_ids(set, angle).expect("kind of elements"), values };
+    let [&frame, &seen_from] = [growing.frames.get(frame as usize)?, growing.frames.get(seen_from as usize)?];
+    let elements = FieldElements { variables: Variables::from_ids(set, angle)?, values };
     let on_orbit = |orbit: Option<FieldOrbit<T>>| FieldPath::on_orbit(&growing.tree, orbit?, frame).ok();
     let path = match way {
         0 => on_orbit(FieldOrbit::new(elements, at, mu))?,

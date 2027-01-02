@@ -1,10 +1,14 @@
 //! Orbits between the lines of an OCM.
+use super::block::Block;
 use super::ocm::{History, Ocm};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::ephemeris::{EphemerisFile, Frame, Point, Satellite, Segment};
 use crate::frames::{self, Tree};
 use crate::math::{fast, Vector3};
 use super::frames::{NameError, Names};
+
+/// The name of the object of an OCM or ACM, or else one of its designators.
+pub(super) fn satellite(metadata: &Block) -> &str { ["OBJECT_NAME", "INTERNATIONAL_DESIGNATOR", "OBJECT_DESIGNATOR"].iter().find_map(|k| metadata.text(k)).unwrap_or("UNKNOWN") }
 
 impl Ocm {
     /// The trajectories as an ephemeris file with one satellite, or one of them alone. As in Orekit, all are interpolated by Hermite polynomials through one point more than INTERPOLATION_DEGREE, whatever INTERPOLATION says.
@@ -16,7 +20,7 @@ impl Ocm {
     }
 
     /// Name of the object, or else one of its designators.
-    pub fn satellite(&self) -> &str { ["OBJECT_NAME", "INTERNATIONAL_DESIGNATOR", "OBJECT_DESIGNATOR"].iter().find_map(|k| self.metadata.text(k)).unwrap_or("UNKNOWN") }
+    pub fn satellite(&self) -> &str { satellite(&self.metadata) }
 
     fn segment(&self, t: &History, body: Option<Ellipsoid>) -> Result<Segment, String> {
         let (Some(&start), Some(&stop)) = (t.epochs.first(), t.epochs.last()) else { return Err("a trajectory without states".into()) };
