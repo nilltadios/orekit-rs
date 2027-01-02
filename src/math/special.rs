@@ -225,4 +225,12 @@ mod tests {
 
     #[test]
     fn a_half_has_the_usual_gamma() { assert!((field_log_gamma_half(0.5) - 0.5 * std::f64::consts::PI.ln()).abs() < 1e-16); }
+
+    /// At a half it is the logarithm of the root of pi, and its slope that of the function.
+    #[test]
+    fn logarithm_of_gamma_at_a_half() {
+        let found = field_log_gamma_half(Gradient::<1>::variable(0, 0.5));
+        assert!((found.v - 0.5 * std::f64::consts::PI.ln()).abs() < 1e-15, "{}", found.v);
+        assert!((found.d[0] + 1.963_510_026_021_423_5).abs() < 1e-14, "{}", found.d[0]);
+    }
 }

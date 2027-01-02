@@ -280,3 +280,18 @@ fn eccentric_sin_cos<T: Flow<W>, const W: usize>(mean: T, ex: T, ey: T) -> (T, T
     }
     (s, c)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Later the satellite is further on its way, by about the mean motion.
+    #[test]
+    fn a_satellite_moves_on() {
+        let field = Zonal { radius: 6378136.3, mu: 3.986004415e14, c: [-1.08e-3, 2.5e-6, 1.6e-6, 2.3e-7, -5.4e-7] };
+        let mean = Circular { a: 7.2e6, ex: 1e-3, ey: 2e-3, i: 1.7, node: 0.4, latitude: 0.5, kind: Anomaly::Mean };
+        let model = EcksteinHechler::from_mean(Epoch::J2000, mean, &field).unwrap();
+        let moved = model.osculating(100.0).latitude - model.osculating(0.0).latitude;
+        assert!((moved - 100.0 * (field.mu / mean.a.powi(3)).sqrt()).abs() < 1e-3, "{moved}");
+    }
+}

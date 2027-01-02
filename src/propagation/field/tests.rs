@@ -96,3 +96,6 @@ fn known_states_cannot_be_changed() {
 
 struct Count(usize);
 impl FixedStepHandler<N> for Count { fn step(&mut self, _: &FieldState<N>) -> Result<(), Error> { self.0 += 1; Ok(()) } }
+
+#[test]
+fn a_frame_without_an_orbit() { assert_eq!(Error::from(FrameError::NoOrbit), Error::Orbit); }

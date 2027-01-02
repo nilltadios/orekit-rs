@@ -275,4 +275,13 @@ mod tests {
         assert_eq!(of("  2019    12    31    23    59    58").shifted(2.0), of("  2020     1     1     0     0     0"));
         assert_eq!(of("  2019    11    30     1     1     1").shifted(86400.0), of("  2019    12     1     1     1     1"));
     }
+
+    /// Each number has six places, which it may fill.
+    #[test]
+    fn dates_without_blanks() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S\n").unwrap();
+        let wanted = date("  2003     2    15     0     0     0", &utc);
+        assert!(wanted.is_some());
+        assert_eq!(date("002003000002000015000000000000000000", &utc), wanted);
+    }
 }

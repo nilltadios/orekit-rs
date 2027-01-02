@@ -453,4 +453,17 @@ mod tests {
             }
         }
     }
+
+    /// Any units will do: a semi-major axis below one is still that of an ellipse.
+    #[test]
+    fn partial_derivatives_of_small_orbits() {
+        let partials = |scale: f64| {
+            let k = Keplerian { a: 2.0 * scale, e: 0.1, i: 0.5, perigee: 0.3, node: 0.7, anomaly: 0.9, kind: Anomaly::Eccentric };
+            let mu = scale.powi(3);
+            let (p, v) = k.position_velocity(mu);
+            k.jacobian(Anomaly::Mean, mu, p, v)
+        };
+        let [small, large] = [partials(0.25), partials(1.0)];
+        for i in 1..6 { assert!((small.position[i].scale(0.25) - large.position[i]).norm() < 1e-13 && (small.velocity[i].scale(0.25) - large.velocity[i]).norm() < 1e-13, "{i}"); }
+    }
 }

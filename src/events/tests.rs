@@ -274,3 +274,10 @@ fn limits_of_intervals_and_dates() {
     let dates = |gap: f64| [[0.0, 10.0], [10.0, 0.0]].map(|d| Dates::new(&d.map(|t| START.shifted(t)), gap).is_some());
     assert_eq!([dates(9.0), dates(10.0)], [[true; 2], [false; 2]]);
 }
+
+/// As `EventDetectionSettings` of Orekit has them.
+#[test]
+fn usual_settings() {
+    let detector = Detector::new(perigee());
+    assert!(matches!(detector.interval, Interval::Constant(600.0)) && detector.threshold == 1.0e-6 && detector.max_calls == 100);
+}

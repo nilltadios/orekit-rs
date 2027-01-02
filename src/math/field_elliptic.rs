@@ -212,4 +212,9 @@ mod tests {
         assert_eq!(complete(m), carlson(Gradient::ZERO, Gradient::ONE - m, Gradient::ONE));
         assert!(matches!(FieldElliptic::new(1.0).range, Range::Inside) && matches!(FieldElliptic::new(1.0f64.next_up()).range, Range::Above));
     }
+
+    #[test]
+    fn the_nome_of_small_parameters() {
+        for m in [1.0e-15, -2.0e-15] { assert!((nome(m) / (m / 16.0) - 1.0).abs() < 1e-14, "{m}"); }
+    }
 }

@@ -350,4 +350,12 @@ mod tests {
         let nadir = Attitude::Nadir(Ellipsoid { radius: 6378137.0, flattening: 1.0 / 298.257 });
         assert!(fits(nadir, BodyFrame::GCRF) && !fits(nadir, BodyFrame::new(Center::Moon, BodyAxes::Icrf)));
     }
+
+    #[test]
+    fn forces_near_the_earth_need_its_frame() {
+        let ephemeris = Ephemeris::parse(&file(3, 1, 1), &[], None).unwrap();
+        let moon = BodyFrame::new(crate::bodies::Center::Moon, crate::bodies::BodyAxes::Icrf);
+        let new = |frame, relativity| Free::new(&ephemeris, frame, vec![], Forces { relativity, ..Forces::default() }, None).map(|_| ());
+        assert_eq!([new(BodyFrame::GCRF, true), new(moon, false), new(moon, true)], [Ok(()), Ok(()), Err("forces near the Earth need GCRF")]);
+    }
 }

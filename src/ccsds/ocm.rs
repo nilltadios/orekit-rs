@@ -722,3 +722,21 @@ impl<'u> Parser<'u> for Reader<'u> {
         self.blocks[part - TABLES].as_mut().ok_or("no part is open")?.take(t, &context)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Geodetic coordinates need both a body and a frame that are known.
+    #[test]
+    fn geodetic_coordinates() {
+        let fine = |known: bool, frame: &str| {
+            let mut m = Block::new(&TRAJECTORY);
+            m.set("TRAJ_TYPE", Value::Choice("GEODETIC"));
+            m.set("CENTER_NAME", Value::Center(super::super::names::Center { name: "EARTH".into(), known }));
+            m.set("TRAJ_REF_FRAME", Value::Frame(super::super::names::FrameName::read(frame.into(), &[Celestial])));
+            check_body(&m).is_ok()
+        };
+        assert_eq!([fine(true, "ITRF2014"), fine(false, "ITRF2014"), fine(true, "RTN"), fine(false, "RTN")], [true, false, false, false]);
+    }
+}

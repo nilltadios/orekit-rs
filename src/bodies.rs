@@ -421,4 +421,15 @@ pub(crate) mod tests {
         let t = reading(1, TimeOffset { seconds: -1, attos: 0 });
         assert_eq!((t.date, t.hour, t.minute, t.second.seconds), (Date::from_j2000_day(0), 23, 59, 59));
     }
+
+    /// Where the first track of a body ends, that of another file goes on, and not that of another body.
+    #[test]
+    fn a_body_goes_on_with_its_own_track() {
+        let mut ephemeris = Ephemeris::parse(&file(3, 1, 1), &[Body::Mercury], None).unwrap();
+        let later = Moment::new(Epoch::J2000.shifted(1.0e9));
+        let track = |x: f64| Track { duration: 100.0, terms: 1, starts: vec![(later.date, later.tdb)], coefficients: vec![x; 3], ..ephemeris.tracks[Body::Mercury as usize].clone() };
+        ephemeris.others = vec![(Body::Venus, track(1.0)), (Body::Mercury, track(2.0))];
+        let [place] = ephemeris.raw::<1>(Body::Mercury, later);
+        assert_eq!(place, Vector3::new(2.0, 2.0, 2.0));
+    }
 }
