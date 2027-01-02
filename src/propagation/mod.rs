@@ -408,6 +408,10 @@ impl<'a, 'w> Motion<'a, 'w> {
         if let (false, Some(reason)) = (self.underivable, looks.filter_map(Watching::why).next()) { return Failure::Because(reason.clone()); }
         self.culprit()
     }
+    /// The same after an integration. If only numbers are missing and no reason is known, Orekit goes on without them until its integrator looks.
+    fn why_after<T>(&self, outcome: &Result<T, Failure>) -> Failure {
+        match (self.why(), outcome) { (Failure::Singular | Failure::NoForce, Err(Failure::NotANumber(t))) => Failure::NotANumber(*t), (why, _) => why }
+    }
     /// The same without the reason of a force or a detector.
     fn culprit(&self) -> Failure {
         match self.fault {
@@ -934,7 +938,7 @@ fn run<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &S
     (motion.recording, motion.ends) = (recording, ends.is_some().then(Vec::new));
     motion.begin(state);
     let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, output);
-    if motion.gave_up(&outcome) { return Err(motion.why()); }
+    if motion.gave_up(&outcome) { return Err(motion.why_after(&outcome)); }
     if let Ok(o) = &outcome && motion.tell_end(end, o).is_none() { return Err(motion.why()); }
     let Motion { watching, recording, ends: finished, .. } = motion;
     if let (Ok(o), Some(w)) = (&outcome, watching) { w.end(o.t); }

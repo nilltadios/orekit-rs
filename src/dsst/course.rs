@@ -145,7 +145,10 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
             let slope = self.motion.slope(t, y);
             if let Some((parameters, latest)) = &mut self.flow {
                 *latest = self.motion.averaged.partials(self.motion.start.shifted(t), &first(y), parameters);
-                if latest.elements[0][0].is_nan() { self.lose(no_force()); }
+                if latest.elements[0][0].is_nan() {
+                    self.motion.look(self.motion.start.shifted(t), &first(y), &[f64::NAN; 6]);
+                    self.lose(no_force());
+                }
             }
             return slope;
         };

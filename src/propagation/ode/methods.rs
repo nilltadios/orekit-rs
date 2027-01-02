@@ -168,13 +168,14 @@ fn evenly<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64; N], end: f64
     let steps = end.abs() / length;
     if steps.is_nan() || steps > 1e8 { return Err(Failure::TooManySteps(length)); }
     let shape = match method { Even::Midpoint => Shape::Midpoint, Even::Gill => Shape::Gill, Even::ThreeEighths => Shape::ThreeEighths, Even::Luther => Shape::Luther, Even::Euler | Even::ClassicalRungeKutta => Shape::Euler };
-    let mut run = Run::new(problem, y, end, shape)?;
+    let first = length.copysign(end);
+    let mut run = Run::new(problem, y, end, shape).map_err(|why| at_end(why, if first.abs() < end.abs() { first } else { end }))?;
     let tableau = Tableau::of(shape);
-    run.step.h = run.fitting(length.copysign(end));
+    run.step.h = run.fitting(first);
     loop {
-        tableau.stages(&mut run)?;
-        if run.step.y1.iter().any(|x| x.is_nan()) { return Err(if run.problem.is_lost() { Failure::Unnoticed(run.step.t1) } else { Failure::NotANumber(run.step.t1) }); }
-        run.step.k[12] = run.slope(run.step.t1, &{ run.step.y1 })?;
+        tableau.stages(&mut run).map_err(|why| at_end(why, run.step.t0 + run.step.h))?;
+        if run.step.y1.iter().any(|x| x.is_nan()) { return Err(Failure::NotANumber(run.step.t1)); }
+        run.step.k[12] = run.slope(run.step.t1, &{ run.step.y1 }).map_err(|why| at_end(why, run.step.t1 + run.step.h))?;
         if run.accept(false)?.done { return Ok(run.outcome()); }
         run.step.h = run.fitting(run.step.h);
     }
@@ -186,17 +187,21 @@ fn error_weights(shape: Shape) -> Vec<(usize, f64)> {
     [-1.0 / 20.0, 0.0, 81.0 / 160.0, -6.0 / 5.0, 25.0 / 32.0, 1.0 / 16.0, -1.0 / 10.0].into_iter().enumerate().collect()
 }
 
+/// Hipparchus looks at the numbers only at the end of a step.
+pub(super) fn at_end(why: Failure, t: f64) -> Failure { if let Failure::NotANumber(_) = why { Failure::NotANumber(t) } else { why } }
+
 fn growth(error: f64, order: f64) -> f64 { 10.0f64.min(0.2f64.max(0.9 * pow(error, -1.0 / order))) }
 
 /// Integrates with one of the two methods of order 5 with an estimate of order 4.
 fn embedded<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64; N], end: f64, steps: &Steps<N>, shape: Shape) -> Result<Outcome<N>, Failure> {
-    let mut run = Run::new(problem, y, end, shape)?;
+    // without a slope at the start there is no length for the first step
+    let mut run = Run::new(problem, y, end, shape).map_err(|why| at_end(why, f64::NAN))?;
     let (tableau, weights) = (Tableau::of(shape), error_weights(shape));
     let mut h = first_step(&mut run.problem, 0.0, y, &{ run.step.k[0] }, end > 0.0, steps, from_fn(|i| steps.tolerance(i, y[i].abs())), 5.0);
     loop {
         let error = loop {
             run.step.h = run.fitting(h);
-            tableau.stages(&mut run)?;
+            tableau.stages(&mut run).map_err(|why| at_end(why, run.step.t0 + run.step.h))?;
             let Step { k, y0, y1, h: tried, .. } = &run.step;
             let error = mean_square::<P, N>(|i| {
                 let sum = weights[1..].iter().fold(weights[0].1 * k[0][i], |sum, (s, w)| sum + w * k[*s][i]);
@@ -218,7 +223,7 @@ pub(super) fn starting<P: Problem<N>, const N: usize>(run: &mut Run<P, N>, count
     let (mut t, mut y, end) = (run.step.t0, run.step.y0, run.end);
     far_enough(t, end)?;
     let mut k = [[0.0; N]; 16];
-    k[0] = run.slope(t, &y)?;
+    k[0] = run.slope(t, &y).map_err(|why| at_end(why, f64::NAN))?;
     let mut h = first_step(&mut run.problem, t, &y, &k[0], end > 0.0, steps, from_fn(|i| steps.tolerance(i, y[i].abs())), 8.0);
     let mut found = vec![(t, y, k[0])];
     loop {
@@ -227,9 +232,9 @@ pub(super) fn starting<P: Problem<N>, const N: usize>(run: &mut Run<P, N>, count
             let mut next = y;
             for (s, row) in dp853::A.iter().enumerate() {
                 next = super::weighted(&y, h, row, &k, s + 1, super::MAIN);
-                if s < 11 { k[s + 1] = run.slope(t + h * dp853::C[s], &next)?; }
+                if s < 11 { k[s + 1] = run.slope(t + h * dp853::C[s], &next).map_err(|why| at_end(why, t + h))?; }
             }
-            k[12] = run.slope(t + h * dp853::C[11], &next)?;
+            k[12] = run.slope(t + h * dp853::C[11], &next).map_err(|why| at_end(why, t + h))?;
             // these serve nothing here, but a force may refuse the points, and Hipparchus adds the slopes with a weight of zero, which shows if they are no numbers
             if run.problem.every_point() { for (s, (row, c)) in dp853::DENSE_A.iter().zip(&dp853::DENSE_C).enumerate() { k[13 + s] = run.slope(t + h * c, &super::weighted(&y, h, row, &k, 13 + s, super::MAIN))?; } }
             let error = super::error::<N>(P::CONTROLLED, &k, &y, &next, h, |i, scale| steps.tolerance(i, scale));

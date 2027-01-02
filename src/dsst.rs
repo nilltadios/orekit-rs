@@ -433,7 +433,10 @@ impl Motion<'_, '_> {
 
     /// Looks for the reason of rates that are no numbers.
     fn look(&mut self, date: Epoch, state: &State, rates: &Elements) {
-        if self.why.is_none() && rates.iter().any(|r| r.is_nan()) { self.why = self.averaged.fault(date, state); }
+        if self.why.is_none() && rates.iter().any(|r| r.is_nan()) {
+            let unsolved = || (!argument::solvable(state[1], state[2], state[5])).then(|| no_argument(Origin::Longitude));
+            self.why = self.averaged.fault(date, state).or_else(unsolved);
+        }
     }
 
     /// Makes the short-period terms of a step from its [`points_of`]. An error if Orekit finds none, since there is no ellipse somewhere or Kepler's equation has no solution there (see [`Averaged::rates`]).

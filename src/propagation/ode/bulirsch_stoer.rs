@@ -1,5 +1,5 @@
 //! Gragg-Bulirsch-Stoer integration: modified midpoint steps with more and more parts are extrapolated, which changes the order as well as the length of the steps. With the settings that Hipparchus takes by itself.
-use super::methods::{mean_square, Run, Shape};
+use super::methods::{at_end, mean_square, Run, Shape};
 use super::{first_step, Failure, Outcome, Problem, Steps};
 use crate::math::fast::{log10, max, min, pow, powi};
 use std::array::from_fn;
@@ -74,7 +74,7 @@ enum Tried { Good(usize), Again(f64) }
 
 pub(super) fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64; N], end: f64, steps: &Steps<N>) -> Result<Outcome<N>, Failure> {
     let forward = end > 0.0;
-    let mut run = Run::new(problem, y, end, Shape::Polynomial)?;
+    let mut run = Run::new(problem, y, end, Shape::Polynomial).map_err(|why| at_end(why, f64::NAN))?;
     let scaled = |a: &[f64; N], b: &[f64; N]| -> [f64; N] { from_fn(|i| steps.tolerance(i, max(a[i].abs(), b[i].abs()))) };
     let mut scale = scaled(y, y);
     let mut target = ((0.5 - 0.6 * log10(max(1.0e-10, steps.relative[0]))).floor() as i32).clamp(1, LAST as i32) as usize;
@@ -82,7 +82,7 @@ pub(super) fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64
     let mut work = Work { middles: [[0.0; N]; PARTS.len() - 1], ends: [[0.0; N]; PARTS.len() - 1], dots: vec![[0.0; N]; 1 + 2 * PARTS.len()] };
     let (mut worth, mut largest, mut rejected, mut first) = (Worth::default(), f64::MAX, false, true);
     let mut h = first_step(&mut run.problem, 0.0, y, &{ run.step.k[0] }, forward, steps, scale, (2 * target + 1) as f64);
-    if h.is_nan() { return Err(Failure::NotANumber(0.0)); }
+    if h.is_nan() { return Err(Failure::NotANumber(f64::NAN)); }
     loop {
         for f in &mut slopes { f[0] = run.step.k[0]; }
         run.step.h = run.fitting(h);

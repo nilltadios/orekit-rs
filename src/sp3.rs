@@ -116,6 +116,9 @@ impl Sp3 {
         Ok(file)
     }
 
+    /// How many satellites it has, without those that the header names again.
+    fn different(&self) -> usize { self.satellites.iter().map(|s| &s.id).collect::<std::collections::BTreeSet<_>>().len() }
+
     /// What Orekit asks of a file when it has read it or before it writes it, given the dates that have data.
     fn validate(&self, parsing: bool, mut dates: Vec<Epoch>) -> Result<(), Error> {
         let h = &self.header;
@@ -133,7 +136,7 @@ impl Sp3 {
         let most = if new { 999 } else if parsing { 99 } else { 85 };
         // one that the header names twice counts once
         if self.satellites.len() > most {
-            let found = self.satellites.iter().map(|s| &s.id).collect::<std::collections::BTreeSet<_>>().len();
+            let found = self.different();
             if found > most { return Err(Error::new(Orekit::Sp3TooManySatellitesForVersion, [h.version.into(), most.into(), found.into(), Part::File])); }
         }
         if !('a'..='d').contains(&h.version) { return Err(Error::new(Orekit::Sp3UnsupportedVersion, [h.version.into()])); }
@@ -329,7 +332,9 @@ impl Reader<'_> {
             }
             Kind::Satellites => {
                 if self.most == 0 { self.most = line.get(3..6)?.trim_matches(blank).parse().ok()?; }
-                for id in columns(line).take((self.most as i64 - file.satellites.len() as i64).max(0) as usize) {
+                // each line goes on from the number of different satellites so far
+                let known = file.different();
+                for id in columns(line).take((self.most as i64 - known as i64).max(0) as usize) {
                     if !id.is_empty() { file.satellites.push(Satellite { id: id.into(), samples: Vec::new(), quality: Vec::new(), turned: Vec::new(), segments: Vec::new() }); }
                 }
             }

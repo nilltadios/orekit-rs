@@ -136,7 +136,7 @@ public final class RustErrors {
      */
     private static boolean dateless(Error want, Error got) {
         // a law that moves the orbit to that date finds no anomaly
-        if (want.name.equals("UNABLE_TO_COMPUTE_HYPERBOLIC_ECCENTRIC_ANOMALY") && got.name.equals("NAN_APPEARING_DURING_INTEGRATION")) return got.text.endsWith("near time 0");
+        if (want.name.equals("UNABLE_TO_COMPUTE_HYPERBOLIC_ECCENTRIC_ANOMALY") && got.name.equals("NAN_APPEARING_DURING_INTEGRATION")) return got.text.endsWith("near time NaN");
         return want.name.equals("NO_DATA_GENERATED") && want.text.contains("NaN") && List.of("NAN_APPEARING_DURING_INTEGRATION", "REFUSED", "ZERO_NORM", "CANNOT_NORMALIZE_A_ZERO_NORM_VECTOR").contains(got.name);
     }
 
@@ -174,6 +174,7 @@ public final class RustErrors {
     /** The error of the last call as {@link #noted} gives it; {@code null} if there is none. */
     static String lastLine(RustContext c) {
         Error error = last(c, FILE.get());
+        if (error != null && Boolean.getBoolean("traces")) System.out.println("  Rust: " + error);
         return error == null ? null : (List.of("UNCHECKED", "REFUSED", "DAMAGED", "ENDLESS", "TOLD").contains(error.name) ? "!" + error.name : "!" + error.name + "!" + error.text).replace('|', ' ').replace('\n', ' ');
     }
 

@@ -46,7 +46,12 @@ impl Sp3 {
         push_fixed(out, h.day_fraction, 15, 13);
         let _ = write!(out, "\n+  {:3}   ", self.satellites.len());
         push_columns(out, "+        ", self.satellites.iter().map(|s| s.id.as_str()));
-        let accuracies: Vec<_> = (0..self.satellites.len()).map(|i| index(step(2.0, h.accuracies.get(i).copied().unwrap_or(UNKNOWN), 1.0e-3), 2.0, 1.0e-3).to_string()).collect();
+        // a satellite that the header names again has the accuracy of the first place
+        let accuracy = |s: &Satellite| {
+            let i = self.satellites.iter().position(|first| first.id == s.id).unwrap_or(0);
+            fitting(index(step(2.0, h.accuracies.get(i).copied().unwrap_or(UNKNOWN), 1.0e-3), 2.0, 1.0e-3), 3)
+        };
+        let accuracies: Vec<_> = self.satellites.iter().map(accuracy).collect::<Result<_, _>>()?;
         out.push_str("++       ");
         push_columns(out, "++       ", accuracies.iter().map(String::as_str));
         if h.version == 'a' { out.push_str(NO_SYSTEM); } else { let _ = writeln!(out, "%c {}  cc {:>3} ccc cccc cccc cccc cccc ccccc ccccc ccccc ccccc", h.kind, h.time_system); }
@@ -76,7 +81,7 @@ impl Sp3 {
         let bases = self.header.bases_of(quality);
         let place = i.map_or([0.0; 3], |i| self.header.accuracies_of(satellite, i)[first]);
         let known = accuracies[..3].iter().all(|a| *a != UNKNOWN);
-        let fit = |n: i32, width: usize| Some(format!(" {n:width$}")).filter(|t| t.len() == width + 1).ok_or_else(|| Error::new(Orekit::WidthExceeded, [n.to_string().into(), width.into()]));
+        let fit = |n, width| Ok::<_, Error>(format!(" {}", fitting(n, width)?));
         for a in place { if known { out.push_str(&fit(index(a, self.header.bases[0], units), 2)?); } else { out.push_str("   "); } }
         let base = self.header.bases[1];
         if accuracies[3] == UNKNOWN { out.push_str("    "); } else { out.push_str(&fit(index(step(bases[1], accuracies[3], clock_accuracy), base, clock_accuracy), 3)?); }
@@ -111,6 +116,11 @@ pub(super) fn step(base: f64, exponent: i16, unit: f64) -> f64 {
 }
 
 fn index(accuracy: f64, base: f64, unit: f64) -> i32 { (fast::log(accuracy / unit) / fast::log(base)).ceil() as i32 }
+
+/// A number in a column of this width, which it must fit.
+fn fitting(n: i32, width: usize) -> Result<String, Error> {
+    Some(format!("{n:width$}")).filter(|t| t.len() == width).ok_or_else(|| Error::new(Orekit::WidthExceeded, [n.to_string().into(), width.into()]))
+}
 
 /// Seventeen columns in each of at least five lines, filled up with zeros. The first line was started.
 fn push_columns<'a>(out: &mut String, start: &str, all: impl ExactSizeIterator<Item = &'a str>) {

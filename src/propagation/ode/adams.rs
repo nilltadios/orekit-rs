@@ -1,5 +1,5 @@
 //! The methods of Adams with steps of varying length, which remember the steps before as scaled derivatives (a Nordsieck vector). Dormand and Prince's method of order 8 takes the first steps.
-use super::methods::{mean_square, starting, Run, Shape};
+use super::methods::{at_end, mean_square, starting, Run, Shape};
 use super::whole::{self, Whole};
 use super::{Failure, Outcome, Problem, Step, Steps};
 use crate::math::fast::{max, min, pow, powi};
@@ -99,7 +99,7 @@ pub(super) fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64
     let Some(transformer) = (2..=MOST).contains(&n).then(|| Transformer::new(n)).flatten() else { return Err(Failure::Remembered(n)) };
     let exponent = -1.0 / if corrected { n + 1 } else { n } as f64;
     let growth = |error: f64| min(pow(2.0, -exponent), max(0.2, 0.9 * pow(error, exponent)));
-    let mut run = Run::new(problem, y, end, Shape::Nordsieck)?;
+    let mut run = Run::new(problem, y, end, Shape::Nordsieck).map_err(|why| at_end(why, f64::NAN))?;
     let mut memory = Memory::begin(&mut run, steps, n)?;
     loop {
         // tries steps until the error is acceptable

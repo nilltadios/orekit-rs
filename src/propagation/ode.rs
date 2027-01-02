@@ -475,7 +475,8 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false, whole: problem.whole(), beside: P::BESIDE, shape: Shape::DormandPrince853, more: Vec::new() };
     step.k[0] = first;
     let mut next = first_step(&mut problem, 0.0, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())), ORDER);
-    if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
+    // that of the first step has no length then
+    if next.is_nan() { return Err(Failure::NotANumber(f64::NAN)); }
     let (mut started, mut changes) = (false, Vec::new());
     let always = problem.every_point() || step.whole;
     let onward = forward || problem.overdue();
@@ -558,7 +559,7 @@ pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y
         let (y1, four) = classical(step.t0, &step.y0, step.h, step.k[0], |t, y| problem.slope(t, y));
         step.k[..4].copy_from_slice(&four);
         (step.t1, step.y1) = (step.t0 + step.h, y1);
-        if y1.iter().any(|x| x.is_nan()) { return Err(if problem.is_lost() { Failure::Unnoticed(step.t1) } else { Failure::NotANumber(step.t1) }); }
+        if y1.iter().any(|x| x.is_nan()) { return Err(Failure::NotANumber(step.t1)); }
         step.k[12] = problem.slope(step.t1, &y1);
         if problem.is_lost() { return Err(Failure::Unnoticed(step.t1)); }
         let Next { t, y, slope, stop, restarted, .. } = settle(&mut step, &mut problem, (&[], &mut 0), &mut events, started, &mut occurred, &mut changes)?;

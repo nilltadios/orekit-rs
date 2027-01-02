@@ -9613,7 +9613,7 @@ try MadeFiles $n "let last = |a: &'_ AttitudeSegment, b: &'_ AttitudeSegment| a.
 n=src/sp3/moved.rs
 try MadeFiles $n "if middle.is_empty() || !before.ends_with" "if !before.ends_with"
 try MadeFiles $n "rate: if self.has_velocity { s.rate[3] } else { f64::NAN }" "rate: s.rate[3]"
-try MadeFiles src/sp3/write.rs ".filter(|t| t.len() == width + 1)" ""
+try MadeFiles src/sp3/write.rs ".filter(|t| t.len() == width)" ""
 n=src/gnss/attitude/field.rs
 try FieldGnssAttitude $n "if beta.value().abs() < NEAR_PLANE { self.beta_at(&turn.start)? }" "if false { self.beta_at(&turn.start)? }"
 try FieldGnssAttitude $n "turn.set_end(self.at.shifted(dt), date);" ""
@@ -10152,7 +10152,9 @@ CASES=3000 try DamagedFiles src/gnss/almanac.rs "Err(why) if why.is_orekit() => 
 CASES= try Almanac src/dsst.rs "self.forces.zonal.is_some() || self.forces.tesseral.is_some() || self.j2" "self.zonal.is_some() || self.tesseral.is_some() || self.j2"
 CASES= try AttitudeFlights src/propagation/mod.rs "if !known && let Ok(y) = self.variables" "if false && let Ok(y) = self.variables"
 CASES= try AttitudeFlights src/propagation/mod.rs "if let Some(Some(Err(why))) = lost { self.reason.get_or_insert(why); }" ""
-CASES= try AttitudeFrames src/attitude/free.rs "if why == Failure::NotANumber(0.0) { Failure::NotANumber(f64::NAN) } else { why }" "why"
+try AttitudeFrames src/propagation/ode.rs "if next.is_nan() { return Err(Failure::NotANumber(f64::NAN)); }" "if next.is_nan() { return Err(Failure::NotANumber(0.0)); }"
+try Integrator src/propagation/mod.rs "(Failure::Singular | Failure::NoForce, Err(Failure::NotANumber(t))) => Failure::NotANumber(*t), " ""
+try Integrator src/propagation/ode/methods.rs "if let Failure::NotANumber(_) = why { Failure::NotANumber(t) } else { why }" "{ let _ = t; why }"
 CASES= try AttitudeFrames src/frames/tree/moving.rs "self.full(tree, date).turn.rotation.q0.is_nan().then(" "tree.transform::<StaticTransform>(self.parent, self.axes, date).rotation.q0.is_nan().then("
 CASES= try AttitudeFlights src/attitude/guidance.rs "[\"Duration::Asked\".into()]" "[\"Asked\".into()]"
 CASES= try AttitudeFlights src/attitude/guidance.rs "if duration > 0.0 && duration.is_finite()" "if duration.is_finite()"
@@ -10212,7 +10214,10 @@ try GnssFiles src/gnss/hatanaka.rs 'how.fail(Error::new(Orekit::UnexpectedEndOfF
 try RinexWriter src/gnss/writer.rs '[field.to_string().into(), room.into()]' '[field.to_string().into(), (room + 1).into()]'
 # the message names one satellite more than the version of SP3 allows
 try Sp3 src/sp3.rs '[h.version.into(), most.into(), found.into(), Part::File]' '[h.version.into(), (most + 1).into(), found.into(), Part::File]'
-try Sp3 src/sp3.rs '.map(|s| &s.id).collect::<std::collections::BTreeSet<_>>().len();' '.count();'
+try Sp3 src/sp3.rs '.map(|s| &s.id).collect::<std::collections::BTreeSet<_>>().len() }' '.count() }'
+try Sp3 src/sp3/write.rs 'position(|first| first.id == s.id)' 'rposition(|first| first.id == s.id)'
+try Sp3 src/sp3/write.rs '1.0e-3), 2.0, 1.0e-3), 3)' '1.0e-3), 2.0, 1.0e-3), 3).or_else(|_| fitting(0, 3))'
+try Sp3 src/sp3.rs 'let known = file.different();' 'let known = file.satellites.len();'
 try Hostile src/orbits.rs 'let truth = self.angle(Anomaly::True);
             if 1.0' 'let truth = if e == 1.0 && self.kind != Anomaly::True { PI.copysign(self.anomaly) } else { self.angle(Anomaly::True) };
             if 1.0'
