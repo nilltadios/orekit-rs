@@ -505,11 +505,15 @@ def main():
         part = lambda path: re.sub(r"\.rs$", "", path.split("/")[1]) if path[:4] == "src/" else "the functions of the test"
         same = [json.loads(l) for l in open(SAME)] if os.path.exists(SAME) else []
         by, equal = collections.defaultdict(collections.Counter), collections.Counter(part(e[0]) for e in same)
-        for e in all_: by[part(e[1])][found.get(sign(e), ("none",))[0]] += 1
+        known = {tuple(e[:3]) for e in same}
+        for e in all_:
+            result = found.get(sign(e), ("none",))[0]
+            if tuple(e[1:4]) not in known: by[part(e[1])][result] += 1
         def row(name, r, n):
-            tried = sum(r.values()) - r["none"] - r["single"]
-            return f"| {name} | {tried} | {r['tape']} | {r['unit']} | {r['java']} | {r['both']} | {tried - r['tape'] - r['unit'] - r['java'] - r['both']} | {r['none'] + r['single']} | {n} |"
-        print("| Part | Tried | Noticed by the recorded answers | By the tests inside | By Java only | By neither | Open | Not tried | Change nothing |\n|---|---|---|---|---|---|---|---|---|")
+            stops, left = r["crash"] + r["endless"], r["none"] + r["single"]
+            tried = sum(r.values()) - left
+            return f"| {name} | {tried} | {r['tape']} | {r['unit']} | {r['java']} | {stops} | {r['both']} | {r['missed'] + r['reach']} | {left} | {n} |"
+        print("| Part | Tried | Noticed by the recorded answers | By the tests inside | By Java only | Only end the program | By neither | Open | Not tried | Change nothing |\n|---|---|---|---|---|---|---|---|---|---|")
         for c in sorted(by): print(row(c, by[c], equal[c]))
         print(row("**All**", sum(by.values(), collections.Counter()), len(same)))
     if what == "count":
