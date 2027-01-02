@@ -486,3 +486,24 @@ impl<'u> Parser<'u> for Reader<'u> {
         block.ok_or("no part is open")?.take(t, &context)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two sensors, one after the other.
+    #[test]
+    fn sensors_of_a_determination() {
+        let utc = crate::time::Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let sensor = |n: i32| [("SENSOR_NUMBER", n.to_string()), ("SENSOR_USED", format!("TRACKER {n}")), ("NUMBER_SENSOR_NOISE_COVARIANCE", "2".into()), ("SENSOR_NOISE_STDDEV", "0.1 0.2".into()), ("SENSOR_FREQUENCY", "5".into())];
+        let header = [("CREATION_DATE", "2020-01-01T00:00:00"), ("ORIGINATOR", "ME")];
+        let metadata = [("OBJECT_NAME", "ONE"), ("TIME_SYSTEM", "TAI"), ("EPOCH_TZERO", "2020-01-01T00:00:00")];
+        let determination = [("ATTITUDE_STATES", "QUATERNION"), ("REF_FRAME_A", "J2000"), ("REF_FRAME_B", "SC_BODY_1")];
+        let line = |(k, v): (&str, &str)| format!("{k} = {v}\n");
+        let text = format!("CCSDS_ACM_VERS = 2.0\n{}META_START\n{}META_STOP\nAD_START\n{}{}AD_STOP\n", header.map(line).concat(), metadata.map(line).concat(), determination.map(line).concat(),
+            [1, 2].map(|n| format!("SENSOR_START\n{}SENSOR_STOP\n", sensor(n).iter().map(|(k, v)| line((k, v))).collect::<String>())).concat());
+        let acm = Acm::parse(text.as_bytes(), &utc).unwrap();
+        assert_eq!(acm.sensors.iter().map(|s| (s.integer("SENSOR_NUMBER"), s.text("SENSOR_USED"))).collect::<Vec<_>>(), [(Some(1), Some("TRACKER 1")), (Some(2), Some("TRACKER 2"))]);
+        assert!(acm.sensors.iter().all(|s| s.list("SENSOR_NOISE_STDDEV").map(<[f64]>::len) == Some(2) && s.number("SENSOR_FREQUENCY") == Some(5.0)));
+    }
+}
