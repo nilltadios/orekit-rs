@@ -10142,7 +10142,7 @@ try FreePartials src/propagation/faults.rs "force.dark_varied(&Satellite { date,
 CASES= try FlightMatrices src/analytical/flight.rs "self.unplaced = if orbit.position.x.is_nan() { orbit.converges().err() } else { None };" ""
 CASES= one 1493 FreePartials src/events/varied.rs "let Self::Eclipse { by, body, .. } = self else { return None };" "let Self::Eclipse { by, body, .. } = self else { return None }; if !body.radius.is_nan() { return None; }"
 CASES=500 try DamagedFiles src/gnss/rinex.rs "Err(why) => { self.open.get_or_insert(why); }" "Err(why) => return self.how.fail(why),"
-CASES= try Almanac src/dsst/osculating.rs "if all[1].is_nan() || all[2].is_nan() { return Err(smooth::no_argument(Origin::Longitude)); }" ""
+CASES= try Almanac src/dsst.rs "self.forces.zonal.is_some() || self.forces.tesseral.is_some() || self.j2" "self.zonal.is_some() || self.tesseral.is_some() || self.j2"
 CASES= try AttitudeFlights src/propagation/mod.rs "if !known && let Ok(y) = self.variables" "if false && let Ok(y) = self.variables"
 CASES= try AttitudeFlights src/propagation/mod.rs "if let Some(Some(Err(why))) = lost { self.reason.get_or_insert(why); }" ""
 CASES= try AttitudeFrames src/attitude/free.rs "if why == Failure::NotANumber(0.0) { Failure::NotANumber(f64::NAN) } else { why }" "why"

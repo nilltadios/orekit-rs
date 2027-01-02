@@ -213,7 +213,7 @@ impl<'a> Averaged<'a> {
     }
 
     /// Whether there is any force besides the central attraction.
-    fn has_terms(&self) -> bool { self.zonal.is_some() || self.tesseral.is_some() || self.j2_squared.is_some() || !self.bodies.is_empty() || !self.surface.is_empty() }
+    fn has_terms(&self) -> bool { self.forces.zonal.is_some() || self.forces.tesseral.is_some() || self.j2_squared.is_some() || !self.bodies.is_empty() || !self.surface.is_empty() }
 
     /// Why there are no rates at a state, for the first force that has none; `None` if it is not known.
     #[cold]
