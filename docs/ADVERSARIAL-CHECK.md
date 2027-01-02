@@ -95,6 +95,7 @@ What one more frame of a chain takes, where each is found by a change of frame t
 | C18 | `DataSetParity` asks Orekit for other dates before, if it gives no place of a body, since it may know the place only then. It did not try the dates about 49.5 days from the ends of a record, which are the only ones that help if a damaged record ends 99 to 100 days before it starts (found with the new sets for P27, no. 3000158: Orekit gives the same place as the port). | fixed |
 | C19 | `ForceEstimationParity seed=102`, case 54: after an extended filter whose last state is no number, what Orekit smooths is no number either. The comparison expected the port to report a failure, with zeros, but the port gives the same as Orekit here, all 810 values. | fixed: both are compared, unless the port does report a failure |
 | C20 | `LambertCorrectionParity seed=101`, numerical case 1019: sunlight on a satellite whose state is no number, for which Orekit ends with a `NullPointerException` (F354). The comparison did not know this failure and ended the case. | fixed: the port must fail there, too, and does |
+| C21 | `ForceFitParity seed=103` failed although no value differs: none of its 240 cases was of the rare kind "dates that do not go together", and some comparisons fail if a kind of case is missing. The usual numbers must have all kinds, but with others this is chance. | fixed: with `seed=N` the kinds without a case are only named |
 
 ## Known differences with strange numbers
 

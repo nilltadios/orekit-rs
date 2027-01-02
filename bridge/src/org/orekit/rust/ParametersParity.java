@@ -53,7 +53,12 @@ public final class ParametersParity {
         void count(String kind) { seen.merge(kind, 1, Integer::sum); }
         void count(String kind, boolean yes) { if (yes) count(kind); }
         void add(Kinds others) { others.seen.forEach((kind, n) -> seen.merge(kind, n, Integer::sum)); }
-        boolean all() { return !seen.containsValue(0); }
+        /** Whether there is a case of each kind. The usual numbers must have them; with others a rare one may be missing, and this is only said. */
+        boolean all() {
+            List<String> missing = seen.entrySet().stream().filter(e -> e.getValue() == 0).map(Map.Entry::getKey).toList();
+            if (Seeds.OTHER && !missing.isEmpty()) System.out.println("     with these numbers there is no case of: " + String.join(", ", missing));
+            return Seeds.OTHER || missing.isEmpty();
+        }
         @Override public String toString() { return seen.entrySet().stream().map(e -> "%s %,d".formatted(e.getKey(), e.getValue())).collect(Collectors.joining(", ")); }
     }
 
