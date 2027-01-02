@@ -10211,7 +10211,12 @@ try GnssFiles src/gnss/hatanaka.rs 'how.fail(Error::new(Orekit::UnexpectedEndOfF
 # the room for a field is one place too large in the message
 try RinexWriter src/gnss/writer.rs '[field.to_string().into(), room.into()]' '[field.to_string().into(), (room + 1).into()]'
 # the message names one satellite more than the version of SP3 allows
-try Sp3 src/sp3.rs '[h.version.into(), most.into(), self.satellites.len().into(), Part::File]' '[h.version.into(), (most + 1).into(), self.satellites.len().into(), Part::File]'
+try Sp3 src/sp3.rs '[h.version.into(), most.into(), found.into(), Part::File]' '[h.version.into(), (most + 1).into(), found.into(), Part::File]'
+try Sp3 src/sp3.rs '.map(|s| &s.id).collect::<std::collections::BTreeSet<_>>().len();' '.count();'
+try Hostile src/orbits.rs 'let truth = self.angle(Anomaly::True);
+            if 1.0' 'let truth = if e == 1.0 && self.kind != Anomaly::True { PI.copysign(self.anomaly) } else { self.angle(Anomaly::True) };
+            if 1.0'
+try Integrator src/propagation/ode.rs '[n.into(), 2.into()]' '[2.into(), n.into()]'
 # columns of ORBEX are counted from 0
 try Orbex src/orbex.rs '[line, Part::File, count.into(), (*kind).into()]' '[line, Part::File, (count - 1).into(), (*kind).into()]'
 # a date after the end of an ephemeris is called one before its start

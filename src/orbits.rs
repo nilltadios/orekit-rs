@@ -298,8 +298,7 @@ impl Elements for Keplerian {
         if e < 0.0 { return Err(negative_eccentricity(e)); }
         // Orekit takes a semi-major axis that is not a number for one of a hyperbola here
         if a <= 0.0 || a.is_nan() {
-            // at an eccentricity of 1 the semi-major axis decides which equation holds, and that of a hyperbola leads to its very end
-            let truth = if a < 0.0 && e == 1.0 && self.kind != Anomaly::True && self.anomaly != 0.0 { PI.copysign(self.anomaly) } else { self.angle(Anomaly::True) };
+            let truth = self.angle(Anomaly::True);
             if 1.0 + e * fast::cos(truth) <= 0.0 { return Err(beyond_hyperbola(truth, e)); }
         }
         Ok(())
@@ -490,13 +489,13 @@ mod tests {
 
     #[test]
     fn an_eccentricity_of_1_is_the_end_of_a_hyperbola_and_no_error_of_an_ellipse() {
-        for m in [-400.0, -0.7, 1e-4, 0.3, 90.0] {
+        for (m, truth) in [(-400.0, "-398.982"), (-0.7, "-3.142"), (1e-4, "3.142"), (90.0, "91.106"), (2e7, "19,999,997.727")] {
             let check = |a| Keplerian::new([a, 1.0, 0.9, 0.4, 1.1, m], Anomaly::Mean).check();
-            assert!(check(-3e7).unwrap_err().is(Orekit::OrbitAnomalyOutOfHyperbolicRange));
             assert!(check(3e7).is_ok());
-            // as Orekit says with an axis that is not a number, for which it solves the equation of an ellipse
-            let far = PI * if m < 0.0 { if m < -1.0 { -127.0 } else { -1.0 } } else if m > 1.0 { 29.0 } else { 1.0 };
-            assert_eq!(check(f64::NAN).unwrap_err().to_string(), beyond_hyperbola(far, 1.0).to_string(), "{m}");
+            // as Orekit says; it solves the equation of an ellipse for both
+            for a in [-3e7, f64::NAN] { assert!(check(a).unwrap_err().to_string().contains(&format!("true anomaly {truth} out")), "{m}"); }
         }
+        // rounding takes the largest angles away from the end
+        assert!(Keplerian::new([-3e7, 1.0, 0.9, 0.4, 1.1, 6.19040739943944E8], Anomaly::Mean).check().is_ok());
     }
 }

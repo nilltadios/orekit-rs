@@ -131,7 +131,11 @@ impl Sp3 {
         }
         let new = h.version == 'd';
         let most = if new { 999 } else if parsing { 99 } else { 85 };
-        if self.satellites.len() > most { return Err(Error::new(Orekit::Sp3TooManySatellitesForVersion, [h.version.into(), most.into(), self.satellites.len().into(), Part::File])); }
+        // one that the header names twice counts once
+        if self.satellites.len() > most {
+            let found = self.satellites.iter().map(|s| &s.id).collect::<std::collections::BTreeSet<_>>().len();
+            if found > most { return Err(Error::new(Orekit::Sp3TooManySatellitesForVersion, [h.version.into(), most.into(), found.into(), Part::File])); }
+        }
         if !('a'..='d').contains(&h.version) { return Err(Error::new(Orekit::Sp3UnsupportedVersion, [h.version.into()])); }
         let invalid = |name: &str, value: Part| Err(Error::new(Orekit::Sp3InvalidHeaderEntry, [name.into(), value, Part::File, h.version.into()]));
         for (base, name) in h.bases.into_iter().zip(["pos/vel accuracy base", "clock accuracy base"]) {

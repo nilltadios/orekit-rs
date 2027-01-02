@@ -75,7 +75,8 @@ impl From<Failure> for Error {
             Failure::Frame(why) => Self::refused(why),
             Failure::Singular => Self::refused("the variables cannot describe the orbit"),
             Failure::TooShort(_) => Self::new(Hipparchus::MultistepStarterStoppedEarly, []),
-            Failure::Remembered(n) => Self::new(Hipparchus::IntegrationMethodNeedsAtLeastTwoPreviousPoints, [2.into(), n.into()]),
+            // Hipparchus gives the two numbers in this order
+            Failure::Remembered(n) => Self::new(Hipparchus::IntegrationMethodNeedsAtLeastTwoPreviousPoints, [n.into(), 2.into()]),
             Failure::NoForce => Self::refused("a force or the function of a detector has no value"),
         }
     }
