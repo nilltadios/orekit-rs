@@ -113,6 +113,27 @@ impl Add<Vector3> for Rates<'_> {
 mod tests {
     use super::*;
 
+    /// A motion along a straight line has no momentum, and Orekit then gives no derivatives of equinoctial elements.
+    #[test]
+    fn no_derivatives_along_a_straight_line() {
+        let (mu, kind, mut lines) = (3.986004415e14, Variables::Equinoctial(Anomaly::Mean), [0; 2]);
+        for i in 0..4000 {
+            let turn = 0.37 * f64::from(i);
+            let (p, aside) = (Vector3::new(1.2e7 * turn.cos(), 1.1e7 * turn.sin(), 2.7e7), Vector3::new(turn.sin(), 0.5, turn.cos()));
+            let v = p.scale(-2.3e-5) + aside.scale(1e-10);
+            let Some(k) = Equinoctial::from_cartesian_orbit(p, v, mu, Anomaly::True) else { continue };
+            let (q, w) = k.position_velocity(mu);
+            let straight = q.cross(w) == Vector3::ZERO;
+            lines[0] += usize::from(straight);
+            assert_eq!(kind.jacobian_from_cartesian(p, v, mu).is_none(), straight, "{i}");
+            let Some(orbit) = crate::orbits::Orbit::new(Variables::Cartesian, [p.x, p.y, p.z, v.x, v.y, v.z], mu).and_then(|o| o.convert(Variables::Equinoctial(Anomaly::True))) else { continue };
+            let straight = orbit.position.cross(orbit.velocity) == Vector3::ZERO;
+            lines[1] += usize::from(straight);
+            assert_eq!(orbit.jacobian(kind).is_none(), straight, "{i}");
+        }
+        assert!(lines.iter().all(|&n| n > 10), "{lines:?}");
+    }
+
     #[test]
     fn how_far_an_orbit_is_from_a_limit() {
         let y = [7e6, 0.3, 0.4, 0.0, 0.0, 0.0, 1.0];
