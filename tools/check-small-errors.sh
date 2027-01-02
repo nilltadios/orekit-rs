@@ -10144,6 +10144,7 @@ CASES= try Almanac src/dsst/osculating.rs "if all[1].is_nan() || all[2].is_nan()
 CASES= try AttitudeFlights src/propagation/mod.rs "if !known && let Ok(y) = self.variables" "if false && let Ok(y) = self.variables"
 CASES= try AttitudeFlights src/propagation/mod.rs "if let Some(Some(Err(why))) = lost { self.reason.get_or_insert(why); }" ""
 CASES= try AttitudeFrames src/attitude/free.rs "if why == Failure::NotANumber(0.0) { Failure::NotANumber(f64::NAN) } else { why }" "why"
+CASES= try AttitudeFrames src/frames/tree/moving.rs "self.full(tree, date).turn.rotation.q0.is_nan().then(" "tree.transform::<StaticTransform>(self.parent, self.axes, date).rotation.q0.is_nan().then("
 CASES= try AttitudeFlights src/attitude/guidance.rs "[\"Duration::Asked\".into()]" "[\"Asked\".into()]"
 CASES= try AttitudeFlights src/attitude/guidance.rs "if duration > 0.0 && duration.is_finite()" "if duration.is_finite()"
 CASES="3000 0 NUMERICAL" one 26 PropagatorEquations src/propagation/mod.rs "            if self.reason.is_none() { self.reason = why; }" "            let _ = why;"

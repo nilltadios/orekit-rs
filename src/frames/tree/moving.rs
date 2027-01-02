@@ -74,7 +74,7 @@ impl Path for OrbitPath {
     fn route(&self) -> Route<'_> { Route::Orbit(&self.orbit, self.date) }
     fn fault(&self, date: Epoch) -> Option<Error> {
         let dt = date.since(self.date);
-        self.orbit.shifted(dt).and_then(|o| o.acceleration()).err().or_else(|| self.orbit.position_after(dt).err())
+        self.orbit.shifted(dt).and_then(|o| o.acceleration()).err()
     }
 }
 
@@ -187,7 +187,8 @@ impl Provider for Turned {
         StaticTransform { rotation: tree.transform::<StaticTransform>(self.parent, self.axes, date).rotation, translation: Vector3::ZERO }
     }
     fn kind(&self) -> Kind<'_> { Kind::Turned { parent: self.parent, axes: self.axes } }
-    fn fault(&self, tree: &Tree<'_>, date: Epoch) -> Option<Error> { tree.transform::<StaticTransform>(self.parent, self.axes, date).rotation.q0.is_nan().then(|| tree.fault(self.parent, self.axes, date)) }
+    // something without a velocity still has a place
+    fn fault(&self, tree: &Tree<'_>, date: Epoch) -> Option<Error> { self.full(tree, date).turn.rotation.q0.is_nan().then(|| tree.fault(self.parent, self.axes, date)) }
 }
 
 /// Hangs as a frame of a body does.
