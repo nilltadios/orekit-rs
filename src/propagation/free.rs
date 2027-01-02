@@ -121,18 +121,13 @@ impl<'a> Free<'a> {
             })
     }
 
-    /// What to say if derivatives are not known: with some forces Orekit has none either, since it asks for an orbit.
-    fn orbitless(&self) -> Failure {
-        let asks = |f: &Force| matches!(f, Force::Empirical(_)) && f.law().is_some();
-        if self.others.more.is_some_and(|m| m.forces.iter().any(asks)) { Failure::Because(Orekit::UndefinedOrbit.into()) } else { Failure::NoDerivatives }
-    }
-
-    /// The reason `late` why there are no derivatives, unless the forces have no value at the start, which Orekit finds before.
+    /// Why there are no derivatives: the forces may have no value at the start, which Orekit finds before, or Orekit has no derivatives there either.
     #[cold]
-    fn sooner(&self, start: Epoch, state: &State, forward: bool, late: Failure) -> Failure {
+    fn underivable(&self, start: Epoch, state: &State, forward: bool) -> Failure {
         let mut motion = match Motion::free(self, start, forward, state, None) { Ok(motion) => motion, Err(why) => return why };
         motion.slope_along(0.0, state, &mut ());
-        if motion.gave_up(&Err::<(), _>(late.clone())) { motion.why() } else { late }
+        if motion.gave_up(&Err::<(), _>(Failure::NoDerivatives)) { return motion.why(); }
+        self.others.varied_fault(start, state, &mut motion.work).map_or(Failure::NoDerivatives, Failure::Because)
     }
 
     /// The attitude law of the satellite itself, if a force or an engine goes by it.
@@ -305,9 +300,9 @@ pub fn propagate_free_with_partials(free: &Free, start: Epoch, state: &State, pa
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_free_watching_with_partials<'a>(free: &'a Free<'a>, start: Epoch, state: &State, parameters: &'a [Parameter], end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent), watching: Watched<'_, 'a>) -> Result<Outcome<7>, Failure> {
-    if !free.differentiable(false) { return Err(free.sooner(start, state, end >= start, free.orbitless())); }
+    if !free.differentiable(false) { return Err(free.underivable(start, state, end >= start)); }
     super::partials::run_free(Motion::free(free, start, end >= start, state, watching)?, state, parameters, end.since(start), steps, wanted, output, last)
-        .map_err(|why| if why == Failure::NoDerivatives { free.sooner(start, state, end >= start, why) } else { why })
+        .map_err(|why| if why == Failure::NoDerivatives { free.underivable(start, state, end >= start) } else { why })
 }
 
 /// The same with derivatives with respect to the state at the start, by rows after the state, and then to the date of the start, as `EpochDerivativesEquations` has them: only the
@@ -321,7 +316,7 @@ pub fn propagate_free_with_epoch(free: &Free, start: Epoch, state: &State, end: 
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_free_watching_with_epoch<'a>(free: &'a Free<'a>, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &[f64; 49]),
     watching: Watched<'_, 'a>) -> Result<Outcome<49>, Failure> {
-    if !free.differentiable(true) { return Err(free.sooner(start, state, end >= start, free.orbitless())); }
+    if !free.differentiable(true) { return Err(free.underivable(start, state, end >= start)); }
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     // Orekit solves equations for this matrix, and they give zeros with a minus sign
     let y: [f64; 49] = from_fn(|i| if i < 7 { state[i] } else if i >= 43 { 0.0 } else if (i - 7).is_multiple_of(7) { 1.0 } else { -0.0 });

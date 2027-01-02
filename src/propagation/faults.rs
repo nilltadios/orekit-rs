@@ -11,7 +11,11 @@ use crate::time::Epoch;
 impl Forces<'_> {
     /// The error of the first force for which Orekit has no answer at a state, in the order of the forces; `None` if it goes on there.
     #[cold]
-    pub(crate) fn fault(&self, date: Epoch, y: &State, work: &mut Work) -> Option<Error> {
+    pub(crate) fn fault(&self, date: Epoch, y: &State, work: &mut Work) -> Option<Error> { self.fault_before(usize::MAX, date, y, work) }
+
+    /// The same of the forces before one of the less common ones.
+    #[cold]
+    pub(super) fn fault_before(&self, force: usize, date: Epoch, y: &State, work: &mut Work) -> Option<Error> {
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
         let moment = Moment::new(date);
         let missing = |ephemeris: &Ephemeris, body: Body| ephemeris.fault(body, moment);
@@ -38,7 +42,7 @@ impl Forces<'_> {
             if why.is_some() { return why; }
         }
         let scene = self.more.map(|more| (more, more.scene.earth));
-        for force in scene.iter().flat_map(|(more, _)| more.forces.iter()) {
+        for force in scene.iter().flat_map(|(more, _)| more.forces.iter()).take(force) {
             let earth = scene.as_ref()?.1;
             let satellite = Satellite { date, p, v, mass: y[6], attitude: work.turned.unwrap_or(Rotation::IDENTITY), seen: self.seen.as_ref() };
             let ground = if scene.as_ref()?.0.turns_with(force) { self.ground(earth, force.asks(), date, work) } else { Ground::plain(earth, Spin::IDENTITY) };
@@ -58,5 +62,20 @@ impl Forces<'_> {
         }
         // what is left are engines with laws of their own
         work.failed.then(crate::attitude::no_axes)
+    }
+    /// The error of the first force that Orekit cannot differentiate without a central body, although it has a value.
+    #[cold]
+    pub(crate) fn varied_fault(&self, date: Epoch, y: &State, work: &mut Work) -> Option<Error> {
+        let more = self.more?;
+        let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
+        more.forces.iter().find_map(|force| match force {
+            Force::Light(_) => {
+                let earth = self.ground(more.scene.earth, force.asks(), date, work).spin.rotation;
+                force.dark_varied(&Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY, seen: self.seen.as_ref() }, earth)
+            }
+            // its own law asks for an orbit
+            Force::Empirical(_) if force.law().is_some() => Some(Orekit::UndefinedOrbit.into()),
+            _ => None,
+        })
     }
 }

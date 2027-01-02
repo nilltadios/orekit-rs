@@ -236,7 +236,10 @@ impl Motion<'_, '_> {
     /// When a propagation goes on after such an edge, since Orekit goes on from the date, and [`Self::jump`] there.
     fn corrected(&mut self, crossing: &Crossing, t: f64, state: &State) -> (f64, ([f64; 4], [f64; 6])) {
         // with a central attraction Orekit asks for an orbit, which such a motion does not have
-        if self.free.is_some_and(|f| f.central.is_some()) { (self.underivable, self.left_range) = (true, true); }
+        if self.free.is_some_and(|f| f.central.is_some()) {
+            self.underivable = false;
+            self.leaves(Orekit::UndefinedOrbit.into());
+        }
         let date = self.start.shifted(t);
         (date.since(self.start), self.jump(crossing, date, state).unwrap_or(([0.0; 4], [0.0; 6])))
     }

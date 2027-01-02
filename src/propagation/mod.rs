@@ -835,7 +835,12 @@ impl<'a> Motion<'a, '_> {
         self.work.pushed.clear();
         for (k, force) in self.guide.as_ref()?.engines().enumerate() {
             if !self.work.engines.get(force).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }
-            let q = self.guided(y, None, |guide, orbit, world| guide.for_engine(k, date, orbit, world))?;
+            let known = self.reason.is_some();
+            let Some(q) = self.guided(y, None, |guide, orbit, world| guide.for_engine(k, date, orbit, world)) else {
+                // Orekit has asked the forces before this one
+                if !known && let Ok(y) = self.variables.to_cartesian(y, self.forces.mu) && let Some(why) = self.forces.fault_before(force, date, &y, &mut self.work) { self.reason = Some(why); }
+                return None;
+            };
             self.work.pushed.push((force, q));
         }
         Some(())
