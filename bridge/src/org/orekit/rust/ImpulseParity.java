@@ -213,6 +213,16 @@ public final class ImpulseParity {
 
     static void one(EventParity.Tools t, Model model, SplittableRandom r, org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements<?> message, TimeScale utc, Count n, String name, Dress dress) throws Exception { one(t, model, r, message, utc, n, name, dress, null); }
 
+    /** Position and velocity, which are no numbers where Orekit has the elements but cannot solve Kepler's equation: then the port must not give any either. */
+    private static double[] place(SpacecraftState s) {
+        try { return KeplerParity.state(s.getPVCoordinates()); } catch (OrekitException e) {
+            if (e.getSpecifier() != OrekitMessages.UNABLE_TO_COMPUTE_ECCENTRIC_LATITUDE_ARGUMENT && e.getSpecifier() != OrekitMessages.UNABLE_TO_COMPUTE_ECCENTRIC_LONGITUDE_ARGUMENT) throw e;
+            double[] none = new double[6];
+            Arrays.fill(none, Double.NaN);
+            return none;
+        }
+    }
+
     /** Laws in the frames of a tree for one satellite. */
     record Elsewhere(AttitudeFramesParity laws, RustFrameTree tree) { }
 
@@ -305,7 +315,7 @@ public final class ImpulseParity {
                     System.out.println("  events after the start: " + x.stream().map(e -> e.detector() + " " + e.date().durationFrom(s.start())).toList());
                 if (!want.events.equals(got.events())) { bad(n, story + EventParity.describe(want.events, got.events())); return; }
                 End end = got.ends().getFirst();
-                double[] a = Arrays.copyOf(KeplerParity.state(want.end.getPVCoordinates()), 7), b = Arrays.copyOf(KeplerParity.state(end.state()), 7);
+                double[] a = Arrays.copyOf(place(want.end), 7), b = Arrays.copyOf(KeplerParity.state(end.state()), 7);
                 a[6] = want.end.getMass(); b[6] = end.mass();
                 boolean same = end.date().equals(want.end.getDate());
                 for (int i = 0; i < 7; i++) same &= MathParity.same(a[i], b[i]);
