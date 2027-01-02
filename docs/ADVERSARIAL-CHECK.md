@@ -99,6 +99,7 @@ What one more frame of a chain takes, where each is found by a change of frame t
 | C21 | `ForceFitParity seed=103` failed although no value differs: none of its 240 cases was of the rare kind "dates that do not go together", and some comparisons fail if a kind of case is missing. The usual numbers must have all kinds, but with others this is chance. | fixed: with `seed=N` the kinds without a case are only named |
 | C22 | `BuiltEstimationParity 200` stopped with an exception before it compared that case: Orekit reaches its smallest step on the random orbit from which the measurements are made. 40 cases, the usual number, have no such orbit. | fixed: another orbit is drawn for the case, and a line says so; the port has not been asked anything by then |
 | C23 | `LambertCorrectionParity seed=103`, numerical cases 114, 159 and 1359 had other last digits where a shadow of the Earth ends. The comparison gave Java's forces the frame for dates with derivatives, but the ordinary matrices of the port are those of the plain one (see `PORTING.md`, "Shadows and attitudes that look down"). | fixed: the forces get the plain frame, the detectors and burns keep the other one |
+| C24 | `PropagatorDataParity 3000 0 STORED seed=101`, case 2787, never ended: the ephemeris of a propagation is asked for a date 0.96 s after its end, and Orekit takes steps without length for ever (F183). Such ways are left out and counted, but propagations with step handlers did not notice them. | fixed: they do now; the case is left out |
 
 ## Known differences with strange numbers
 

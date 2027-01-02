@@ -4,6 +4,7 @@ import java.util.*;
 import java.util.stream.*;
 import org.orekit.errors.*;
 import org.orekit.propagation.*;
+import org.orekit.propagation.integration.AbstractIntegratedPropagator;
 import org.orekit.propagation.sampling.*;
 import org.orekit.time.*;
 
@@ -102,10 +103,12 @@ public final class StepHandlerParity {
         company.plan = plan;
         company.calls = 0;
         boolean[] over = new boolean[1];
+        // one that only notices a way that never ends, as without handlers
+        OrekitStepHandler watch = PropagatorParity.Script.watch(false);
         // a handler of one propagation: it must not hear when it is removed after a failure
         s.p.getMultiplexer().add(new OrekitStepHandler() {
-            @Override public void init(SpacecraftState x, AbsoluteDate t) { PropagatorParity.Script.numbers(x.getPosition()); company.init(x, t); }
-            @Override public void handleStep(OrekitStepInterpolator i) { company.handleStep(i); }
+            @Override public void init(SpacecraftState x, AbsoluteDate t) { PropagatorParity.Script.numbers(x.getPosition()); watch.init(x, t); company.init(x, t); }
+            @Override public void handleStep(OrekitStepInterpolator i) { if (!(s.p instanceof AbstractIntegratedPropagator)) watch.handleStep(i); company.handleStep(i); }
             @Override public void finish(SpacecraftState x) { if (!over[0]) company.finish(x); }
         });
         s.attempt(8, () -> s.went(s.forget(() -> start == null ? s.p.propagate(target) : s.p.propagate(start, target))));
