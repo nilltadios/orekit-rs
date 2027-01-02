@@ -260,7 +260,7 @@ public final class FlightMatricesParity {
                 int own = model.ordinal() < 4 ? cases : Math.max(1, cases / 5);
                 Count n = new Count();
                 var messages = IntStream.range(0, own).mapToObj(i -> model.ordinal() < 4 ? null : i % 16 == 5 ? straight(i / 16, series, model == Model.NAVIGATION ? EventParity.gcrf : FramesFactory.getEME2000()) : ImpulseParity.near(i, series)).toList();
-                List<Case> all = IntStream.range(EventParity.ONE < 0 ? 0 : EventParity.ONE, EventParity.ONE < 0 ? own : EventParity.ONE + 1).parallel()
+                List<Case> all = IntStream.range(EventParity.ONE < 0 ? 0 : EventParity.ONE, EventParity.ONE < 0 ? own : Math.min(own, EventParity.ONE + 1)).parallel()
                     .mapToObj(i -> one(ctx, model, Seeds.random(1_000_003L * (10 * model.ordinal() + columns) + i + 1_000_000_007L * series), messages.get(i), utc, columns, "case " + i, n)).filter(Objects::nonNull).toList();
                 List<Case> apart = all.stream().filter(c -> c.java == null).toList(), done = all.stream().filter(c -> c.java != null).toList();
                 if (!apart.isEmpty()) System.out.println("FAIL " + apart.size() + " changes, first: " + apart.getFirst().story);

@@ -724,7 +724,11 @@ impl Problem<7> for Motion<'_, '_> {
                     match self.guided(y, Some(&slope), |guide, course, world| Ok(guide.for_impulse(i, date, course, world))) {
                         Some(None) => {}
                         Some(Some(Ok(q))) => self.met = q,
-                        _ => { self.left_range = true; return (event.t, [f64::NAN; 7]); }
+                        lost => {
+                            if let Some(Some(Err(why))) = lost { self.reason.get_or_insert(why); }
+                            self.left_range = true;
+                            return (event.t, [f64::NAN; 7]);
+                        }
                     }
                 }
                 let y = self.forces.after_impulse(i, (self.forward, self.free.is_none()), date, self.variables, y, (self.met, self.aside.is_some()), &mut self.work);

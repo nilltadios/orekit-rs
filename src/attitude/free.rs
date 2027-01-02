@@ -7,7 +7,7 @@ use crate::errors::{Error, Hipparchus};
 use crate::math::elliptic::{complete, Elliptic};
 use crate::math::fast::{acos, atan2};
 use crate::math::{Convention, Rotation, Vector3};
-use crate::propagation::{integrate, Problem, Step, Steps};
+use crate::propagation::{integrate, Failure, Problem, Step, Steps};
 use crate::time::Epoch;
 use std::sync::Arc;
 
@@ -103,7 +103,8 @@ impl TorqueFree {
         let mut problem = Quadrature { jacobi: &jacobi, time_scale, reference, b: slope * i32 * i31, c: i1 * i32, d: i3 * i21, steps: Vec::new() };
         // as in Orekit, the absolute tolerance is negative for a negative period
         let limits = Steps { min: (1.0e-6 * period).abs(), max: (1.0e-2 * period).abs(), absolute: [slope * period * 1.0e-13], relative: [1.0e-13] };
-        integrate(&mut problem, &[0.0], period, &limits, &[], |_, _, _| ())?;
+        // without a number at the start, the first step of Orekit has no length that is one
+        integrate(&mut problem, &[0.0], period, &limits, &[], |_, _, _| ()).map_err(|why| if why == Failure::NotANumber(0.0) { Failure::NotANumber(f64::NAN) } else { why })?;
         let steps = problem.steps;
         let per_period = steps.last().ok_or_else(|| Error::unchecked("there is no step"))?.y1[0];
         Ok(Self { start, given: Arc::new((motion, inertia)), reference: start.shifted(reference), moments, amplitudes, jacobi, time_scale, period, slope, to_aligned, to_body, steps, per_period })
