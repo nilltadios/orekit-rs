@@ -24,7 +24,8 @@ tools/small-errors-results.txt has the results: commit, comparison, result, then
   reach    no recorded question reaches it
   single   it cannot be switched on like this, because it is outside of functions or does not compile as a copy
   java     the recorded answers miss it, but the comparison with Java notices it
-  both     the comparison with Java misses it too
+  once     a comparison with Java noticed it once, when it was written, but not again with the random numbers and cases that were tried for the tapes
+  both     no comparison with Java was ever seen to notice it
 Needs 8 GB of memory."""
 import collections, functools, hashlib, itertools, json, os, re, shutil, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
@@ -36,7 +37,7 @@ BATCH = 1000
 # how long an error is tried with the tapes of other comparisons, the short ones first; without it a missed error takes minutes
 SECONDS = float(os.environ.get("SECONDS_FOR_OTHERS", "inf"))
 PART = f"{FOLDER}/part.txt"
-RANK = ["tape", "unit", "java", "both", "crash", "endless", "missed", "reach", "single"]
+RANK = ["tape", "unit", "java", "once", "both", "crash", "endless", "missed", "reach", "single"]
 
 def errors(): return [json.loads(l) for l in open(LIST)]
 def sign(e): return hashlib.sha256(json.dumps(e[1:4]).encode()).hexdigest()[:8]
@@ -524,8 +525,8 @@ def main():
         def row(name, r, n):
             stops, left = r["crash"] + r["endless"], r["none"] + r["single"]
             tried = sum(r.values()) - left
-            return f"| {name} | {tried} | {r['tape']} | {r['unit']} | {r['java']} | {stops} | {r['both']} | {r['missed'] + r['reach']} | {left} | {n} |"
-        print("| Part | Tried | Noticed by the recorded answers | By the tests inside | By Java only | Only end the program | By neither | Open | Not tried | Change nothing |\n|---|---|---|---|---|---|---|---|---|---|")
+            return f"| {name} | {tried} | {r['tape']} | {r['unit']} | {r['java']} | {r['once']} | {stops} | {r['both']} | {r['missed'] + r['reach']} | {left} | {n} |"
+        print("| Part | Tried | Noticed by the recorded answers | By the tests inside | By Java only | By Java only, once | Only end the program | By neither | Open | Not tried | Change nothing |\n|---|---|---|---|---|---|---|---|---|---|---|")
         for c in sorted(by): print(row(c, by[c], equal[c]))
         print(row("**All**", sum(by.values(), collections.Counter()), len(same)))
     if what == "count":

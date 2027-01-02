@@ -302,11 +302,14 @@ def sizes():
         print((p.stdout or p.stderr.strip().split("\n")[-1]).strip()[:300], flush=True)
 
 def cut(most):
-    """Errors whose calls alone take more bytes than this are left out, and written down."""
+    """Errors whose calls alone take more bytes than this are left out, and written down. So are those that the tapes notice already, and those that a unit test notices if they take more than a tenth of this."""
+    known = S.results()
     shown, out, long_ = notes(), "target/small-errors/new", json.load(open(SIZES))
     shutil.rmtree(out, ignore_errors=True); os.makedirs(out + "/pieces")
     of, left = collections.defaultdict(lambda: collections.defaultdict(list)), []
     for i, (tape, *chain) in shown.items():
+        result = known.get(i, ("",))[0]
+        if result == "tape" or result == "unit" and long_.get(i, 1 << 40) > most / 10: continue
         if long_.get(i, 1 << 40) <= most: of[tape.split("-")[0]][tape].append(chain)
         else: left.append([i, tape, long_.get(i)])
     with open("target/small-errors/too-long.json", "w") as f: json.dump(left, f, indent=0)
