@@ -9533,20 +9533,17 @@ try Estimation src/estimation/unscented.rs "let mut told = None;" "let mut told 
 # files without a model of the magnetic field, and records that end long before they begin
 CASES="1 1211 seed=103"
 try DataSet src/magnetic.rs 'if models.is_empty() { how.at_line(1, "no model at all").ok()?; }' "if models.is_empty() { return None; }"
-CASES="1 1211 seed=103"
 try DataSet src/context/magnetic.rs "found.is_none() })" "false })"
 CASES="1 3000014"
 try DataSet src/bodies/files.rs "(dates[0] <= dates[1]).then_some(dates)" "Some(dates)"
 # a corrected orbit that cannot be measured any more
 CASES="5 1"
 try Estimation src/measurements/partials.rs "satellite.reaches(dates[1])?;" ""
-CASES="5 1"
 try Estimation src/measurements.rs " && self.position.dot(self.velocity).is_finite() {" " {"
-try BuiltEstimation src/estimation/built.rs "corrected.ok_or(Unfit::Measurement(self.count - 1))?" "corrected.unwrap_or_else(|| vec![[f64::NAN; 6]; predicted.len()])"
-CASES="5 1"
 try Estimation src/estimation/filter.rs "places.attraction(k, &parameters))).ok_or(" "places.attraction(k, &parameters))).or_else(|| places.estimates(m, others, at)).ok_or("
-CASES="5 1"
 try Estimation src/estimation/unscented.rs "self.places.values(m, &values, &states).ok_or(" "self.places.values(m, &values, &states).or_else(|| Some(vec![[0.0; 6]; m.parts().len()])).ok_or("
+unset CASES
+try BuiltEstimation src/estimation/built.rs "corrected.ok_or(Unfit::Measurement(self.count - 1))?" "corrected.unwrap_or_else(|| vec![[f64::NAN; 6]; predicted.len()])"
 m=src/estimation/batch.rs
 try Estimation $m "(1.0 - rms(now) / rms(before)).abs()" "(1.0 - rms(before) / rms(now)).abs()"
 try Estimation $m "< most.abs()" "< most"
