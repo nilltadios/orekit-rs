@@ -33,7 +33,7 @@ import org.orekit.utils.*;
 
 /**
  * Compares impulses and engines in a motion without a central body with Orekit, bit for bit: near the Earth and the Moon, around Lagrange points and anywhere in the solar system.
- * Arguments: number of propagations, and a number for other random cases.
+ * Arguments: number of propagations, and a number for other random cases. -Dcase=242 runs only that case.
  */
 public final class FreeManeuverParity {
     /** What random cases are made of. */
@@ -303,9 +303,10 @@ public final class FreeManeuverParity {
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         try (World w = new World()) {
             List<List<Callable<Case>>> cases = Stream.generate(() -> (List<Callable<Case>>) new ArrayList<Callable<Case>>()).limit(5).toList();
-            long[] endless = new long[1];
+            long[] endless = new long[2];
             for (int k = 0; k < 3 * n; k++) {
                 int i = k;
+                if (ForceParity.ONE >= 0 && ForceParity.ONE != i) continue;
                 boolean strong = k >= n;
                 cases.get(strong ? 4 : i % 4).add(() -> {
                     SplittableRandom r = Seeds.random(7_000_003L * i + 1_000_000_007L * series);
@@ -317,6 +318,11 @@ public final class FreeManeuverParity {
                         if (c.unturned.get() && done.orekit().length == 1) { w.unturned.incrementAndGet(); return new Case("no rate", new double[1], new double[1]); }
                         return new Case("case " + i + ": " + done.about() + ", " + c.attitude.getClass().getSimpleName() + " in " + c.laws.rust() + ", " + c.maneuvers.stream().map(Both::rust).toList(), done.orekit(), done.rust());
                     } catch (IllegalStateException e) {
+                        if (e.getCause() instanceof FreeMotionParity.Slow) {
+                            synchronized (endless) { endless[1]++; }
+                            System.out.println("     case " + i + " takes very many steps");
+                            return new Case("slow", new double[1], new double[1]);
+                        }
                         if (!(e.getCause() instanceof ManeuverParity.Endless)) throw e;
                         synchronized (endless) { endless[0]++; }
                         return new Case("endless", new double[1], new double[1]);
@@ -325,7 +331,7 @@ public final class FreeManeuverParity {
             }
             for (int k = 0; k < 4; k++) ThreeBodyParity.compare("impulses and burns " + PLACES[k], FreeMotionParity.run(cases.get(k)));
             ThreeBodyParity.compare("strong engines and impulses", FreeMotionParity.run(cases.get(4)));
-            System.out.println(endless[0] + " left out, whose impulses set each other off without end; " + w.straight + " satellites got a fixed attitude, since the one drawn has no value at the start; " + w.unturned + " left out, where Orekit cannot find the rate of an attitude");
+            System.out.println(endless[0] + " left out, whose impulses set each other off without end; " + endless[1] + " left out, for which Orekit takes more steps than -Dmost=20000; " + w.straight + " satellites got a fixed attitude, since the one drawn has no value at the start; " + w.unturned + " left out, where Orekit cannot find the rate of an attitude");
         }
         return BodyFramesParity.failures;
     }

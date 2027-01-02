@@ -56,6 +56,8 @@ public final class FreeMotionParity {
 
     /** Orekit takes very many steps, since an engine is switched on and off again and again. */
     static final class Slow extends RuntimeException { }
+    /** Most steps of a propagation without matrices; more with -Dmost=20000000. */
+    private static final int MOST = Integer.getInteger("most", 20000);
 
     static double[] orRefusal(Callable<double[]> call) {
         return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (Lost | org.orekit.errors.OrekitIllegalStateException | org.orekit.errors.OrekitIllegalArgumentException | NullPointerException e) { EstimationParity.rethrowUnlessLimb(e); if (ForceParity.ONE >= 0) e.printStackTrace(System.out); return new double[] {1}; } });
@@ -165,7 +167,7 @@ public final class FreeMotionParity {
                 @Override public void handleStep(OrekitStepInterpolator i) {
                     AbsoluteDate until = GuidanceParity.end(p, i);
                     reached.accept(until);
-                    if (++steps > (mode == Partials.NONE ? 20000 : 3000)) throw new Slow();
+                    if (++steps > (mode == Partials.NONE ? MOST : 3000)) throw new Slow();
                     while (next < dates.size() && (forward ? !dates.get(next).isAfter(until) : !dates.get(next).isBefore(until))) {
                         SpacecraftState s = i.getInterpolatedState(dates.get(next++));
                         seen.accept(s);
