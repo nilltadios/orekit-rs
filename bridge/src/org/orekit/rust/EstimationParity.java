@@ -510,7 +510,9 @@ public final class EstimationParity {
     }
 
     /** With sunlight, Orekit fails with an error of Java once the state is not a number (F354). */
-    static void rethrowUnlessLimb(RuntimeException e) { if (e instanceof NullPointerException && !e.getStackTrace()[0].getMethodName().equals("pointOnLimb")) throw e; }
+    static boolean isLimb(RuntimeException e) { return e instanceof NullPointerException && e.getStackTrace()[0].getMethodName().equals("pointOnLimb"); }
+
+    static void rethrowUnlessLimb(RuntimeException e) { if (e instanceof NullPointerException && !isLimb(e)) throw e; }
 
     /** Orekit stops here since it cannot say how fast the satellite turns, for example after a guess of 1000 km/s. Rust asks for that only if a force needs it, so these are not compared (F75). */
     static final double[] LOST = {};

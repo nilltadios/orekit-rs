@@ -94,6 +94,7 @@ What one more frame of a chain takes, where each is found by a change of frame t
 | C17 | `RinexWriterParity` leaves out files with a week number beyond 1,000,000, which the port refuses (see `docs/PORTING.md`), but looked for it in the message of Orekit, which moves a negative one by whole cycles until it looks usual. `RinexWriterParity seed=102`, damaged file 229: week −20,152,722. The file now gets a usual week in that line, and both sides must then do the same with it. | fixed |
 | C18 | `DataSetParity` asks Orekit for other dates before, if it gives no place of a body, since it may know the place only then. It did not try the dates about 49.5 days from the ends of a record, which are the only ones that help if a damaged record ends 99 to 100 days before it starts (found with the new sets for P27, no. 3000158: Orekit gives the same place as the port). | fixed |
 | C19 | `ForceEstimationParity seed=102`, case 54: after an extended filter whose last state is no number, what Orekit smooths is no number either. The comparison expected the port to report a failure, with zeros, but the port gives the same as Orekit here, all 810 values. | fixed: both are compared, unless the port does report a failure |
+| C20 | `LambertCorrectionParity seed=101`, numerical case 1019: sunlight on a satellite whose state is no number, for which Orekit ends with a `NullPointerException` (F354). The comparison did not know this failure and ended the case. | fixed: the port must fail there, too, and does |
 
 ## Known differences with strange numbers
 

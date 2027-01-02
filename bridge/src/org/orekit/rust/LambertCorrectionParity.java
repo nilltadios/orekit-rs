@@ -65,7 +65,7 @@ public final class LambertCorrectionParity {
     static boolean same(Vector3D a, Vector3D b) { return a == null || b == null ? a == b : MathParity.same(a.getX(), b.getX()) && MathParity.same(a.getY(), b.getY()) && MathParity.same(a.getZ(), b.getZ()); }
     static boolean same(Corrected a, Corrected b) { return a.failed() == b.failed() && a.iterations() == b.iterations() && same(a.initial(), b.initial()) && same(a.terminal(), b.terminal()); }
 
-    static boolean known(RuntimeException e) { return e instanceof OrekitException || e instanceof OrekitIllegalArgumentException || e instanceof OrekitInternalError || e instanceof OrekitIllegalStateException || e instanceof MathRuntimeException; }
+    static boolean known(RuntimeException e) { return e instanceof OrekitException || e instanceof OrekitIllegalArgumentException || e instanceof OrekitInternalError || e instanceof OrekitIllegalStateException || e instanceof MathRuntimeException || EstimationParity.isLimb(e); }
 
     static Correcting how(SplittableRandom r) {
         return r.nextInt(3) == 0 ? Correcting.DEFAULT : new Correcting(Math.pow(10, -6 + 7 * r.nextDouble()), r.nextInt(8) == 0 ? 1e5 * r.nextDouble() : Precision.EPSILON, r.nextInt(8));
