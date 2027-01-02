@@ -948,6 +948,24 @@ pub fn asinh(x: f64) -> f64 {
 mod tests {
     use super::*;
 
+    /// A number that changes with every bit of these values.
+    fn hash(values: impl Iterator<Item = f64>) -> u64 { values.fold(0, |h: u64, v| h.wrapping_mul(6364136223846793005).wrapping_add(v.to_bits())) }
+
+    /// Every entry of the tables, with the values of `FastMath`: `tools/unit-values.sh`.
+    #[test]
+    fn tables_entry_by_entry() {
+        assert_eq!(hash((-745..=709).map(|k| exp(f64::from(k) + 0.37))), 0x5fdcb3d92632c1cf);
+        assert_eq!(hash((0..1024).map(|k| exp(3.0 + f64::from(k) / 1024.0))), 0xea99ceabbd954285);
+        assert_eq!(hash((0..1024).map(|k| log(3.0 + 3.0 * f64::from(k) / 1024.0))), 0x35e2336cb64aed34);
+    }
+
+    /// Exponents near the largest one that is a whole number of 64 bits, also from `FastMath`.
+    #[test]
+    fn powers_of_numbers_close_to_one() {
+        let (x, large) = (1.0 - f64::EPSILON / 2.0, 2f64.powi(62));
+        assert_eq!([pow(x, large), pow(x, -large), pow(x, 2.0 * large)].map(f64::to_bits), [0x11c44109ed8987da, 0x6e19476504ba817f, 0]);
+    }
+
     /// The last number that is reduced in the short way.
     #[test]
     fn where_reductions_change() {

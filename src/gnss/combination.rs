@@ -194,3 +194,18 @@ impl Observations {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Values of Orekit's formula for frequencies that are no multiples of the basic one: `tools/unit-values.sh`. The third has a factor that only whole parts share.
+    #[test]
+    fn frequencies_without_a_common_factor() {
+        let of = |r1, r2| frequency(Combination::IonosphereFree, r1, r2);
+        assert_eq!([115.3, 118.7, 120.1, 121.9].map(|r| of(154.7, r).to_bits()), [0x42395694451ffffe, 0x423771752b3ffffd, 0x4236a59aae9fffff, 0x42359bfea63ffffd]);
+        assert!((of(154.0, 118.3) / ((154.0 * 154.0 - 118.3 * 118.3) * F0) - 1.0).abs() < 1e-14);
+        assert!((of(154.5, 118.0) / ((154.5 * 154.5 - 118.0 * 118.0) * F0) - 1.0).abs() < 1e-14);
+        assert!((of(154.0, 120.0) / ((154.0 * 154.0 - 120.0 * 120.0) * F0 / 2.0) - 1.0).abs() < 1e-14);
+    }
+}

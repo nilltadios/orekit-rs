@@ -640,6 +640,17 @@ mod tests {
             + T::weighted::<true>(&[(0.3, x), (2.0, y)]) + T::combine3([x, y, x], [y, y, x]) + T::combine([x, y], [y, -x]) + (x - y * 9.0).abs()
     }
 
+    /// The second derivative is a quotient, not a product with an inverse: values of `UnivariateDerivative2.rootN`, `tools/unit-values.sh`.
+    #[test]
+    fn roots_with_second_derivatives() {
+        let roots = [1.0, 2.0, 3.0, 4.0].map(|k| {
+            let r = Derivative2 { v: 1.7 * k, d: 1.0, dd: 0.0 }.nth_root(5);
+            [r.v, r.d, r.dd].map(f64::to_bits)
+        });
+        assert_eq!(roots, [[0x3ff1ca983b603b59, 0x3fc0bead650f46ec, 0xbfaf850a27a44948], [0x3ff46fdafac687a0, 0x3fb33c19647e9dc2, 0xbf921a7240772b0f],
+            [0x3ff629ccaabf3a49, 0x3fabd00fe5545d3c, 0xbf81737d6cc17bc3], [0x3ff779d2dc9fdb3f, 0x3fa6184dfcd2b03d, 0xbf74cb94b1b73c77]]);
+    }
+
     #[test]
     fn all_kinds_agree_with_each_other_and_with_differences() {
         // along a line through the plane, by which the numbers with one variable are differentiated

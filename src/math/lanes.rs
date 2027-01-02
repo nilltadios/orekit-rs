@@ -346,6 +346,17 @@ mod tests {
     }
 
     #[test]
+    fn angles_match_the_scalar_function() {
+        for i in 0..400_000 {
+            let x: [f64; 4] = from_fn(|j| (f64::from(i) + 0.25 * j as f64) * 1e-5 - 2.0);
+            for y in [1.0, -0.3] {
+                let (got, want) = (Lanes::splat(y).atan2(Lanes(x)).0, x.map(|x| fast::atan2(y, x)));
+                assert_eq!(got.map(f64::to_bits), want.map(f64::to_bits), "{y} and {x:?}");
+            }
+        }
+    }
+
+    #[test]
     fn equal_numbers_are_not_less() {
         let (a, b) = (Lanes([1.0, 1.0, 2.0, f64::NAN]), Lanes([1.0, 2.0, 1.0, 1.0]));
         assert_eq!([a.lt(b), a.le(b)].map(|m| m.pick(Lanes::splat(1.0), Lanes::splat(0.0)).0), [[0.0, 1.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0]]);

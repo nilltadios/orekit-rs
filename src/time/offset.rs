@@ -159,6 +159,12 @@ impl Sub for TimeOffset {
 mod tests {
     use super::*;
 
+    /// Orekit adds up the digits of an exponent in 32 bits: these are 1 and a negative number there.
+    #[test]
+    fn exponents_beyond_32_bits() {
+        assert_eq!((TimeOffset::parse("1e4294967297"), TimeOffset::parse("1e2147483648")), (Some(TimeOffset::new(10, 0)), None));
+    }
+
     #[test]
     fn closest_second_wraps_as_in_orekit() {
         let offset = TimeOffset::new(i64::MAX, ATTOS / 2 + 1);

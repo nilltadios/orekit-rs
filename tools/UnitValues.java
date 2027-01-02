@@ -4,6 +4,8 @@ import org.hipparchus.geometry.euclidean.threed.FieldVector3D;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.special.elliptic.carlson.CarlsonEllipticIntegral;
 import org.hipparchus.util.Binary64;
+import org.hipparchus.util.FastMath;
+import org.hipparchus.util.MathArrays;
 import org.orekit.forces.gravity.Relativity;
 import org.orekit.forces.radiation.IsotropicRadiationSingleCoefficient;
 import org.orekit.frames.FramesFactory;
@@ -29,7 +31,30 @@ public class UnitValues {
         return new Gradient[] { Gradient.variable(7, first, x), Gradient.variable(7, first + 1, y), Gradient.variable(7, first + 2, z) };
     }
 
+    /** A number that changes with every bit of these values. */
+    static String hash(java.util.stream.DoubleStream values) {
+        return String.format(" 0x%016x", values.mapToLong(Double::doubleToRawLongBits).reduce(0, (h, v) -> h * 6364136223846793005L + v));
+    }
+
+    /** The tables of the functions, entry by entry. */
+    static void tables() {
+        System.out.println("exp, whole numbers" + hash(java.util.stream.IntStream.rangeClosed(-745, 709).mapToDouble(k -> FastMath.exp(k + 0.37))));
+        System.out.println("exp, fractions" + hash(java.util.stream.IntStream.range(0, 1024).mapToDouble(k -> FastMath.exp(3.0 + k / 1024.0))));
+        System.out.println("log" + hash(java.util.stream.IntStream.range(0, 1024).mapToDouble(k -> FastMath.log(3.0 + 3.0 * k / 1024.0))));
+        double below = 1.0 - 0x1.0p-53;
+        print("pow", FastMath.pow(below, 0x1.0p62), FastMath.pow(below, -0x1.0p62), FastMath.pow(below, 0x1.0p63));
+        for (int k = 1; k <= 4; k++) {
+            UnivariateDerivative2 root = new UnivariateDerivative2(1.7 * k, 1.0, 0.0).rootN(5);
+            print("fifth root " + k, root.getValue(), root.getFirstDerivative(), root.getSecondDerivative());
+        }
+        for (double r : new double[] { 115.3, 118.7, 120.1, 121.9 }) print("combined frequency " + r, MathArrays.linearCombination(154.7, 154.7, -r, r) * 10230000.0);
+        for (String s : new String[] { "1e4294967297", "1e2147483648" }) {
+            try { org.orekit.time.TimeOffset t = org.orekit.time.TimeOffset.parse(s); System.out.println(s + " " + t.getSeconds() + " " + t.getAttoSeconds()); } catch (RuntimeException e) { System.out.println(s + " " + e); }
+        }
+    }
+
     public static void main(String[] args) {
+        tables();
         double mu = 3.986004415e14;
         for (int k = 1; k <= 4; k++) {
             Vector3D p = new Vector3D(7.0e6 + 1.1e5 * k, 1.2e6 * k, -3.0e5 * k), v = new Vector3D(-1100.0 * k, 6.9e3, 1.3e3 * k);
