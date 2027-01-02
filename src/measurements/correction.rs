@@ -237,4 +237,13 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn numbers_that_are_there() {
+        use crate::troposphere::{Factors, Zenith, ZenithDelay};
+        let weather = Air::Constant(Weather::standard());
+        let span = |found| ZenithSpan { since: Epoch::J2000, model: ZenithDelay { delay: 2.0, hydrostatic: Zenith::AskneNordius(weather), factors: Factors::One }, found };
+        let fits = |found: [Option<usize>; 2]| Correction::Zenith(&found.map(span)).fits(3);
+        assert_eq!([[None, Some(2)], [Some(0), Some(3)], [Some(4), None]].map(fits), [true, false, false]);
+    }
 }

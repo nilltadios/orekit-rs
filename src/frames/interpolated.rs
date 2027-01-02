@@ -196,4 +196,12 @@ mod tests {
         for order in 1..=3 { assert_eq!([1, 2, MOST_CONDITIONS / order, MOST_CONDITIONS / order + 1].map(|points| new(points, order)), [false, true, true, false], "{order}"); }
         assert!(!new(2, 0) && !new(2, 4));
     }
+
+    #[test]
+    fn places_in_a_series() {
+        let at = |t: f64| Epoch::J2000.shifted(t);
+        let s = Series { born: 0, rows: [0.0, 10.0, 20.0].map(|t| (at(t), ())).into() };
+        assert_eq!((s.first(), s.last()), (at(0.0), at(20.0)));
+        assert_eq!([-1.0, 0.0, 9.0, 10.0, 20.0, 21.0].map(|t| s.place(at(t))), [-1, 0, 0, 1, 2, 3]);
+    }
 }

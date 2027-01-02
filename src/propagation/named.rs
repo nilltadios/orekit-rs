@@ -273,4 +273,18 @@ mod tests {
         assert_eq!(named.forces().bodies.unwrap().1[0].1, 1.5e20);
         assert_eq!(named.find(Parameter::Attraction(Body::Sun)).unwrap().value(), 1.5e20);
     }
+
+    /// Those whose dates have the name of the burn that is asked for, not of another one.
+    #[test]
+    fn burns_with_the_dates_of_one_name() {
+        use crate::propagation::{Burn, Cost};
+        let utc = crate::time::Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let earth = Earth { utc, eop: crate::frames::Eop::EMPTY };
+        let burn = |t: f64| Burn::new(Epoch::J2000.shifted(t), 60.0, 1.0, 300.0, crate::math::Vector3::PLUS_I, Cost::Norm, None);
+        let maneuvers = Maneuvers { burns: [0.0, 100.0, 200.0].map(burn).into(), names: ["a", "b", "a"].map(|n| Some(n.to_string())).into(), impulses: Vec::new(), earth: &earth };
+        let forces = Forces { mu: 4.0e14, maneuvers: Some(&maneuvers), ..Default::default() };
+        let named = Named::new(&forces);
+        let with = |i| named.burning_with(Burner::Burn(i)).into_iter().map(|b| match b.0 { Burner::Burn(i) | Burner::Engine(i) => i }).collect::<Vec<_>>();
+        assert_eq!([0, 1, 2].map(with), [vec![0, 2], vec![1], vec![0, 2]]);
+    }
 }

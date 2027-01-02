@@ -345,6 +345,18 @@ mod tests {
     use super::*;
     use crate::time::Utc;
 
+    /// The failures of all models count.
+    #[test]
+    fn failures_are_added() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let m = Sgp4::new(Tle::parse("1 11801U          80230.29629788  .01431103  00000-0  14311-1 0    13", "2 11801  46.7916 230.4354 7318036  47.4722  10.4117  2.28537848    13", &utc).unwrap());
+        let dates: Vec<Epoch> = (-60..60).map(|k| m.tle.epoch.shifted(k as f64 * 1.0e7)).collect();
+        let mut out = vec![0.0; 6 * dates.len() * 2];
+        let one = propagate_grid(std::slice::from_ref(&m), &dates, &mut out[..6 * dates.len()], 1);
+        assert!(one > 0);
+        assert_eq!(propagate_grid(&[m.clone(), m], &dates, &mut out, 1), 2 * one);
+    }
+
     /// Every group width, including the one used without AVX2, must give the same bits.
     #[test]
     fn widths_agree() {

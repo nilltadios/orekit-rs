@@ -398,4 +398,34 @@ mod tests {
         assert_eq!(all.reset_from(&state(7e6, 0.0, 1.0), true, None), Err(Rejected::Fixed));
         assert!(Flight::joined(&[]).is_none());
     }
+
+    const LINES: [&str; 2] = ["1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927", "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537"];
+
+    fn earth() -> Earth {
+        let utc = crate::time::Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        Earth { utc, eop: crate::frames::Eop::EMPTY }
+    }
+
+    /// Several dates at a time give all numbers of the states.
+    #[test]
+    fn states_of_a_tle() {
+        let earth = earth();
+        let f = Flight::of_tle(Sgp4::new(crate::tle::Tle::parse(LINES[0], LINES[1], &earth.utc).unwrap()), 250.0);
+        let dates = [100.0, 2000.0, 3500.0].map(|t| f.start.shifted(t));
+        let mut out = [[0.0; 7]; 3];
+        f.states(&dates, &earth, &mut out);
+        for (date, out) in dates.into_iter().zip(out) { assert_eq!(out, f.at(date, &mut ResonanceCursor::default(), &|frame| frame.from_earth(&earth, date)).unwrap().row()); }
+        assert!(out.iter().all(|s| s[5] != 0.0));
+    }
+
+    /// What holds for the theory is not enough: also the variables count.
+    #[test]
+    fn which_flights_are_shifted_or_have_derivatives_by_drag() {
+        let in_variables = |variables| {
+            let s = state(7e6, 0.0, 1000.0);
+            Flight::new(Theory::Kepler(MU), &State { orbit: s.orbit.convert(variables).unwrap(), ..s }).unwrap()
+        };
+        assert!(in_variables(Variables::Cartesian).shifts() && !in_variables(Variables::Equinoctial(Anomaly::Mean)).shifts());
+        assert!(flight(7e6).matrices_with_drag(&earth(), &[START], &mut [Default::default()]).is_none());
+    }
 }

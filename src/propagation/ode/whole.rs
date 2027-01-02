@@ -160,4 +160,10 @@ mod tests {
         assert_eq!(solve(rows([[0, 3, 1], [7, 1, 2]])), Some(vec![vec![5.0 / 21.0], vec![1.0 / 3.0]]));
         assert_eq!(solve(rows([[1, 2, 1], [2, 4, 2]])), None);
     }
+
+    #[test]
+    fn bits_go_over_to_the_next_part() {
+        assert_eq!(shifted(&[0x8000_0000, 1], 31), [3]);
+        assert_eq!((shifted(&[7, 5, 6], 32), shifted(&[7, 5, 6], 34), shifted(&[7], 64)), (vec![5, 6], vec![0x8000_0001, 1], vec![]));
+    }
 }

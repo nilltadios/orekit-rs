@@ -170,3 +170,16 @@ impl Engine {
 
     pub(crate) fn flow(&self, date: Epoch) -> f64 { self.thrust.flow(date) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_move_with_their_detector() {
+        let burn = |t: f64| Driven::new(Epoch::J2000.shifted(t), Epoch::J2000.shifted(t + 60.0));
+        let mut e = Engine::new(Trigger::Dates(burn(0.0)), Thrust::basic(1.0, 300.0, Vector3::PLUS_I, Cost::Norm), None).unwrap();
+        e.move_to(burn(100.0));
+        assert_eq!((e.driven().unwrap().dates(), e.dates()), (burn(100.0).dates(), Some(burn(100.0).dates())));
+    }
+}

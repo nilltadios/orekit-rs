@@ -64,6 +64,7 @@ mod tests {
         let end = |z: f64| End::new(Epoch::J2000, (Vector3::new(0.0, 0.0, z), Vector3::ZERO));
         let (ends, still) = ([end(1.0), end(0.0)], [Vector3::PLUS_I, -Vector3::PLUS_J]);
         let w = WindUp::new(Dipoles::STATION, Dipoles::STATION);
+        assert_eq!(w.angle().to_bits(), 0);
         let at = |angle: f64| { let (s, c) = angle.sin_cos(); w.cycles(&ends, [still, [Vector3::new(c, s, 0.0), Vector3::new(-s, c, 0.0)]]) };
         let first = at(0.0);
         for i in 1..=30 { at(0.5 * i as f64); }
