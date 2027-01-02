@@ -9530,6 +9530,13 @@ try SeveralEstimation src/estimation/several.rs "row[first + j] = c[i][j]" "row[
 try SeveralEstimation src/math/matrix.rs "any(|d| d.abs() <= threshold) { return false; }" "any(|d| !(d.abs() > threshold)) { return false; }"
 try Estimation src/estimation/unscented.rs "add(&mut difference, &numbers.noise);" "for (i, row) in difference.iter_mut().enumerate() { row[i] += 1.0; }"
 try Estimation src/estimation/unscented.rs "let mut told = None;" "let mut told = self.last.take();"
+# files without a model of the magnetic field, and records that end long before they begin
+CASES="1 1211 seed=103"
+try DataSet src/magnetic.rs 'if models.is_empty() { how.at_line(1, "no model at all").ok()?; }' "if models.is_empty() { return None; }"
+CASES="1 1211 seed=103"
+try DataSet src/context/magnetic.rs "found.is_none() })" "false })"
+CASES="1 3000014"
+try DataSet src/bodies/files.rs "(dates[0] <= dates[1]).then_some(dates)" "Some(dates)"
 # a corrected orbit that cannot be measured any more
 try Estimation src/measurements/partials.rs "satellite.reaches(dates[1])?;" ""
 try Estimation src/measurements.rs " && self.position.dot(self.velocity).is_finite() {" " {"

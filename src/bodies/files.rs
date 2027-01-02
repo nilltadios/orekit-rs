@@ -153,6 +153,12 @@ type Span = [Epoch; 2];
 
 fn around(date: Epoch) -> Span { [-AROUND, AROUND].map(|t| date.shifted(t)) }
 
+/// The dates around which Orekit takes a record: none if it is damaged and ends long before it starts.
+fn dates_for([from, to]: [Epoch; 2]) -> Option<Span> {
+    let dates = [from.shifted(1.0 - AROUND), to.shifted(AROUND - 1.0)];
+    (dates[0] <= dates[1]).then_some(dates)
+}
+
 impl OneFile {
     /// Whether a piece with this start is in a record. Days of TCB are a little shorter.
     fn holds(&self, record: &[Epoch; 2], start: Epoch) -> bool { (-1.0..self.days * JULIAN_DAY - 1.0).contains(&start.since(record[0])) }
@@ -164,6 +170,12 @@ impl OneFile {
     fn pieces_of(&self, body: usize, kept: &[bool]) -> Vec<usize> {
         let (starts, records) = (&self.tracks[body].starts, || self.records.iter().zip(kept).filter(|r| *r.1));
         (0..starts.len()).filter(|&p| records().any(|(r, _)| self.holds(r, starts[p].0))).collect()
+    }
+
+    /// Leaves only the pieces in the records that are kept.
+    fn keep(&mut self, body: usize, kept: &[bool]) {
+        let pieces = self.pieces_of(body, kept);
+        if pieces.len() < self.tracks[body].starts.len() { self.tracks[body] = self.tracks[body].only(&pieces); }
     }
 
     /// Whether Orekit reads the records of the file for what is between two dates.
@@ -298,7 +310,12 @@ impl Files {
         // an archive that ends too early behind its first ephemeris file is an error before this, since Orekit looks for the constants first
         if self.read.iter().all(|f| f.fault.is_none()) {
             let first = self.read.iter().map(|f| f.at.place).min();
-            return self.read.retain(|f| Some(f.at.place) == first);
+            self.read.retain(|f| Some(f.at.place) == first);
+            for file in &mut self.read {
+                let kept: Vec<bool> = file.records.iter().map(|&r| dates_for(r).is_some()).collect();
+                if kept.contains(&false) { for body in 0..11 { file.keep(body, &kept); } }
+            }
+            return;
         }
         let ends = self.read.iter().filter(|f| f.fault.is_some()).flat_map(|f| f.dates.iter().chain(f.records.iter().flatten()).copied());
         let ends: Vec<Epoch> = ends.collect();
@@ -307,10 +324,8 @@ impl Files {
             let mut changes: Vec<Epoch> = ends.iter().copied().chain(self.read.iter().flat_map(|f| f.tracks[body].starts.iter().map(|s| s.0))).flat_map(|d| [d.shifted(-AROUND), d.shifted(AROUND)]).collect();
             changes.sort();
             let file = &self.read[i];
-            let reached = |k: usize, [from, to]: [Epoch; 2]| {
-                let (first, last) = (from.shifted(1.0 - AROUND), to.shifted(AROUND - 1.0));
-                // damaged records may end long before they start
-                if last < first { return false; }
+            let reached = |k: usize, record: [Epoch; 2]| {
+                let Some([first, last]) = dates_for(record) else { return false };
                 let between = &changes[changes.partition_point(|&d| d < first)..changes.partition_point(|&d| d <= last)];
                 let dates = [first, last].into_iter().chain(between.iter().flat_map(|&d| [d.shifted(-1.0), d.shifted(1.0)]).filter(|&d| first <= d && d <= last));
                 dates.into_iter().any(|date| file.reads(around(date)[1]) > k && self.read_for(body, around(date)).is_some_and(|read| read[i]))
@@ -319,10 +334,7 @@ impl Files {
         })).collect();
         for body in 0..11 { while self.goes_on(body, &mut kept) {} }
         for (file, kept) in self.read.iter_mut().zip(kept) {
-            for (body, kept) in kept.iter().enumerate() {
-                let pieces = file.pieces_of(body, kept);
-                if pieces.len() < file.tracks[body].starts.len() { file.tracks[body] = file.tracks[body].only(&pieces); }
-            }
+            for (body, kept) in kept.iter().enumerate() { file.keep(body, kept); }
         }
     }
 

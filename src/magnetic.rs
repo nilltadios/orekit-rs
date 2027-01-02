@@ -120,8 +120,12 @@ impl MagneticModels {
         models.reverse();
         models.sort_by_key(Model::key);
         models.dedup_by_key(|m| m.key());
-        (!models.is_empty()).then_some(Self { models })
+        if models.is_empty() { how.at_line(1, "no model at all").ok()?; }
+        Some(Self { models })
     }
+
+    /// Whether the file had no model, which only Orekit accepts.
+    pub(crate) fn is_empty(&self) -> bool { self.models.is_empty() }
 
     /// The field in some year (with decimals), from the last model before it and its changes, or between two models.
     /// None if the models do not cover it.

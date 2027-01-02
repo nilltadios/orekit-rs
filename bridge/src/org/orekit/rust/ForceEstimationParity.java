@@ -243,6 +243,7 @@ public final class ForceEstimationParity {
             Spread spread = r.nextBoolean() ? new Spread(0, 0, r.nextInt(2)) : new Spread(uniform(r, 0.1, 1), 2, 0);
 
             double[][][] want = new double[WAYS.length][][], got = new double[WAYS.length][][];
+            boolean[] nothing = new boolean[3];
             for (int way = 0; way < 3; way++) {
                 // forces that no estimator has touched
                 World fresh = World.draw(drawn, series, around, light, air, burn, edge);
@@ -256,9 +257,9 @@ public final class ForceEstimationParity {
                 else {
                     Smoothed s = EstimationParity.orekitFilter(builder, measurements, way == 1 ? n : 8, covariance, EstimationParity.provider(covariance, added, null, 0), way == 1 ? null : spread);
                     want[way] = s.after();
-                    // where the last state is not a number, nothing that was smoothed is one; Rust then says that the filter failed
-                    boolean nothing = s.smoothed() != null && Double.isNaN(s.after()[s.after().length - 1][0]) && Arrays.stream(s.smoothed()).allMatch(x -> Double.isNaN(x[0]));
-                    want[way + 2] = nothing ? null : s.smoothed();
+                    want[way + 2] = s.smoothed();
+                    // where the last state is not a number, nothing that was smoothed is one
+                    nothing[way] = s.smoothed() != null && Double.isNaN(s.after()[s.after().length - 1][0]) && Arrays.stream(s.smoothed()).allMatch(x -> Double.isNaN(x[0]));
                 }
             }
             var settings = new RustPropagation.Settings(null, planets, Set.of(), false, ForceParity.rustWeather, 0, field.getMu(), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING,
@@ -272,6 +273,8 @@ public final class ForceEstimationParity {
                 Smoothed s = RustEstimation.smooth(ctx, settings, job, model, way == 1 ? seen : seen.subList(0, 8), way == 1 ? null : spread, covariance, added);
                 got[way] = s.after();
                 got[way + 2] = s.smoothed();
+                // Rust may also say that the filter failed, and then gives zeros
+                if (nothing[way] && Arrays.stream(got[way + 2]).flatMapToDouble(Arrays::stream).allMatch(x -> x == 0)) want[way + 2] = null;
             } catch (IllegalArgumentException e) { refuse(e, way, i, want, got, refused); }
             synchronized (bad) {
                 parameters[0] += chosen.size();

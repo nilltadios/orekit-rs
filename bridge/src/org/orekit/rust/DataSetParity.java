@@ -305,7 +305,7 @@ public final class DataSetParity {
     /** How many days after a date to ask before: a few near it, and those at which Orekit just reads a record of a file, or no longer. */
     static double[] before(Set1 set, double day) {
         DoubleStream near = IntStream.rangeClosed(0, 22).mapToDouble(k -> k == 0 ? 0 : k < 3 ? 40 * (3 - 2 * k) : 10 * ((k - 1) / 2) * (1 - 2 * (k % 2)));
-        DoubleStream edges = DoubleStream.concat(set.spans.stream().flatMapToDouble(DoubleStream::of), set.records.stream().flatMap(List::stream).flatMapToDouble(DoubleStream::of)).distinct().flatMap(t -> DoubleStream.of(-52, -48, 48, 52).map(k -> t + k - day)).filter(t -> Math.abs(t) < 110);
+        DoubleStream edges = DoubleStream.concat(set.spans.stream().flatMapToDouble(DoubleStream::of), set.records.stream().flatMap(List::stream).flatMapToDouble(DoubleStream::of)).distinct().flatMap(t -> DoubleStream.of(-52, -49.5, -48, 48, 49.5, 52).map(k -> t + k - day)).filter(t -> Math.abs(t) < 110);
         return DoubleStream.concat(near, edges).distinct().toArray();
     }
 
@@ -1059,6 +1059,16 @@ public final class DataSetParity {
                     files.put("one/sub.dir/unxp0000.405.gz", cutZipped(file, 3));
                     files.put("one/unxp0000.405.gz", cutZipped(dated(good, start - 500, start + end - 100 + r.nextInt(64 - end)), 0));
                     to = start + 20;
+                    if ((i - HAND) % 8 == 6) {
+                        // nothing is cut off, and the last record ends before it begins, mostly so long before that Orekit never takes it
+                        files.clear();
+                        files.put("one/tai-utc.dat", GOOD.get(Kind.LEAPS).getFirst().content);
+                        file = good.clone();
+                        ByteBuffer.wrap(file).putDouble(5 * size + 8, r.nextBoolean() ? 0 : start + 96 - r.nextInt(1, 200));
+                        files.put("one/unxp0000.405", file);
+                        from = start + 60;
+                        to = start + 128;
+                    }
                 }
                 default -> {
                     // Orekit does not come to the damage if a record before it is too late already, so that the file counts as loaded

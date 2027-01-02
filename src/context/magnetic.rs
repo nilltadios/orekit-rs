@@ -32,7 +32,7 @@ impl MagneticFields {
         source.read(|data, how| data.each(|name| named[which](name), how, |file, how| {
             let read = MagneticModels::read(&file.text(), how).ok_or_else(|| "not a file with models of the magnetic field".into());
             Stop::of(read, how, file.damage.as_deref())
-        }, |_, models| { found = Some(models); false }).map_err(Stop::why))?;
+        }, |_, models| { if !models.is_empty() { found = Some(models); } found.is_none() }).map_err(Stop::why))?;
         found.ok_or_else(|| "there is no file with models of the magnetic field".into())
     }
 }
