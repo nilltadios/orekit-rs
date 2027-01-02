@@ -291,8 +291,11 @@ impl<'a> Reader<'a> {
             State::Header => self.header(&Row::new(raw), how)?,
             State::Types => { let row = Row::new(raw); if label(&row, self.label(), how)? != "SYS / # / OBS TYPES" { return None; } self.types(&row, how)? }
             State::Data => self.data(&Row::new(raw), how)?,
-            State::More(n) if n > 4 => return how.fail_unchecked("a clock with more than six values"),
-            State::More(n) => self.values(&Row::new(raw).plain, if self.newest() { 3 } else { 0 }, n, 4)?,
+            State::More(n) => {
+                let next = self.values(&Row::new(raw).plain, if self.newest() { 3 } else { 0 }, n, 4)?;
+                if n > 4 { return how.fail_unchecked("a clock with more than six values"); }
+                next
+            }
         };
         Some(())
     }

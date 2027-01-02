@@ -10137,6 +10137,8 @@ CASES= one 961 FreeForce src/forces/light.rs "if both.earth.value().is_nan() { r
 CASES= one 3578 FreeForce src/forces/mod.rs "=> !s.p.x.is_nan() && law.has_no_axes(s.turned(law, ground.spin.rotation))," "=> false,"
 CASES= try FreePartials src/propagation/free.rs "if motion.gave_up(&Err::<(), _>(late.clone())) { motion.why() } else { late }" "late"
 CASES= one 732 FlightMatrices src/analytical/flight.rs "self.unplaced = if orbit.position.x.is_nan() { orbit.converges().err() } else { None };" ""
+CASES= try AttitudeFrames src/attitude/free.rs "if period.is_nan() {" "if false {"
+CASES= try AttitudeFrames src/frames/tree/moving.rs ".err().or_else(|| self.orbit.position_after(dt).err())" ".err()"
 CASES= try AttitudeFlights src/attitude/guidance.rs "[\"Duration::Asked\".into()]" "[\"Asked\".into()]"
 CASES= try AttitudeFlights src/attitude/guidance.rs "if duration > 0.0 && duration.is_finite()" "if duration.is_finite()"
 CASES= try AttitudeFlights src/attitude/guidance.rs "course.passing(-d)?;" "course.passing(-d).map_err(|_| Error::refused(\"no place\"))?;"
