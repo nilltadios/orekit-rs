@@ -351,5 +351,7 @@ mod tests {
     #[test]
     fn units_after_blanks_and_tabs() {
         assert_eq!(["1.5 \t [km]", "1.5[km]", "1.5 [a b]"].map(split_unit), [("1.5", Some("km")), ("1.5[km]", None), ("1.5 [a b]", None)]);
+        // no other blanks count
+        assert_eq!(split_unit("1.5\u{3000} [km]"), ("1.5\u{3000}", Some("km")));
     }
 }

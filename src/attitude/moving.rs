@@ -343,6 +343,16 @@ fn earth_quaternion(earth: Spin) -> [Second; 4] {
 mod tests {
     use super::*;
 
+    /// No axes along one line or from nothing, and no direction to where one is.
+    #[test]
+    fn directions_without_a_length() {
+        let (x, zero, none) = (Vector3::new(7e6, 1e5, 2e5), Vector3::ZERO, Vector3::new(f64::NAN, f64::NAN, f64::NAN));
+        assert_eq!([span([x, Vector3::PLUS_J]), span([x, x]), span([zero, none]), span([zero, x])], [true, false, false, false]);
+        let (earth, turn) = (EARTH, Rotation::IDENTITY);
+        assert!(Direction::Sun.now(x, zero, x, &earth, turn).is_none() && Direction::Velocity.now(x, zero, x, &earth, turn).is_none());
+        assert!(Direction::Earth.now(x, zero, x, &earth, turn).is_some());
+    }
+
     const EARTH: Ellipsoid = Ellipsoid { radius: 6_378_137.0, flattening: 1.0 / 298.257 };
 
     /// A circular orbit, and the Earth-fixed frame, some seconds later.

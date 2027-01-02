@@ -268,6 +268,14 @@ pub(crate) fn from_axes_with<T: Number>([x, y, z]: [[T; 3]; 3], root: impl Fn(T)
 mod tests {
     use super::*;
 
+    /// Nor are they defined without a place or a velocity, even if the other is no number.
+    #[test]
+    fn axes_without_a_length() {
+        let (p, zero, none) = (Vector3::new(7e6, 1e5, 2e5), Vector3::ZERO, Vector3::new(f64::NAN, f64::NAN, f64::NAN));
+        let defined = |p, v| Lof { axes: Axes::Qsw, inertial: false }.is_defined(p, v);
+        assert_eq!([defined(p, Vector3::new(1.0, 7e3, 0.0)), defined(zero, none), defined(p, p), defined(p, zero)], [true, false, false, false]);
+    }
+
     /// East is undefined above the poles only, not for all places without a part along y.
     #[test]
     fn east_of_a_place_without_y() {

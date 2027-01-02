@@ -199,3 +199,12 @@ impl NavigationFile {
         r
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The units of the rates of the pole, as Orekit has them: `tools/unit-values.sh`.
+    #[test]
+    fn units_of_the_pole() { assert_eq!(POLE.map(f64::to_bits), [0, 0x3ed455a5b2ff8f9d, 0x3dced928e20931da, 0x3cc7662451f27e90]); }
+}

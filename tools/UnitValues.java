@@ -58,6 +58,7 @@ public class UnitValues {
         Gradient far = Gradient.variable(2, 0, 1.0).hypot(Gradient.variable(2, 1, 0x1.0p-27));
         print("hypotenuse", far.getValue(), far.getGradient()[0], far.getGradient()[1]);
         for (int n : new int[] { -730123, -730122, -730121, -730120 }) System.out.println(n + " " + new org.orekit.time.DateComponents(n));
+        print("units of the pole", 0.0, org.orekit.utils.units.Unit.ARC_SECOND.toSI(1.0), org.orekit.files.rinex.navigation.RinexNavigationParser.AS_PER_DAY.toSI(1.0), org.orekit.files.rinex.navigation.RinexNavigationParser.AS_PER_DAY2.toSI(1.0));
         double below = 1.0 - 0x1.0p-53;
         print("pow", FastMath.pow(below, 0x1.0p62), FastMath.pow(below, -0x1.0p62), FastMath.pow(below, 0x1.0p63));
         for (int k = 1; k <= 4; k++) {

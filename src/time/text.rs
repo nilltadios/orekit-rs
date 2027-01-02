@@ -137,6 +137,13 @@ impl Interval {
 mod tests {
     use super::*;
 
+    /// Before 1970 Orekit only takes whole days.
+    #[test]
+    fn days_before_1970() {
+        let [earlier, first, second] = [-86400, 0, -1].map(|s| Epoch::from_unix(TimeOffset::new(s, 0), Scale::Tai));
+        assert_eq!((first.unwrap().since(earlier.unwrap()), second.is_none()), (86400.0, true));
+    }
+
     #[test]
     fn texts() {
         let t = DateTime::new(2003, 12, 31, 23, 59, 59.96).unwrap();
