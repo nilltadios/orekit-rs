@@ -128,6 +128,23 @@ def seek(data, seeds, names):
         note(shown)
     print(len(shown), "shown,", len(left), "left")
 
+def reaching(numbers):
+    """The comparisons whose tapes reach each of these errors, first those that reach the fewest of them, which are made for that part."""
+    path, tapes = "target/small-errors/reaching.json", sorted(f[:-8] for f in os.listdir("tests/tapes") if f.endswith(".tape.gz"))
+    done = json.load(open(path)) if os.path.exists(path) else {}
+    def one(job):
+        (binary, _, some), tape = job
+        status, _, out = S.play(os.path.abspath(binary), tape, "reach", 1200)
+        return tape, [int(n) for l in re.findall(rb"REACHED ?(.*)", out) for n in l.split()]
+    jobs = [(p, tape) for p in built() for tape in tapes if p[1] + tape not in done and any(n in p[2] for n in numbers)]
+    with ThreadPoolExecutor(int(os.environ.get("WORKERS", 3))) as pool:
+        for (p, tape), (_, reached) in zip(jobs, pool.map(one, jobs)): done[p[1] + tape] = reached; json.dump(done, open(path, "w"))
+    some = collections.defaultdict(set)
+    for p in built():
+        for tape in tapes:
+            for n in done.get(p[1] + tape, ()): some[tape.split("Parity")[0]].add(n)
+    return {n: [c for c, _ in sorted(((c, len(s)) for c, s in some.items() if n in s), key=lambda x: x[1])] for n in numbers}
+
 def java(numbers):
     """Each run alone in its own process with the library that has all errors, one switched on."""
     all_, found, shown, known = S.errors(), S.results(), notes(), cases()
@@ -135,7 +152,7 @@ def java(numbers):
     path = "target/small-errors/java.json"
     done = json.load(open(path)) if os.path.exists(path) else {}
     wanted = [n for n in (numbers or sorted(library)) if S.sign(all_[n]) not in shown and S.sign(all_[n]) not in done and found[S.sign(all_[n])][0] in MISSED]
-    usual = {}
+    usual, where = {}, reaching([n for n in wanted if all_[n][0] == "New"])
     def run(c, arguments, options, number, limit, file):
         env = dict(os.environ, OREKIT_RS_LOCKED="1", OREKIT_RS_FILE=os.path.abspath(file), OREKIT_RS_PROFILE="quick", JAVA_OPTS=(options or "-Xmx2g") + " -Dspeed=false", JAVA_LIMIT=str(int(limit)), CHANGED=str(number))
         p = subprocess.Popen(["tools/java.sh", c + "Parity", *arguments], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
@@ -145,15 +162,25 @@ def java(numbers):
             if re.match("FAIL.", l): p.kill(); p.wait(); return "java", l.strip()[:200]
         p.wait()
         return {0: "both", 137: "endless", 134: "crash"}.get(p.returncode, "java" if re.search("DIFFER$|FAILED$", last) else "crash"), last[:200]
-    def one(n):
-        e = all_[n]; arguments, options = known.get(S.sign(e), ([], ""))
-        key = (e[0], *arguments, options, library[n])
+    def with_(c, arguments, options, n):
+        key = (c, *arguments, options, library[n])
         start = time.time()
         if key not in usual:
-            usual[key] = (*run(e[0], arguments, options, 4294967295, 3000, library[n]), time.time() - start)
+            usual[key] = (*run(c, arguments, options, 4294967295, 1500, library[n]), time.time() - start)
         status, line, seconds = usual[key]
-        if status != "both": return n, "unusable", f"fails without an error: {line}"
-        return n, *run(e[0], arguments, options, n, max(300, 5 * seconds), library[n])
+        if status != "both": return "unusable", f"fails without an error: {line}"
+        return run(c, arguments, options, n, max(300, 5 * seconds), library[n])
+    def one(n):
+        e = all_[n]
+        if e[0] != "New": return n, *with_(e[0], *known.get(S.sign(e), ([], "")), n)
+        # which comparison would notice a new error is not known: those whose recorded answers reach it, as many as TRY says
+        tried = []
+        for c in where.get(n, [])[:int(os.environ.get("TRY", 4))]:
+            status, line = with_(c, [], "", n)
+            if status == "java": return n, status, f"{c}Parity: {line}"
+            tried.append((status, c, line))
+        good = [c for status, c, _ in tried if status == "both"]
+        return n, *(("both", " ".join(good)) if good else (tried[0][0], " ".join(f"{c}: {line}" for _, c, line in tried)[:300]) if tried else ("unreached", ""))
     with ThreadPoolExecutor(int(os.environ.get("WORKERS", 3))) as pool:
         for n, result, line in pool.map(one, wanted):
             done[S.sign(all_[n])] = [result, line]; json.dump(done, open(path, "w"), indent=0)
