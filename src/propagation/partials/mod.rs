@@ -229,17 +229,20 @@ impl Motion<'_, '_> {
         if !((w.varying(k, date, &at, a, &known).v - g).abs() < SAME) { return None; }
         let (threshold, [x, y, z, u, v, w, time]) = (w.threshold(k), w.varying(k, date, &at, a, &varying).d);
         let (gradient, rate) = ([x, y, z, u, v, w], if forward { time } else { -time });
-        if !self.blind && gradient.iter().any(|d| !(d * (1.0 / rate)).is_finite()) { (self.underivable, self.left_range) = (true, true); }
+        if !self.blind && gradient.iter().any(|d| !(d * (1.0 / rate)).is_finite()) && !self.is_orbitless() { (self.underivable, self.left_range) = (true, true); }
         Some(Crossing { threshold, gradient, rate })
+    }
+
+    /// Ends the propagation at such an edge if there is a central attraction without an orbit, for which Orekit asks there.
+    fn is_orbitless(&mut self) -> bool {
+        let asks = self.free.is_some_and(|f| f.central.is_some());
+        if asks { self.leaves(Orekit::UndefinedOrbit.into()); }
+        asks
     }
 
     /// When a propagation goes on after such an edge, since Orekit goes on from the date, and [`Self::jump`] there.
     fn corrected(&mut self, crossing: &Crossing, t: f64, state: &State) -> (f64, ([f64; 4], [f64; 6])) {
-        // with a central attraction Orekit asks for an orbit, which such a motion does not have
-        if self.free.is_some_and(|f| f.central.is_some()) {
-            self.underivable = false;
-            self.leaves(Orekit::UndefinedOrbit.into());
-        }
+        self.is_orbitless();
         let date = self.start.shifted(t);
         (date.since(self.start), self.jump(crossing, date, state).unwrap_or(([0.0; 4], [0.0; 6])))
     }

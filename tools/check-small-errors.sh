@@ -8969,7 +8969,7 @@ try FreePartials $m "Some(Gradient { v: self.round_edge(k, p, Triple::from(seen.
 # a central attraction without an orbit, where Orekit has no derivatives at such edges
 CASES="1600 0 engine-by-events,engine-between-events"
 m=src/propagation/partials/mod.rs
-try FreePartials $m "            self.leaves(Orekit::UndefinedOrbit.into());" ""
+try FreePartials $m "if asks { self.leaves(Orekit::UndefinedOrbit.into()); }" ""
 # this shows only in few cases
 CASES="333 engines"
 try ForcePartials $m "{ w.stand(k); }" "{ let _ = (w, k); }"
@@ -10137,6 +10137,8 @@ CASES= one 3578 FreeForce src/forces/mod.rs "=> !s.p.x.is_nan() && law.has_no_ax
 try FreePartials src/propagation/free.rs "if motion.gave_up(&Err::<(), _>(Failure::NoDerivatives)) { return motion.why(); }" ""
 try FreePartials src/propagation/faults.rs "force.dark_varied(&Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY, seen: self.seen.as_ref() }, earth)" "None"
 CASES= one 732 FlightMatrices src/analytical/flight.rs "self.unplaced = if orbit.position.x.is_nan() { orbit.converges().err() } else { None };" ""
+CASES= one 1223 FreePartials src/propagation/partials/mod.rs "&& !self.is_orbitless() { (self.underivable" "{ (self.underivable"
+CASES=500 try DamagedFiles src/gnss/rinex.rs "Err(why) => { self.open.get_or_insert(why); }" "Err(why) => return self.how.fail(why),"
 CASES= try Almanac src/dsst/osculating.rs "if all[1].is_nan() || all[2].is_nan() { return Err(smooth::no_argument(Origin::Longitude)); }" ""
 CASES= try AttitudeFlights src/propagation/mod.rs "if !known && let Ok(y) = self.variables" "if false && let Ok(y) = self.variables"
 CASES= try AttitudeFlights src/propagation/mod.rs "if let Some(Some(Err(why))) = lost { self.reason.get_or_insert(why); }" ""

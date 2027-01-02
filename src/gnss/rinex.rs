@@ -32,12 +32,14 @@ impl NavigationFile {
 
     /// The same, strictly or like Orekit, see [`crate::reading`].
     pub fn read(text: &str, utc: &Utc, rollover: Option<i32>, how: &mut Reading) -> Result<Self, Error> {
-        let mut reader = Reader { how, utc, rollover, version: 0.0, file: Self::default(), system: None, klobuchar: [None; 2], number: 0, state: State::Version };
+        let mut reader = Reader { how, utc, rollover, version: 0.0, file: Self::default(), system: None, klobuchar: [None; 2], number: 0, state: State::Version, open: None };
         for line in Lines(text) {
             reader.number += 1;
             if reader.line(line).is_none() { return Err(reader.how.error(reader.number as usize, line)); }
         }
-        reader.finish()
+        let open = reader.open.take();
+        let file = reader.finish()?;
+        open.map_or(Ok(file), Err)
     }
 
     fn add_glonass(&mut self, m: StateMessage, d: GlonassDetails) { self.messages.glonass.push(m); self.glonass.push(d); }
@@ -59,6 +61,8 @@ struct Reader<'a> {
     /// Of the line.
     number: u32,
     state: State,
+    /// An orbit that is not closed is only refused at the end, since Orekit reads on.
+    open: Option<Error>,
 }
 
 const EMPTY: &str = "an empty line where a message should begin";
@@ -444,7 +448,11 @@ impl Reader<'_> {
             Record::Notice => return self.notice(row, n as usize),
             Record::Kepler(mut b, mut d) => {
                 let done = self.kepler(&mut b, &mut d, f, n)?;
-                if done { b.elements = self.how.part(limited_elements(b.elements))?; self.file.messages.broadcasts.push(b); self.file.details.push(d); }
+                if done {
+                    match limited_elements(b.elements) { Ok(elements) => b.elements = elements, Err(why) => { self.open.get_or_insert(why); } }
+                    self.file.messages.broadcasts.push(b);
+                    self.file.details.push(d);
+                }
                 (Record::Kepler(b, d), done)
             }
             Record::Glonass(mut m, mut d) => {
