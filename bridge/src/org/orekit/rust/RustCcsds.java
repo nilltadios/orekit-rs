@@ -65,7 +65,7 @@ public final class RustCcsds implements AutoCloseable {
     }
 
     private static final MethodHandle NEW = Native.bind("orekit_rs_ccsds_new",
-        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_ccsds_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle TEXT = Native.bind("orekit_rs_ccsds_text", FunctionDescriptor.of(ADDRESS, ADDRESS));
     private static final MethodHandle WRITE = Native.bind("orekit_rs_ccsds_write", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, ADDRESS));
@@ -115,14 +115,15 @@ public final class RustCcsds implements AutoCloseable {
 
     /** The same, read as {@code how} says; strictly if it is {@code null}. */
     public RustCcsds(RustContext context, Kind kind, byte[] file, double mu, double mass, AbsoluteDate mission, RustReading how) throws IOException {
-        this(context, kind, file, mu, mass, mission, how, ParsedUnitsBehavior.CONVERT_COMPATIBLE, "");
+        this(context, kind, file, mu, mass, mission, how, ParsedUnitsBehavior.CONVERT_COMPATIBLE, "", null);
     }
 
     /**
      * The same with units as said, and with changes to the message.
      * @param changes a line for each key that is not read as it is: the key, alone if it is left out, or with the key that is read instead and maybe a value, between tabs
+     * @param gm gravitational parameters (m³/s²) of the bodies in the order of {@code bodies::Center}, for messages that give none if {@code mu} is NaN too, or null
      */
-    public RustCcsds(RustContext context, Kind kind, byte[] file, double mu, double mass, AbsoluteDate mission, RustReading how, ParsedUnitsBehavior units, String changes)
+    public RustCcsds(RustContext context, Kind kind, byte[] file, double mu, double mass, AbsoluteDate mission, RustReading how, ParsedUnitsBehavior units, String changes, double[] gm)
         throws IOException {
         this.context = context;
         this.mission = mission;
@@ -131,7 +132,8 @@ public final class RustCcsds implements AutoCloseable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
             byte[] lines = changes.getBytes(StandardCharsets.UTF_8);
-            handle = (MemorySegment) NEW.invokeExact(context.handle, kind.ordinal(), mu, mass, date(arena, mission), arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
+            MemorySegment known = gm == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, gm);
+            handle = (MemorySegment) NEW.invokeExact(context.handle, kind.ordinal(), mu, mass, date(arena, mission), known, arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
                 units.ordinal(), arena.allocateFrom(JAVA_BYTE, lines), (long) lines.length, message, message.byteSize(), length, RustReading.handle(how));
             if (handle.address() == 0) error = new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
         } catch (Throwable t) { throw new IllegalStateException(t); }
@@ -200,7 +202,13 @@ public final class RustCcsds implements AutoCloseable {
     }
 
     /** Lines of keys and values, or XML, where numbers may have the names of their units. */
-    public enum Style { TEXT, XML, XML_WITH_UNITS }
+    public enum Style {
+        TEXT, XML, XML_WITH_UNITS, TEXT_WITH_UNITS;
+
+        /** Where units begin in a text that has them, otherwise whether there are any. */
+        public int column() { return this == TEXT_WITH_UNITS ? 45 : this == XML_WITH_UNITS ? 1 : 0; }
+        public boolean isText() { return this == TEXT || this == TEXT_WITH_UNITS; }
+    }
 
     /**
      * The message with the same bytes as Orekit writes.
@@ -277,7 +285,7 @@ public final class RustCcsds implements AutoCloseable {
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
-    /** The name of the satellite of an OCM. */
+    /** The name of the satellite of an OCM or ACM. */
     public String satellite() {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(10_000);

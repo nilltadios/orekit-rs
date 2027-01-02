@@ -1,5 +1,6 @@
 //! The adjoint equations at one date for any numbers with derivatives, in any frame of a tree (`FieldCartesianAdjointDerivativesProvider`).
 use super::jet::Jet;
+use super::own::Own;
 use super::Cost;
 use crate::coordinates::{FieldTurn, Triple};
 use crate::frames::{FieldStaticTransform, FieldTransform, FieldTree, Frame};
@@ -17,6 +18,7 @@ pub enum FieldTerm<'a, T: Scalar> {
     Third { body: &'a dyn Whereabouts<T>, gm: f64 },
     J2 { axes: Frame, gm: f64, radius: f64, j2: f64 },
     Inertial(Frame),
+    Own(&'a dyn Own<T>),
 }
 
 /// Terms are added in the order given.
@@ -131,6 +133,7 @@ impl<T: Scalar> FieldEquations<'_, T> {
                 let pull = |i: usize| -(x.d[i] * lx + y.d[i] * ly + z.d[i] * lz);
                 (inertial(&change, p, v), (Triple(from_fn(pull)), Triple(from_fn(|i| pull(i + 3)))))
             }
+            FieldTerm::Own(force) => { let [by_position, by_velocity] = force.rates(date, [p, v], along); (force.acceleration(date, [p, v]), (by_position, by_velocity)) }
         })
     }
 }

@@ -34,7 +34,7 @@ impl Walker {
     /// The orbit in another slot at the same date, with its position and velocity; `None` where Orekit finds none. Orekit does not
     /// compute that of the first of the slots built around a reference, which is the reference itself.
     pub fn orbit<E: Elements>(&self, known: Slot, orbit: &E, mu: f64, slot: Slot) -> Option<(E, State)> {
-        let shifted = orbit.shifted(mu, self.delay(known, slot, orbit.elements()[0], mu));
+        let shifted = orbit.shifted_by_number(mu, self.delay(known, slot, orbit.elements()[0], mu));
         let [p, v] = self.turned(known, slot, shifted.position_velocity(mu));
         E::converted(p, v, mu)
     }

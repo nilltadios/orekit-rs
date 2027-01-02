@@ -34,7 +34,7 @@ fn with_scales<R>(ctx: &Context, c: &Clocks, ids: [i64; 2], f: impl FnOnce([Scal
 
 /// How many dates, other numbers and plain integers [`orekit_rs_field_dates`] gives for each item, and how many numbers [`orekit_rs_field_orientation`] gives.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_date_results(what: i32) -> usize { [DATES, NUMBERS, INTEGERS, ORIENTATION][what as usize] }
+pub extern "C" fn orekit_rs_field_date_results(what: i32) -> usize { [DATES, NUMBERS, INTEGERS, ORIENTATION].get(what as usize).copied().unwrap_or(0) }
 
 const DATES: usize = 19;
 const NUMBERS: usize = 18;

@@ -481,11 +481,13 @@ public final class FrameTreeParity {
         MovingFramesParity.compare(tables, "ready-made frames");
     }
 
-    static void compare(Table[] tables, RustFrameTree tree, Pair from, Pair to, List<AbsoluteDate> dates) {
+    static void compare(Table[] tables, RustFrameTree tree, Pair from, Pair to, List<AbsoluteDate> dates) { compare(tables, d -> tree.transforms(d, from.rust, to.rust, dates), from, to, dates); }
+
+    static void compare(Table[] tables, java.util.function.Function<Detail, double[][]> port, Pair from, Pair to, List<AbsoluteDate> dates) {
         for (Detail d : Detail.values()) {
             Table t = tables[d.ordinal()];
             t.dates().addAll(dates);
-            double[][] rust = tree.transforms(d, from.rust, to.rust, dates);
+            double[][] rust = port.apply(d);
             for (int i = 0; i < rust.length; i++) { AbsoluteDate date = dates.get(i); t.orekit().add(tried(() -> BodyFramesParity.transform(d, from.orekit, to.orekit, date), rust[i])); }
             Collections.addAll(t.rust(), rust);
         }

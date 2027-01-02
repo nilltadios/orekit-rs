@@ -172,7 +172,6 @@ impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
     }
     fn every_point(&self) -> bool { self.motion.every_point() }
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(orbit(y)) }
-    fn may_refuse(&self) -> bool { self.motion.may_refuse() }
     fn shows_end(&self, wanted: usize) -> bool { self.shown.get(wanted) == Some(&true) }
     fn overdue(&self) -> bool { self.overdue }
 }

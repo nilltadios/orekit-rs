@@ -423,7 +423,7 @@ mod tests {
         use super::Clock;
         use crate::time::{Epoch, FieldEpoch, TimeOffset};
         let at = FieldEpoch::<f64>::from(Epoch::J2000);
-        let step = |forward: bool| (Clock::next(at, forward).date.0 - Epoch::J2000.0);
+        let step = |forward: bool| Clock::next(at, forward).date.0 - Epoch::J2000.0;
         assert_eq!([step(true), step(false)], [TimeOffset { seconds: 0, attos: 111 }, TimeOffset { seconds: -1, attos: 999_999_999_999_999_889 }]);
     }
 }

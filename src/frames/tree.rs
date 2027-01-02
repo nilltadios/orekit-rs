@@ -16,6 +16,7 @@
 //! another order rounds differently. For the same reason the three kinds of changes, [`StaticTransform`], [`Transform`] and
 //! [`FullTransform`], can differ in the last bits of what they share.
 mod bodies;
+mod chain;
 mod change;
 mod field;
 mod field_states;
@@ -47,6 +48,8 @@ pub struct Tree<'a> {
     /// The Earth without corrections, for each edition of the conventions.
     bare: [Earth; 3],
     orphans: Vec<Waiting<'a>>,
+    /// The longest chain of frames that ask each other.
+    longest: u32,
 }
 
 struct Node<'a> {
@@ -56,6 +59,9 @@ struct Node<'a> {
     depth: usize,
     /// Whether the way down to it needs sidereal time.
     sidereal: bool,
+    /// How many frames ask each other for the change to this one, and for that from GCRF.
+    chain: u32,
+    reach: u32,
     way: Way<'a>,
     peer: Option<Box<Peer>>,
 }
@@ -97,6 +103,8 @@ pub enum FrameError {
     Undefined(String),
     /// Name of a frame between whose samples nothing can be interpolated.
     NotInterpolated(String),
+    /// Name of a frame, how many frames ask each other for the change to it at a date with derivatives, and how many may, see [`FieldTree::allow_chains`]. Orekit goes on until its stack is full.
+    LongChain { frame: String, frames: usize, most: usize },
 }
 
 impl fmt::Display for FrameError {
@@ -112,6 +120,7 @@ impl fmt::Display for FrameError {
             Self::NoOrbit => write!(f, "no orbit of this kind through the position and velocity"),
             Self::NoDerivatives(frame) => write!(f, "the change to frame {frame} is not known at dates with derivatives"),
             Self::Undefined(frame) => write!(f, "frame {frame} is not defined at this date"),
+            Self::LongChain { frame, frames, most } => write!(f, "the change to frame {frame} goes through a chain of {frames} frames that ask each other, and no more than {most} are allowed"),
             Self::NotInterpolated(frame) => write!(f, "the change to frame {frame} cannot be interpolated"),
         }
     }
@@ -125,8 +134,8 @@ impl<'a> Tree<'a> {
 
     /// A tree with nothing but GCRF. The leap seconds serve the frames without Earth orientation data.
     pub fn new(utc: &Utc) -> Self {
-        let root = Node { name: "GCRF".into(), inertial: true, parent: None, depth: 0, sidereal: false, way: Way::Fixed(FullTransform::IDENTITY), peer: None };
-        Self { nodes: vec![root], bare: Conventions::ALL.map(|c| Earth { utc: utc.clone(), eop: Eop::uncorrected(c) }), orphans: Vec::new() }
+        let root = Node { name: "GCRF".into(), inertial: true, parent: None, depth: 0, sidereal: false, chain: 0, reach: 0, way: Way::Fixed(FullTransform::IDENTITY), peer: None };
+        Self { nodes: vec![root], bare: Conventions::ALL.map(|c| Earth { utc: utc.clone(), eop: Eop::uncorrected(c) }), orphans: Vec::new(), longest: 0 }
     }
 
     /// The leap seconds that it knows.
@@ -151,7 +160,9 @@ impl<'a> Tree<'a> {
     fn add(&mut self, parent: Frame, way: Way<'a>, name: String, inertial: bool) -> Frame {
         let above = self.node(parent);
         let sidereal = above.sidereal || matches!(way, Way::Earth(_, EarthFrame::Gtod) | Way::Teme);
-        let node = Node { name, inertial, parent: Some(parent), depth: above.depth + 1, sidereal, way, peer: None };
+        let chain = self.chain_of(&way);
+        let node = Node { name, inertial, parent: Some(parent), depth: above.depth + 1, sidereal, chain, reach: chain.max(above.reach), way, peer: None };
+        self.longest = self.longest.max(node.reach);
         self.nodes.push(node);
         Frame(self.nodes.len() as u32 - 1)
     }

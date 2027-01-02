@@ -27,7 +27,7 @@ const RANGE: usize = 2 * CHANGES + 1;
 /// Numbers for each sample (0), results for places (1), turns (2) and orbits (3), choices (4), the most samples (5), numbers and results for places in frames (6, 7),
 /// changes (8) and results (9) for values that hold for some time.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_sample_count(what: i32) -> usize { [SAMPLE, RESULTS[0], RESULTS[1], RESULTS[2], CHOICES, MOST, PLACES, PLACE_RESULTS, CHANGES, SPAN_RESULTS][what as usize] }
+pub extern "C" fn orekit_rs_field_sample_count(what: i32) -> usize { [SAMPLE, RESULTS[0], RESULTS[1], RESULTS[2], CHOICES, MOST, PLACES, PLACE_RESULTS, CHANGES, SPAN_RESULTS].get(what as usize).copied().unwrap_or(0) }
 
 fn epoch([seconds, attos]: [i64; 2]) -> Epoch { Epoch(TimeOffset { seconds, attos }) }
 
@@ -37,7 +37,7 @@ fn stamped<T: Row>(place: Option<StampedPlace<T>>, date: Epoch, r: &mut Results)
 
 /// Interpolates at the last of the dates.
 fn interpolate<T: Row>(what: usize, x: &mut Numbers, dates: &[[i64; 2]], choices: &[i32], threshold: f64, r: &mut Results) {
-    let (last, dates) = dates.split_last().expect("a date");
+    let Some((last, dates)) = dates.split_last() else { return r.unknown() };
     let at = |date: &[i64; 2], shift: T| FieldEpoch::from(epoch(*date)).shifted_by(shift);
     let samples: Vec<(FieldEpoch<T>, [T; SAMPLE - 1])> = dates.iter().map(|date| (at(date, x.next()), x.some())).collect();
     let (date, at) = (epoch(*last), at(last, x.next()));
@@ -177,7 +177,7 @@ fn spans<T: Row, S: Holds<T>>(mut spans: S, x: &mut Numbers, dates: &[[[i64; 2];
     let date = |r: &mut Results, at: Option<&FieldEpoch<T>>| match at { Some(at) => r.put(at.since_epoch(origin)), None => r.nothing::<T>(1) };
     let [count, give_up, range] = [CHANGES, CHANGES + 1, CHANGES + 2].map(|k| changes[k]);
     if count > 0 {
-        let give_up = [GiveUp::Earliest, GiveUp::Latest, GiveUp::Farthest][give_up as usize];
+        let Some(&give_up) = [GiveUp::Earliest, GiveUp::Latest, GiveUp::Farthest].get(give_up as usize) else { return r.unknown() };
         spans.limited(Limits { count: count as usize, range: if range < 0 { f64::INFINITY } else { f64::from(range) }, give_up });
     }
     for (i, (&[from, to], change)) in all.iter().zip(changes).enumerate() {

@@ -126,11 +126,11 @@ pub struct Interval { pub start: Epoch, pub end: Epoch }
 impl Interval {
     pub const ALWAYS: Self = Self { start: Epoch::PAST_INFINITY, end: Epoch::FUTURE_INFINITY };
     /// The dates may be in any order.
-    pub fn new(a: Epoch, b: Epoch) -> Self { if b.chronological() < a.chronological() { Self { start: b, end: a } } else { Self { start: a, end: b } } }
+    pub fn new(a: Epoch, b: Epoch) -> Self { if b < a { Self { start: b, end: a } } else { Self { start: a, end: b } } }
     pub fn duration(&self) -> f64 { self.end.since(self.start) }
-    pub fn contains(&self, date: Epoch) -> bool { self.start.chronological() <= date.chronological() && self.end.chronological() >= date.chronological() }
+    pub fn contains(&self, date: Epoch) -> bool { self.start <= date && self.end >= date }
     pub fn covers(&self, other: &Self) -> bool { self.contains(other.start) && self.contains(other.end) }
-    pub fn meets(&self, other: &Self) -> bool { self.end.chronological() >= other.start.chronological() && self.start.chronological() <= other.end.chronological() }
+    pub fn meets(&self, other: &Self) -> bool { self.end >= other.start && self.start <= other.end }
 }
 
 #[cfg(test)]

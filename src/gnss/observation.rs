@@ -766,7 +766,7 @@ impl<'a> Reader<'a> {
             let factor = date.since(previous) / h.interval;
             if (factor - rint(factor).max(0.0)).abs() > 0.01 { return None; }
         }
-        let (first, last, now) = (h.first?.chronological(), h.last.unwrap_or(Epoch::FUTURE_INFINITY).chronological(), date.chronological());
+        let (first, last, now) = (h.first?, h.last.unwrap_or(Epoch::FUTURE_INFINITY), date);
         if now < first.min(last) || now > first.max(last) { return None; }
         self.previous = Some(date);
         self.epoch.first_row = self.file.satellites.len() as u32;

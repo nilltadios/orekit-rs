@@ -1,5 +1,5 @@
 //! NRLMSISE-00 with derivatives; see the version without.
-use crate::atmosphere::msis::{faded, narrow, wide, Seasons, Settings, AMU, DAY, DEG, FLUX_REF, HOUR, MASS as MASSES, MIN_TEMP, R_GAS, SEC, ZLB, ZMIX, ZN1, ZN2, ZN3};
+use crate::atmosphere::msis::{faded, if_on, narrow, wide, Seasons, Settings, AMU, DAY, DEG, FLUX_REF, HOUR, MASS as MASSES, MIN_TEMP, R_GAS, SEC, ZLB, ZMIX, ZN1, ZN2, ZN3};
 use crate::atmosphere::tables::*;
 use crate::atmosphere::Activity;
 use crate::math::fast::{cos, exp};
@@ -196,8 +196,8 @@ impl<'a, T: Scalar, const USUAL: bool> Model<'a, T, USUAL> {
                     + ap * (cross(11) * daily) * row(1, odd, [133, 134, 135]) * wave(lon, 136, DEG)
                     + ap * cross(12) * row(0, odd, [55, 56, 57]) * wave(sec, 58, SEC))
         };
-        let east = on(10);
-        let all = [t0 * on(1), t1 * on(2), t2 * on(3), t3 * on(4), t4 * on(5), t5 * on(6), t6 * on(7), t7 * on(8), t8 * on(9), t10 * (east * on(11)), t11 * (east * on(12)), t12 * (east * on(13)), t13 * on(14)];
+        let (east, if_on) = (on(10), if_on::<USUAL, T>);
+        let all = [t0 * on(1), t1 * on(2), t2 * on(3), t3 * on(4), t4 * on(5), t5 * on(6), if_on(t6, on(7)), if_on(t7, on(8)), if_on(t8, on(9)), if_on(t10, east * on(11)), if_on(t11, east * on(12)), if_on(t12, east * on(13)), if_on(t13, on(14))];
         (self.magnetic, self.faded) = (ap, faded);
         all.into_iter().fold(T::from(p[30]), |sum, t| sum + t)
     }
@@ -239,10 +239,10 @@ impl<'a, T: Scalar, const USUAL: bool> Model<'a, T, USUAL> {
         let t7 = (l[2][2] * p[5] + l[2][4] * p[41] + t81) * c2 + (l[2][2] * p[8] + l[2][4] * p[42] + t82) * s2;
         let t13 = l[3][3] * p[39] * s3 + l[3][3] * p[40] * c3;
         let t8 = if USUAL || !self.settings.by_history() { (l[0][2] * (p[45] * cross(2)) + p[32]) * self.magnetic } else { (l[0][2] * (p[96] * cross(2)) + p[50]) * self.faded };
-        let (sl, cl) = self.lon;
+        let ((sl, cl), if_on) = (self.lon, if_on::<USUAL, T>);
         let east = |[a, b, c, d, e, f]: [usize; 6]| row(1, [2, 4, 6], [a, b, c]) + l[1][1] * p[d] + l[1][3] * p[e] + l[1][5] * p[f];
         let t10 = (l[0][1] * (p[80] * cross(5) * a + p[85] * cross(6) * b) + (1.0 + p[83] * cross(3) * c + p[87] * cross(4) * d)) * (east([64, 65, 66, 74, 75, 76]) * cl + east([90, 91, 92, 77, 78, 79]) * sl);
-        [t0 * on(1), t1 * on(2), t2 * on(3), t3 * on(4), t4 * on(5), t5 * on(6), t6 * on(7), t7 * on(8), t8 * on(9), t10 * (on(10) * on(11)), t13 * on(14)].into_iter().fold(T::ZERO, |sum, t| sum + t)
+        [t0 * on(1), t1 * on(2), t2 * on(3), t3 * on(4), t4 * on(5), t5 * on(6), if_on(t6, on(7)), if_on(t7, on(8)), if_on(t8, on(9)), if_on(t10, on(10) * on(11)), if_on(t13, on(14))].into_iter().fold(T::ZERO, |sum, t| sum + t)
     }
 
     /// Geopotential height difference.

@@ -69,7 +69,7 @@
 ["src/tides/solid.rs", "std::array::from_fn(|m| if m < n { f(n", "std::array::from_fn(|m| if m <= n { f(n", "Only numbers below the diagonal are read"]
 ["src/tides/waves.rs", "values = [0.0; N];", "values = [1.0; N];", "All numbers are set, or there is no result"]
 ["src/time/offset.rs", "else if self.seconds < 0 { Self::POS_INFINITY", "else if self.seconds <= 0 { Self::POS_INFINITY", "The seconds of the infinite durations are not zero"]
-["src/time/text.rs", "b.chronological() < a.chronological()", "b.chronological() <= a.chronological()", "Both branches give the same where the two sides are equal"]
+["src/time/text.rs", "if b < a {", "if b <= a {", "Both branches give the same where the two sides are equal"]
 ["src/troposphere/mapping.rs", "=> [[0.0; 5];", "=> [[1.0; 5];", "Only the two mappings with coefficients of their own read them"]
 ["src/troposphere/tabulated.rs", "if e > 0.5 *", "if e >= 0.5 *", "Both branches give the same where the two sides are equal: pi less a quarter of a turn is exactly a quarter of a turn"]
 ["src/units.rs", "|| den < 0 &&", "|| den <= 0 &&", "A denominator of zero is caught before"]

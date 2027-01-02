@@ -15,6 +15,7 @@ recorded, and tests in Rust alone ask the same and compare all bits. This file i
   (`tools/build.sh`, feature `bridge`) still has it.
 - Numbers are compared with all their bits, zeros with their signs. Two NaN are the same, as in the comparisons with Java.
 - `TAPES=<folder> TAPE=<part of a name>` plays tapes from another folder.
+- `tools/add_argument.py` puts a null pointer into the calls on the tapes when a function gets one more argument that may be null, so that Orekit's answers need not be recorded again.
 
 ### Tapes
 

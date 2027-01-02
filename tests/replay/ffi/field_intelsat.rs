@@ -12,7 +12,7 @@ const RESULTS: usize = 9 + 9 + ORBIT + 1;
 
 /// How many numbers [`orekit_rs_field_intelsat`] takes (0) and gives (1) for each item.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_intelsat_count(what: i32) -> usize { [GIVEN, RESULTS][what as usize] }
+pub extern "C" fn orekit_rs_field_intelsat_count(what: i32) -> usize { [GIVEN, RESULTS].get(what as usize).copied().unwrap_or(0) }
 
 /// Earth-fixed motion, longitude, latitude and distance with their derivatives by time, and the orbit in another frame with its central attraction, for `n` items with the date of the elements and the wanted one.
 /// # Safety

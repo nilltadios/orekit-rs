@@ -92,7 +92,7 @@ public final class MessageStreamParity {
     }
 
     static String ocm(String id, String frame, OrbitElementsType type) {
-        return header("OCM", "3.0") + "META_START\n" + maybe("COMMENT in the metadata") + maybe("OBJECT_NAME = SOME SATELLITE") + (random.nextInt(6) == 0 ? "OBJECT_DESIGNATOR = " + id + "\n" : "INTERNATIONAL_DESIGNATOR = " + id + "\n" + maybe("OBJECT_DESIGNATOR = 123")) + maybe("ALTERNATE_NAMES = A,B")
+        return header("OCM", "3.0") + "META_START\n" + maybe("COMMENT in the metadata") + maybe("OBJECT_NAME = SOME SATELLITE") + (id.equals("UNKNOWN") && random.nextBoolean() ? "" : random.nextInt(6) == 0 ? "OBJECT_DESIGNATOR = " + id + "\n" : "INTERNATIONAL_DESIGNATOR = " + id + "\n" + maybe("OBJECT_DESIGNATOR = 123")) + maybe("ALTERNATE_NAMES = A,B")
             + maybe("ORIGINATOR_POC = me") + maybe("TECH_ORG = us") + maybe("PREVIOUS_MESSAGE_ID = p") + maybe("NEXT_MESSAGE_ID = n") + maybe("OPERATOR = o") + maybe("OBJECT_TYPE = PAYLOAD") + "TIME_SYSTEM = " + one(List.of("UTC", "TAI", "TDB")) + "\nEPOCH_TZERO = 2016-12-31T23:59:50.25\n"
             + maybe("OPS_STATUS = OPERATIONAL") + maybe("PREVIOUS_MESSAGE_EPOCH = 2016-12-30T00:00:00") + maybe("START_TIME = 2017-01-01T00:00:00") + maybe("STOP_TIME = 2018-01-01T00:00:00") + maybe("TIME_SPAN = 20") + maybe("TAIMUTC_AT_TZERO = 36") + maybe("UT1MUTC_AT_TZERO = 0.3") + "META_STOP\n"
             + "TRAJ_START\n" + maybe("COMMENT of the trajectory") + (random.nextInt(4) == 0 ? "" : "TRAJ_ID = " + one(List.of("t1", "OD-09", "run_99", "x", "A007", "2024-0999")) + "\n") + maybe("TRAJ_PREV_ID = t0") + maybe("TRAJ_NEXT_ID = q") + maybe("TRAJ_BASIS = PREDICTED") + maybe("TRAJ_BASIS_ID = b")
@@ -108,7 +108,7 @@ public final class MessageStreamParity {
     static RustCcsds rust(Kind kind, String text) throws IOException { return new RustCcsds(ctx, kind, text.getBytes(StandardCharsets.UTF_8), MU, 1000, CcsdsParity.mission); }
 
     static Generator generator(StringBuilder out, int width, Style style) throws IOException {
-        return style == Style.TEXT ? new KvnGenerator(out, width, "", 0, 0) : new XmlGenerator(out, XmlGenerator.DEFAULT_INDENT, "", 0, style == Style.XML_WITH_UNITS, XmlGenerator.NDM_XML_V3_SCHEMA_LOCATION);
+        return style.isText() ? new KvnGenerator(out, width, "", 0, style.column()) : new XmlGenerator(out, XmlGenerator.DEFAULT_INDENT, "", 0, style == Style.XML_WITH_UNITS, XmlGenerator.NDM_XML_V3_SCHEMA_LOCATION);
     }
 
     static WriterBuilder builder(boolean body) { return body ? CcsdsParity.writers().withEquatorialRadius(RADIUS).withFlattening(FLATTENING) : CcsdsParity.writers(); }
@@ -224,8 +224,8 @@ public final class MessageStreamParity {
 
     static String written(Object template, EphemerisFile<?, ?> orbits, Aem attitudes, Style style, boolean body) throws IOException {
         StringBuilder out = new StringBuilder();
-        FileFormat format = style == Style.TEXT ? FileFormat.KVN : FileFormat.XML;
-        int units = style == Style.XML_WITH_UNITS ? 1 : 0;
+        FileFormat format = style.isText() ? FileFormat.KVN : FileFormat.XML;
+        int units = style.column();
         WriterBuilder b = builder(body);
         switch (template) {
             case Oem m -> write(new EphemerisOemWriter(b.buildOemWriter(), m.getHeader(), m.getSegments().getFirst().getMetadata(), format, "", 0, units), out, orbits);
@@ -260,7 +260,7 @@ public final class MessageStreamParity {
         ids.removeIf(String::isBlank);
         if (ids.isEmpty()) return;
         for (int i = 0; i < copies; i++) {
-            String id = random.nextInt(20) == 0 && !ids.contains(STK) ? "2001-001A" : one(ids);
+            String id = random.nextInt(20) == 0 && !ids.contains(STK) ? one(List.of("2001-001A", "UNKNOWN")) : one(ids);
             boolean oem = random.nextBoolean(), body = random.nextBoolean();
             OrbitElementsType type = one(List.of(OrbitElementsType.CARTP, OrbitElementsType.CARTPV, OrbitElementsType.CARTPVA, OrbitElementsType.GEODETIC, OrbitElementsType.KEPLERIAN, OrbitElementsType.KEPLERIANMEAN, OrbitElementsType.EQUINOCTIAL, OrbitElementsType.EQUINOCTIALMOD, elements()));
             String template = oem ? oem(id, one(FRAMES)) : ocm(id, one(FRAMES), type);

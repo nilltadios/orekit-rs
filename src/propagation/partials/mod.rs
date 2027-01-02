@@ -159,7 +159,6 @@ impl<const N: usize, const P: usize> Problem<N> for Variation<'_, '_, P> {
     }
     fn every_point(&self) -> bool { self.motion.every_point() }
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(orbit(y)) }
-    fn may_refuse(&self) -> bool { self.motion.may_refuse() }
     fn shows_end(&self, wanted: usize) -> bool { self.shown.get(wanted) == Some(&true) }
     fn overdue(&self) -> bool { self.overdue }
 }
@@ -364,7 +363,6 @@ impl Problem<49> for EpochVariation<'_, '_> {
     }
     fn doubts(&mut self, y: &[f64; 49]) -> bool { self.motion.doubts(orbit(y)) }
     fn every_point(&self) -> bool { self.centre.is_some() }
-    fn may_refuse(&self) -> bool { self.motion.may_refuse() }
     fn events(&self) -> Vec<Event> { self.motion.events() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; 49]) -> f64 { self.motion.switch(event, t, orbit(y)) }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; 49]) -> Option<f64> { self.motion.max_check(event, t, orbit(y)) }

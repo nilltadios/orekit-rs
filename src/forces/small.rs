@@ -97,7 +97,7 @@ fn product(a: &Matrix6, b: &Rows<4>) -> Rows<4> { from_fn(|i| from_fn(|j| (1..6)
 fn around<E: Elements>(p: Vector3, v: Vector3, mu: f64, kind: Anomaly, dt: f64) -> Option<[Matrix6; 2]> {
     let orbit = E::from_cartesian_orbit(p, v, mu, kind)?;
     Some([-dt, dt].map(|dt| {
-        let orbit = orbit.shifted(mu, dt);
+        let orbit = orbit.shifted_by_number(mu, dt);
         let (p, v) = orbit.position_velocity(mu);
         orbit.jacobian(Anomaly::Mean, mu, p, v).matrix()
     }))

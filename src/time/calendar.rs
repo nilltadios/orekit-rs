@@ -5,6 +5,8 @@ use super::TimeOffset;
 pub struct Date { pub year: i32, pub month: i32, pub day: i32 }
 
 const MJD_TO_J2000: i32 = 51544;
+/// The years of the first and the last day that 32 bits can count.
+const YEARS: [i32; 2] = [-5877490, 5881610];
 const MONTH_END: [i32; 13] = [0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -76,38 +78,40 @@ impl Date {
 
     /// From the number of a day in its year, which begins with 1.
     pub fn from_day_of_year(year: i32, day: i32) -> Option<Self> {
-        let date = Self::from_j2000_day(Self::year_end(year.wrapping_sub(1)).checked_add(day)?);
+        let date = Self::from_j2000_day(Self::year_end(year.wrapping_sub(1))?.checked_add(day)?);
         (day > 0 && date.year == year).then_some(date)
     }
 
-    pub fn day_of_year(self) -> i32 { self.j2000_day().wrapping_sub(Self::year_end(self.year.wrapping_sub(1))) }
+    /// The number of the day in its year, which begins with 1. None in the first year that days can be counted in, whose beginning has no number.
+    pub fn day_of_year(self) -> Option<i32> { Some(self.j2000_day().wrapping_sub(Self::year_end(self.year.wrapping_sub(1))?)) }
 
-    fn year_end(year: i32) -> i32 { Self { year, month: 12, day: 31 }.j2000_day() }
+    fn year_end(year: i32) -> Option<i32> { (YEARS[0]..YEARS[1]).contains(&year).then(|| Self { year, month: 12, day: 31 }.j2000_day()) }
 
     /// Monday of the first week of a year, which is the week with its first Thursday.
-    fn first_monday(year: i32) -> i32 {
+    fn first_monday(year: i32) -> Option<i32> {
+        if year <= YEARS[0] || year > YEARS[1] { return None; }
         let first = Self { year, month: 1, day: 1 }.j2000_day();
-        let offset = 4 - (first + 2) % 7;
-        first + offset - if offset > 3 { 7 } else { 0 }
+        let offset = 4 - first.wrapping_add(2) % 7;
+        Some(first + offset - if offset > 3 { 7 } else { 0 })
     }
 
     /// From a week and a day in it, which begins with 1 for Monday.
     pub fn from_week(year: i32, week: i32, day: i32) -> Option<Self> {
-        let date = Self::from_j2000_day(Self::first_monday(year).wrapping_add(week.wrapping_mul(7).wrapping_add(day).wrapping_sub(8)));
-        (week == date.week() && day == date.day_of_week()).then_some(date)
+        let date = Self::from_j2000_day(Self::first_monday(year)?.wrapping_add(week.wrapping_mul(7).wrapping_add(day).wrapping_sub(8)));
+        (date.week() == Some(week) && day == date.day_of_week()).then_some(date)
     }
 
-    /// The number of the week, which may belong to the year before or after.
-    pub fn week(self) -> i32 {
-        let (day, monday) = (self.j2000_day(), Self::first_monday(self.year));
+    /// The number of the week, which may belong to the year before or after. None where one of these years has no beginning that can be counted.
+    pub fn week(self) -> Option<i32> {
+        let (day, monday) = (self.j2000_day(), Self::first_monday(self.year)?);
         let mut days = day - monday;
         if days < 0 {
-            days = day - Self::first_monday(self.year - 1);
+            days = day - Self::first_monday(self.year - 1)?;
         } else if days > 363 {
-            let length = Self::first_monday(self.year + 1) - monday;
+            let length = Self::first_monday(self.year + 1)? - monday;
             if days >= length { days -= length; }
         }
-        1 + days / 7
+        Some(1 + days / 7)
     }
 
     /// From 1 for Monday to 7 for Sunday.

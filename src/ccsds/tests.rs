@@ -100,7 +100,11 @@ fn attitudes() -> Outcome {
 
 #[test]
 fn tables_of_an_orbit() -> Outcome {
-    let m = Ocm::parse(ocm().as_bytes(), &utc(), f64::NAN)?;
+    let m = Ocm::parse(ocm().as_bytes(), &utc(), 3.986e14)?;
+    assert!(Ocm::parse(ocm().as_bytes(), &utc(), f64::NAN).is_err());
+    let leaps = utc();
+    let of_center = Ocm::parse(ocm().as_bytes(), Times { gm: Some(&|body| if body == crate::bodies::Center::Earth { 4e14 } else { f64::NAN }), ..(&leaps).into() }, f64::NAN)?;
+    assert_eq!(of_center.mu, 4e14);
     let zero = m.metadata.date("EPOCH_TZERO").ok_or("no date")?;
     assert_eq!((m.trajectories[0].epochs[0], m.trajectories[0].row(0)), (zero.shifted(60.0), Some(&[7.0e6, 0.0, 0.0, 0.0, 7500.0, 0.0][..])));
     // the upper half by rows becomes the lower half by rows
@@ -148,7 +152,7 @@ fn written_messages_are_read_again() -> Outcome {
     ];
     for (text, read) in kinds {
         let m = read(text.as_bytes(), all)?;
-        for style in [Style::TEXT, Style::XML, Style { units: false, offset: 100.0, ..Style::XML }] {
+        for style in [Style::TEXT, Style { column: 45, ..Style::TEXT }, Style::XML, Style { units: false, offset: 100.0, ..Style::XML }] {
             let written = m.write_as(style, &utc())?;
             assert_eq!(written.starts_with("<?xml"), style.xml);
             assert_eq!(read(written.as_bytes(), all)?.write_as(Style::XML, &utc())?, m.write_as(Style::XML, &utc())?, "{written}");

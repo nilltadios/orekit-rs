@@ -5,6 +5,6 @@ mod poisson;
 mod polynomial;
 
 pub use crate::frames::poisson::Arguments;
-pub use arguments::NutationArguments;
+pub use arguments::{FieldArguments, NutationArguments};
 pub use poisson::{Columns, Compiled, PoissonSeries, Term};
 pub use polynomial::{Polynomial, PolynomialUnit};

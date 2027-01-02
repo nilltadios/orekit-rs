@@ -165,7 +165,7 @@ impl<T: Last> Turns<T> {
     fn from(&self, date: Epoch) -> Option<usize> {
         let (mut at, mut found) = (self.root, None);
         while let Some(i) = at {
-            match date.chronological().cmp(&self.nodes[i].turn.last().chronological()) {
+            match date.cmp(&self.nodes[i].turn.last()) {
                 Ordering::Less => { found = at; at = self.nodes[i].below[0]; }
                 Ordering::Greater => at = self.nodes[i].below[1],
                 Ordering::Equal => return at,
@@ -179,7 +179,7 @@ impl<T: Last> Turns<T> {
         let (mut at, mut above, mut side) = (self.root, None, 0);
         while let Some(i) = at {
             above = at;
-            side = match turn.last().chronological().cmp(&self.nodes[i].turn.last().chronological()) { Ordering::Less => 0, Ordering::Greater => 1, Ordering::Equal => return };
+            side = match turn.last().cmp(&self.nodes[i].turn.last()) { Ordering::Less => 0, Ordering::Greater => 1, Ordering::Equal => return };
             at = self.nodes[i].below[side];
         }
         let mut new = self.nodes.len();

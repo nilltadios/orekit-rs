@@ -231,9 +231,9 @@ pub(super) fn starting<P: Problem<N>, const N: usize>(run: &mut Run<P, N>, count
             }
             k[12] = run.slope(t + h * dp853::C[11], &next)?;
             // these serve nothing here, but a force may refuse the points, and Hipparchus adds the slopes with a weight of zero, which shows if they are no numbers
-            if run.problem.every_point() { for (s, (row, c)) in dp853::DENSE_A.iter().zip(&dp853::DENSE_C).enumerate() { k[13 + s] = run.slope(t + h * c, &super::weighted(&y, h, row, &k, 13 + s, super::MAIN))?; } }
+            for (s, (row, c)) in dp853::DENSE_A.iter().zip(&dp853::DENSE_C).enumerate() { k[13 + s] = run.slope(t + h * c, &super::weighted(&y, h, row, &k, 13 + s, super::MAIN))?; }
             let error = super::error::<N>(P::CONTROLLED, &k, &y, &next, h, |i, scale| steps.tolerance(i, scale));
-            if error.is_nan() || k[13..].iter().any(|k| k[..P::CONTROLLED].iter().any(|r| !r.is_finite())) { return Err(Failure::NotANumber(t + h)); }
+            if error.is_nan() || k[12..].iter().any(|k| k[..P::CONTROLLED].iter().any(|r| !r.is_finite())) { return Err(Failure::NotANumber(t + h)); }
             if error < 1.0 { break (next, error); }
             h = steps.filter(h * growth(error, 8.0), end > 0.0, false)?;
         };
@@ -420,30 +420,20 @@ mod tests {
     struct Spring;
     impl Problem<2> for Spring { fn slope(&mut self, _t: f64, y: &[f64; 2]) -> [f64; 2] { [y[1], -y[0]] } }
 
-    /// A spring that notes when it is asked, wherever the points are if `everywhere`.
-    struct Noting { everywhere: bool, times: Vec<f64> }
-    impl Problem<2> for Noting {
-        fn slope(&mut self, t: f64, y: &[f64; 2]) -> [f64; 2] {
-            // all points are near the motion, also those that serve nothing; the first step is tried with Euler's method
-            assert!(self.times.len() < 2 || (y[0] - t.cos()).abs() < 0.02, "{t} {y:?}");
-            self.times.push(t);
-            [y[1], -y[0]]
-        }
-        fn every_point(&self) -> bool { self.everywhere }
-    }
+    /// A spring whose force is infinite between two times.
+    struct Broken([f64; 2]);
+    impl Problem<2> for Broken { fn slope(&mut self, t: f64, y: &[f64; 2]) -> [f64; 2] { [y[1], if self.0[0] < t && t < self.0[1] { f64::INFINITY } else { -y[0] }] } }
 
     #[test]
-    fn first_steps_ask_at_every_point_if_that_is_wanted() {
+    fn slopes_that_serve_nothing_end_an_integration() {
+        // the first step that is tried is one second long and rejected; of its slopes only one for the interpolation lies there, at 0.2 s (F290)
         let steps = Steps { min: 1e-6, max: 1.0, absolute: [1e-9; 2], relative: [1e-9; 2] };
-        let [some, all] = [false, true].map(|everywhere| {
-            let mut problem = Noting { everywhere, times: Vec::new() };
-            let y = Scheme::Adaptive(Adaptive::AdamsBashforth(4), steps).integrate(&mut problem, &[1.0, 0.0], 5.0).unwrap().y;
-            (y, problem.times)
-        });
-        assert_eq!(some.0, all.0);
-        // three more for each of the two first steps, which may be tried again
-        let more = all.1.len() - some.1.len();
-        assert!(more >= 6 && more.is_multiple_of(3), "{more}");
+        let times = |from: f64, to: f64| Broken([from, to]);
+        for start in [[0.1999, 0.2001], [0.7777, 0.7778]] {
+            let again = Steps { min: 1.0, max: 1.0, absolute: [1e-15; 2], relative: [1e-15; 2] };
+            assert!(matches!(super::super::integrate(&mut times(start[0], start[1]), &[1.0, 0.0], 5.0, &again, &[], |_, _, _| {}), Err(Failure::NotANumber(t)) if t == 1.0));
+        }
+        assert!(Scheme::Adaptive(Adaptive::AdamsBashforth(4), steps).integrate(&mut times(6.0, 7.0), &[1.0, 0.0], 5.0).is_ok());
     }
 
     #[test]

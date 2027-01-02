@@ -174,7 +174,7 @@ impl ClockFile {
         if times > 1 { self.lines.extend_from_within(start..); }
         let lines = start as u32..self.lines.len() as u32;
         self.order.extend(lines.clone());
-        self.order[start..].sort_by_key(|&i| self.lines[i as usize].date.chronological());
+        self.order[start..].sort_by_key(|&i| self.lines[i as usize].date);
         self.clocks.push(Clock { name: name.into(), lines });
         Ok(())
     }
@@ -515,7 +515,7 @@ impl<'a> Reader<'a> {
         }
         for (clock, range) in file.clocks.iter_mut().zip(starts.windows(2)) {
             clock.lines = range[0]..range[1];
-            file.order[range[0] as usize..range[1] as usize].sort_by_key(|&i| file.lines[i as usize].date.chronological());
+            file.order[range[0] as usize..range[1] as usize].sort_by_key(|&i| file.lines[i as usize].date);
         }
         file
     }

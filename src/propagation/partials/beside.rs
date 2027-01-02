@@ -43,7 +43,6 @@ impl Problem<7> for Varied<'_, '_> {
     }
     fn every_point(&self) -> bool { self.motion.every_point() }
     fn doubts(&mut self, y: &State) -> bool { self.motion.doubts(y) }
-    fn may_refuse(&self) -> bool { self.motion.may_refuse() }
     fn begins(&mut self, t: f64, y: &State, slope: &State, again: bool) { self.motion.begins(t, y, slope, again); }
     fn start_again(&mut self, t: f64, y: &State) { self.motion.start_again(t, y); }
     fn is_lost(&self) -> bool { self.motion.is_lost() }

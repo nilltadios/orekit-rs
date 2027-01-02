@@ -84,7 +84,7 @@ impl Atmosphere<'_> {
             Self::Exponential { density, altitude, scale } => Some((((at.geodetic)(at.position).altitude - *altitude) / -scale).exp() * *density),
             Self::Nrlmsise00(activities) | Self::Nrlmsise00By(activities, _) => {
                 let activity = activities.at(utc, date)?;
-                let day = seasons.day_of(at.earth, date);
+                let day = seasons.day_of(at.earth, date)?;
                 let sec = at.date.shift + date.since(day.midnight);
                 let p = (at.geodetic)(at.position);
                 let (latitude, longitude) = (p.latitude.to_degrees(), p.longitude.to_degrees());

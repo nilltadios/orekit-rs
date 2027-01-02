@@ -141,7 +141,7 @@ impl Reader<'_> {
         if matches!(name, "CREATION_DATE" | "START_TIME" | "END_TIME") {
             let new = self.described_date(name, &value)?;
             // of several starts and ends, the earliest and the latest count
-            let keeps = match name { "START_TIME" => self.file.start.is_some_and(|d| new.chronological() >= d.chronological()), "END_TIME" => self.file.end.is_some_and(|d| new.chronological() <= d.chronological()), _ => false };
+            let keeps = match name { "START_TIME" => self.file.start.is_some_and(|d| new >= d), "END_TIME" => self.file.end.is_some_and(|d| new <= d), _ => false };
             if keeps { return Ok(()); }
         }
         match old { Some(i) => self.file.description[i].1 = value, None => self.file.description.push((name, value)) }

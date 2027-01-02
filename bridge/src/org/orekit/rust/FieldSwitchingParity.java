@@ -36,6 +36,10 @@ public final class FieldSwitchingParity {
     private static final int ROW = 13, TIMES = 8, LEGS = 2, WAYS = 4;
     private static final double MU = Constants.EIGEN5C_EARTH_MU;
     private static final Frame GCRF = FramesFactory.getGCRF();
+    /** Steps of a propagation that arrives: some hundreds at most. Two changes of law at the same node keep Orekit there for good (F351), and the port is not asked about them. */
+    private static final int PATIENCE = 2000;
+
+    private static final class Stuck extends RuntimeException { }
 
     private final EnvironmentCheck c = new EnvironmentCheck(616);
     private final SplittableRandom r = c.random;
@@ -85,7 +89,7 @@ public final class FieldSwitchingParity {
     private <T extends CalculusFieldElement<T>> double[] orekit(FieldKind<T> kind, int how, AttitudeProvider law, Frame frame, AbsoluteDate start, double[] place, double[] legs, double[] times) {
         double[] out = new double[LEGS * (TIMES + 1) * ROW * kind.size];
         Arrays.fill(out, Double.NaN);
-        int[] done = {0};
+        int[] done = {0}, steps = {0};
         try {
             Numbers<T> x = new Numbers<>(kind, place);
             FieldAbsoluteDate<T> date = new FieldAbsoluteDate<>(kind.field, start);
@@ -114,6 +118,7 @@ public final class FieldSwitchingParity {
                 int first = leg;
                 p.clearStepHandlers();
                 p.setStepHandler(step -> {
+                    if (++steps[0] > PATIENCE) throw new Stuck();
                     AbsoluteDate a = step.getPreviousState().getDate().toAbsoluteDate(), b = step.getCurrentState().getDate().toAbsoluteDate();
                     for (int i = 0; i < TIMES; i++) {
                         AbsoluteDate at = start.shiftedBy(times[first * TIMES + i]);
@@ -125,6 +130,7 @@ public final class FieldSwitchingParity {
             }
             met.merge("ends", 1, Integer::sum);
         } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { met.merge("refused", 1, Integer::sum); }
+        catch (Stuck e) { met.merge("left out, since Orekit does not arrive", 1, Integer::sum); return null; }
         // what a leg gives before it fails depends on who asks first
         Arrays.fill(out, done[0] * (TIMES + 1) * ROW * kind.size, out.length, Double.NaN);
         return out;
@@ -163,6 +169,8 @@ public final class FieldSwitchingParity {
                 MemorySegment given = arena.allocate(56L * changes.size(), 8);
                 for (int k = 0; k < changes.size(); k++) changes.get(k).write(given, k);
                 long[] code = RustFramedAttitudes.Law.following(laws.stream().map(Usable::rust).toList(), 0, true, List.of()).code();
+                double[] java = orekit(kind, how, law(laws.stream().map(Usable::orekit).toList(), changes, atOnce, near), GCRF, near, place, legs, times);
+                if (java == null) continue;
                 int rc;
                 try {
                     rc = (int) RELAYED.invokeExact(tree.handle, world.ephemeris.handle, kind.code, arena.allocateFrom(JAVA_LONG, code), (long) code.length, RustFrameTree.GCRF, RustTles.epochs(arena, List.of(near)), MU, how,
@@ -170,7 +178,7 @@ public final class FieldSwitchingParity {
                         out.asSlice(8L * want.size() * LEGS * (TIMES + 1) * ROW * kind.size, 8L * LEGS * (TIMES + 1) * ROW * kind.size));
                 } catch (Throwable e) { throw RustTroposphere.wrap(e); }
                 if (rc != 0) c.expect("the laws are understood", false);
-                want.add(orekit(kind, how, law(laws.stream().map(Usable::orekit).toList(), changes, atOnce, near), GCRF, near, place, legs, times));
+                want.add(java);
                 if (Boolean.getBoolean("names")) { int w = LEGS * (TIMES + 1) * ROW * kind.size, bad = 0, first = -1; for (int j = 0; j < w; j++) if (Double.doubleToLongBits(want.getLast()[j]) != Double.doubleToLongBits(out.getAtIndex(JAVA_DOUBLE, (long) (want.size() - 1) * w + j))) { if (bad++ == 0) first = j / (ROW * kind.size); }
                 System.out.println("NAME " + (bad > 0 ? "BAD row " + first + " " : "ok ") + kind.name + " " + (want.size() - 1) + " how " + how + " at once " + atOnce + " " + changes + " legs " + Arrays.toString(legs) + laws.stream().map(Usable::kind).toList()); }
             }

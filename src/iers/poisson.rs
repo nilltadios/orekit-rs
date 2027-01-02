@@ -1,8 +1,10 @@
 //! Sums of periodic terms (Poisson series) from tables of the user.
-use super::arguments::lines;
+use super::arguments::{lines, FieldArguments};
 use super::polynomial::{blanks, is_blank, Polynomial};
 use crate::frames::poisson::{polynomial, polynomial_rate, Arguments};
+use crate::frames::sidereal;
 use crate::math::fast;
+use crate::math::scalar::Scalar;
 use crate::tessellation::java_map;
 use crate::time::JULIAN_CENTURY;
 use std::collections::HashMap;
@@ -187,6 +189,32 @@ impl Term {
     }
 }
 
+/// The same at dates with derivatives.
+impl Term {
+    fn sum_at<T: Scalar>(&self, angles: &[T; 15]) -> T { self.arguments().iter().map(|&k| angles[k] * f64::from(self.multipliers[k])).reduce(|a, b| a + b).unwrap_or(T::ZERO) }
+
+    fn values_at<T: Scalar>(&self, at: &FieldArguments<T>) -> impl Iterator<Item = T> {
+        let (sin, cos) = self.sum_at(&at.angle).sin_cos();
+        self.amplitudes.iter().map(move |all| {
+            let [s, c] = [0, 1].map(|k| all.iter().rev().fold(T::ZERO, |v, a| v * at.tc + a[k]));
+            s * sin + c * cos
+        })
+    }
+
+    fn rates_at<T: Scalar>(&self, at: &FieldArguments<T>) -> impl Iterator<Item = T> {
+        let (sin, cos) = self.sum_at(&at.angle).sin_cos();
+        let rate = self.sum_at(&at.rate);
+        self.amplitudes.iter().map(move |all| {
+            let [s, c] = [0, 1].map(|k| all.iter().rev().fold(T::ZERO, |v, a| v * at.tc + a[k]));
+            let [s_rate, c_rate] = [0, 1].map(|k| {
+                let sum = all.iter().enumerate().skip(1).rev().fold(T::ZERO, |v, (j, a)| v * at.tc + j as f64 * a[k]);
+                if all.is_empty() { sum } else { sum / JULIAN_CENTURY }
+            });
+            (s_rate - c * rate) * sin + (c_rate + s * rate) * cos
+        })
+    }
+}
+
 /// Adds with the rounding error kept apart.
 fn add([high, low]: &mut [f64; 2], x: f64) {
     let sum = *high + x;
@@ -201,6 +229,11 @@ impl PoissonSeries {
         let mut sum = [0.0; 2];
         for v in self.terms.iter().filter_map(|t| t.values(at).next()) { add(&mut sum, v); }
         polynomial(&self.polynomial, at.tc) + (sum[0] + sum[1])
+    }
+
+    /// The value at a date with derivatives. Orekit does not keep the rounding errors apart here, so the value can differ in its last bits from that of [`PoissonSeries::value`].
+    pub fn value_at<T: Scalar>(&self, at: &FieldArguments<T>) -> T {
+        sidereal::polynomial(&self.polynomial, at.tc) + self.terms.iter().filter_map(|t| t.values_at(at).next()).fold(T::ZERO, |sum, v| sum + v)
     }
 }
 
@@ -233,6 +266,20 @@ impl Compiled {
         let mut sums = vec![0.0; self.polynomials.len()];
         for t in &self.terms { for (sum, v) in sums.iter_mut().zip(t.rates(at)) { *sum += v; } }
         sums.iter().zip(&self.polynomials).map(|(sum, p)| sum + polynomial_rate(p, at.tc)).collect()
+    }
+
+    /// The values of all series at a date with derivatives.
+    pub fn values_at<T: Scalar>(&self, at: &FieldArguments<T>) -> Vec<T> {
+        let mut sums = vec![T::ZERO; self.polynomials.len()];
+        for t in &self.terms { for (sum, v) in sums.iter_mut().zip(t.values_at(at)) { *sum = *sum + v; } }
+        sums.iter().zip(&self.polynomials).map(|(&sum, p)| sum + sidereal::polynomial(p, at.tc)).collect()
+    }
+
+    /// Their derivatives with respect to the time in seconds, at a date with derivatives by anything.
+    pub fn rates_at<T: Scalar>(&self, at: &FieldArguments<T>) -> Vec<T> {
+        let mut sums = vec![T::ZERO; self.polynomials.len()];
+        for t in &self.terms { for (sum, v) in sums.iter_mut().zip(t.rates_at(at)) { *sum = *sum + v; } }
+        sums.iter().zip(&self.polynomials).map(|(&sum, p)| sum + sidereal::polynomial_rate(p, at.tc)).collect()
     }
 }
 

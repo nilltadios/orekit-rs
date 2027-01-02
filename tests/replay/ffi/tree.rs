@@ -48,6 +48,7 @@ impl Provider for Coasting {
     fn full(&self, _: &Tree<'_>, date: Epoch) -> FullTransform { self.changes[0].shifted(date.since(self.from)) }
     fn kinematic(&self, _: &Tree<'_>, date: Epoch) -> Transform { self.changes[1].shifted(date.since(self.from)).into() }
     fn fixed(&self, _: &Tree<'_>, date: Epoch) -> StaticTransform { self.changes[2].shifted(date.since(self.from)).into() }
+    fn is_alone(&self) -> bool { true }
 }
 
 pub(super) unsafe fn text<'a>(p: *const u8, n: usize) -> &'a str { std::str::from_utf8(unsafe { slice::from_raw_parts(p, n) }).unwrap_or("?") }

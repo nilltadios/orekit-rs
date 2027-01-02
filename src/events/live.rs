@@ -332,7 +332,7 @@ impl View<'_> {
             let at = moved.as_ref().map_or_else(|| { self.fail(); Place::NOWHERE }, Place::from);
             return look(&View { sky: &sky, date, at, whole: moved.as_ref().filter(|o| o.is_whole()), ..*self });
         }
-        let orbit = self.at.orbit.map(|k| k.shifted(self.mu, dt));
+        let orbit = self.at.orbit.map(|k| k.shifted_by_number(self.mu, dt));
         let moved = match orbit { Some(k) => Some(k.position_velocity(self.mu)), None => cartesian::shifted(self.at.p, self.at.v, self.mu, dt) };
         let (p, v) = moved.unwrap_or_else(|| { let nan = self.fail(); let nan = Vector3::new(nan, nan, nan); (nan, nan) });
         look(&View { sky: &sky, date, at: Place { p, v, a: orbit.map(|k| k.a), orbit, paired: None }, alone: None, ..*self })

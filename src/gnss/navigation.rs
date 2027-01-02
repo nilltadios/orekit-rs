@@ -34,11 +34,13 @@ pub struct NavigationHeader {
     pub station: Option<String>,
     /// How many files were merged, -1 if not given.
     pub merged: i32,
+    /// Number, type and version of the receiver, for files of version 4 that are written. As in Orekit, they are not taken from files.
+    pub receiver: Option<[String; 3]>,
 }
 
 impl Default for NavigationHeader {
     fn default() -> Self {
-        Self { version: f64::NAN, system: b'G', program: None, ionosphere: Vec::new(), time: Vec::new(), leap_seconds: [0; 4], doi: None, license: None, station: None, merged: -1 }
+        Self { version: f64::NAN, system: b'G', program: None, ionosphere: Vec::new(), time: Vec::new(), leap_seconds: [0; 4], doi: None, license: None, station: None, merged: -1, receiver: None }
     }
 }
 

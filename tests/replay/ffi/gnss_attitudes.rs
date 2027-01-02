@@ -91,7 +91,8 @@ pub unsafe extern "C" fn orekit_rs_field_gnss_attitudes(tree: &Growing, ephemeri
         let tree = field_tree::<T>(growing);
         let [inertial, sun, to] = frames.map(|f| growing.frames[f as usize]);
         let sun = Celestial { ephemeris, center: Center::Sun, frame: sun };
-        let navigator = Navigator::<T>::new(block(law.kind, law.rate, law.bias).expect("a law"), inertial, &sun);
+        let Some(law) = block(law.kind, law.rate, law.bias) else { return unsafe { slice::from_raw_parts_mut(out, n * results) }.fill(f64::NAN) };
+        let navigator = Navigator::<T>::new(law, inertial, &sun);
         for (i, out) in unsafe { slice::from_raw_parts_mut(out, n * results) }.chunks_exact_mut(results).enumerate() {
             let mut x = Numbers(&x[i * given..][..given]);
             let [path, turned, date] = dates[i].map(epoch);

@@ -5,6 +5,7 @@ use super::weather::Activity;
 use crate::bodies::Ephemeris;
 use crate::math::fast::{cos, exp, log, min, pow, sin, sin_cos};
 use crate::math::lanes::Lanes;
+use crate::math::scalar::Scalar;
 use crate::math::vector::linear_combination;
 use crate::time::{Date, Epoch};
 use std::array::from_fn;
@@ -62,6 +63,10 @@ impl Settings<'_> {
     #[inline(always)] pub(super) fn of<const USUAL: bool>(&self, i: usize) -> f64 { if USUAL { 1.0 } else { self.main[i].abs() } }
     #[inline(always)] pub(super) fn in_others<const USUAL: bool>(&self, i: usize) -> f64 { if USUAL { 1.0 } else { self.cross[i] } }
 }
+
+/// A variation times its switch. Orekit does not compute one that is off, which matters where the activity makes it infinite.
+#[inline(always)]
+pub(super) fn if_on<const USUAL: bool, T: Scalar>(t: T, switch: f64) -> T { if !USUAL && switch == 0.0 { T::ZERO } else { t * switch } }
 
 /// The magnetic activity of the last days (Eq. A24a and A24d): what the index of three hours says, and how the others fade.
 pub(super) fn faded(ap: f64, p24: f64, p25: f64) -> f64 { let am4 = ap - 4.0; am4 + (p25 - 1.0) * (am4 + (exp(-p24 * am4) - 1.0) / p24) }
@@ -286,8 +291,8 @@ impl<'a, const USUAL: bool> Model<'a, USUAL> {
             + (ap * cross(11) * daily * (p[115] * l[1][1] + p[116] * l[1][3] + p[117] * l[1][5])) * w[4]
             + (ap * cross(12) * (p[83] * l[0][1] + p[84] * l[0][3] + p[85] * l[0][5])) * w[5];
         let (magnetic, t8, t12) = if USUAL || !self.settings.by_history() { (ap, t8, t12) } else { self.by_history(p, daily, cross(7), [cross(11), cross(12)]) };
-        let east = on(10);
-        let all = [t0 * on(1), t1 * on(2), t2 * on(3), t3 * on(4), t4 * on(5), t5 * on(6), t6 * on(7), t7 * on(8), t8 * on(9), t10 * (east * on(11)), t11 * (east * on(12)), t12 * (east * on(13)), t13 * on(14)];
+        let (east, if_on) = (on(10), if_on::<USUAL, f64>);
+        let all = [t0 * on(1), t1 * on(2), t2 * on(3), t3 * on(4), t4 * on(5), t5 * on(6), if_on(t6, on(7)), if_on(t7, on(8)), if_on(t8, on(9)), if_on(t10, east * on(11)), if_on(t11, east * on(12)), if_on(t12, east * on(13)), if_on(t13, on(14))];
         self.magnetic = magnetic;
         all.iter().fold(p[30], |sum, t| sum + t)
     }
@@ -336,11 +341,11 @@ impl<'a, const USUAL: bool> Model<'a, USUAL> {
         let t7 = (p[5] * l[2][2] + p[41] * l[2][4] + t81) * c2 + (p[8] * l[2][2] + p[42] * l[2][4] + t82) * s2;
         let t13 = p[39] * l[3][3] * s3 + p[40] * l[3][3] * c3;
         let t8 = if USUAL || !self.settings.by_history() { self.magnetic * (p[32] + p[45] * l[0][2] * cross(2)) } else { self.magnetic * (p[50] + p[96] * l[0][2] * cross(2)) };
-        let (sl, cl) = self.lon;
+        let ((sl, cl), if_on) = (self.lon, if_on::<USUAL, f64>);
         let t10 = (1.0 + l[0][1] * (p[80] * cross(5) * a + p[85] * cross(6) * b) + p[83] * cross(3) * c + p[87] * cross(4) * d)
             * ((p[64] * l[1][2] + p[65] * l[1][4] + p[66] * l[1][6] + p[74] * l[1][1] + p[75] * l[1][3] + p[76] * l[1][5]) * cl
             + (p[90] * l[1][2] + p[91] * l[1][4] + p[92] * l[1][6] + p[77] * l[1][1] + p[78] * l[1][3] + p[79] * l[1][5]) * sl);
-        [t0 * on(1), t1 * on(2), t2 * on(3), t3 * on(4), t4 * on(5), t5 * on(6), t6 * on(7), t7 * on(8), t8 * on(9), t10 * (on(10) * on(11)), t13 * on(14)].iter().fold(0.0, |sum, t| sum + t)
+        [t0 * on(1), t1 * on(2), t2 * on(3), t3 * on(4), t4 * on(5), t5 * on(6), if_on(t6, on(7)), if_on(t7, on(8)), if_on(t8, on(9)), if_on(t10, on(10) * on(11)), if_on(t13, on(14))].iter().fold(0.0, |sum, t| sum + t)
     }
 
     /// Geopotential height difference.

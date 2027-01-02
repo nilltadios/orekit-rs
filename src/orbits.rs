@@ -20,7 +20,7 @@ pub(crate) use orbit::is_fall;
 use crate::math::fast::{self, asinh, atan, atan2, cbrt, normalize_angle, sin, sin_cos, sinh, tanh};
 use crate::math::lanes::{sum_of_products, Lanes};
 use crate::math::Vector3;
-use crate::time::Epoch;
+use crate::time::{Epoch, TimeOffset};
 use std::f64::consts::PI;
 
 /// Which angle gives the position along the orbit.
@@ -179,6 +179,8 @@ pub trait Elements: Copy {
     }
     /// The same orbit `dt` seconds later, with the kind of angle Orekit then uses.
     fn shifted(&self, mu: f64, dt: f64) -> Self;
+    /// The same for a time that is no difference of dates but a number, which Orekit rounds to attoseconds.
+    fn shifted_by_number(&self, mu: f64, dt: f64) -> Self { self.shifted(mu, TimeOffset::held(dt)) }
     fn response(&self, mu: f64) -> Response;
     /// Partial derivatives with this kind of angle, given the position and velocity of these elements.
     fn jacobian(&self, kind: Anomaly, mu: f64, p: Vector3, v: Vector3) -> Partials;

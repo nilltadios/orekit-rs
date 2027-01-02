@@ -1394,6 +1394,10 @@ public final class GnssFilesParity {
             int uncompressed = 0;
             for (Path file : observed) { texts.add(text(file)); names.add(file.getFileName().toString()); }
             for (int i = 0; i < 10 * rounds; i++) { texts.add(Observations.compressed(RinexWriterParity.randomObservations())); names.add("random compressed file " + i); }
+            // other versions, and none
+            for (String version : List.of("", "2.0", "1.004", "1.006", "2.996", "3.004", "x", "  3.0", "1e0")) for (int i = 0; i < 2; i++) {
+                texts.add(String.format("%-9s", version) + Observations.compressed(RinexWriterParity.randomObservations()).substring(9)); names.add("random compressed file of version \"" + version + "\"");
+            }
             for (int i = 0; i < texts.size(); i++) {
                 String text = texts.get(i);
                 if (!compact(text)) continue;

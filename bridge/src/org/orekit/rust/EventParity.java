@@ -27,6 +27,7 @@ import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.functions.*;
 import org.orekit.propagation.events.handlers.*;
 import org.orekit.propagation.events.intervals.*;
+import org.orekit.rust.RustBodyFrames.BodyFrame;
 import org.orekit.rust.RustEvents.*;
 import org.orekit.rust.RustManeuvers.Law;
 import org.orekit.time.*;
@@ -163,7 +164,10 @@ public final class EventParity {
         }
         if (w.satellite.in != null && w.r.nextInt(3) == 0) {
             var f = FRAMES.get().get(w.r.nextInt(FRAMES.get().size()));
-            return new Looked(f.orekit(), RustEvents.Frame.of(f.rust()));
+            // the port knows such a frame by what it is. Two objects of Orekit for it are two frames, and the way from one to the other, over the frame above, costs the last digits: so the satellite's own one is asked for
+            BodyFrame x = f.rust(), y = w.satellite.in.rust();
+            boolean own = x.center() == y.center() && x.axes() == y.axes() && x.other() == y.other() && Double.compare(x.massRatio(), y.massRatio()) == 0;
+            return new Looked((own ? w.satellite.in : f).orekit(), RustEvents.Frame.of(x));
         }
         return switch (w.r.nextInt(inertial ? 5 : 9)) {
             case 0 -> new Looked(w.satellite.frame(), RustEvents.Frame.OWN);

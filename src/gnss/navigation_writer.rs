@@ -115,6 +115,10 @@ impl Navigation<'_> {
                 w.label("TIME SYSTEM CORR");
             }
         } else {
+            if let Some(receiver) = &h.receiver {
+                for (i, text) in receiver.iter().enumerate() { w.left(text, 20 * (i + 1)); }
+                w.label("REC # / TYPE / VERS");
+            }
             if h.merged > 0 { w.integer(h.merged as i64, 9, 9); w.label("MERGED FILE"); }
             for (text, label) in [(&h.doi, "DOI"), (&h.license, "LICENSE OF USE"), (&h.station, "STATION INFORMATION")] { w.labelled(text.as_deref(), label); }
         }

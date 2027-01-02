@@ -38,7 +38,7 @@ tapes! {
     field_transform "FieldTransformParity" field_troposphere "FieldTroposphereParity" field_weather "FieldWeatherParity"
     field_zonal_propagator "FieldZonalPropagatorParity" flight_matrices "FlightMatricesParity" force_estimation "ForceEstimationParity"
     force_fit "ForceFitParity" force_parameters "ForceParametersParity" force "ForceParity" force_partials "ForcePartialsParity"
-    forced_shift "ForcedShiftParity" formula_poles "FormulaPolesParity" frame_fit "FrameFitParity" frame "FrameParity" frame_tree "FrameTreeParity"
+    forced_shift "ForcedShiftParity" formula_poles "FormulaPolesParity" frame_chain "FrameChainParity" frame_fit "FrameFitParity" frame "FrameParity" frame_tree "FrameTreeParity"
     free_event "FreeEventParity" free_force "FreeForceParity" free_maneuver "FreeManeuverParity" free_motion "FreeMotionParity"
     free_partials "FreePartialsParity" generation "GenerationParity" geometry "GeometryParity" gnss_attitude "GnssAttitudeParity" gnss_files "GnssFilesParity"
     gnss_fit "GnssFitParity" gnss_matrices "GnssMatricesParity" gnss_message "GnssMessageParity" gnss "GnssParity" gnss_processing "GnssProcessingParity"

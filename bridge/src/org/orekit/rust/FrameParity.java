@@ -44,6 +44,22 @@ public final class FrameParity {
         return failures;
     }
 
+    /** Dates of each year when sidereal time is half a day from TAI, so that its offset changes its sign. */
+    static List<AbsoluteDate> halfDays(TimeScale gmst) {
+        List<AbsoluteDate> dates = new ArrayList<>();
+        AbsoluteDate from = new AbsoluteDate(1963, 1, 1, TimeScalesFactory.getTAI());
+        for (int day = 0; day < 22000; day++) {
+            AbsoluteDate low = from.shiftedBy(86400.0 * day), high = low.shiftedBy(86400.0);
+            if (gmst.offsetFromTAI(low).getSeconds() < gmst.offsetFromTAI(high).getSeconds()) continue;
+            while (high.durationFrom(low) > 1.0e-3) {
+                AbsoluteDate middle = low.shiftedBy(0.5 * high.durationFrom(low));
+                if (gmst.offsetFromTAI(middle).getSeconds() > 0) low = middle; else high = middle;
+            }
+            for (int k = -5; k < 45; k++) dates.add(low.shiftedBy(10.1 * k));
+        }
+        return dates;
+    }
+
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 20000;
         Path data = Setup.orekitData();
@@ -115,6 +131,7 @@ public final class FrameParity {
                 if (!tides) failures += teme(ctx, arena, exact, dates, in);
                 failures += TimeParity.compare(ctx, 8, "UT1", exact.ut1, dates);
                 if (!tides) failures += TimeParity.compare(ctx, 9, "GMST", TimeScalesFactory.getGMST(IERSConventions.IERS_2010, true), dates);
+                if (!tides) failures += TimeParity.compare(ctx, 9, "GMST", TimeScalesFactory.getGMST(IERSConventions.IERS_2010, true), halfDays(TimeScalesFactory.getGMST(IERSConventions.IERS_2010, true)));
             }
         }
         System.out.println(failures == 0 ? "ALL IDENTICAL" : failures + " VALUES DIFFER");

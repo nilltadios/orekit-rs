@@ -88,7 +88,7 @@ const INTEGRATORS: [IntegratorKind; 4] = [
 /// Shared layout sizes for Piece 1 Java bridge: 0 inputs, 1 results, 2 double params, 3 int params, 4 slots per probability.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_field_collision_count(what: i32) -> usize {
-    [GIVEN, RESULTS, DOUBLES, INTS, PROBABILITY][what as usize]
+    [GIVEN, RESULTS, DOUBLES, INTS, PROBABILITY].get(what as usize).copied().unwrap_or(0)
 }
 
 /// Shared layout sizes for Piece 2 Java bridge:
@@ -99,7 +99,7 @@ pub extern "C" fn orekit_rs_field_encounter_count(what: i32) -> usize {
     [
         LOF_GIVEN, LOF_RESULTS, LOF_INTS, COV_GIVEN, COV_RESULTS, COV_INTS,
         ENC_GIVEN, ENC_RESULTS, ENC_DOUBLES, ENC_INTS, CDM_RESULTS,
-    ][what as usize]
+    ].get(what as usize).copied().unwrap_or(0)
 }
 
 fn put_probability<T: Row>(p: Option<FieldProbability<T>>, r: &mut Results) {
@@ -335,8 +335,7 @@ pub unsafe extern "C" fn orekit_rs_field_lof(
             let vec3 = num.vector();
             let mat3: [[T; 3]; 3] = read_mat(&mut num);
             let [lof_a, lof_b, plane_code] = ints[i];
-            let lof_a = lof_of(lof_a).expect("LOF A");
-            let lof_b = lof_of(lof_b).expect("LOF B");
+            let (Some(lof_a), Some(lof_b)) = (lof_of(lof_a), lof_of(lof_b)) else { row.fill(f64::NAN); continue };
             let enc = FieldEncounterLof::new(plane_of(plane_code), other);
             let mut r = Results(row);
             put_arr(lof_a.field_rotation(&origin).map(|q| q.0), &mut r);
@@ -400,9 +399,7 @@ pub unsafe extern "C" fn orekit_rs_field_covariance(
                 r.end();
                 continue;
             };
-            let cov = build_covariance(mat, orbit.at, src_kind, src_set_or_lof, src_angle, &orbit).expect("covariance frame");
-            let target_vars = Variables::from_ids(tgt_set, tgt_angle).expect("target variables");
-            let target_lof = lof_of(tgt_lof).expect("target LOF");
+            let (Some(cov), Some(target_vars), Some(target_lof)) = (build_covariance(mat, orbit.at, src_kind, src_set_or_lof, src_angle, &orbit), Variables::from_ids(tgt_set, tgt_angle), lof_of(tgt_lof)) else { r.unknown(); continue };
             let enc = FieldEncounterLof::new(plane_of(plane_code), other_pv);
             put_mat(cov.change_type(&orbit, target_vars).map(|c| c.matrix), &mut r);
             put_mat(cov.change_frame_to_lof(&orbit, target_lof).map(|c| c.matrix), &mut r);

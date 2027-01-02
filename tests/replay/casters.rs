@@ -14,7 +14,7 @@ type Requests = Arc<Mutex<BTreeMap<String, Vec<String>>>>;
 
 /// Answers the requests for each path one after the other, the last answer again and again.
 fn talk(mut s: TcpStream, port: u16, socks: bool, answers: &BTreeMap<String, Vec<Answer>>, requests: &Requests) -> std::io::Result<()> {
-    let mut some = |s: &mut TcpStream, n: usize| { let mut b = vec![0; n]; s.read_exact(&mut b).map(|()| b) };
+    let some = |s: &mut TcpStream, n: usize| { let mut b = vec![0; n]; s.read_exact(&mut b).map(|()| b) };
     if socks {
         let n = some(&mut s, 2)?[1] as usize;
         some(&mut s, n)?;

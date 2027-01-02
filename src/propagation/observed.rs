@@ -215,7 +215,6 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     fn every_point(&self) -> bool { self.inner.every_point() }
     fn start_again(&mut self, t: f64, y: &[f64; N]) { self.inner.start_again(t, y) }
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.inner.doubts(y) }
-    fn may_refuse(&self) -> bool { self.inner.may_refuse() }
     fn whole(&self) -> bool { self.inner.whole() }
     fn is_lost(&self) -> bool { self.inner.is_over() || self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) }
     /// Detectors look at the state at the end of each step, so there must be one, also where an event cuts the step before, and its attitude has a rate if one of them asks for that.
