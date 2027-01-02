@@ -185,12 +185,10 @@ impl<'a> Filter<'a> {
             values.push(u.at(if i < places.known { *x } else { moved }));
         }
         let states: Vec<State> = pictures.iter().enumerate().map(|(k, picture)| places.state(k, &values, picture.state)).collect();
-        let coefficients: Vec<_> = (0..states.len()).map(|k| places.coefficients(k, &values)).collect();
         let parameters = values.split_off(places.orbits);
         // Orekit ends with an exception where the corrected orbit cannot be measured any more
         let corrected = places.estimates(m, &parameters[places.known - places.orbits..], |k| (pictures[k].date, &states[k], &[0.0; 7], places.attraction(k, &parameters))).ok_or(Unfit::Measurement(self.count))?;
 
-        for (k, s) in places.sought.iter().enumerate() { self.timings.set(k, s.model.parameters, &coefficients[k]); }
         for (date, picture) in self.dates.iter_mut().zip(&pictures) { *date = picture.date; }
         self.last = (!left_out).then_some((Matrices { transition: Some(transition), sight: Some(sight), difference, gain }, numbers.sigma));
         (self.unknowns, self.point, self.states, self.parameters, self.covariance) = (unknowns, point, states, parameters, covariance);

@@ -4601,7 +4601,7 @@ try BurnEstimation $m "if forward != (end >= date) { for e in &mut plan.edges { 
 try BurnEstimation $m "_ => out.extend([0.0; 6])," "_ => out.extend_from_slice(&self.by_date(column, time, forward, slope)[..6]),"
 try BurnEstimation src/estimation/timings.rs "Guess { limits: [0.0, f64::INFINITY], ..Guess::new(stop.since(start), 1.0) }" "Guess::new(stop.since(start), 1.0)"
 try BurnEstimation src/estimation/batch.rs "self.timings.set(k, s.model.parameters, &coefficients);" ""
-try BurnEstimation src/estimation/filter.rs "self.timings.set(k, s.model.parameters, &coefficients[k]);" "let _ = (k, s);"
+try BurnEstimation src/estimation/filter.rs "self.timings.set(k, s.model.parameters, &places.coefficients(k, &values));" "let _ = (k, s, &values);"
 try BurnEstimation $m "&& !(before && f.t == t)" ""
 try BurnEstimation $m "plan.shown = super::shown(date, wanted, &times, forward);" "plan.shown = vec![false; wanted.len()];"
 try BurnEstimation src/propagation/maneuvers.rs "Self { start, stop, ..self }" "Self { start, stop, first: [start, stop], ..self }"
