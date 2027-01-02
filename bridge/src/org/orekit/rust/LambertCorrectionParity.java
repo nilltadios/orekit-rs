@@ -10,6 +10,7 @@ import org.hipparchus.util.Precision;
 import org.orekit.attitudes.*;
 import org.orekit.control.heuristics.lambert.*;
 import org.orekit.errors.*;
+import org.orekit.bodies.OneAxisEllipsoid;
 import org.orekit.forces.ForceModel;
 import org.orekit.forces.drag.*;
 import org.orekit.forces.gravity.potential.*;
@@ -116,14 +117,14 @@ public final class LambertCorrectionParity {
         String error = "";
         Corrected want;
         try {
-            NumericalPropagator p = PropagationParity.java(o, tol, forces ? EventParity.itrf : null, field, forces ? PropagationParity.extra(mu) : new ForceModel[0]);
+            NumericalPropagator p = PropagationParity.java(o, tol, forces ? ground.getBodyFrame() : null, field, forces ? PropagationParity.extra(mu) : new ForceModel[0]);
             p.setOrbitParamsType(set);
             p.setPositionAngleType(angle);
             p.setAttitudeProvider(law);
             p.setInitialState(new SpacecraftState(o, law.getAttitude(o, from, gcrf)).withMass(1));
             if (forces) {
-                p.addForceModel(new SolarRadiationPressure(EventParity.sun, EventParity.earth, new IsotropicRadiationSingleCoefficient(area, 1.3)));
-                p.addForceModel(new DragForce(new HarrisPriester(EventParity.sun, EventParity.earth), new IsotropicDragBuilder(drag).addDragCoeff(2.2).build()));
+                p.addForceModel(new SolarRadiationPressure(EventParity.sun, ground, new IsotropicRadiationSingleCoefficient(area, 1.3)));
+                p.addForceModel(new DragForce(new HarrisPriester(EventParity.sun, ground), new IsotropicDragBuilder(drag).addDragCoeff(2.2).build()));
             }
             for (var m : maneuvers) if (m.burn() != null) p.addForceModel(m.burn()); else p.addEventDetector(m.impulse());
             for (int k = 0; k < asked.size(); k++) p.addEventDetector(EventParity.recording(asked.get(k), k, new ArrayList<>(), stopped));
@@ -260,12 +261,16 @@ public final class LambertCorrectionParity {
         n.report(name);
     }
 
+    /** The Earth of the forces. Where a shadow ends, their matrices take its plain orientation with its rates, and not that of the detectors and burns, which is put together from frames at dates with derivatives. */
+    private static OneAxisEllipsoid ground;
+
     public static void main(String[] args) throws Throwable {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 2000;
         String part = args.length > 1 ? args[1] : "";
         long series = args.length > 2 ? Long.parseLong(args[2]) : 0;
         Path data = Setup.orekitData();
         EventParity.frames();
+        ground = new OneAxisEllipsoid(EventParity.earth.getEquatorialRadius(), EventParity.earth.getFlattening(), new Frame(EventParity.gcrf, new ExactEarth(false), "exact ITRF"));
         AimParity.on = true;
         StateChangeParity.strict = true;
         StateChangeParity.gcrf = EventParity.gcrf; StateChangeParity.teme = EventParity.teme; StateChangeParity.itrf = GnssParity.itrf = EventParity.itrf;

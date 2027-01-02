@@ -354,6 +354,8 @@ the middle times after, against before: 8x8 exact +1.1%, `fast` +0.3%; 36x36 +0.
 Where a shadow ends, Orekit adds the change of the acceleration to the matrices, with attitudes that `NadirPointing` takes from the transform of dates with derivatives
 (`new ExactEarth(false, true)`). The ordinary matrices of the port use the plain transform instead, as `ExactEarth(false)` does in the older comparisons; the last bits of the matrices
 differ. `More::by_name`, which forces with parameters by their names use, takes Orekit's, and so does orbit determination. The older way of the matrices keeps its results.
+A comparison of ordinary matrices that meet shadows must therefore give Java's forces the plain frame: with the other one, 3 of 1,999 transfers in `LambertCorrectionParity seed=103` had other last digits. Attitudes of
+ordinary propagators are those of the plain transform, too; compared with the other frame, 45 of 290 numerical and 55 of 300 Keplerian propagators differ in the last digits of an attitude (`PropagatorParity 300 0 NUMERICAL,KEPLER`).
 
 ## Sets of data
 

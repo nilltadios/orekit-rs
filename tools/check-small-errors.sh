@@ -9544,6 +9544,10 @@ try Estimation src/estimation/filter.rs "places.attraction(k, &parameters))).ok_
 try Estimation src/estimation/unscented.rs "self.places.values(m, &values, &states).ok_or(" "self.places.values(m, &values, &states).or_else(|| Some(vec![[0.0; 6]; m.parts().len()])).ok_or("
 unset CASES
 try BuiltEstimation src/estimation/built.rs "corrected.ok_or(Unfit::Measurement(self.count - 1))?" "corrected.unwrap_or_else(|| vec![[f64::NAN; 6]; predicted.len()])"
+# an eccentricity of 1, for which only growing noise asks the orbit
+CASES="200 NAVIGATION"
+one 91 BuiltEstimation src/estimation/built.rs "if self.builder.is_parabola()" "if false"
+unset CASES
 m=src/estimation/batch.rs
 try Estimation $m "(1.0 - rms(now) / rms(before)).abs()" "(1.0 - rms(before) / rms(now)).abs()"
 try Estimation $m "< most.abs()" "< most"

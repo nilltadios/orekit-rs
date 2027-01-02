@@ -430,8 +430,12 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
         // Orekit goes by position and velocity here
         let orbit = Orbit::from_motion(Variables::Cartesian, orbit.position, orbit.velocity, orbit.acceleration().ok_or(Unfit::Stuck)?, orbit.mu).ok_or(Unfit::Stuck)?;
         self.builder.reset(&orbit, predicted.frame, m.date()).map_err(|_| Unfit::Stuck)?;
-        let predicted = self.initial()?;
-        add(&mut covariance, &self.noise(&predicted)?);
+        // the limits of a message can make an eccentricity of 1 of an orbit that is nearly a parabola; such a satellite has no velocity, which only growing noise asks for
+        let noise = match self.initial() {
+            Err(_) if self.builder.is_parabola() && let Noise::Constant(matrix) = self.errors.noise => scaled(matrix, &self.scales),
+            there => self.noise(&there?)?,
+        };
+        add(&mut covariance, &noise);
 
         let points = spread.points(&mean, &covariance).ok_or(Unfit::Negative)?;
         let mut estimates: Matrix = Vec::with_capacity(points.len());

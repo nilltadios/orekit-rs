@@ -275,6 +275,8 @@ impl<'a> PropagatorBuilder<'a> {
     fn set_mu(&mut self, mu: f64) { match &mut self.start { Start::Orbit(f) => f.mu = mu, Start::Tle(f) => f.mu = mu, Start::Message(f, ..) => f.mu = mu } }
     /// The attraction that orbits get (m^3/s^2). A new value of the parameter changes it, but a new orbit does not change the parameter.
     pub fn mu(&self) -> f64 { match &self.start { Start::Orbit(f) => f.mu, Start::Tle(f) => f.mu, Start::Message(f, ..) => f.mu } }
+    /// Whether it is for a navigation message with an eccentricity of 1, for which Orekit finds a velocity that is not a number.
+    pub(crate) fn is_parabola(&self) -> bool { matches!(&self.start, Start::Message(_, six, _) if six[1].value() == 1.0) }
     /// The frame of the propagators.
     pub fn frame(&self) -> Frame { match &self.start { Start::Orbit(f) => f.frame, Start::Tle(f) => f.frame, Start::Message(.., frame) => *frame } }
 
