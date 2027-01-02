@@ -152,4 +152,15 @@ mod tests {
         assert!(read(&[file(1..9).replace("58849.00", "58850.00")]).is_err(), "also in the first line");
         assert!(read(&[HEADER.into()]).is_err(), "no data");
     }
+
+    /// Java has an error of its own for dates and hours that do not exist, and it names the line.
+    #[test]
+    fn dates_that_do_not_exist() {
+        let with_rates = Header { layout: Layout::WithRates, ..Header::NEW };
+        let line = |day: i32, hour: i32| format!("2020 1 {day} {hour} {}.00 0.1 0.2 -0.3 0.0001 0.0002 0.001 0.002 0.0005{}", 58848 + day, " 0.0".repeat(8));
+        assert_eq!([line(1, 23), line(1, 24), line(32, 0)].map(|l| with_rates.impossible(&l)), [false, true, true]);
+        let (utc, mut how) = (Utc::parse_tai_utc_dat(LEAPS).unwrap(), Reading::strict());
+        let why = days(&file(1..9).replace("2020 1 3 0", "2020 1 3 24"), &utc, Conventions::Iers2010, &mut how).unwrap_err();
+        assert!(how.ends() && why.contains("line 4"), "{why}");
+    }
 }

@@ -146,3 +146,16 @@ fn correct_from<'s>((earth, ellipsoid): (&Earth, &Ellipsoid), kind: OneWay, send
     }
     Some(value)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The clock of the satellite has the first three, and that of the sender the next ones.
+    #[test]
+    fn numbers_of_two_clocks() {
+        let mut found: Found = Default::default();
+        (found[0], found[3], found[5], found[AMBIGUITY]) = (Some(4), Some(2), Some(1), Some(7));
+        assert_eq!(numbers([&Clock::PERFECT; 2], &found), [4, 2, 1, 7]);
+    }
+}

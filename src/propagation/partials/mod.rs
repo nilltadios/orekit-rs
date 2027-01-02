@@ -649,6 +649,14 @@ fn in_variables<const N: usize>(variables: Variables, mu: f64, epoch: bool, y: &
 mod tests {
     use super::*;
 
+    /// It is 1 for each orbit, whatever its shape.
+    #[test]
+    fn a_motion_starts_with_its_velocity() {
+        for v in [Vector3::new(100.0, 7.4e3, 300.0), Vector3::new(100.0, 1.3e4, 300.0), Vector3::new(-9.0e3, 9.0e3, 2.0e3)] {
+            assert!((coasting(Vector3::new(7.0e6, 1.0e5, 2.0e5), v, 3.986004415e14) - 1.0).abs() < 1e-12, "{v:?}");
+        }
+    }
+
     #[test]
     fn initial_cartesian_stm_matches_qr_identity() {
         let forces = Forces { mu: 3.986004418e14, ..Forces::default() };

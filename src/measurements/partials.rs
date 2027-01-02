@@ -722,5 +722,7 @@ mod tests {
         (found[0], found[4]) = (Some(7), Some(9));
         assert_eq!(chosen(&found), 0b10001);
         assert_eq!((terms(&Clock::PERFECT, 3, &found), terms(&Clock::PERFECT, 0, &found)), (vec![9], vec![7]));
+        found[2] = Some(8);
+        assert_eq!(terms(&Clock::PERFECT, 0, &found), [7, 8]);
     }
 }
