@@ -96,6 +96,7 @@ What one more frame of a chain takes, where each is found by a change of frame t
 | C19 | `ForceEstimationParity seed=102`, case 54: after an extended filter whose last state is no number, what Orekit smooths is no number either. The comparison expected the port to report a failure, with zeros, but the port gives the same as Orekit here, all 810 values. | fixed: both are compared, unless the port does report a failure |
 | C20 | `LambertCorrectionParity seed=101`, numerical case 1019: sunlight on a satellite whose state is no number, for which Orekit ends with a `NullPointerException` (F354). The comparison did not know this failure and ended the case. | fixed: the port must fail there, too, and does |
 | C21 | `ForceFitParity seed=103` failed although no value differs: none of its 240 cases was of the rare kind "dates that do not go together", and some comparisons fail if a kind of case is missing. The usual numbers must have all kinds, but with others this is chance. | fixed: with `seed=N` the kinds without a case are only named |
+| C22 | `BuiltEstimationParity 200` stopped with an exception before it compared that case: Orekit reaches its smallest step on the random orbit from which the measurements are made. 40 cases, the usual number, have no such orbit. | fixed: another orbit is drawn for the case, and a line says so; the port has not been asked anything by then |
 
 ## Known differences with strange numbers
 

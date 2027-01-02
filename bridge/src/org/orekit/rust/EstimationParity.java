@@ -309,6 +309,13 @@ public final class EstimationParity {
 
     /** @param turning makes what turns the phases, always the same but new; if it gives something, all measurements are phases */
     static Case make(SplittableRandom r, int i, AbsoluteDate start, double mu, OneAxisEllipsoid earth, List<ForceModel> forces, double usual, Supplier<WindUpParity.Turning> turning) {
+        while (true) try { return drawn(r, i, start, mu, earth, forces, usual, turning); } catch (Unflown e) { System.out.println("     another orbit for case " + i + ", since Orekit cannot fly along this one: " + e.getMessage()); }
+    }
+
+    /** Orekit cannot fly along the orbit from which the measurements would come, so there is nothing to compare yet. */
+    private static final class Unflown extends RuntimeException { Unflown(OrekitException e) { super(e.getMessage(), e); } }
+
+    private static Case drawn(SplittableRandom r, int i, AbsoluteDate start, double mu, OneAxisEllipsoid earth, List<ForceModel> forces, double usual, Supplier<WindUpParity.Turning> turning) {
         CartesianOrbit truth = PropagationParity.orbit(r, start.shiftedBy(1e6 * r.nextDouble()), mu);
         // measurements after the date of the orbit, before it, or on both sides, and sometimes too few of them
         double span = 3600 * (1 + 8 * r.nextDouble()), side = i % 3 == 0 ? 0 : i % 3 == 1 ? -1 : -r.nextDouble();
@@ -329,7 +336,7 @@ public final class EstimationParity {
         double mass = 100 + 1000 * r.nextDouble();
         p.setInitialState(new SpacecraftState(truth).withMass(mass));
         var generator = p.getEphemerisGenerator();
-        p.propagate(truth.getDate().shiftedBy(span * side - 10), truth.getDate().shiftedBy(span * (side + 1) + 10));
+        try { p.propagate(truth.getDate().shiftedBy(span * side - 10), truth.getDate().shiftedBy(span * (side + 1) + 10)); } catch (OrekitException e) { throw new Unflown(e); }
         var ephemeris = generator.getGeneratedEphemeris();
         List<GeodeticPoint> places = Stream.generate(() -> new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble())).limit(4).toList();
         // those that may look for the shift of the Earth are close together below the orbit, as only a delay that both of two have shows which of them counts
