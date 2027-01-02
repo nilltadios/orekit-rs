@@ -1,5 +1,6 @@
 //! Pressure of sunlight, with the shadow of an ellipsoidal Earth.
 use super::{Action, Event};
+use crate::errors::{Error, Hipparchus, Orekit};
 use crate::ellipsoid::Ellipsoid;
 use crate::math::gradient::{Real, Triple};
 use crate::math::Vector3;
@@ -74,6 +75,14 @@ impl Sunlight {
         let [x, y, z] = [x / a, y / a, z / c];
         (x * x + y * y + z * z).value() <= 1.0
     }
+
+    /// Why Orekit finds no limb from a place: it is inside the body, or in line with its centre and what it hides. With a place that is no number it goes on.
+    #[cold]
+    pub(crate) fn no_limb(body: &Ellipsoid, satellite: Vector3) -> Option<Error> {
+        if Self::is_inside::<f64>(body, satellite.into()) { Some(Orekit::PointInsideEllipsoid.into()) } else { (!satellite.x.is_nan()).then(|| Hipparchus::ZeroNorm.into()) }
+    }
+    /// The same for the body of this force.
+    pub(crate) fn dark(&self, satellite: Vector3) -> Option<Error> { Self::no_limb(&Ellipsoid { radius: self.radius, flattening: self.flattening }, satellite) }
 
     /// Point of the Earth's limb seen by `observer` nearest to the direction of `outside`; NaN from inside the Earth.
     fn limb<T: Real>(body: &Ellipsoid, observer: Triple<T>, outside: Triple<T>) -> Triple<T> {

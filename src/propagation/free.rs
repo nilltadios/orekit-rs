@@ -116,10 +116,15 @@ impl<'a> Free<'a> {
         self.others.maneuvers.is_none_or(|m| m.burns.iter().all(|b| b.attitude.as_ref().is_some_and(|law| if b.own { own(law) } else { known(law) })))
             && self.others.more.is_none_or(|m| m.differentiable() && (!m.oriented() || own(&m.scene.attitude)))
             && forces().all(|f| match f {
-                // Orekit asks for an orbit
                 Force::Empirical(_) => f.law().is_none(),
                 _ => f.law().is_none_or(known),
             })
+    }
+
+    /// What to say if derivatives are not known: with some forces Orekit has none either, since it asks for an orbit.
+    fn orbitless(&self) -> Failure {
+        let asks = |f: &Force| matches!(f, Force::Empirical(_)) && f.law().is_some();
+        if self.others.more.is_some_and(|m| m.forces.iter().any(asks)) { Failure::Because(Orekit::UndefinedOrbit.into()) } else { Failure::NoDerivatives }
     }
 
     /// The attitude law of the satellite itself, if a force or an engine goes by it.
@@ -292,7 +297,7 @@ pub fn propagate_free_with_partials(free: &Free, start: Epoch, state: &State, pa
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_free_watching_with_partials<'a>(free: &'a Free<'a>, start: Epoch, state: &State, parameters: &'a [Parameter], end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent), watching: Watched<'_, 'a>) -> Result<Outcome<7>, Failure> {
-    if !free.differentiable(false) { return Err(Failure::NoDerivatives); }
+    if !free.differentiable(false) { return Err(free.orbitless()); }
     super::partials::run_free(Motion::free(free, start, end >= start, state, watching)?, state, parameters, end.since(start), steps, wanted, output, last)
 }
 
@@ -307,7 +312,7 @@ pub fn propagate_free_with_epoch(free: &Free, start: Epoch, state: &State, end: 
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_free_watching_with_epoch<'a>(free: &'a Free<'a>, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &[f64; 49]),
     watching: Watched<'_, 'a>) -> Result<Outcome<49>, Failure> {
-    if !free.differentiable(true) { return Err(Failure::NoDerivatives); }
+    if !free.differentiable(true) { return Err(free.orbitless()); }
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     // Orekit solves equations for this matrix, and they give zeros with a minus sign
     let y: [f64; 49] = from_fn(|i| if i < 7 { state[i] } else if i >= 43 { 0.0 } else if (i - 7).is_multiple_of(7) { 1.0 } else { -0.0 });

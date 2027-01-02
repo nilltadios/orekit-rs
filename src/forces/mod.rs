@@ -30,6 +30,7 @@ use crate::ellipsoid::Ellipsoid;
 use crate::errors::Error;
 use crate::events::{Detector, Scene, Watching};
 use crate::frames::{self, Earth, FieldProvider, FieldStaticTransform, FieldKinematicTransform, FieldTransform, FieldTree, Spin, StaticTransform, Transform, Tree};
+use crate::math::gradient::{Gradient, Triple};
 use crate::math::scalar::Derivative2;
 use crate::math::{Rotation, Vector3};
 use crate::parameters::{by_name, Drivers, List};
@@ -281,11 +282,18 @@ impl Force<'_> {
     pub(crate) fn fails(&self, s: &Satellite, ground: &Ground, seasons: &mut Seasons) -> bool {
         match self {
             Self::Light(light) => light.fails(s),
+            Self::Solar(_) => !s.p.x.is_nan() && !s.v.x.is_nan() && self.acceleration(s, ground, seasons).x.is_nan(),
             Self::Engine(e) => !s.p.x.is_nan() && e.attitude.as_ref().is_some_and(|law| law.has_no_axes(s.turned(law, ground.spin.rotation))),
             Self::Air { atmosphere, ellipsoid, .. } => atmosphere.refuses(ground.earth, ellipsoid, s.date, ground.down().position(s.p), &ground.spin, seasons),
             _ => false,
         }
     }
+    /// Why Orekit cannot tell whether a body hides the Sun, where a shadow of this force is no number.
+    #[cold]
+    pub(crate) fn dark(&self, s: &Satellite, earth: Rotation) -> Option<Error> { match self { Self::Light(l) => l.dark::<f64>(s, s.p.into(), earth), Self::Solar(e) => e.dark(s), _ => None } }
+    /// The same with derivatives, for which Orekit takes the satellite to be elsewhere (F233).
+    #[cold]
+    pub(crate) fn dark_varied(&self, s: &Satellite, earth: Rotation) -> Option<Error> { if let Self::Light(l) = self { l.dark(s, Triple::<Gradient<3>>::variables(0, s.p), earth) } else { None } }
     /// Whether Orekit refuses positions inside the bodies whose shadows it has.
     pub(crate) fn ends_inside(&self) -> bool { matches!(self, Self::Light(light) if !light.shadow.is_round()) }
 

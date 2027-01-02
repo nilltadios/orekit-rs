@@ -115,7 +115,7 @@ public final class RustErrors {
     /** The same for errors that were taken before. {@code want} is null for an exception without a message of Orekit, {@code java}. */
     static String difference(Error want, Object java, Error got, boolean strict) {
         if (got == null) return "Rust fails without an error\n    Orekit " + (want == null ? java : want);
-        boolean own = want != null && (want.name.equals(OURS) || dateless(want, got)) || want == null && List.of("UNCHECKED", "REFUSED", "DAMAGED").contains(got.name);
+        boolean own = want != null && (want.name.equals(OURS) || dateless(want, got) || fieldless(want, got)) || want == null && List.of("UNCHECKED", "REFUSED", "DAMAGED").contains(got.name);
         // without leap seconds the port has dates in TAI
         boolean same = want != null && want.name.equals(got.name) && (alike(want.text, got.text) || got.text.contains(" TAI") && undated(want.text).equals(undated(got.text)));
         if (!same && !own && !(strict && List.of("DAMAGED", "REFUSED").contains(got.name))) {
@@ -132,8 +132,13 @@ public final class RustErrors {
      * The port says what had no value at the start.
      */
     private static boolean dateless(Error want, Error got) {
+        // a law that moves the orbit to that date finds no anomaly
+        if (want.name.equals("UNABLE_TO_COMPUTE_HYPERBOLIC_ECCENTRIC_ANOMALY") && got.name.equals("NAN_APPEARING_DURING_INTEGRATION")) return got.text.endsWith("near time 0");
         return want.name.equals("NO_DATA_GENERATED") && want.text.contains("NaN") && List.of("NAN_APPEARING_DURING_INTEGRATION", "REFUSED", "ZERO_NORM", "CANNOT_NORMALIZE_A_ZERO_NORM_VECTOR").contains(got.name);
     }
+
+    /** Whether a detector lacks the model of the magnetic field, which neither side has in some comparisons: there Orekit has no leap seconds either, for which it asks first. */
+    private static boolean fieldless(Error want, Error got) { return want.name.equals("NO_IERS_UTC_TAI_HISTORY_DATA_LOADED") && got.name.equals("REFUSED") && got.text.contains("magnetic field"); }
 
     /** The first of the differences of each kind, by the names of the errors. */
     static final Map<String, String> OTHER = new ConcurrentSkipListMap<>();

@@ -251,6 +251,7 @@ public final class FreeMotionParity {
 
     static List<Case> run(List<Callable<Case>> cases) {
         List<Case> done = cases.parallelStream().map(c -> { try { return c.call(); } catch (Exception e) { throw new IllegalStateException(e); } }).toList();
+        if (Boolean.getBoolean("all")) for (Case c : done) if (c.orekit().length == 1 && c.rust().length == 1 && c.orekit()[0] != c.rust()[0]) System.out.println("other error in " + c.about());
         double orekit = SPENT[0].sumThenReset() * 1e-9, port = SPENT[1].sumThenReset() * 1e-9;
         System.out.printf("     time of all threads: Orekit %.2f s, the port %.3f s (%.0fx)%n", orekit, port, orekit / port);
         return done;

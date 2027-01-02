@@ -2,6 +2,7 @@
 use super::{Craft, Satellite};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
+use crate::errors::Error;
 use crate::events::moon;
 use crate::frames::{Spin, StaticTransform, Transform};
 use crate::math::fast::{acos, atan2, sin, sin_cos};
@@ -116,6 +117,16 @@ impl Light<'_> {
             }
         };
         Sunlight::hidden(&hiding.shape, SUN_RADIUS, seen_from(&self.frame_from::<T>(hiding.place, s, earth), p), sun.into())
+    }
+
+    /// Why Orekit cannot tell how much of the Sun is visible, if it cannot.
+    #[cold]
+    pub(super) fn dark<T: Real>(&self, s: &Satellite, p: Triple<T>, earth: Rotation) -> Option<Error> {
+        let Shadow::Limbs(all) = &self.shadow else { return None };
+        if around_sun(s, s.body(self.ephemeris, Body::Sun)) { return None; }
+        let hiding = all.iter().find(|h| self.angles(h, s, p, earth).earth.value().is_nan())?;
+        let Triple([x, y, z]) = seen_from(&self.frame_from::<T>(hiding.place, s, earth), p);
+        Sunlight::no_limb(&hiding.shape, Vector3::new(x.value(), y.value(), z.value()))
     }
 
     /// Fraction of the Sun's disk that is visible.
@@ -338,7 +349,12 @@ impl<'a> Solar<'a> {
     /// The sphere that hides the Sun is in GCRF, wherever the satellite is given.
     pub(super) fn switch(&self, k: usize, s: &Satellite) -> f64 {
         let sun = self.ephemeris.position(Body::Sun, Moment::new(s.date));
-        let p = s.seen.map_or(s.p, |seen| seen.to_gcrf(s.date).position(s.p));
-        Sunlight::switch(k, &Sunlight::hidden(&Ellipsoid { radius: self.radius, flattening: 0.0 }, SUN_RADIUS, p.into(), sun.into()))
+        Sunlight::switch(k, &Sunlight::hidden(&self.earth(), SUN_RADIUS, Self::in_gcrf(s).into(), sun.into()))
     }
+    fn earth(&self) -> Ellipsoid { Ellipsoid { radius: self.radius, flattening: 0.0 } }
+    fn in_gcrf(s: &Satellite) -> Vector3 { s.seen.map_or(s.p, |seen| seen.to_gcrf(s.date).position(s.p)) }
+
+    /// Why Orekit cannot tell whether the satellite is in the shadow.
+    #[cold]
+    pub(super) fn dark(&self, s: &Satellite) -> Option<Error> { Sunlight::no_limb(&self.earth(), Self::in_gcrf(s)) }
 }

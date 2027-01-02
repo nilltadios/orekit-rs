@@ -452,7 +452,11 @@ impl<'a> Motion<'a, '_> {
     fn orbit(&mut self, y: &State, slope: Option<&State>) -> Option<Orbit> {
         let (first, mu) = (|y: &State| std::array::from_fn(|i| y[i]), self.forces.mu);
         let orbit = match slope { Some(slope) => Orbit::with_rates(self.variables, first(y), first(slope), mu), None => Orbit::new(self.variables, first(y), mu) };
-        match orbit { Ok(orbit) => Some(orbit), Err(why) => { self.reason.get_or_insert(why); None } }
+        match orbit {
+            Ok(orbit) => Some(orbit),
+            // Orekit looks at the mass first
+            Err(why) => { self.reason.get_or_insert_with(|| if y[6] <= 0.0 { no_mass(y[6]) } else { why }); None }
+        }
     }
     /// Lets the laws that guide the satellite, if there are any, look at a state.
     fn guided<T>(&mut self, y: &State, slope: Option<&State>, look: impl FnOnce(&mut Guide<'a>, &Course, &mut World) -> Result<T, Error>) -> Option<T> {
@@ -630,11 +634,13 @@ impl Problem<7> for Motion<'_, '_> {
             let force = &more.forces[i];
             let earth = self.forces.spin_for(more, force.turns(), date, &mut self.work).rotation;
             // no event depends on the attitude
-            let g = force.switch(k, &Satellite { date, p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), mass: y[6], attitude: Rotation::IDENTITY, seen: self.forces.seen.as_ref() }, earth);
+            let satellite = Satellite { date, p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), mass: y[6], attitude: Rotation::IDENTITY, seen: self.forces.seen.as_ref() };
+            let g = force.switch(k, &satellite, earth);
             // inside the Earth, or around the Sun, Orekit finds no shadow and ends the propagation, though the force may have a finite value there
             let inside = g.is_nan() && (matches!(force, Force::Solar(_)) || force.ends_inside());
             self.work.inside |= inside;
             self.left_range |= inside;
+            if inside && self.reason.is_none() { self.reason = force.dark(&satellite, earth); }
             if inside { self.blame_at(date, &y); }
             return g;
         }

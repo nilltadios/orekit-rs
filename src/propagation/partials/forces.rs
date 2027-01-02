@@ -4,10 +4,11 @@ use super::super::gravity::{Gravity, GravityWork, HessianWork};
 use super::super::maneuvers::Burn;
 use super::super::sunlight::Sunlight;
 use super::super::C2;
-use super::{air, pointing, Parameter};
+use super::{air, no_direction, pointing, Parameter};
 use crate::atmosphere::{msis::Seasons, Drag};
 use crate::attitude::Attitude;
 use crate::bodies::Body;
+use crate::errors::Error;
 use crate::forces::{Force, Ground, Satellite, Varied};
 use crate::frames::Spin;
 use crate::lof::Number;
@@ -66,11 +67,13 @@ pub(in crate::propagation) struct Partials<'a, const P: usize = 16> {
     pub whole: bool,
     /// Whether a satellite was found inside a body that hides the Sun, or an engine's attitude has no derivatives there, which ends a propagation in Orekit.
     pub inside: bool,
+    /// The error that it ends with, if that is known.
+    pub why: Option<Error>,
     work: HessianWork,
 }
 
 impl<'a, const P: usize> Partials<'a, P> {
-    pub fn new(parameters: &'a [Parameter], unturned: bool) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; P], flow: [0.0; P], epoch: [0.0; 3], unturned, with_mass: false, whole: parameters.contains(&Parameter::Epoch), inside: false, work: HessianWork::default() } }
+    pub fn new(parameters: &'a [Parameter], unturned: bool) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; P], flow: [0.0; P], epoch: [0.0; 3], unturned, with_mass: false, whole: parameters.contains(&Parameter::Epoch), inside: false, why: None, work: HessianWork::default() } }
 
     /// With the rates of attitudes.
     pub fn whole(self) -> Self { Self { whole: true, ..self } }
@@ -80,6 +83,13 @@ impl<'a, const P: usize> Partials<'a, P> {
         self.columns = [[0.0; 3]; P];
         self.flow = [0.0; P];
         self.epoch = [0.0; 3];
+    }
+
+    /// Orekit goes no further, and says why.
+    #[cold]
+    fn ends(&mut self, why: Option<Error>) {
+        self.inside = true;
+        if self.why.is_none() { self.why = why; }
     }
 
     /// Those with respect to the last parameter.
@@ -101,7 +111,8 @@ impl<'a, const P: usize> Partials<'a, P> {
         let attitude = if model.oriented() { pointing::turning(law, s, ground.spin.rotation, self.whole) } else { [Gradient::ZERO; 4] };
         let x = Varied::<N> { at: s, p: Triple::variables(0, s.p), v: Triple::variables(3, s.v), attitude, parameters: self.parameters, force, with_mass: self.with_mass };
         let Some(Triple(a)) = model.varied(&x, ground, seasons) else { return };
-        self.inside |= s.seen.is_some_and(|seen| a[0].v.is_nan() && model.ends_inside() || model.law().is_some_and(|law| seen.over_pole(law, s.p)));
+        if s.seen.is_some() && a[0].v.is_nan() && model.ends_inside() { self.ends(model.dark_varied(s, ground.spin.rotation)); }
+        if model.law().is_some_and(|law| s.seen.is_some_and(|seen| seen.over_pole(law, s.p))) { self.ends(Some(no_direction())); }
         for (row, a) in self.factor.iter_mut().zip(&a) { for (sum, d) in row.iter_mut().zip(a.d) { *sum += d; } }
         for (k, column) in self.columns[..self.parameters.len()].iter_mut().enumerate() { for (sum, a) in column.iter_mut().zip(&a) { *sum += a.d[6 + k]; } }
         if let Force::Engine(e) = model {
@@ -207,11 +218,13 @@ impl<const P: usize> Along for Partials<'_, P> {
         let from_sun = Triple::<Gradient<4>>::variables(0, p) - sun.into();
         // the Earth-fixed position is linear in the inertial one
         let turn = if self.unturned { Rotation::IDENTITY } else { q };
-        let fixed = turn.apply(p);
+        let place = turn.apply(p);
         let axes = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K].map(|e| turn.apply(e));
         let part = |v: f64, of: fn(Vector3) -> f64| Gradient { v, d: from_fn(|i| if i < 3 { of(axes[i]) } else { 0.0 }) };
-        let fixed = Triple([part(fixed.x, |v| v.x), part(fixed.y, |v| v.y), part(fixed.z, |v| v.z)]);
-        let flux = Sunlight::flux(from_sun, &light.angles_of(fixed, q.apply(sun).into()));
+        let fixed = Triple([part(place.x, |v| v.x), part(place.y, |v| v.y), part(place.z, |v| v.z)]);
+        let angles = light.angles_of(fixed, q.apply(sun).into());
+        if angles.earth.v.is_nan() && let Some(why) = light.dark(place) { self.ends(Some(why)); }
+        let flux = Sunlight::flux(from_sun, &angles);
         self.add::<3, 4>(flux.scale(Gradient::variable(3, light.reflection) * (1.0 / mass * light.factor * light.area)), Parameter::ReflectionCoefficient);
         self.add_column(Parameter::LightFactor, || {
             let factor = Gradient::<1>::variable(0, light.factor) * (1.0 / mass) * light.area * light.reflection;
@@ -227,7 +240,7 @@ impl<const P: usize> Along for Partials<'_, P> {
         let Some(law) = &burn.attitude else { return };
         let [thrust, flow] = burn.parameters(i);
         if let Some(k) = self.parameters.iter().position(|&p| p == flow) { self.flow[k] += 1.0; }
-        self.inside |= s.seen.is_some_and(|seen| seen.over_pole(law, s.p));
+        if s.seen.is_some_and(|seen| seen.over_pole(law, s.p)) { self.ends(Some(no_direction())); }
         let mass = s.mass;
         let vector = Triple::from(burn.unit).scale(Gradient::<7>::variable(6, burn.nominal));
         let norm = vector.norm();

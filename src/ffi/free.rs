@@ -154,7 +154,7 @@ pub unsafe extern "C" fn orekit_rs_free_propagate_limited(ctx: &Context, set: &S
         run(w)
     }) };
     if let Some(watched) = watched { *rows = hand_over(watched.told(), found); }
-    match outcome { Ok(()) => 0, Err(Failure::NoDerivatives) => -5, Err(why) => { keep(why); 1 } }
+    match outcome { Ok(()) => 0, Err(why) => { let unknown = matches!(why, Failure::NoDerivatives); keep(why); if unknown { -5 } else { 1 } } }
 }
 
 /// Corrects the velocity at the start of the job so that it leads to `target`, in the frame of the motion: as `orekit_rs_lambert_correct`, with the settings and errors of `orekit_rs_free_propagate`.
@@ -212,5 +212,5 @@ pub unsafe extern "C" fn orekit_rs_free_shoot(ctx: &Context, n: usize, settings:
     let fixed: Vec<_> = fixed.iter().filter(|c| c.component >= 0).map(|c| (c.patch as usize, c.component as usize)).collect();
     let wanted: Vec<_> = wanted.iter().map(|c| (c.patch as usize, c.component as usize, c.value)).collect();
     let shooting = Shooting { arcs: &arcs, fixed: &fixed, fixed_dates: &dates, wanted: &wanted, length: units[0], time: units[1], tolerance, iterations: iterations.max(0) as u32 };
-    match shooting.correct(unsafe { slice::from_raw_parts_mut(patches, n + 1) }) { Ok(()) => 0, Err(Failure::NoDerivatives) => -5, Err(why) => { keep(why); 1 } }
+    match shooting.correct(unsafe { slice::from_raw_parts_mut(patches, n + 1) }) { Ok(()) => 0, Err(why) => { let unknown = matches!(why, Failure::NoDerivatives); keep(why); if unknown { -5 } else { 1 } } }
 }

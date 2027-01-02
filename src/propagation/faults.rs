@@ -8,9 +8,6 @@ use crate::frames::Spin;
 use crate::math::{Rotation, Vector3};
 use crate::time::Epoch;
 
-/// Where the vertex of a shadow would be inside the body.
-fn inside() -> Error { Orekit::PointInsideEllipsoid.into() }
-
 impl Forces<'_> {
     /// The error of the first force for which Orekit has no answer at a state, in the order of the forces; `None` if it goes on there.
     #[cold]
@@ -26,7 +23,7 @@ impl Forces<'_> {
             if !lost {
                 let sun = self.place_of(ephemeris, Body::Sun, date);
                 let [p, sun] = self.shaded(earth, date, [p, sun], work);
-                if light.angles(p, sun).earth.is_nan() { return Some(inside()); }
+                if light.angles(p, sun).earth.is_nan() && let Some(why) = light.dark(p) { return Some(why); }
             }
         }
         if lost {
@@ -49,8 +46,11 @@ impl Forces<'_> {
                 Force::Air { atmosphere, ellipsoid, .. } => atmosphere.density(ground.earth, ellipsoid, date, ground.down().position(p), &ground.spin, &mut work.seasons).err(),
                 Force::Light(light) => missing(light.ephemeris, Body::Sun).or_else(|| {
                     let lost = force.acceleration(&satellite, &ground, &mut work.seasons).x.is_nan();
-                    if lost && force.ends_inside() { Some(inside()) } else if lost && force.fails(&satellite, &ground, &mut work.seasons) { Some(Hipparchus::CannotNormalizeAZeroNormVector.into()) } else { None }
+                    if !lost { return None; }
+                    force.dark(&satellite, ground.spin.rotation).or_else(|| force.fails(&satellite, &ground, &mut work.seasons).then(|| Hipparchus::CannotNormalizeAZeroNormVector.into()))
                 }),
+                Force::Solar(solar) => missing(solar.ephemeris, Body::Sun)
+                    .or_else(|| force.fails(&satellite, &ground, &mut work.seasons).then(|| Hipparchus::CannotNormalizeAZeroNormVector.into())),
                 Force::Engine(_) => force.fails(&satellite, &ground, &mut work.seasons).then(crate::attitude::no_axes),
                 _ => None,
             };

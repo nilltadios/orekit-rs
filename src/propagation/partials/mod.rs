@@ -96,12 +96,21 @@ fn columns(end: usize) -> impl Iterator<Item = (usize, usize)> { std::iter::once
 
 fn orbit(y: &[f64]) -> &State { y.first_chunk().expect("the orbit comes first") }
 
+impl Motion<'_, '_> {
+    /// Goes no further where the derivatives of the forces cannot.
+    fn ends_with<const P: usize>(&mut self, partials: &mut Partials<P>) {
+        if !partials.inside { return; }
+        self.left_range = true;
+        if self.reason.is_none() { self.reason = partials.why.take(); }
+    }
+}
+
 impl<const N: usize, const P: usize> Problem<N> for Variation<'_, '_, P> {
     const CONTROLLED: usize = 7;
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
         self.partials.reset();
         let motion = self.motion.slope_along(t, orbit(y), &mut self.partials);
-        self.motion.left_range |= self.partials.inside;
+        self.motion.ends_with(&mut self.partials);
         if self.motion.free.is_some_and(|free| free.undifferentiable(Vector3::new(y[0], y[1], y[2]), self.partials.whole)) { self.motion.leaves(no_direction()); }
         let mut slope = [0.0; N];
         slope[..7].copy_from_slice(&motion);
@@ -349,7 +358,7 @@ impl Problem<49> for EpochVariation<'_, '_> {
         }
         self.partials.reset();
         let motion = self.motion.slope_along(t, orbit(y), &mut self.partials);
-        self.motion.left_range |= self.partials.inside;
+        self.motion.ends_with(&mut self.partials);
         if self.motion.free.is_some_and(|free| free.undifferentiable(Vector3::new(y[0], y[1], y[2]), self.partials.whole)) { self.motion.leaves(no_direction()); }
         if let Some((shape, earth)) = self.centre {
             let satellite = crate::attitude::State { position: Vector3::new(y[0], y[1], y[2]), velocity: Vector3::new(y[3], y[4], y[5]), acceleration: Vector3::new(motion[3], motion[4], motion[5]) };

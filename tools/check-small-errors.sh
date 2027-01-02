@@ -570,7 +570,6 @@ try Tle $m "size < 1.0e-9 { -9 }" "size < 1.0e-6 { -6 }"
 try Tle $m "(normalize_angle(anomaly, PI) + epoch" "(anomaly + epoch"
 m=src/measurements/generation.rs
 try Generation src/measurements/generation.rs "to.abs().next_up() - to.abs()" "-1.0"
-CASES= try Generation src/measurements/generation.rs "let first = value(earth, p, |i| Ok(at(i)), date, random)?;" "let first = clear(std::slice::from_ref(p), vec![value(earth, p, |i| Ok(at(i)), date, random)?])?;"
 try Generation src/measurements/generation.rs "if short[one] { over[one] = ends.len() - 1; }" ""
 try Generation src/measurements/generation.rs "over.clone()" "vec![usize::MAX; over.len()]"
 try Generation src/measurements/generation.rs "last[next] = steps.len();" "last[next] = steps.len() + 1;"
@@ -1504,7 +1503,9 @@ try FreePartials $m "p.x == 0.0 && p.y == 0.0 && self.same(law)" "false"
 m=src/propagation/partials/forces.rs
 try FreePartials $m "self.whole && burn.own" "self.whole"
 try FreePartials $m "to_earth, self.whole && burn.own)" "to_earth, false)"
-try FreePartials $m "a[0].v.is_nan() && model.ends_inside() ||" ""
+try FreePartials $m "a[0].v.is_nan() && model.ends_inside()" "false"
+try FreePartials $m "self.ends(model.dark_varied(s, ground.spin.rotation))" "self.ends(None)"
+try FreePartials src/propagation/free.rs "Failure::Because(Orekit::UndefinedOrbit.into()) } else" "Failure::NoDerivatives } else"
 m=src/propagation/partials/mod.rs
 try FreePartials $m "+ watching + plane;" "+ watching;"
 try FreePartials src/propagation/free/shooting.rs "if let Some(why) = patches.iter().enumerate().find_map(" "if let Some(why) = patches.iter().enumerate().take(0).find_map("
@@ -6867,7 +6868,7 @@ try OtherFrames src/forces/mod.rs "|[up, _]| up.rotation.apply(Vector3::PLUS_K))
 try OtherFrames src/forces/mod.rs "let down = ground.down(); down.rotation.apply_inverse(" "let down = ground.down(); ground.spin.rotation.apply_inverse("
 try OtherFrames src/forces/mod.rs "|change| inertial(&change, s.p, s.v))," "|_| gravity::falling(ephemeris, s.date)),"
 try OtherFrames src/forces/mod.rs "seen.on_ground(Body::Sun, s.date, self.spin));" "seen.body(Body::Sun, s.date));"
-try OtherFrames src/forces/light.rs "seen.to_gcrf(s.date).position(s.p));" "seen.to_gcrf(s.date).rotation.apply(s.p));"
+try OtherFrames src/forces/light.rs "seen.to_gcrf(s.date).position(s.p))" "seen.to_gcrf(s.date).rotation.apply(s.p))"
 try OtherFrames src/forces/light.rs "Some(seen) => seen.by_shape(Body::Sun, hiding.place, s.date, still(earth))," "Some(seen) => seen.to_shape(hiding.place, s.date, still(earth)).position(seen.body(Body::Sun, s.date)),"
 # two bodies that each hide a part of the Sun are rare
 CASES="1900 1 forces"
@@ -10133,9 +10134,10 @@ CASES= one 146 ParametersEstimation src/atmosphere/mod.rs "if p.x.is_nan() { any
 CASES="40 zonal 6" try MeanBatch src/dsst/follow.rs "if state[1] * state[1] + state[2] * state[2] >= 1.0 { return" "if false { return"
 CASES="240 MEAN_ELEMENTS" one 200 ForceFit src/dsst/osculating.rs "Some(mean.longitude(Anomaly::True)), true)" "Some(mean.longitude(Anomaly::True)), false)"
 CASES="240 MEAN_ELEMENTS" one 200 ForceFit src/propagation/faults.rs "let lost = p.x.is_nan();" "let lost = p.x.is_nan() || v.x.is_nan();"
-CASES=400 one 243 FreeEvent src/propagation/faults.rs "Some(Hipparchus::CannotNormalizeAZeroNormVector.into())" "Some(Hipparchus::ZeroNorm.into())"
+CASES=400 one 243 FreeEvent src/propagation/faults.rs "force.dark(&satellite, ground.spin.rotation).or_else(|| force.fails(&satellite, &ground, &mut work.seasons).then(|| Hipparchus::CannotNormalizeAZeroNormVector" "force.dark(&satellite, ground.spin.rotation).or_else(|| force.fails(&satellite, &ground, &mut work.seasons).then(|| Hipparchus::ZeroNorm"
+CASES=120 one 82 FreeForce src/propagation/sunlight.rs "(!satellite.x.is_nan()).then(|| Hipparchus::ZeroNorm.into())" "Some(Orekit::PointInsideEllipsoid.into())"
 CASES="3000 0 NUMERICAL" one 26 PropagatorEquations src/propagation/mod.rs "            if self.reason.is_none() { self.reason = why; }" "            let _ = why;"
-CASES="300 0 ECKSTEIN" try PropagatorMatrices src/analytical/partials/eckstein_hechler.rs "AlmostEquatorialOrbit, [i.to_degrees().into()]" "AlmostEquatorialOrbit, [i.into()]"
+CASES="300 0 ECKSTEIN" try PropagatorMatrices src/analytical/eckstein_hechler.rs "AlmostEquatorialOrbit, [mean.i.to_degrees().into()]" "AlmostEquatorialOrbit, [mean.i.into()]"
 try Refusals src/bodies.rs "Body::EarthMoon => &[Body::Moon, Body::EarthMoon]" "Body::EarthMoon => &[Body::EarthMoon, Body::Moon]"
 # errors of messages by the CCSDS and of units
 CASES=

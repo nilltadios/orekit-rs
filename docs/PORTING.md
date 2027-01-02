@@ -824,8 +824,8 @@ messages, made from the Java classes by `tools/gen_messages.sh`.
   `getMessage(Locale)`. With leap seconds dates are in UTC, as `AbsoluteDate.toString` writes them with data; without, in TAI, as it does without data.
 - In two places the text is not Orekit's: with derivatives the error of a root that is not found (`FIND_ROOT`) shows only its pattern in Java (NEW-15), and the port fills in the dates and values; and the error of two states at the
   same date names a Java object there (NEW-16), and the number in the port.
-- Where the forces have no value at the start of a motion without a central body, Orekit asks them once more at a date that is no number, since the first step has no length, and may fail there with an error about that date
-  (`NO_DATA_GENERATED`). `propagate_free` and what uses it tell what had no value at the start.
+- Where the forces have no value at the start, Orekit asks for the attitude and the forces once more at a date that is no number, since the first step has no length, and may fail there with an error about that date
+  (`NO_DATA_GENERATED`), or because an attitude law cannot move the orbit to it (`UNABLE_TO_COMPUTE_HYPERBOLIC_ECCENTRIC_ANOMALY`). The port tells what had no value at the start, or that no number came out.
 - The class of Java's exception is not kept, since the message says more, and neither is the exception that caused it: where Orekit passes on the text of a cause (`SIMPLE_MESSAGE`), the port has that text.
 - `errors::Own` has what is none of Orekit's: `Refused` where Orekit does something that the port does not, `Unchecked` where Java ends with an exception that says nothing of use (`NullPointerException`, an index out of
   range), `Endless` where Orekit never ends, `Damaged` for files that Orekit reads while losing or making up data, or ends with such an exception, and `Told` for what functions of the caller say.

@@ -133,7 +133,7 @@ impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
         self.partials.reset();
         let motion = self.motion.slope_along(t, orbit(y), &mut self.partials);
-        self.motion.left_range |= self.partials.inside;
+        self.motion.ends_with(&mut self.partials);
         let mut slope = [0.0; N];
         slope[..7].copy_from_slice(&motion);
         let (d, factor) = (self.d, &self.partials.factor);

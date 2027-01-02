@@ -487,6 +487,8 @@ public class FieldPropagatorParity {
                 return a.model == 0 ? new FieldKeplerianPropagator<>(orbit) : new FieldKeplerianPropagator<>(orbit, a.laws.getFirst().orekit(), kind.read(a.mu, 0), kind.read(a.mass, 0));
             }
             if (a.model == 9) {
+                // the orbit made below only for the message must not fail before that of the state
+                first.getOrbit();
                 List<T> c = new ArrayList<>();
                 a.data.forEach(d -> c.add(kind.read(d.c, 0)));
                 a.watches.forEach(w -> { c.add(kind.read(w.c, 0)); c.add(kind.read(w.threshold, 0)); });

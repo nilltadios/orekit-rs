@@ -1,5 +1,5 @@
 //! A motion that also tells how its rates change with what is integrated and with parameters, for matrices that go along as numbers beside it (`StateTransitionMatrixGenerator`).
-use super::{Crossing, Parameter, Partials};
+use super::{no_direction, Crossing, Parameter, Partials};
 use crate::math::Vector3;
 use crate::propagation::observed::{Flow, Host, Jump};
 use crate::propagation::{Action, Event, Forces, Free, Motion, Occurrence, Problem, State, Step};
@@ -27,7 +27,8 @@ impl Problem<7> for Varied<'_, '_> {
     fn slope(&mut self, t: f64, y: &State) -> State {
         self.partials.reset();
         let slope = self.motion.slope_along(t, y, &mut self.partials);
-        self.motion.left_range |= self.partials.inside || self.motion.free.is_some_and(|free| free.undifferentiable(Vector3::new(y[0], y[1], y[2]), false));
+        self.motion.ends_with(&mut self.partials);
+        if self.motion.free.is_some_and(|free| free.undifferentiable(Vector3::new(y[0], y[1], y[2]), false)) { self.motion.leaves(no_direction()); }
         slope
     }
     fn events(&self) -> Vec<Event> { self.motion.events() }
