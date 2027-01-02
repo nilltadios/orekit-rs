@@ -5,7 +5,8 @@
                                              that are still missed with each, and notes the calls that show them
   tools/small-errors-java.py record <data> <seeds> [Comparison ...]   only records them
   tools/small-errors-java.py java [N ...]    runs the comparison with Java with each missed error that has no note, with the cases of tools/check-small-errors.sh
-  tools/small-errors-java.py cut             cuts the noted calls out of the large tapes: new tapes in target/small-errors/new
+  tools/small-errors-java.py sizes           finds how many bytes the calls of each noted error take alone
+  tools/small-errors-java.py cut <most>      cuts the noted calls that take no more bytes out of the large tapes: new tapes in target/small-errors/new
 
 ONLY_RECORDED=1 tools/small-errors-java.py seek .. leaves out what is not recorded yet.
 <data> is a folder of tools/make_test_data.py. Notes are in target/small-errors/shown.json: for each error the large tape and the fingerprints of the calls."""
@@ -186,11 +187,45 @@ def java(numbers):
             done[S.sign(all_[n])] = [result, line]; json.dump(done, open(path, "w"), indent=0)
             print(n, all_[n][0], result, line, flush=True)
 
-def cut():
-    shown, out = notes(), "target/small-errors/new"
-    os.makedirs(out + "/pieces", exist_ok=True)
-    of = collections.defaultdict(lambda: collections.defaultdict(list))
-    for i, (tape, *chain) in shown.items(): of[tape.split("-")[0]][tape].append(chain)
+SIZES = "target/small-errors/sizes.json"
+
+def size(name):
+    """Notes how long a tape becomes with the calls of each error alone that a large tape shows, in a process of its own because of the memory it takes."""
+    import cut_tape as C, fcntl, tempfile
+    def length(chain):
+        with tempfile.TemporaryDirectory() as to:
+            w = C.Writer(to, name.split("-")[0]); keep, given = C.choose(tape, {tuple(int(x, 16) for x in chain)}, 0)
+            C.write(tape, keep, given, w); w.o.append(0)
+            pieces = os.listdir(to + "/pieces") if os.path.isdir(to + "/pieces") else []
+            return len(C.packed(bytes(w.o))) + sum(os.path.getsize(f"{to}/pieces/{f}") for f in pieces if not os.path.exists(f"tests/tapes/pieces/{f}"))
+    done = json.load(open(SIZES)) if os.path.exists(SIZES) else {}
+    mine = {k: v[1:] for k, v in notes().items() if v[0] == name and k not in done}
+    if not mine: return
+    tape = C.Tape(f"{LARGE}/{name}.tape.gz")
+    new = {k: length(chain) for k, chain in mine.items()}
+    with open(SIZES + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        done = {**(json.load(open(SIZES)) if os.path.exists(SIZES) else {}), **new}
+        with open(SIZES, "w") as f: json.dump(done, f, indent=0)
+    print(name, sorted(new.values()), flush=True)
+
+def sizes():
+    done, at = json.load(open(SIZES)) if os.path.exists(SIZES) else {}, lambda name: f"{LARGE}/{name}.tape.gz"
+    for name in sorted({v[0] for k, v in notes().items() if k not in done and os.path.exists(at(v[0]))}, key=lambda name: os.path.getsize(at(name))):
+        try: p = subprocess.run(["bash", "-c", 'ulimit -v 7000000; exec nice -n 10 "$0" "$1" size "$2"', sys.executable, os.path.abspath(__file__), name], timeout=1200, capture_output=True, text=True)
+        except subprocess.TimeoutExpired: print(name, "takes too long", flush=True); continue
+        print((p.stdout or p.stderr.strip().split("\n")[-1]).strip()[:300], flush=True)
+
+def cut(most):
+    """Errors whose calls alone take more bytes than this are left out, and written down."""
+    shown, out, long_ = notes(), "target/small-errors/new", json.load(open(SIZES))
+    shutil.rmtree(out, ignore_errors=True); os.makedirs(out + "/pieces")
+    of, left = collections.defaultdict(lambda: collections.defaultdict(list)), []
+    for i, (tape, *chain) in shown.items():
+        if long_.get(i, 1 << 40) <= most: of[tape.split("-")[0]][tape].append(chain)
+        else: left.append([i, tape, long_.get(i)])
+    with open("target/small-errors/too-long.json", "w") as f: json.dump(left, f, indent=0)
+    print(len(shown) - len(left), "errors,", len(left), "left out")
     for name, tapes in sorted(of.items()):
         k = 2
         while os.path.exists(f"tests/tapes/{name}-{k}.tape.gz"): k += 1
@@ -198,11 +233,13 @@ def cut():
         for tape, chains in sorted(tapes.items()):
             with open(f"{LARGE}/{tape}.txt", "w") as f: f.writelines(" ".join(c) + "\n" for c in chains)
             arguments += [f"{LARGE}/{tape}.tape.gz", f"{LARGE}/{tape}.txt"]
-        subprocess.run([sys.executable, "tools/cut_tape.py", f"{out}/{name}-{k}.tape.gz", "0", *arguments], check=True)
+        if subprocess.run([sys.executable, "tools/cut_tape.py", f"{out}/{name}-{k}.tape.gz", "0", *arguments]).returncode: print(name, "failed", flush=True)
 
 if __name__ == "__main__":
     what, args = sys.argv[1], sys.argv[2:]
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     if what in ("seek", "record"): a, b = ("1-0" if args[1] == "cases" else args[1]).split("-"); {"seek": seek, "record": prepare}[what](os.path.abspath(args[0]), range(int(a), int(b) + 1), args[2:])
     if what == "java": java([int(n) for n in args])
-    if what == "cut": cut()
+    if what == "size": size(args[0])
+    if what == "sizes": sizes()
+    if what == "cut": cut(int(args[0]))
