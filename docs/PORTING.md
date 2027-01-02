@@ -830,6 +830,9 @@ messages, made from the Java classes by `tools/gen_messages.sh`.
   (`NO_DATA_GENERATED`), or because an attitude law cannot move the orbit to it (`UNABLE_TO_COMPUTE_HYPERBOLIC_ECCENTRIC_ANOMALY`). The port tells what had no value at the start, or that no number came out.
 - A navigation satellite can come to an eccentricity of 1 while its orbit is fitted, where it has no velocity. Orekit goes on with what is not a number, and may fail at the next orbit that it makes from that
   (`ORBIT_ANOMALY_OUT_OF_HYPERBOLIC_RANGE`). The port stops at the state and says so.
+- A free motion with derivatives that the port does not have is refused at once, as an error of its own. Orekit follows it, and where that fails later it says what ended it: the first start or stop of an engine, which
+  `FreePartialsParity` passes over (unless `-Dstrict=true`), or a mass below zero or a step too small. With nothing but engines that detectors switch (`1600 0 engine-by-events,engine-between-events`) those are 6 of 1,600 cases, which the
+  comparison shows.
 - The class of Java's exception is not kept, since the message says more, and neither is the exception that caused it: where Orekit passes on the text of a cause (`SIMPLE_MESSAGE`), the port has that text.
 - `errors::Own` has what is none of Orekit's: `Refused` where Orekit does something that the port does not, `Unchecked` where Java ends with an exception that says nothing of use (`NullPointerException`, an index out of
   range), `Endless` where Orekit never ends, `Damaged` for files that Orekit reads while losing or making up data, or ends with such an exception, and `Told` for what functions of the caller say.

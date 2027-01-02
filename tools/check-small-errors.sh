@@ -8970,7 +8970,7 @@ try FreePartials $m "Some(Gradient { v: self.round_edge(k, p, Triple::from(seen.
 # a central attraction without an orbit, where Orekit has no derivatives at such edges
 CASES="1600 0 engine-by-events,engine-between-events"
 m=src/propagation/partials/mod.rs
-try FreePartials $m "if asks { self.leaves(Orekit::UndefinedOrbit.into()); }" ""
+one 391 FreePartials $m "if asks { self.leaves(Orekit::UndefinedOrbit.into()); }" ""
 # this shows only in few cases
 CASES="333 engines"
 try ForcePartials $m "{ w.stand(k); }" "{ let _ = (w, k); }"
