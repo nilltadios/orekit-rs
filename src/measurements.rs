@@ -578,4 +578,14 @@ mod tests {
         let satellite = Satellite { date: Epoch::J2000, position: nowhere, velocity: nowhere, acceleration: Vector3::ZERO, mu: MU, clock: Clock::PERFECT, elements: None };
         assert!(Signal { satellite: &satellite, date: Epoch::J2000.shifted(9.0), receiver: Vector3::ZERO }.first().is_none_or(f64::is_nan));
     }
+
+    /// A station that something moves is not on an Earth that is turned because of that alone.
+    #[test]
+    fn a_turn_by_nothing_is_none() {
+        use crate::frames::Drift;
+        let station = Observer::new(Ellipsoid::WGS84, 0.5, 1.0, 300.0);
+        assert!(station.moved_by(&[]).shift().is_none());
+        let turned = EarthShift { pole: [Drift::NONE, Drift { offset: 1e-6, ..Drift::NONE }], ..EarthShift::NONE };
+        assert!(station.on_shifted_earth(turned).shift().is_none() && station.moved_by(&[]).on_shifted_earth(turned).shift().is_some());
+    }
 }

@@ -403,4 +403,25 @@ mod tests {
             assert_eq!(before, 3.0);
         }
     }
+
+    /// The true value at the date of a rough one has the same shape, whatever it would be now.
+    #[test]
+    fn a_guess_holds_for_its_date_only() {
+        let (mut history, at) = (History::new(true), |t: f64| Epoch::J2000.shifted(t));
+        assert_eq!(history.apply(at(1.0), 2.0, true, |_| Shape::Same), 2.0);
+        assert_eq!(history.apply(at(1.0), 2.0, false, |_| unreachable!()), 2.0);
+        assert_eq!(history.apply(at(2.0), 2.0, true, |_| Shape::Opposite), -2.0);
+        assert_eq!(history.apply(at(3.0), 2.0, false, |_| Shape::Same), 2.0);
+    }
+
+    /// From behind, a history goes on from the oldest change that it remembers.
+    #[test]
+    fn the_oldest_change_comes_first() {
+        let (mut history, at) = (History::new(true), |t: f64| Epoch::J2000.shifted(t));
+        for k in 0..150 { history.shape(at(k as f64), |_| if k % 2 == 0 { Shape::Same } else { Shape::Opposite }); }
+        let [first, second] = [0, 1].map(|k| history.changes[k].1);
+        assert_ne!(first, second);
+        history.restart();
+        assert_eq!(history.shape_from_behind(at(-5.0), |shape| { assert_eq!(shape, first); shape }), first);
+    }
 }

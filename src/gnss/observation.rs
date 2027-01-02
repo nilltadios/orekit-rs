@@ -791,3 +791,15 @@ fn field(line: &str, start: usize, width: usize) -> Option<f64> {
 /// A flag of one digit, 0 if blank.
 #[inline]
 fn flag(b: u8) -> Option<u8> { match b { b'0'..=b'9' => Some(b - b'0'), 0..=b' ' => Some(0), _ => None } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An antenna is over its mark unless the file says something else.
+    #[test]
+    fn an_antenna_is_not_beside_its_mark() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        assert_eq!(Reader::new(&utc, None).file.header.eccentricity, [0.0; 2]);
+    }
+}
