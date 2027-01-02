@@ -2198,7 +2198,8 @@ try StateChange $m "keplerian(orbit)?, equinoctial, orbit.mu, field" "keplerian(
 try StateChange $m "x, orbit.mu).and_then(|o| o.convert(orbit.variables));" "x, orbit.mu);"
 try StateChange $m "Theory::Navigation(..) => return self.reset_initial(state, earth)," "Theory::Navigation(..) => Path::Whole,"
 m=src/gnss/refit.rs
-try StateChange $m "if a > 0.0 || !o.forced { return Ok(o); }" "if a.abs() > 0.0 { return Ok(o); }"
+try StateChange $m "if a > 0.0 || known && !o.forced { return Ok(o); }" "if a.abs() > 0.0 { return Ok(o); }"
+try StateChange $m "if a > 0.0 || known && !o.forced" "if a > 0.0 || !o.forced"
 try StateChange $m "message.elements = first_guess(&message, p, v, orbit.mu);" ""
 try StateChange $m "Self { message, mu: orbit.mu };" "Self { message, mu: self.mu };"
 try StateChange $m "earth.gcrf_to_itrf(self.message.toe.date, None)" "earth.gcrf_to_itrf(date, None)"
@@ -10128,7 +10129,7 @@ try DamagedFiles src/ionosphere/ionex.rs "how.error(i + 1, whole)" "how.error(i 
 try DamagedFiles src/orbex.rs "[second.into(), 0.into(), 86401.into()]" "[second.into(), 0.into(), 86400.into()]"
 CASES="300 0 INTEGRATED_GLONASS" one 99 PropagatorMatrices src/propagator/kept.rs "near).ok_or_else(|| no_numbers(&self.names[0].0))" "near).ok_or_else(|| never_there(state.date))"
 CASES="400 0 NUMERICAL" one 254 PropagatorBuilder src/propagation/mod.rs "if g.is_nan() { self.left_range = true; self.blame_at(date, &y); }" "self.left_range |= g.is_nan();"
-CASES= one 146 ParametersEstimation src/propagation/faults.rs "(work.failed && y[..6].iter().all(|y| y.is_finite()))" "work.failed"
+CASES= one 146 ParametersEstimation src/atmosphere/mod.rs "if p.x.is_nan() { anywhere } else { p }, spin, seasons).is_err()" "if p.x.is_nan() { anywhere } else { p }, spin, seasons).map_or(true, f64::is_nan)"
 CASES=400 one 243 FreeEvent src/propagation/faults.rs "Some(Hipparchus::CannotNormalizeAZeroNormVector.into())" "Some(Hipparchus::ZeroNorm.into())"
 CASES="3000 0 NUMERICAL" one 26 PropagatorEquations src/propagation/mod.rs "            if self.reason.is_none() { self.reason = why; }" "            let _ = why;"
 CASES="300 0 ECKSTEIN" try PropagatorMatrices src/analytical/partials/eckstein_hechler.rs "AlmostEquatorialOrbit, [i.to_degrees().into()]" "AlmostEquatorialOrbit, [i.into()]"

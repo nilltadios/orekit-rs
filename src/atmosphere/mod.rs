@@ -85,7 +85,7 @@ impl Atmosphere<'_> {
     /// Whether Orekit has no answer at all where there is no density. At a position that is no number only one model does not, unless the activity of the Sun is unknown.
     pub(crate) fn refuses(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> bool {
         let anywhere = Vector3::new(7.0e6, 0.0, 0.0);
-        p.x.is_nan() && matches!(self, Self::Nrlmsise00(_) | Self::Nrlmsise00By(..)) || self.density_or_nan(earth, ellipsoid, date, if p.x.is_nan() { anywhere } else { p }, spin, seasons).is_nan()
+        p.x.is_nan() && matches!(self, Self::Nrlmsise00(_) | Self::Nrlmsise00By(..)) || self.density(earth, ellipsoid, date, if p.x.is_nan() { anywhere } else { p }, spin, seasons).is_err()
     }
 
     /// Density (kg/m^3) at an Earth-fixed position; an error below 100 km for Harris-Priester, 90 km for Jacchia-Bowman and 120 km for

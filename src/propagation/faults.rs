@@ -56,7 +56,6 @@ impl Forces<'_> {
             if why.is_some() { return why; }
         }
         // what is left are engines with laws of their own
-        // infinite numbers give directions that are no numbers, with which Orekit goes on
-        (work.failed && y[..6].iter().all(|y| y.is_finite())).then(crate::attitude::no_axes)
+        work.failed.then(crate::attitude::no_axes)
     }
 }

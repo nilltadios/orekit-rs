@@ -55,9 +55,11 @@ impl Orbiting {
         // Orekit goes on with such states, and fails nowhere or much later
         if p.x.is_nan() || v.x.is_nan() { return Err(Error::refused("a state that is not a number, where no elements of a navigation satellite were found")); }
         // where the acceleration is not that of a Keplerian motion, Orekit computes the rate of the anomaly from the mean one, which has no solution for some extreme hyperbolas
+        // no acceleration says nothing about that
+        let known = a != Vector3::ZERO;
         Orbit::from_motion(Variables::Keplerian(Anomaly::Eccentric), p, v, a, self.mu).and_then(|o| {
             let [a, e, ..] = o.values;
-            if a > 0.0 || !o.forced { return Ok(o); }
+            if a > 0.0 || known && !o.forced { return Ok(o); }
             let m = o.angle(Anomaly::Mean)?.0;
             let still = |v: f64| Dual { v, d: 0.0 };
             // with derivatives, which round differently and may miss a solution that there is without them
