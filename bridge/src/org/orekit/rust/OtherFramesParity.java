@@ -232,13 +232,13 @@ public final class OtherFramesParity {
     }
 
     /** Orekit refuses something for a known reason; everything else is a mistake of this comparison. */
-    static boolean expected(RuntimeException e) { return e instanceof OrekitException || e instanceof OrekitIllegalArgumentException || e instanceof org.hipparchus.exception.MathRuntimeException; }
+    static boolean expected(RuntimeException e) { return e instanceof OrekitException || e instanceof OrekitIllegalArgumentException || e instanceof org.hipparchus.exception.MathRuntimeException || EstimationParity.isLimb(e); }
 
     /** What {@link FreeEventParity#patient} says. */
     static final String WITHOUT_END = "a search without end";
 
     /** The first words of a message, for counting. */
-    static String reason(RuntimeException e) { return String.valueOf(e.getMessage()).replaceAll("[-+]?[\\d,.]+(E[-+]?\\d+)?", "#").replaceAll("[\"“].*[\"”]", "...").replaceAll("^(.{60}).*", "$1"); }
+    static String reason(RuntimeException e) { return EstimationParity.isLimb(e) ? "no limb for a state that is not a number (F354)" : String.valueOf(e.getMessage()).replaceAll("[-+]?[\\d,.]+(E[-+]?\\d+)?", "#").replaceAll("[\"“].*[\"”]", "...").replaceAll("^(.{60}).*", "$1"); }
 
     /** Orekit's states at dates and at the end. */
     static Outcome follow(NumericalPropagator p, AbsoluteDate end, List<AbsoluteDate> dates) {
