@@ -134,3 +134,4 @@
 ["src/tle/field.rs", "time = time + dt;", "time = T::from(time.value() + dt);", "The steps are plain numbers, so that the time never has derivatives"]
 ["src/tle/field.rs", "let left = (t - time).value();", "let left = t.value() - time.value();", "Only the value of the difference is used, and the value of a difference is the difference of the values"]
 ["src/coordinates.rs", "ratio * 4.0 * pv", "ratio * pv * 4.0", "A multiplication by 4 is exact, whatever it is done before"]
+["src/math/fast.rs", "if x == f64::INFINITY { return f64::INFINITY; }\n    if x > 1e-6", "if x > 1e-6", "log1p of infinity: without the check, xpa is infinity too and is returned by the next line"]

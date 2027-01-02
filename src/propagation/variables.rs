@@ -113,6 +113,14 @@ impl Add<Vector3> for Rates<'_> {
 mod tests {
     use super::*;
 
+    /// Orekit has no rate of the argument for a negative semi-major axis, and cannot move a circular orbit then unless it keeps the mean one.
+    #[test]
+    fn circular_orbit_with_negative_axis_cannot_move() {
+        let bits = [0xc2bb6586aace8637, 0xbfef366e2f49e848, 0x3fcc2f1e1861ad3b, 0x3ff921f418180baf, 0x40081a56cfa0a6f0, 0xc021af671b4acfe4].map(f64::from_bits);
+        let shifted = |kind, a| crate::orbits::Orbit::new(Variables::Circular(kind), [a, bits[1], bits[2], bits[3], bits[4], bits[5]], 3.986004415e14).unwrap().shifted(-0.001);
+        for kind in [Anomaly::True, Anomaly::Eccentric] { assert!(shifted(kind, bits[0]).is_none() && shifted(kind, -bits[0]).is_some()); }
+    }
+
     /// A motion along a straight line has no momentum, and Orekit then gives no derivatives of equinoctial elements.
     #[test]
     fn no_derivatives_along_a_straight_line() {

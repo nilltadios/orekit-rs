@@ -463,7 +463,7 @@ impl Orbit {
         let Variables::Circular(kind) = other.variables else { return Some(self) };
         let mut values = self.values;
         let constant = |i: usize| Dual::constant(values[i]);
-        let x = turn(self.variables, false, [1, 1, 2].map(constant), Dual { v: values[5], d: mean_motion(values[0], self.mu) }, kind)?;
+        let x = turn(self.variables, false, [1, 1, 2].map(constant), Dual { v: values[5], d: kepler_rate(self.variables, &values, self.mu) }, kind)?;
         values[5] = x.v;
         Some(Self::accept(other.variables, values, [0.0, 0.0, 0.0, 0.0, 0.0, x.d], self.mu))
     }
