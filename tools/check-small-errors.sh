@@ -5242,6 +5242,7 @@ m=src/gnss/clock.rs
 try GnssFiles $m "self.file.header.time_system = \"GPS\".into();" ""
 try GnssFiles $m "(own.types)(name).map(|t| t.name)" "ObsType::parse(name)"
 try RinexWriter src/gnss/clock_writer.rs "if let Some(scale) = h.own_scale { scale.file(utc) } else if" "if"
+CASES= try RinexWriter src/gnss/clock_writer.rs "[LAST_YEAR.into(), 4.into()]" "[LAST_YEAR.into(), 5.into()]"
 try RinexWriter src/gnss/observation_writer.rs "None => scales(b'G').ok_or_else(|| Error::unchecked(\"no time scale for GPS\"))? };" "None => (\"   \".to_string(), scales(b'G').ok_or_else(|| Error::unchecked(\"no time scale for GPS\"))?.1) };"
 try RinexWriter $c "b'C' => Self::Offset(TimeOffset { seconds: -33, attos: 0 })," "b'C' => Self::Offset(TimeOffset { seconds: -19, attos: 0 }),"
 CASES="20 combinations"

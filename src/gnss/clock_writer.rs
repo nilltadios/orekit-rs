@@ -3,12 +3,14 @@ use super::clock::{ClockFile, ClockLine};
 use super::header::FileScale;
 use super::observation::Applied;
 use super::writer::Writer;
-use crate::errors::Error;
+use crate::errors::{Error, Orekit};
 use crate::math::fast::round;
 use crate::time::{Epoch, TimeOffset, Utc};
 
 /// Dates closer than this (s) go together.
 const SAME: f64 = 1.0e-9;
+/// The last year that Java counts days to, in which Orekit has dates that never come.
+const LAST_YEAR: i32 = 5_881_610;
 
 impl ClockFile {
     /// The file as text, in the format of [`Header::version`](super::clock::Header::version). Clocks are sorted by name, and lines by
@@ -142,7 +144,8 @@ impl ClockFile {
 
     /// A date of the reference clocks.
     fn write_date(&self, w: &mut Writer, scale: FileScale, date: Epoch, new: bool) {
-        if !date.0.is_finite() { return w.fail(Error::unchecked("reference clocks without an end")); }
+        // an end that never comes
+        if !date.0.is_finite() { return w.fail(Error::new(Orekit::WidthExceeded, [LAST_YEAR.into(), 4.into()])); }
         let t = scale.reading(date);
         w.minute(&t);
         w.decimal(t.second.to_f64(), 10, 6, w.column() + if new { 11 } else { 10 });
