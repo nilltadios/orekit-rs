@@ -313,6 +313,22 @@ pub fn fix(hour: i32, minute: i32, second: f64, [latitude, longitude, altitude]:
 mod tests {
     use super::*;
 
+    /// A stream that ends with a failure soon after it was told to is waited for.
+    #[test]
+    fn the_end_of_a_stream_is_waited_for() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let mut client = Client::new(Server::new("nowhere"), utc, None);
+        let monitor = Arc::new(Monitor { mount: "one".into(), board: Mutex::default(), condition: Mutex::default(), change: Condvar::new() });
+        client.monitors.push(monitor.clone());
+        let thread = std::thread::spawn(move || {
+            monitor.wait(Duration::from_secs(60), |c| c.stop);
+            std::thread::sleep(Duration::from_millis(50));
+            monitor.change(|c| (c.done, c.failure) = (true, Some(Failure::NoStreams)));
+        });
+        assert!(matches!(client.stop(Duration::from_secs(60)), Err(Failure::NoStreams)));
+        thread.join().unwrap();
+    }
+
     #[test]
     fn what_is_usual() {
         let usual = Retries::default();

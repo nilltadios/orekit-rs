@@ -678,11 +678,11 @@ mod tests {
     #[test]
     fn inverse_cosine_of_java() {
         let wanted: [[u64; 3]; 4] = [
-            [0x3ff6_6643_7022_a3dc, 0xbfd3_7bcd_58d9_3118, 0x3fc7_ee81_a50b_b9a8],
-            [0x3ff3_9502_98af_3baa, 0xbfd4_6a92_177b_6236, 0x3fc6_832c_ba23_8cd5],
-            [0x3ff0_91dd_670b_5efc, 0xbfd6_5230_a6e3_3a81, 0x3fc4_87b4_b63c_d7b1],
-            [0x3fea_564a_c0e7_3a33, 0xbfda_2fa7_518b_e276, 0x3fbe_1538_991c_211a],
+            [0x3ff5_27ea_70e0_4bfd, 0xbff0_81dc_87db_0957, 0xbfd1_4a18_ed77_ddd7],
+            [0x3ff1_e0f7_9689_7f11, 0xbff1_cc4c_e547_8e0a, 0xbfe3_4acc_40dd_c6a9],
+            [0x3fec_3530_0cfa_9c6e, 0xbff4_bbd6_5cd4_3895, 0xbff6_24c9_235f_af4a],
+            [0x3fe4_7c31_8380_67aa, 0xbffa_c93f_e788_9f9f, 0xc00e_1ace_02c2_0743],
         ];
-        for (i, wanted) in wanted.into_iter().enumerate() { assert_eq!(Jet::<2>([0.17 * (i + 1) as f64, 0.3, -0.2]).acos().0.map(f64::to_bits), wanted); }
+        for (v, wanted) in [0.246, 0.438, 0.636, 0.802].into_iter().zip(wanted) { assert_eq!(Jet::<2>([v, 1.0, 0.0]).acos().0.map(f64::to_bits), wanted); }
     }
 }

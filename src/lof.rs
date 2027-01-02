@@ -268,6 +268,17 @@ pub(crate) fn from_axes_with<T: Number>([x, y, z]: [[T; 3]; 3], root: impl Fn(T)
 mod tests {
     use super::*;
 
+    /// East is undefined above the poles only, not for all places without a part along y.
+    #[test]
+    fn east_of_a_place_without_y() {
+        let axes = Lof { axes: Axes::Enu, inertial: false };
+        let (p, v) = (Vector3::new(5e6, 0.0, 5e6), Vector3::new(-4e3, 1e3, 4e3));
+        let [q0, q1, q2, q3] = axes.quaternion([p.x, p.y, p.z], [v.x, v.y, v.z]);
+        let wanted = axes.rotation(p, v);
+        assert_eq!(Rotation::new(q0, q1, q2, q3), wanted);
+        assert!((wanted.apply(Vector3::PLUS_J).x - 1.0).abs() < 1e-15);
+    }
+
     #[test]
     fn some_places_have_no_axes() {
         let axes = Lof { axes: Axes::Ned, inertial: false };

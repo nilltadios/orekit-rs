@@ -128,3 +128,4 @@
 ["src/ccsds/ocm.rs", "t.epochs.iter().zip(t.values.chunks_exact(t.width.max(1)))", "t.epochs.iter().zip(t.values.chunks_exact(t.width.max(2)))", "No trajectory has lines of one number: there are three at least, or an error before."]
 ["src/analytical/partials/brouwer_lyddane.rs", "false)?.osculating(0.0,", "false)?.osculating(1.0,", "This model does not move: without rates and drag, nothing depends on the time."]
 ["src/analytical/partials/eckstein_hechler.rs", "self.elements::<Timely<T>>(0.0).map(Flow::now);", "self.elements::<Timely<T>>(1.0).map(Flow::now);", "Only asked of a model that does not move: without rates, nothing depends on the time."]
+["src/math/special.rs", "T::from(B[0]);", "T::from(B[1]);", "The function is only asked for 0.5, where both coefficients give the same bits."]
