@@ -126,3 +126,5 @@
 ["src/coordinates/absolute.rs", "b[0].made(&b,", "b[1].made(&b,", "All frames are the same one, or there is no sum."]
 ["src/frames/tree/steps.rs", "ratio: 0.0 }));", "ratio: 1.0 }));", "Whether a formula of the user turns such axes does not depend on the place of their origin between the two bodies."]
 ["src/ccsds/ocm.rs", "t.epochs.iter().zip(t.values.chunks_exact(t.width.max(1)))", "t.epochs.iter().zip(t.values.chunks_exact(t.width.max(2)))", "No trajectory has lines of one number: there are three at least, or an error before."]
+["src/analytical/partials/brouwer_lyddane.rs", "false)?.osculating(0.0,", "false)?.osculating(1.0,", "This model does not move: without rates and drag, nothing depends on the time."]
+["src/analytical/partials/eckstein_hechler.rs", "self.elements::<Timely<T>>(0.0).map(Flow::now);", "self.elements::<Timely<T>>(1.0).map(Flow::now);", "Only asked of a model that does not move: without rates, nothing depends on the time."]

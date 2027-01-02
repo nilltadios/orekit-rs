@@ -42,7 +42,8 @@ public class UnitValues {
             print("relativity by state and mu, x " + k, a.getX().getGradient());
             Vector3D push = new IsotropicRadiationSingleCoefficient(3.3 + 0.1 * k, 1.7).radiationPressureAcceleration(s, new Vector3D(1.1e-6, -2.3e-6, 4.1e-6), new double[] { 1.1, 1.7 });
             print("sphere " + k, push.toArray());
-            UnivariateDerivative2 angle = new UnivariateDerivative2(0.17 * k, 0.3, -0.2).acos();
+            // for these the order of the factors matters
+            UnivariateDerivative2 angle = new UnivariateDerivative2(new double[] { 0.246, 0.438, 0.636, 0.802 }[k - 1], 1.0, 0.0).acos();
             print("acos " + k, angle.getValue(), angle.getFirstDerivative(), angle.getSecondDerivative());
             double b = 1.0 - 0.07 * k;
             HansenThirdBodyLinear hansen = new HansenThirdBodyLinear(8, 2);

@@ -456,7 +456,15 @@ def units(wanted):
                 usual[name] = seconds
                 for n in set(re.findall(r"^SEEN (\d+)$", text, flags=re.M)): reach[int(n)].append(name)
             print(f"part {k + 1} of {parts}: {len(names)} tests, {len(reach)} of {len(some)} errors reached", flush=True)
-            def one(n): return n, *run(binary, n, max(30, 10 * sum(usual[t] for t in reach[n])), *reach[n])
+            def one(n):
+                limit = lambda names: max(30, 10 * sum(usual[t] for t in names))
+                result, text = run(binary, n, limit(reach[n]), *reach[n])
+                # one test that never ends must not hide that another one fails
+                if result in ("endless", "crash"):
+                    for name in reach[n]:
+                        alone, text_ = run(binary, n, limit([name]), name)
+                        if alone == "unit": return n, alone, text_
+                return n, result, text
             with open(f"{FOLDER}/log.txt", "a") as log:
                 for n, result, text in pool.map(one, sorted(reach)):
                     count[result] += 1
