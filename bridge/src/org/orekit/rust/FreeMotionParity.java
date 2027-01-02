@@ -77,9 +77,14 @@ public final class FreeMotionParity {
         else {
             Throwable java = OREKIT.get();
             OREKIT.remove();
-            if (why instanceof Lost && java != null && RustErrors.failed(java)[0] != 1) return new double[] {2};
+            if (why instanceof Lost && java != null && !late(java, why) && RustErrors.failed(java)[0] != 1) return new double[] {2};
         }
         return result;
+    }
+
+    /** Whether the port says at once that it has no derivatives, and Orekit fails for want of them only where the first engine starts or stops. */
+    private static boolean late(Throwable java, Throwable rust) {
+        return RustPropagation.NO_DERIVATIVES.equals(rust.getMessage()) && Arrays.stream(java.getStackTrace()).anyMatch(e -> e.getClassName().endsWith(".SwitchEventHandler"));
     }
 
     static ForceModel model(Trip t, Pull p) {

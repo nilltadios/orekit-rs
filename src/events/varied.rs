@@ -14,7 +14,7 @@ use crate::math::scalar::{Derivative1, Scalar};
 use crate::math::Vector3;
 use crate::orbits::field::{normalize_angle, FieldOrbit};
 use crate::orbits::Orbit;
-use crate::propagation::Variables;
+use crate::propagation::{Sunlight, Variables};
 use crate::time::{Epoch, FieldEpoch};
 use std::f64::consts::PI;
 
@@ -223,6 +223,16 @@ impl Measure {
             _ => None,
         }
     }
+
+    /// Why a body whose shadow is looked for shows no limb, if that is so.
+    #[cold]
+    fn hidden(&self, scene: &Scene, own: Frame, path: &Path) -> Option<Error> {
+        let Self::Eclipse { by, body, .. } = self else { return None };
+        let mut world = World::new(scene, own);
+        let way = [world.node(own)?, world.node(*by)?];
+        let Triple([x, y, z]) = path.seen_in(&world.fields(), way)?;
+        Sunlight::no_limb(body, Vector3::new(x.v, y.v, z.v))
+    }
 }
 
 /// What a filter around a detector remembers of its values with derivatives. Orekit has other filters for these, which are asked at the events alone.
@@ -289,7 +299,7 @@ impl Live<'_> {
                 let first = parts.next().map_or(constant(f64::NAN), |p| p.unfiltered(s, path));
                 parts.fold(first, |g, p| join(g, p.unfiltered(s, path)))
             }
-            m if m.varies() => m.varied(s.scene, s.own, path).unwrap_or_else(|| constant(s.fail())),
+            m if m.varies() => m.varied(s.scene, s.own, path).unwrap_or_else(|| constant(m.hidden(s.scene, s.own, path).map_or_else(|| s.fail(), |why| s.fails(why)))),
             // Orekit asks the plain detector, also a filter with what that remembers
             _ => constant(self.value(s)),
         }
