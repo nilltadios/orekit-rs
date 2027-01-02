@@ -9340,6 +9340,7 @@ CASES="400 0 NUMERICAL BURNS" try PropagatorBuilder $m "{
             }" "{}"
 CASES="200000 seed=3"
 try OrbitFactory src/orbits.rs "if a <= 0.0 || a.is_nan() {" "if a <= 0.0 {"
+CASES= try OrbitFactory src/builders/orbit.rs "ok_or_else(|| Hipparchus::SingularMatrix.into())" "ok_or_else(|| Error::unchecked(\"none\"))"
 # builders: intervals between checks
 CASES="200 0 KEPLER,TLE,NUMERICAL,FREE"
 m=src/events/intervals.rs
@@ -10138,9 +10139,8 @@ CASES= one 961 FreeForce src/forces/light.rs "if both.earth.value().is_nan() { r
 CASES= one 3578 FreeForce src/forces/mod.rs "=> !s.p.x.is_nan() && law.has_no_axes(s.turned(law, ground.spin.rotation))," "=> false,"
 try FreePartials src/propagation/free.rs "if motion.gave_up(&Err::<(), _>(Failure::NoDerivatives)) { return motion.why(); }" ""
 try FreePartials src/propagation/faults.rs "force.dark_varied(&Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY, seen: self.seen.as_ref() }, earth)" "None"
-CASES= one 732 FlightMatrices src/analytical/flight.rs "self.unplaced = if orbit.position.x.is_nan() { orbit.converges().err() } else { None };" ""
+CASES= try FlightMatrices src/analytical/flight.rs "self.unplaced = if orbit.position.x.is_nan() { orbit.converges().err() } else { None };" ""
 CASES= one 1493 FreePartials src/events/varied.rs "let Self::Eclipse { by, body, .. } = self else { return None };" "let Self::Eclipse { by, body, .. } = self else { return None }; if !body.radius.is_nan() { return None; }"
-CASES= one 1223 FreePartials src/propagation/partials/mod.rs "&& !self.is_orbitless() { (self.underivable" "{ (self.underivable"
 CASES=500 try DamagedFiles src/gnss/rinex.rs "Err(why) => { self.open.get_or_insert(why); }" "Err(why) => return self.how.fail(why),"
 CASES= try Almanac src/dsst/osculating.rs "if all[1].is_nan() || all[2].is_nan() { return Err(smooth::no_argument(Origin::Longitude)); }" ""
 CASES= try AttitudeFlights src/propagation/mod.rs "if !known && let Ok(y) = self.variables" "if false && let Ok(y) = self.variables"

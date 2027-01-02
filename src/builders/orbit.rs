@@ -1,5 +1,5 @@
 //! Orbits from six named numbers and back.
-use crate::errors::Error;
+use crate::errors::{Error, Hipparchus};
 use crate::frames::{Frame, Tree};
 use crate::math::matrix::{inverse_of_any, Matrix6};
 use crate::orbits::{Anomaly, Orbit};
@@ -75,7 +75,7 @@ impl OrbitFactory {
     /// Derivatives of position and velocity with respect to the elements.
     pub fn by_elements(&self) -> Result<Matrix6, Error> {
         // Orekit goes on with what is not a number
-        inverse_of_any(&self.by_coordinates()?).ok_or_else(|| Error::unchecked("the derivatives of the elements cannot be inverted"))
+        inverse_of_any(&self.by_coordinates()?).ok_or_else(|| Hipparchus::SingularMatrix.into())
     }
     /// Derivatives of the elements with respect to position and velocity.
     pub fn by_coordinates(&self) -> Result<Matrix6, Error> { self.orbit()?.jacobian(self.variables) }

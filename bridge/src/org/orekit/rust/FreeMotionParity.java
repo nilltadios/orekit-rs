@@ -82,9 +82,9 @@ public final class FreeMotionParity {
         return result;
     }
 
-    /** Whether the port says at once that it has no derivatives, and Orekit fails for want of them only where the first engine starts or stops. */
+    /** Whether the port says at once that it has no derivatives, and Orekit fails for want of them only where the first engine starts or stops. Such cases differ with -Dstrict=true. */
     private static boolean late(Throwable java, Throwable rust) {
-        return RustPropagation.NO_DERIVATIVES.equals(rust.getMessage()) && Arrays.stream(java.getStackTrace()).anyMatch(e -> e.getClassName().endsWith(".SwitchEventHandler"));
+        return !Boolean.getBoolean("strict") && RustPropagation.NO_DERIVATIVES.equals(rust.getMessage()) && Arrays.stream(java.getStackTrace()).anyMatch(e -> e.getClassName().endsWith(".SwitchEventHandler"));
     }
 
     static ForceModel model(Trip t, Pull p) {
