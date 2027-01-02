@@ -35,6 +35,8 @@ impl<'a> Averaged<'a> {
 
     #[allow(clippy::too_many_arguments)]
     fn follow_with<const N: usize>(mut self, [mut given, kind]: [Kind; 2], mut start: Epoch, state: &State, ends: [Epoch; 2], parameters: &[Parameter], steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, Passing)) -> Result<Self, Failure> {
+        // Orekit makes an orbit of the elements before it looks for mean ones
+        if state[1] * state[1] + state[2] * state[2] >= 1.0 { return Err(crate::orbits::not_closed("EquinoctialOrbit").into()); }
         let short = kind == Kind::Osculating;
         // changes start from none
         let mut y: [f64; N] = std::array::from_fn(|i| if i < 7 { state[i] } else if i < FIXED && (i - 7) % 7 == 0 { 1.0 } else { 0.0 });

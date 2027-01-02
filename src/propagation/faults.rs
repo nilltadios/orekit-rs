@@ -18,7 +18,8 @@ impl Forces<'_> {
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
         let moment = Moment::new(date);
         let missing = |ephemeris: &Ephemeris, body: Body| ephemeris.fault(body, moment);
-        let lost = p.x.is_nan() || v.x.is_nan();
+        // without a velocity Orekit still looks for the shadow and the density
+        let lost = p.x.is_nan();
         if let Some((ephemeris, bodies)) = self.bodies && let Some(why) = bodies.iter().find_map(|(body, _)| missing(ephemeris, *body)) { return Some(why); }
         if let Some((light, ephemeris, earth)) = &self.sunlight {
             if let Some(why) = missing(ephemeris, Body::Sun) { return Some(why); }
