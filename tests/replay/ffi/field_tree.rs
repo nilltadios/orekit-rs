@@ -85,7 +85,7 @@ const PLACE: usize = 15;
 
 /// Numbers of a change of frame (0) and of a body (1).
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_tree_count(what: i32) -> usize { [CHANGE, PLACE][what as usize] }
+pub extern "C" fn orekit_rs_field_tree_count(what: i32) -> usize { [CHANGE, PLACE].get(what as usize).copied().unwrap_or(0) }
 
 /// Places of bodies in the frames of others at dates with derivatives, for `n` dates; none where the ephemeris ends. Returns -1 for something unknown.
 /// # Safety
@@ -135,7 +135,7 @@ const SEARCH: [usize; 2] = [9, 4];
 
 /// How many numbers are taken (`what` 0) and given (1) for each item by [`orekit_rs_field_searches`].
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_search_count(what: i32) -> usize { SEARCH[what as usize] }
+pub extern "C" fn orekit_rs_field_search_count(what: i32) -> usize { SEARCH.get(what as usize).copied().unwrap_or(0) }
 
 /// Zeros of `n` functions: polynomials of third order (`shape` 0), their third powers (1), or what levels off far from the zero (2). `accuracy` has the absolute and the
 /// relative one and that of the function, `limits` the shape and the most steps.

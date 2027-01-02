@@ -3,6 +3,7 @@
 use super::batch::{search, Fit, Limits, Method, Sight, Way};
 use super::filter::{add, Matrices, Matrix};
 use super::mean::scaled;
+use super::noise::is_square;
 use super::several::{about, Numbers};
 use super::{rounded, Errors, Estimates, Filtered, Guess, Measurement, Noise, Observation, Quantity, Spread, Unfit};
 use crate::builders::PropagatorBuilder;
@@ -258,7 +259,7 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
         let selected = || builder.parameters().filter(|d| d.selected);
         let scales: Vec<f64> = selected().map(|d| d.scale).chain(others.iter().map(|g| g.scale)).collect();
         let references = selected().take(six.len()).map(|d| d.reference).collect();
-        if errors.covariance.len() != point.len() { return Err(Unfit::Stuck); }
+        if !is_square(errors.covariance, point.len()) || errors.noise.size() != Some(point.len()) { return Err(Unfit::Stuck); }
         let covariance = scaled(errors.covariance, &scales);
         Ok(Self { earth, builder, errors, six, own, others: others.to_vec(), numbers: others.iter().map(|g| g.at(g.start)).collect(), ready: None, state, point, scales, covariance, in_blocks: false, count: 0, references, last: None })
     }

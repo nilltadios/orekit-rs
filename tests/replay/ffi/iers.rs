@@ -3,7 +3,8 @@ use super::ccsds::Text;
 use super::crd::Lines;
 use crate::frames::Conventions;
 use crate::iers::{Arguments, Columns, Compiled, NutationArguments, Polynomial, PolynomialUnit, PoissonSeries};
-use crate::time::Epoch;
+use crate::time::{Epoch, FieldEpoch};
+use super::fields::{for_kind, Row};
 use super::slice;
 
 const UNITS: [PolynomialUnit; 6] = [PolynomialUnit::Radians, PolynomialUnit::Degrees, PolynomialUnit::ArcSeconds, PolynomialUnit::MilliArcSeconds, PolynomialUnit::MicroArcSeconds, PolynomialUnit::None];
@@ -28,16 +29,49 @@ pub unsafe extern "C" fn orekit_rs_iers_polynomials(variable: i32, unit: i32, te
     give(Ok(out.0))
 }
 
-/// The dates, for each UT1-TAI, and the conventions for the sidereal time; without conventions there is none.
+/// The dates, for each UT1-TAI, and the conventions for the sidereal time; without conventions there is none. Then the kind of numbers with derivatives and for each date the
+/// number of this kind that has its derivatives.
 #[repr(C)]
-pub struct IersDates { year: i32, count: i32, dates: *const Epoch, ut1_tai: *const f64 }
+pub struct IersDates { year: i32, count: i32, dates: *const Epoch, ut1_tai: *const f64, shifts: *const f64, kind: i32 }
+
+/// What is asked for at the dates with derivatives.
+struct Asked<'a> { dates: &'a [Epoch], ut1_tai: &'a [f64], shifts: &'a [f64], conventions: Option<Conventions>, arguments: &'a NutationArguments, series: Option<(&'a [PoissonSeries], &'a Compiled)> }
+
+/// Lines `field|...` with the arguments, or with the values of each series and the values and rates of all together.
+fn with_derivatives<T: Row>(asked: &Asked, out: &mut Lines) {
+    let mut line = |numbers: &[T]| {
+        let mut row = vec![0.0; T::SIZE * numbers.len()];
+        for (n, to) in numbers.iter().zip(row.chunks_exact_mut(T::SIZE)) { n.write(to); }
+        out.line("field").number(&row);
+    };
+    for ((&date, &ut1_tai), shift) in asked.dates.iter().zip(asked.ut1_tai).zip(asked.shifts.chunks_exact(T::SIZE)) {
+        let at = asked.arguments.at_date(&FieldEpoch::from(date).shifted_by(T::read(shift)), asked.conventions.map(|c| (c, ut1_tai)));
+        match asked.series {
+            None => { line(&[at.tc]); line(&at.angle); line(&at.rate); }
+            Some((all, together)) => {
+                line(&all.iter().map(|s| s.value_at(&at)).collect::<Vec<_>>());
+                line(&together.values_at(&at));
+                line(&together.rates_at(&at));
+            }
+        }
+    }
+}
 
 impl IersDates {
-    unsafe fn arguments(&self, text: &str) -> Result<Vec<Arguments>, String> {
+    unsafe fn given(&self) -> (&[Epoch], &[f64]) { let n = self.count as usize; unsafe { (slice::from_raw_parts(self.dates, n), slice::from_raw_parts(self.ut1_tai, n)) } }
+
+    unsafe fn arguments(&self, text: &str) -> Result<(NutationArguments, Vec<Arguments>), String> {
         let file = NutationArguments::read(text)?;
-        let n = self.count as usize;
-        let (dates, ut1_tai) = unsafe { (slice::from_raw_parts(self.dates, n), slice::from_raw_parts(self.ut1_tai, n)) };
-        Ok(dates.iter().zip(ut1_tai).map(|(&d, &u)| match Conventions::from_year(self.year) { Some(c) => file.with_sidereal_time(c, d, u), None => file.at(d) }).collect())
+        let (dates, ut1_tai) = unsafe { self.given() };
+        let all = dates.iter().zip(ut1_tai).map(|(&d, &u)| match Conventions::from_year(self.year) { Some(c) => file.with_sidereal_time(c, d, u), None => file.at(d) }).collect();
+        Ok((file, all))
+    }
+
+    unsafe fn with_derivatives(&self, arguments: &NutationArguments, series: Option<(&[PoissonSeries], &Compiled)>, out: &mut Lines) {
+        let (dates, ut1_tai) = unsafe { self.given() };
+        let shifts = unsafe { slice::from_raw_parts(self.shifts, dates.len() * super::fields::orekit_rs_field_size(self.kind)) };
+        let asked = Asked { dates, ut1_tai, shifts, conventions: Conventions::from_year(self.year), arguments, series };
+        for_kind!(self.kind, with_derivatives(&asked, out));
     }
 }
 
@@ -47,9 +81,10 @@ impl IersDates {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_iers_arguments(at: &IersDates, text: *const u8, len: usize) -> *mut Text {
     let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
-    give(unsafe { at.arguments(&text) }.map(|all| {
+    give(unsafe { at.arguments(&text) }.map(|(file, all)| {
         let mut out = Lines::default();
         for a in all { out.line("at").number(&[a.tc]).number(&a.angle).number(&a.rate); }
+        unsafe { at.with_derivatives(&file, None, &mut out) };
         out.0
     }))
 }
@@ -63,7 +98,7 @@ pub unsafe extern "C" fn orekit_rs_iers_arguments(at: &IersDates, text: *const u
 pub unsafe extern "C" fn orekit_rs_iers_series(at: &IersDates, columns: *const i32, factors: *const f64, text: *const u8, len: usize) -> *mut Text {
     let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
     let mut files = text.split('\0');
-    let arguments = match unsafe { at.arguments(files.next().unwrap_or_default()) } { Ok(a) => a, Err(e) => return give(Err(e)) };
+    let (definitions, arguments) = match unsafe { at.arguments(files.next().unwrap_or_default()) } { Ok(a) => a, Err(e) => return give(Err(e)) };
     let (mut columns, mut factors) = (columns, factors);
     let mut next = || { let c = unsafe { *columns }; columns = unsafe { columns.add(1) }; c };
     let mut factor = || { let f = unsafe { *factors }; factors = unsafe { factors.add(1) }; f };
@@ -80,5 +115,6 @@ pub unsafe extern "C" fn orekit_rs_iers_series(at: &IersDates, columns: *const i
     for s in &all { out.line("polynomial").number(&s.polynomial); out.line("terms").text(s.terms.len()).number(&arguments.iter().map(|a| s.value(a)).collect::<Vec<_>>()); }
     let together = Compiled::new(&all.iter().collect::<Vec<&PoissonSeries>>());
     for a in &arguments { out.line("together").number(&together.values(a)).number(&together.rates(a)); }
+    unsafe { at.with_derivatives(&definitions, Some((&all, &together)), &mut out) };
     give(Ok(out.0))
 }

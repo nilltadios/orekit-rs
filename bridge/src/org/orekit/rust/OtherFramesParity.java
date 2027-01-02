@@ -5,6 +5,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
+import org.orekit.data.DataContext;
 import org.orekit.attitudes.*;
 import org.orekit.bodies.*;
 import org.orekit.errors.*;
@@ -82,7 +83,7 @@ public final class OtherFramesParity {
             frames = world.earth();
             inertial = frames.stream().filter(k -> k.orekit().isPseudoInertial()).toList();
             turning = frames.stream().filter(k -> !k.orekit().isPseudoInertial()).toList();
-            icrf = new Known(FramesFactory.getICRF(), tree -> tree.body(world.ephemeris, new BodyFrame(Center.SOLAR_SYSTEM_BARYCENTER, Axes.EQUATOR)));
+            icrf = new Known(Frames.of(DataContext.getDefault().getTimeScales(), DataContext.getDefault().getCelestialBodies()).getICRF(), tree -> tree.body(world.ephemeris, new BodyFrame(Center.SOLAR_SYSTEM_BARYCENTER, Axes.EQUATOR)));
             var solid = new RustTides.Solid(false, true);
             var ocean = new RustTides.Ocean(Files.readAllBytes(data.resolve("fes2004_Cnm-Snm.dat")), 6, 6, true);
             kinds = List.of(new Tides(solid, null), new Tides(null, ocean), new Tides(solid, ocean));

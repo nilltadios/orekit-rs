@@ -1,4 +1,5 @@
 //! The time systems of messages.
+use super::block::Block;
 use super::token::{read_number, Outcome, Token};
 use crate::frames::Earth;
 use std::cell::Cell;
@@ -15,6 +16,9 @@ pub struct Times<'u> {
     pub units: Units,
     /// Looks at the parts of a message before they are read, for instance to repair a message with known mistakes.
     pub filter: Option<Filter<'u>>,
+    /// Gravitational parameters (m³/s²) of bodies, NaN for one that is not known. If neither an OPM, OMM or OCM nor the caller gives one, that of its center counts. Orekit takes it from its
+    /// planetary ephemerides, which is `&|body| constants.gm(body)` here.
+    pub gm: Option<&'u dyn Fn(crate::bodies::Center) -> f64>,
 }
 
 /// Which units count where a message gives them.
@@ -32,8 +36,13 @@ pub enum Units {
 /// Is given a part of a message, and gives what is to be read instead of it to the function: nothing, itself, or others.
 pub type Filter<'u> = &'u dyn Fn(&Token, &mut dyn FnMut(&Token) -> Outcome) -> Outcome;
 
+impl Times<'_> {
+    /// The gravitational parameter of the center of an orbit, NaN if it is not known.
+    pub(super) fn center_gm(&self, metadata: &Block) -> f64 { self.gm.zip(metadata.center("CENTER_NAME").and_then(|c| c.body())).map_or(f64::NAN, |(gm, body)| gm(body)) }
+}
+
 impl<'u> From<&'u Utc> for Times<'u> {
-    fn from(utc: &'u Utc) -> Self { Self { utc, earth: None, mission: None, units: Units::default(), filter: None } }
+    fn from(utc: &'u Utc) -> Self { Self { utc, earth: None, mission: None, units: Units::default(), filter: None, gm: None } }
 }
 
 impl<'u> From<&'u Earth> for Times<'u> {

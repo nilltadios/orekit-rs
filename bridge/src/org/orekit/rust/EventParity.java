@@ -27,6 +27,7 @@ import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.functions.*;
 import org.orekit.propagation.events.handlers.*;
 import org.orekit.propagation.events.intervals.*;
+import org.orekit.rust.RustBodyFrames.BodyFrame;
 import org.orekit.rust.RustEvents.*;
 import org.orekit.rust.RustManeuvers.Law;
 import org.orekit.time.*;

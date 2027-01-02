@@ -146,9 +146,11 @@ public final class EphemerisFileParity {
             if (covariances.size() != got.covariances()) continue;
             MemorySegment matrices = rust.covariances(arena, s);
             for (int i = 0; i < covariances.size(); i++) {
-                AbsoluteDate epoch = covariances.get(i).getEpoch();
+                // null after an empty one for an element without content (F501), which are two empty ones for Rust
+                CartesianCovariance c = covariances.get(i) == null ? new CartesianCovariance(() -> null, null) : covariances.get(i);
+                AbsoluteDate epoch = c.getEpoch();
                 same("date of a covariance", pair(epoch == null ? new AbsoluteDate(TimeOffset.NaN) : epoch), pair(matrices, 38L * i));
-                for (int k = 0; k < 36; k++) same("covariance", covariances.get(i).getCovarianceMatrix().getEntry(k / 6, k % 6), matrices, 38L * i + 2 + k);
+                for (int k = 0; k < 36; k++) same("covariance", c.getCovarianceMatrix().getEntry(k / 6, k % 6), matrices, 38L * i + 2 + k);
             }
         }
         if (java instanceof CPF cpf) {

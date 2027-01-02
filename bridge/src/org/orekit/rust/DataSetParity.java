@@ -746,7 +746,9 @@ public final class DataSetParity {
         }
 
         MarshallSolarActivityFutureEstimation forecast(int strength) {
-            if (forecasts[strength] == null) forecasts[strength] = new MarshallSolarActivityFutureEstimation(MarshallSolarActivityFutureEstimation.DEFAULT_SUPPORTED_NAMES, MarshallSolarActivityFutureEstimation.StrengthLevel.values()[strength], manager, utc.get());
+            if (forecasts[strength] == null) forecasts[strength] = new MarshallSolarActivityFutureEstimation(MarshallSolarActivityFutureEstimation.DEFAULT_SUPPORTED_NAMES, MarshallSolarActivityFutureEstimation.StrengthLevel.values()[strength], manager, utc.get(),
+                // with the second one Orekit keeps what lies between two dates, also if the later one came first
+                100, 86400.0 * (strength == 1 ? 3000 : 31), strength == 1 ? 86400.0 * 1000 : 0, 86400.0 * 27);
             return forecasts[strength];
         }
     }

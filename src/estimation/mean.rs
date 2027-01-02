@@ -1,5 +1,6 @@
 //! Kalman filters over mean elements, as `SemiAnalyticalKalmanEstimator` and `SemiAnalyticalUnscentedKalmanEstimator`. The mean orbit is that of the first guess at all times; the filters look for its error.
 use super::filter::{add, Filtered, Matrices, Matrix};
+use super::noise::padded;
 use super::{Guess, Noise, Observation, Spread, Unfit};
 use crate::covariance::Place;
 use crate::dsst::{changes, Elements, Forces, Kind, Mean, Named, Orbit, Partials, State, FIXED};
@@ -67,9 +68,11 @@ impl MeanModel<'_> {
         // Orekit's builder sets each value from the scaled one, which can round it
         for (&p, g) in self.parameters.iter().zip(&known) { if let Some(d) = named.find(p) { named.set(&d.name, g.at(g.start)); } }
         let scales: Vec<f64> = scales(&self.state, self.forces.mu, self.scale).into_iter().chain(known.iter().chain(self.others).map(|g| g.scale)).collect();
+        // as in Orekit, unknowns without a row have no errors (F500 in docs/UPSTREAM-FINDINGS.md)
+        let (Some(given), true) = (padded(self.covariance, scales.len()), self.noise.size().is_some_and(|n| n <= scales.len())) else { return Err(Unfit::Stuck) };
         let (way, covariance) = match spread {
-            Some(s) => (Way::Unscented(s), self.covariance.to_vec()),
-            None => (Way::Extended(identity6(), vec![[0.0; 6]; known.len()]), scaled(self.covariance, &scales)),
+            Some(s) => (Way::Unscented(s), given),
+            None => (Way::Extended(identity6(), vec![[0.0; 6]; known.len()]), scaled(&given, &scales)),
         };
         let model = MeanModel { forces: named.forces(), ..*self };
         let filter = MeanFilter { model: &model, point: vec![0.0; scales.len()], scales, covariance, count: 0, last: (self.start, f64::NAN), way };
@@ -190,7 +193,7 @@ impl MeanFilter<'_> {
         let orbit = osculating(&point)?;
         let estimate = measured(orbit)?;
         // Orekit takes the derivatives where the satellite was when it sent or returned the signal (F218 in docs/UPSTREAM-FINDINGS.md)
-        let there = estimate.steps.iter().fold(orbit, |o, &dt| o.shifted(mu, dt));
+        let there = estimate.steps.iter().fold(orbit, |o, &dt| o.shifted_by_number(mu, dt));
         let (p, v) = there.position_velocity(mu);
         let by_elements = inverse(&there.jacobian(Anomaly::Mean, mu, p, v).matrix(), 0.0).ok_or(Unfit::Singular)?;
         let rows = |m: &Matrix6| m.iter().map(|r| r.to_vec()).collect::<Matrix>();
@@ -271,7 +274,8 @@ impl MeanFilter<'_> {
         let (orbit, mu) = (Equinoctial::new(nominal.elements, Anomaly::Mean), nominal.mu);
         let (position, velocity) = orbit.position_velocity(mu);
         let place = Place { position, velocity, acceleration: orbit.acceleration(mu, &nominal.rates) };
-        self.model.noise.after(nominal.date.since(self.last.0), &place, mu, Some(&orbit.jacobian(Anomaly::Mean, mu, position, velocity).matrix()))
+        let noise = self.model.noise.after(nominal.date.since(self.last.0), &place, mu, Some(&orbit.jacobian(Anomaly::Mean, mu, position, velocity).matrix()));
+        padded(&noise, self.scales.len()).unwrap_or(noise)
     }
 }
 
@@ -302,5 +306,12 @@ mod tests {
         assert_eq!(date, observations[49].date);
         assert!((elements[0] - state[0]).abs() < 0.1 && (values[0] / mu - 1.0).abs() < 1e-9, "{elements:?} {values:?}");
         assert!(matches!(model.filter(&observations, Some(&Spread::julier(7, 0.0)), |_, _| {}), Err(Unfit::Stuck)));
+        // without a row, the attraction is as good as known; matrices cannot be larger
+        let six: Matrix = diagonal[..6].iter().map(|row| row[..6].to_vec()).collect();
+        let zeros: Matrix = (0..7).map(|i| (0..7).map(|j| if i < 6 && j < 6 { six[i][j] } else { 0.0 }).collect()).collect();
+        let found = |covariance: &Matrix, noise: &Matrix| MeanModel { covariance, noise: Noise::Constant(noise), ..model }.filter(&observations, None, |_, _| {});
+        assert_eq!(found(&six, &six).unwrap(), found(&zeros, &zeros).unwrap());
+        let eight = vec![vec![0.0; 8]; 8];
+        assert!(matches!(found(&eight, &none), Err(Unfit::Stuck)) && matches!(found(&diagonal, &eight), Err(Unfit::Stuck)));
     }
 }

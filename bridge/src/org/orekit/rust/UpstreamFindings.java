@@ -91,6 +91,7 @@ import org.orekit.propagation.conversion.ClassicalRungeKuttaIntegratorBuilder;
 import org.orekit.propagation.conversion.DSSTPropagatorBuilder;
 import org.orekit.propagation.conversion.DormandPrince853IntegratorBuilder;
 import org.orekit.propagation.conversion.KeplerianPropagatorBuilder;
+import org.orekit.propagation.conversion.NumericalPropagatorBuilder;
 import org.orekit.propagation.conversion.PropagatorBuilder;
 import org.orekit.propagation.semianalytical.dsst.DSSTPropagator;
 import org.orekit.propagation.semianalytical.dsst.forces.DSSTSolarRadiationPressure;
@@ -127,6 +128,54 @@ public final class UpstreamFindings {
             public double[] computeDerivatives(double t, double[] y) { times.add(t); return new double[] {1 + 1e4 * t * t}; }
         }, new ODEState(0, new double[] {1}), end);
         return times.get(2) / ((12 - 2 * Math.sqrt(6)) / 135);
+    }
+
+    /** Infinite times and the last second that there is. */
+    static void infiniteOrder() {
+        TimeOffset last = new TimeOffset(Long.MAX_VALUE, 5L), first = new TimeOffset(Long.MIN_VALUE, 5L);
+        System.out.println("F498 infinity compared with the last second: " + TimeOffset.POSITIVE_INFINITY.compareTo(last) + ", the last second with infinity: " + last.compareTo(TimeOffset.POSITIVE_INFINITY)
+            + "; the same in the past: " + TimeOffset.NEGATIVE_INFINITY.compareTo(first) + " and " + first.compareTo(TimeOffset.NEGATIVE_INFINITY));
+        AbsoluteDate date = new AbsoluteDate(last);
+        System.out.println("F498 FUTURE_INFINITY.isAfter(last): " + AbsoluteDate.FUTURE_INFINITY.isAfter(date) + ", last.isBefore(FUTURE_INFINITY): " + date.isBefore(AbsoluteDate.FUTURE_INFINITY));
+    }
+
+    /** A time of almost a second, taken as often as a whole number of 64 bits allows. */
+    static void productTooLarge() {
+        TimeOffset t = new TimeOffset(0L, 999999999999999999L);
+        long times = Long.MAX_VALUE;
+        TimeOffset product = t.multiply(times);
+        java.math.BigInteger attos = java.math.BigInteger.valueOf(t.getAttoSeconds()).multiply(java.math.BigInteger.valueOf(times));
+        java.math.BigInteger given = java.math.BigInteger.valueOf(product.getSeconds()).multiply(java.math.BigInteger.TEN.pow(18)).add(java.math.BigInteger.valueOf(product.getAttoSeconds()));
+        System.out.println("F499 " + t + " s times " + times + " is " + product + " s, too small by " + new java.math.BigDecimal(attos.subtract(given), 18) + " s");
+    }
+
+    /** Ten positions of an orbit whose semi-major axis is guessed 50 m and whose component ex is guessed 1e-5 too small, for filters with covariances of three sizes. */
+    static void smallCovariance() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        var guess = new EquinoctialOrbit(7e6, 1e-3, 1e-3, 0.3, 0.2, 0, PositionAngleType.MEAN, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU);
+        var truth = new EquinoctialOrbit(7e6 + 50, 1.01e-3, 1e-3, 0.3, 0.2, 0, PositionAngleType.MEAN, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU);
+        var satellite = new ObservableSatellite(0);
+        List<PositionMeasurement> seen = new ArrayList<>();
+        for (int i = 0; i < 10; i++) seen.add(new PositionMeasurement(start.shiftedBy(600 * i), truth.shiftedBy(600 * i).getPosition(), 1, 1, satellite));
+        double[] sigma = {100, 1e-4, 1e-4, 1e-4, 1e-4, 1e-4};
+        for (int rows : new int[] {6, 1}) {
+            double[] found = meanFilter(false, guess, Arrays.copyOf(sigma, rows), seen);
+            System.out.printf("F500 extended filter over mean elements, covariance with %d rows: the semi-major axis changes by %.3f m, ex by %.3g%n", rows, found[0], found[1]);
+        }
+        var builder = new NumericalPropagatorBuilder(new EquinoctialOrbitFactory(guess, 1, PositionAngleType.MEAN), new DormandPrince853IntegratorBuilder(0.001, 300, 1));
+        try {
+            new KalmanEstimatorBuilder().addPropagationConfiguration(builder, new ConstantProcessNoise(MatrixUtils.createRealIdentityMatrix(1), MatrixUtils.createRealMatrix(6, 6))).build();
+            System.out.println("F500 extended filter over osculating elements, covariance with 1 row: accepted");
+        } catch (OrekitException e) { System.out.println("F500 extended filter over osculating elements, covariance with 1 row: " + e.getMessage()); }
+    }
+
+    /** An example of Orekit's tests in which one covariance is replaced by blanks. */
+    static void blankCovariance() throws Exception {
+        String text = Files.readString(Path.of(System.getProperty("orekit.repo"), "src/test/resources/ccsds/odm/oem/OEMExample3.xml"));
+        int start = text.indexOf("<covarianceMatrix>"), end = text.indexOf("</covarianceMatrix>");
+        Oem oem = oem(text.substring(0, start) + "<covarianceMatrix> " + text.substring(end));
+        System.out.println("F501 OEM with a covarianceMatrix of blanks: covariances " + oem.getSegments().getFirst().getCovarianceMatrices().stream().map(c -> c == null ? "null" : "of " + c.getEpoch()).toList());
     }
 
     /** y' = -y^3 from 1, whose slope becomes infinite in a step that is much too long. */
@@ -1515,7 +1564,7 @@ public final class UpstreamFindings {
             Propagator truth = null;
             for (int k = -1; k < 2; k++) {
                 var orbit = k < 1 ? one : two;
-                var builder = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new CartesianOrbitFactory(orbit, 1), new DormandPrince853IntegratorBuilder(0.001, 300, 0.01));
+                var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(orbit, 1), new DormandPrince853IntegratorBuilder(0.001, 300, 0.01));
                 builder.setMass(1000);
                 builder.addForceModel(new ConstantThrustManeuver(start.shiftedBy(60), 300, k < 0 ? 11 : 10, 300, new FrameAlignedProvider(gcrf), Vector3D.PLUS_I, k < 0 ? "" : names[k]));
                 if (k < 0) {
@@ -1590,7 +1639,7 @@ public final class UpstreamFindings {
         for (int first = 0; first < 2; first++) {
             var filter = new KalmanEstimatorBuilder();
             for (var orbit : List.of(one, two)) {
-                var b = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new CartesianOrbitFactory(orbit, 1), new DormandPrince853IntegratorBuilder(0.001, 300, 0.01));
+                var b = new NumericalPropagatorBuilder(new CartesianOrbitFactory(orbit, 1), new DormandPrince853IntegratorBuilder(0.001, 300, 0.01));
                 b.getPropagationParametersDrivers().getDrivers().getFirst().setSelected(true);
                 filter.addPropagationConfiguration(b, new ConstantProcessNoise(MatrixUtils.createRealIdentityMatrix(7)));
             }
@@ -1966,7 +2015,7 @@ public final class UpstreamFindings {
         System.out.println("F194 a clock ahead by 1 s, as a field model: " + before + "; after a change to 2 s: " + clock.getOffset(start).getBias() + ", as a field model "
             + clock.toField(org.hipparchus.util.Binary64::new).getOffset(date).getBias().getReal());
         for (boolean positions : new boolean[] {false, true}) {
-            var builder = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new org.orekit.orbits.CartesianOrbitFactory(orbit, 1), new org.orekit.propagation.conversion.DormandPrince853IntegratorBuilder(1e-3, 300, 1));
+            var builder = new NumericalPropagatorBuilder(new org.orekit.orbits.CartesianOrbitFactory(orbit, 1), new org.orekit.propagation.conversion.DormandPrince853IntegratorBuilder(1e-3, 300, 1));
             var estimator = new org.orekit.estimation.leastsquares.BatchLSEstimator(new org.hipparchus.optim.nonlinear.vector.leastsquares.GaussNewtonOptimizer(), builder);
             estimator.setMaxIterations(20);
             estimator.setMaxEvaluations(20);
@@ -2382,7 +2431,7 @@ public final class UpstreamFindings {
         var truth = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
         double isp = 300, thrust = 10 * isp * Constants.G0_STANDARD_GRAVITY / 100;
         java.util.function.Supplier<org.orekit.propagation.conversion.NumericalPropagatorBuilder> builder = () -> {
-            var b = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new CartesianOrbitFactory(truth, 1), new org.orekit.propagation.conversion.DormandPrince853IntegratorBuilder(0.001, 300, 0.01));
+            var b = new NumericalPropagatorBuilder(new CartesianOrbitFactory(truth, 1), new org.orekit.propagation.conversion.DormandPrince853IntegratorBuilder(0.001, 300, 0.01));
             b.setMass(1000);
             b.addForceModel(new org.orekit.forces.maneuvers.ConstantThrustManeuver(start.shiftedBy(200), 100, thrust, isp, new FrameAlignedProvider(FramesFactory.getGCRF()), Vector3D.PLUS_J));
             return b;
@@ -4854,7 +4903,7 @@ public final class UpstreamFindings {
         String result = "goes on";
         try { next.propagate(end); } catch (RuntimeException e) { result = "ends in " + e; }
         System.out.println("F348 a propagator without matrices, with a Maneuver that was in one with them: " + result);
-        var builder = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new CartesianOrbitFactory((CartesianOrbit) burning(1000, 600, 0, false).getInitialState().getOrbit(), 1), new DormandPrince853IntegratorBuilder(1e-3, 60, 0.01));
+        var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory((CartesianOrbit) burning(1000, 600, 0, false).getInitialState().getOrbit(), 1), new DormandPrince853IntegratorBuilder(1e-3, 60, 0.01));
         builder.setMass(1000);
         for (var force : burning(1000, 600, 0, false).getAllForceModels()) builder.addForceModel(force);
         for (var driver : builder.getPropagationParametersDrivers().getDrivers()) driver.setSelected(driver.getName().equals("burn_START"));
@@ -4884,7 +4933,7 @@ public final class UpstreamFindings {
             var builders = new org.orekit.propagation.conversion.NumericalPropagatorBuilder[2];
             var triggers = new org.orekit.forces.maneuvers.trigger.DateBasedManeuverTriggers[2];
             for (int k = 0; k < 2; k++) {
-                builders[k] = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new CartesianOrbitFactory((CartesianOrbit) burning(1000, 600, 0, false).getInitialState().getOrbit(), 1), new DormandPrince853IntegratorBuilder(1e-3, 60, 1e-3));
+                builders[k] = new NumericalPropagatorBuilder(new CartesianOrbitFactory((CartesianOrbit) burning(1000, 600, 0, false).getInitialState().getOrbit(), 1), new DormandPrince853IntegratorBuilder(1e-3, 60, 1e-3));
                 builders[k].setMass(1000);
                 triggers[k] = new org.orekit.forces.maneuvers.trigger.DateBasedManeuverTriggers(k == 0 ? "burn" : name, start.shiftedBy(1000), 600);
                 builders[k].addForceModel(new org.orekit.forces.maneuvers.Maneuver(null, triggers[k], new org.orekit.forces.maneuvers.propulsion.BasicConstantThrustPropulsionModel(400, 300, Vector3D.PLUS_J, "thrust " + k)));
@@ -5341,7 +5390,7 @@ public final class UpstreamFindings {
         double mu = Constants.EIGEN5C_EARTH_MU;
         var orbit = new KeplerianOrbit(7e6, 0.01, 1, 0.5, 2, 0.3, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, mu);
         var near = new org.orekit.orbits.CartesianOrbit(new PVCoordinates(orbit.getPosition().add(new Vector3D(100, -50, 80)), orbit.getVelocity()), orbit.getFrame(), start, mu);
-        java.util.function.Supplier<PropagatorBuilder> builder = () -> new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new org.orekit.orbits.CartesianOrbitFactory(near, 1), new DormandPrince853IntegratorBuilder(1e-3, 300, 1e-3));
+        java.util.function.Supplier<PropagatorBuilder> builder = () -> new NumericalPropagatorBuilder(new org.orekit.orbits.CartesianOrbitFactory(near, 1), new DormandPrince853IntegratorBuilder(1e-3, 300, 1e-3));
         for (boolean derivatives : new boolean[] {true, false}) for (double[] c : new double[][] {{0, 300}, {-300, 300}, {-3000, 300}, {-300, -300}, {3000, -300}}) {
             List<SpacecraftState> states = new ArrayList<>();
             for (int i = 0; i <= 10; i++) states.add(new SpacecraftState(orbit.shiftedBy(c[0] + c[1] * i)));
@@ -6886,6 +6935,10 @@ public final class UpstreamFindings {
         separately("neverEndingAlmanacs");
         separately("damagedArrays");
         separately("hugeFiles");
+        infiniteOrder();
+        productTooLarge();
+        smallCovariance();
+        blankCovariance();
         infiniteStages();
         lessCommonForces();
         osculatingDerivatives();

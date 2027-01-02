@@ -61,7 +61,9 @@ What one more frame of a chain takes, where each is found by a change of frame t
 | is interpolated between samples of another | 178,576 | 5,856 | 26 | 320 | not measured |
 | is shifted from samples of another | 256,992 | 8,480 | 19 | 248 | not measured |
 
-- **So chains of more than 250 to 530 frames still overflow**, and end the process as before. Without derivatives, where nothing was changed, it is at about 280 frames that follow an orbit. A law that asks another takes 3 to 20 kB more
+- **So chains of more than 250 to 530 frames overflowed**, and ended the process as before; without derivatives, where nothing was changed, at about 280 frames that follow an orbit. Since then the tree counts how many frames ask each
+  other (`src/frames/tree/chain.rs`): with more than 50, a change without derivatives is computed on a thread with enough stack, and one with derivatives is refused (`FrameError::LongChain`), unless `FieldTree::allow_chains` says that
+  there is room. `FrameChainParity` compares chains of up to some thousand frames with Orekit, which needs such a thread too. A law that asks another takes 3 to 20 kB more
   without optimization; it was about 41 kB with it.
 - **Other chains**: 182 of the 186 comparisons once more with half the usual stack (`-Xss512k`) and a sixteenth of the cases, each for 200 s at most; most of the 23 that did not end in that time again with fewer cases. Ten needed more. Six of
   them because the function of the bridge that follows a propagator with derivatives took 380 kB for itself; it now has the propagators on the heap. Covariances with 20 parameters fit since their orbits are there too. Three still
@@ -83,7 +85,7 @@ What one more frame of a chain takes, where each is found by a change of frame t
 | C3 | The README said that the client for casters and delays by the electron content of IGS messages are missing, though both are ported and compared, and that the interfaces with derivatives for control are. | fixed |
 | C4 | `DelayPartialsParity` added 0.0 to both sides, which hides the sign of zeros; no document said so. | the rule is gone, see P14 |
 | C5 | **`ForcePartialsParity`, and with it the partial derivatives in `ForceParametersParity` and `AllParametersParity`, do not count zeros of the other sign.** The README says "bit-identical unless stated otherwise" and nothing stated this. With `ForcePartialsParity 300` 33,828 of 129,300 values are such zeros for the de Sitter precession alone. The port leaves out products with derivatives that are always zero; to have all signs, each force would have to do every operation of Orekit, which is a large change. | open in the port; the comparison counts and shows them now, and the README says it |
-| C6 | `ForcedShiftParity` does not see the sign of zeros in positions alone: the port gives them without the change to the same frame that Orekit makes. With 200 cases these are 4 of 12,600 values, in one orbit in the plane of the equator. | left as it is, since the comparison says so |
+| C6 | `ForcedShiftParity` does not see the sign of zeros in positions alone: the port gives them without the change to the same frame that Orekit makes. With 200 cases these are 4 of 12,600 values, in one orbit in the plane of the equator. | fixed: a date whose derivatives are all zero gets the change that Orekit makes, and the comparison sees the signs. `ForcedShiftParity 20000` finds no difference |
 | C7 | `CalendarParity` left out exact times without a digit, which Orekit reads as zero and the port refused. | fixed: `TimeOffset::parse_any` reads them as Orekit does |
 | C8 | "takes well under a minute" (PORTING, for a comparison) and "rebuild in seconds" (README and PORTING, for `tools/quick.sh`) are not so with four cores: comparisons took up to 23 minutes with others beside them, quick builds 5 to 15 minutes. | corrected |
 | C9 | `DataPlacesParity` ended with a `NumberFormatException` of Orekit for a damaged file in a list of paths (series 1). The same error counts as "Orekit breaks off" elsewhere in it, but there the port was not even run. | fixed: it goes on, and the port has to come to an end in these cases |
@@ -122,15 +124,17 @@ With `-Dorekit.odd=true` some comparisons fail for reasons that were looked at a
 
 | Rule | Where | How many |
 |---|---|---|
-| "take too long": more than so many events, impulses or steps in Orekit. The port is not asked for these. | `PropagatorEventParity 300 13` | 63 of 2,700 propagators of nine kinds: 22 of 300 with two-line elements, 16 with two bodies, 11 with Eckstein-Hechler, at most 7 for the others |
+| "take too long": more than so many events, impulses or steps in Orekit. The port is not asked for these. | `PropagatorEventParity 300 13` | 133 of 4,200 propagators of fourteen kinds: 51 of 300 with mean elements, 22 with two-line elements, 16 with two bodies, 11 with Eckstein-Hechler, 10 with free motion, at most 7 for the others. `-Dpatience=10` waits for ten times as many |
 | the same | `PropagatorParity 300 13` | 15 of 4,200, 12 of them numerical |
-| "only up to a failure of Orekit" | `PropagatorEventParity 300 13` | 12, all navigation messages |
+| the same, more than 2,000 steps | `FieldSwitchingParity` | 1 of 432: two changes of law at the same node keep Orekit there for good (F351), and the port with it. The comparison asked both of them before and never ended with its usual arguments |
+| "only up to a failure of Orekit" | `PropagatorEventParity 300 13` | 116 of 4,200: 58 stored, 45 adapted, 12 navigation messages, 1 free motion |
 | | `PropagatorParity 300 13` | 25 of 4,200: 9 navigation, 7 numerical, 4 mean elements, 3 free motion, 2 stored |
 | "calls refused by both": the reason is not compared | `PropagatorParity 300 13` | 2,935 calls |
-| propagations that fail in both | `AttitudeFlightsParity`, laws of one's own after each other | 108 of 200; 59 to 84 of 200 for the other sets there |
-| objects in different inertial frames | `CollisionParity` | 176 of 2,039 messages; 327 more are refused by both |
-| "Orekit breaks off with ..." | `DataPlacesParity` | 68 of 5,000 places, 11 of 10,000 with damaged files. Rust was not run there before; now it is, and must come to an end |
-| states that are not numbers | `CovarianceParity` | 42 of 1,200 cases are refused by Orekit with two bodies, 33 of 776 with Brouwer-Lyddane |
+| the same | `PropagatorEventParity 300 13` | 2,047 calls |
+| propagations that fail in both | `AttitudeFlightsParity`, laws of one's own after each other | 97 of 200; 58 to 90 of 200 for the other sets there, and 41 to 72 of 125 without a central body |
+| objects in different inertial frames | `CollisionParity` | 187 of 2,039 messages; 334 more are refused by both, and 7 cannot be read |
+| "Orekit breaks off with ..." | `DataPlacesParity` | 68 of 5,000 places, 4 of 10,000 with damaged files. Rust was not run there before; now it is, and must come to an end |
+| states that are not numbers | `CovarianceParity` | 57 of 1,200 cases are refused by Orekit with two bodies, 47 of 748 with Brouwer-Lyddane, 10 of 586 with Eckstein-Hechler, 21 of 1,200 with two-line elements, 84 of 244 with navigation messages. 40 states are not numbers |
 
 None of these rules hid a difference in a case that was looked at. The largest blind spot is that a failure on both sides counts as the same whatever its reason.
 

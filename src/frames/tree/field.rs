@@ -1,4 +1,5 @@
 //! Changes of frame at dates with derivatives, between the frames of a [`Tree`].
+use super::chain::USUAL;
 use super::change::Latest;
 use super::super::earth::FieldInstant;
 use super::super::interpolated::{FieldInterpolating, FieldShifting, Make};
@@ -171,6 +172,7 @@ pub struct FieldTree<'t, T> {
     /// The same for two-line elements.
     models: RefCell<HashMap<*const Tle, Option<Rc<FieldSgp4<T>>>>>,
     peers: RefCell<HashMap<Frame, FieldKept<T>>>,
+    most: u32,
 }
 
 /// The changes to a peer.
@@ -196,7 +198,11 @@ impl<'t, T: Scalar> At<'t, T> {
 }
 
 impl<'t, T: Scalar> FieldTree<'t, T> {
-    pub fn new(tree: &'t Tree<'_>) -> Self { Self { tree, given: HashMap::new(), tables: RefCell::default(), orbits: RefCell::default(), models: RefCell::default(), peers: RefCell::default() } }
+    pub fn new(tree: &'t Tree<'_>) -> Self { Self { tree, given: HashMap::new(), tables: RefCell::default(), orbits: RefCell::default(), models: RefCell::default(), peers: RefCell::default(), most: USUAL } }
+
+    /// Frames can ask each other for their changes, as one that follows an orbit in another. Chains of more than 50 such frames give an error, since each needs up to 10 kB of stack, and threads may have
+    /// as little as 1 MB. This allows longer ones, for a thread with more stack.
+    pub fn allow_chains(&mut self, most: usize) { self.most = most.try_into().unwrap_or(u32::MAX); }
 
     /// The frames themselves.
     pub fn plain(&self) -> &'t Tree<'t> { self.tree }
@@ -254,7 +260,7 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
             Way::Earth(data, frame) => boxed(|| at.earth(self.tree.data(*data), |i| i.to(*frame))),
             Way::Teme => boxed(|| at.earth(&self.tree.bare[0], |i| L::cut(FieldTurn::still(i.teme()).into()))),
             Way::Body(ephemeris, body) => return self.body(ephemeris, *body, frame, || at.moment.get_or_init(|| FieldMoment::new(at.date))),
-            Way::Given(provider) => return self.provided(&**provider, frame, &at.date),
+            Way::Given(provider) => return self.tree.is_too_long(frame, self.most).map_or_else(|| self.provided(&**provider, frame, &at.date), Err),
         })
     }
 

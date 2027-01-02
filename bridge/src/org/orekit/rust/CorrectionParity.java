@@ -66,7 +66,7 @@ public final class CorrectionParity {
     /** The antenna with the offset that Orekit makes of the angles. */
     static Antenna rounded(Antenna a) { return attitude(a) instanceof LofOffset o ? new Antenna(a.center(), a.axes(), o.getOffset(), a.variation()) : a; }
 
-    static SpacecraftState turned(SpacecraftState s, Antenna a) { return s.withAttitude(attitude(a).getAttitude(s.getOrbit(), s.getDate(), GCRF)); }
+    static SpacecraftState turned(SpacecraftState s, Antenna a) { return s.withAttitude(attitude(a).getAttitude(s.isOrbitDefined() ? s.getOrbit() : s.getAbsPVA(), s.getDate(), GCRF)); }
 
     static FrequencyPattern pattern(Antenna a) {
         Variation v = a.variation();
@@ -394,6 +394,21 @@ public final class CorrectionParity {
                         String name = effect + ", " + name(kind, twoWay) + (turned ? ", turned Earth" : "");
                         return compareGround(out, name, ctx, earth, all) + compareNumbers(out, name, all.size(), RustMeasurements.derivativesByNumber(ctx, earth, MU, all.stream().map(Case::rust).toList(), NUMBERS),
                             i -> all.get(i).java(), i -> new SpacecraftState[] {all.get(i).state()});
+                    });
+                }
+                for (Kind kind : Kind.values()) for (int way = 0; way < (kind.ordinal() < 2 ? 2 : 1); way++) {
+                    boolean twoWay = way == 1;
+                    SplittableRandom r = Seeds.random(40_000 + 100 * kind.ordinal() + 10 * way + sorts.indexOf(sort));
+                    jobs.add(out -> {
+                        List<Case> all = cases(n / 4, r, sort, (i, some) -> corrected(r, i, free(ground(r, i, start, earth, kind, twoWay, true, true, false, false)), some, earth));
+                        return all.isEmpty() ? 0 : compareGround(out, effect + ", " + name(kind, twoWay) + ", no central body", ctx, earth, 0, all);
+                    });
+                }
+                for (Link kind : Link.values()) for (Way way : Way.values()) if (way != Way.KNOWN && (kind == Link.RANGE || way != Way.TWO)) {
+                    SplittableRandom r = Seeds.random(45_000 + 100 * kind.ordinal() + 10 * way.ordinal() + sorts.indexOf(sort));
+                    jobs.add(out -> {
+                        List<Pair> all = cases(n / 4, r, sort, (i, some) -> corrected(r, i, free(link(r, i, start, kind, way, true)), some, earth));
+                        return all.isEmpty() ? 0 : compareLinks(out, effect + ", " + name(kind, way) + ", no central body", ctx, earth, 0, all);
                     });
                 }
                 for (Link kind : Link.values()) for (Way way : Way.values()) if (kind == Link.RANGE || way != Way.TWO) {

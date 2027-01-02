@@ -71,8 +71,6 @@ pub trait Problem<const N: usize> {
     fn every_point(&self) -> bool { false }
     /// The same for a single step, which has called `slope` at all its points but the last, `y`.
     fn doubts(&mut self, _y: &[f64; N]) -> bool { false }
-    /// Whether `slope` may have no value somewhere. The reference then gives up at all points of a step, also of one that it would reject.
-    fn may_refuse(&self) -> bool { false }
     /// Called where the integration starts, and where it goes on `again` after an event, with the slope there.
     fn begins(&mut self, _t: f64, _y: &[f64; N], _slope: &[f64; N], _again: bool) {}
     /// Whether the output with this number, if it is wanted exactly at a restart, belongs to the step that ends there, and not to the next one.
@@ -460,15 +458,19 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             let error = error::<N>(P::CONTROLLED, &step.k, &step.y0, &step.y1, h, tolerance);
             if error.is_nan() || lost { return Err(Failure::NotANumber(step.t0 + h)); }
             if error < 1.0 { break error; }
-            if !every_point && problem.may_refuse() {
+            // the reference asks for all slopes before it rejects the step, and one without a number ends the integration (F290 in docs/UPSTREAM-FINDINGS.md)
+            if !every_point {
                 step.end_slope(&mut problem);
                 step.prepare(&mut problem);
-                if step.k[12..].iter().any(|k| k[..P::CONTROLLED].iter().any(|r| r.is_nan())) { return Err(Failure::NotANumber(step.t0 + h)); }
+                if step.is_lost(P::CONTROLLED) { return Err(Failure::NotANumber(step.t0 + h)); }
             }
             next = limit(h * growth(error))?;
         };
         step.t1 = step.t0 + step.h;
-        if !every_point { step.end_slope(&mut problem); }
+        if !every_point {
+            step.end_slope(&mut problem);
+            if step.k[12][..P::CONTROLLED].iter().any(|r| !r.is_finite()) { return Err(Failure::NotANumber(step.t1)); }
+        }
 
         let Next { t, y, slope, until, stop, restarted } = settle(&mut step, &mut problem, (times, &mut told), &mut events, started, &mut occurred, &mut changes)?;
         started = true;
@@ -546,7 +548,6 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn begins(&mut self, t: f64, y: &[f64; N], slope: &[f64; N], again: bool) { self.problem.begins(t, y, slope, again); }
     fn every_point(&self) -> bool { self.problem.every_point() }
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.problem.doubts(y) }
-    fn may_refuse(&self) -> bool { self.problem.may_refuse() }
     fn shows_end(&self, wanted: usize) -> bool { self.problem.shows_end(wanted) }
     fn overdue(&self) -> bool { self.problem.overdue() }
     fn whole(&self) -> bool { self.problem.whole() }

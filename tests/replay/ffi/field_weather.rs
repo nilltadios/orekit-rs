@@ -15,7 +15,7 @@ const RESULTS: usize = 7 + 3 + 5 + 2 + 7;
 
 /// How many numbers [`orekit_rs_field_weather`] takes (`what` 0) and gives (1) for each item.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_weather_count(what: i32) -> usize { [GIVEN, RESULTS][what as usize] }
+pub extern "C" fn orekit_rs_field_weather_count(what: i32) -> usize { [GIVEN, RESULTS].get(what as usize).copied().unwrap_or(0) }
 
 pub(super) fn arrival<'a, T: Row>(ctx: &'a Context, date: [i64; 2], x: &mut Numbers) -> FieldArrival<'a, T> {
     let [latitude, longitude, altitude, shift] = x.some();

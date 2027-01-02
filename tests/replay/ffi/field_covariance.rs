@@ -12,11 +12,11 @@ use super::slice;
 
 const RESULTS: usize = 2 + 2 * 36;
 
-/// What a covariance is about, from the number of a frame or -1, that of a local orbital frame, the set of elements and the kind of angle.
-fn reference(growing: &Growing, [frame, lof, set, angle]: [i32; 4]) -> Reference {
+/// None for numbers that nothing has. What a covariance is about, from the number of a frame or -1, that of a local orbital frame, the set of elements and the kind of angle.
+fn reference(growing: &Growing, [frame, lof, set, angle]: [i32; 4]) -> Option<Reference> {
     match usize::try_from(frame) {
-        Ok(frame) => Reference::Frame(growing.frames[frame], Variables::from_ids(set, angle).expect("kind of elements")),
-        Err(_) => Reference::Local(Lof::ALL[lof as usize]),
+        Ok(frame) => Some(Reference::Frame(*growing.frames.get(frame)?, Variables::from_ids(set, angle)?)),
+        Err(_) => Lof::ALL.get(lof as usize).map(|&lof| Reference::Local(lof)),
     }
 }
 
@@ -36,7 +36,7 @@ pub unsafe extern "C" fn orekit_rs_field_covariance_frames(tree: &Growing, kind:
             let state = read::<T>(growing, &mut x, dates[i].map(epoch), &choices[i]);
             let covariance: [[T; 6]; 6] = std::array::from_fn(|_| x.some());
             let dt: T = x.next();
-            let [from, to] = about[i].map(|about| reference(growing, about));
+            let (Some(from), Some(to)) = about[i].map(|about| reference(growing, about)).into() else { r.unknown(); continue };
             let orbit = state.as_ref().and_then(|state| match &state.path { FieldPath::Orbit(orbit, frame) => Some((orbit, *frame)), FieldPath::Free(_) => None });
             match orbit.and_then(|(orbit, home)| field_change_frame(&tree, &covariance, orbit, home, from, to)) {
                 Some((matrix, about)) => {

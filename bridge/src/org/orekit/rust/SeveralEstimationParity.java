@@ -538,9 +538,9 @@ public final class SeveralEstimationParity {
         estimator.setMaxIterations(30);
         estimator.setMaxEvaluations(50);
         for (var m : all) estimator.addMeasurement(m);
-        // Orekit keeps the estimates of the last orbits it tried only, which a method may have rejected
+        // Orekit keeps the estimates of the last orbits it tried only, which a method may have rejected; the same orbits may be tried twice, with a cost that differs since signals start from what was found before
         List<Map.Entry<double[], Map<ObservedMeasurement<?>, EstimatedMeasurement<?>>>> tried = new ArrayList<>();
-        estimator.setObserver((iterations, evaluations, orbits, orbital, propagation, measurement, provider, evaluation) -> tried.add(Map.entry(evaluation.getPoint().toArray(), new IdentityHashMap<>(estimator.getLastEstimations()))));
+        estimator.setObserver((iterations, evaluations, orbits, orbital, propagation, measurement, provider, evaluation) -> tried.add(Map.entry(EstimationParity.join(evaluation.getPoint().toArray(), new double[] {evaluation.getCost()}), new IdentityHashMap<>(estimator.getLastEstimations()))));
         try {
             double[] states = states(estimator.estimate());
             var drivers = List.of(estimator.getOrbitalParametersDrivers(true), estimator.getPropagationParametersDrivers(true), estimator.getMeasurementsParametersDrivers(true));
@@ -555,7 +555,7 @@ public final class SeveralEstimationParity {
             try { covariance = EstimationParity.join(estimator.getPhysicalCovariances(1e-11).getData()); } catch (OrekitException e) { }
             double[] out = EstimationParity.join(new double[] {estimator.getIterationsCount()}, states, new double[] {estimator.getOptimum().getRMS()}, parameters.stream().mapToDouble(x -> x).toArray(), covariance);
 
-            var estimated = tried.stream().filter(x -> Arrays.equals(x.getKey(), point)).findFirst().orElseThrow().getValue();
+            var estimated = tried.stream().filter(x -> Arrays.equals(x.getKey(), EstimationParity.join(point, new double[] {estimator.getOptimum().getCost()}))).findFirst().orElseThrow().getValue();
             List<double[]> rows = new ArrayList<>();
             for (int g = 0; g < all.size(); g++) {
                 var m = all.get(g);

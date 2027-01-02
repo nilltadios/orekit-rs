@@ -29,7 +29,7 @@ fn tree() -> &'static Tree<'static> {
 
 /// How many numbers [`orekit_rs_field_orbits`] takes (0) and gives (1) for each item, and how many choices it takes (2).
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_orbit_count(what: i32) -> usize { [GIVEN, RESULTS, CHOICES][what as usize] }
+pub extern "C" fn orekit_rs_field_orbit_count(what: i32) -> usize { [GIVEN, RESULTS, CHOICES].get(what as usize).copied().unwrap_or(0) }
 
 const KINDS: [Anomaly; 3] = [Anomaly::Mean, Anomaly::Eccentric, Anomaly::True];
 
@@ -67,9 +67,7 @@ fn orbits<T: Row>(x: &mut Numbers, [date, other_date]: [Epoch; 2], exact: TimeOf
     let others: [T; 6] = x.some();
     let [mu, gm, dt, shift, other_shift] = x.some();
     let [way, set, angle, other_set, other_angle] = *choices;
-    let variables = Variables::from_ids(set, angle).expect("kind of elements");
-    let other_variables = Variables::from_ids(other_set, other_angle).expect("kind of elements");
-    let other_kind = KINDS[other_angle as usize];
+    let (Some(variables), Some(other_variables), Some(&other_kind)) = (Variables::from_ids(set, angle), Variables::from_ids(other_set, other_angle), KINDS.get(other_angle as usize)) else { return r.unknown() };
     let at = FieldEpoch::from(date).shifted_by(shift);
     let elements = FieldElements { variables, values };
     let made = match way {
@@ -90,7 +88,7 @@ fn orbits<T: Row>(x: &mut Numbers, [date, other_date]: [Epoch; 2], exact: TimeOf
     for kind in KINDS {
         for rows in [orbit.jacobian(kind), orbit.jacobian_by_elements(kind)] { match rows { Some(rows) => for row in rows { r.all(row); }, None => r.nothing::<T>(36) } }
     }
-    for set in 0..4 { describe(orbit.convert(Variables::from_ids(set, 0).expect("kind of elements")), date, r); }
+    for set in 0..4 { describe(Variables::from_ids(set, 0).and_then(|to| orbit.convert(to)), date, r); }
     let cartesian = orbit.convert(Variables::Cartesian);
     all_elements(cartesian.as_ref(), r);
     describe(cartesian.and_then(|orbit| orbit.convert(other_variables)), date, r);
@@ -147,9 +145,8 @@ pub unsafe extern "C" fn orekit_rs_orbit_elements(n: usize, choices: *const [i32
     let (choices, x) = unsafe { (slice::from_raw_parts(choices, n), slice::from_raw_parts(x, n)) };
     for ((&[set, angle, kept], x), out) in choices.iter().zip(x).zip(unsafe { slice::from_raw_parts_mut(out, n * PLAIN) }.chunks_exact_mut(PLAIN)) {
         let mut r = Results(out);
-        let variables = Variables::from_ids(set, angle).expect("kind of elements");
         let part = |i: usize| std::array::from_fn(|k| x[i + k]);
-        match Orbit::with_rates_as(variables, part(0), part(6), KINDS[kept as usize], x[12]) {
+        match Variables::from_ids(set, angle).zip(KINDS.get(kept as usize)).and_then(|(variables, &kept)| Orbit::with_rates_as(variables, part(0), part(6), kept, x[12])) {
             None => r.nothing::<f64>(PLAIN),
             Some(orbit) => {
                 r.all(orbit.values);
@@ -174,12 +171,12 @@ pub unsafe extern "C" fn orekit_rs_orbit_elements(n: usize, choices: *const [i32
 pub unsafe extern "C" fn orekit_rs_orbit_differences(n: usize, choices: *const [i32; 6], x: *const [f64; 14], out: *mut [f64; 43]) {
     let (choices, x, out) = unsafe { (slice::from_raw_parts(choices, n), slice::from_raw_parts(x, n), slice::from_raw_parts_mut(out, n)) };
     for ((&[set, angle, kept, other, by, points], x), out) in choices.iter().zip(x).zip(out) {
-        let of = |set, angle| Variables::from_ids(set, angle).expect("kind of elements");
         let part = |i: usize| std::array::from_fn(|k| x[i + k]);
         out.fill(f64::NAN);
-        let Some(orbit) = Orbit::with_rates_as(of(set, angle), part(0), part(6), KINDS[kept as usize], x[12]) else { continue };
+        let (Some(from), Some(to), Some(&kept)) = (Variables::from_ids(set, angle), Variables::from_ids(other, by), KINDS.get(kept as usize)) else { continue };
+        let Some(orbit) = Orbit::with_rates_as(from, part(0), part(6), kept, x[12]) else { continue };
         let a = orbit.semi_major_axis();
-        let rows = orbit.differences(of(other, by), points as usize, x[13], |o| { o.acceleration()?; let (p, v) = (o.position, o.velocity); Some([p.x, p.y, p.z, v.x, v.y, v.z, o.semi_major_axis()]) });
+        let rows = orbit.differences(to, points as usize, x[13], |o| { o.acceleration()?; let (p, v) = (o.position, o.velocity); Some([p.x, p.y, p.z, v.x, v.y, v.z, o.semi_major_axis()]) });
         if let Some(rows) = rows { out[..42].copy_from_slice(rows.as_flattened()); }
         if let Some([slope]) = (Differences { points: points as usize, step: x[13] }).slopes(a, |x| Some([x * x * x - 2.0 / x])) { out[42] = slope; }
     }
@@ -219,4 +216,21 @@ pub unsafe extern "C" fn orekit_rs_blended_orbits(kind: i32, n: usize, mu: f64, 
         }
     }
     unsafe { for_kind!(kind.max(0), all(kind < 0, n, mu, dates, steps, x, out)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_numbers_of_kinds_have_no_results() {
+        assert_eq!([orekit_rs_field_orbit_count(99), orekit_rs_field_orbit_count(-1), crate::ffi::field_samples::orekit_rs_field_sample_count(999)], [0; 3]);
+        let x = [7e6, 0.01, 0.2, 0.3, 0.4, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.986e14];
+        for (choices, known) in [([1, 0, 0], true), ([99, 0, 0], false), ([1, 0, 99], false), ([1, -5, 0], false)] {
+            let mut out = [1.0; PLAIN];
+            unsafe { orekit_rs_orbit_elements(1, &choices, &x, out.as_mut_ptr()) };
+            assert_eq!(out[0].is_nan(), !known, "{choices:?}");
+            assert!(known || out.iter().all(|x| x.is_nan()));
+        }
+    }
 }

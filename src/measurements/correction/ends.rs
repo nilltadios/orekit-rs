@@ -60,9 +60,9 @@ impl Correction<'_> {
         let less = |dt: f64| -(if let Sort::Cycles(wavelength) = sort { dt * (C / wavelength) } else { dt * C });
         Some(match self {
             Self::ClockRelativity { mu } if matches!(sort, Sort::Rate | Sort::RateThere) => {
-                let own = clock_rate(*mu, &satellites[0]);
+                let own = clock_rate(*mu, &satellites[0])?;
                 if sort == Sort::Rate { return Some(own * C); }
-                (own - if let Some(other) = satellites.get(1) { clock_rate(*mu, other) } else {
+                (own - if let Some(other) = satellites.get(1) { clock_rate(*mu, other)? } else {
                     let (r, v) = (ends[0].position.norm(), ends[0].velocity.norm());
                     clock_rate_at(*mu, 1.0 / (2.0 / r - v * v / mu), r)
                 }) * C
@@ -95,10 +95,11 @@ impl Correction<'_> {
     }
 }
 
-/// How much faster the clock of a satellite is than on average.
-fn clock_rate(mu: f64, s: &Satellite) -> f64 {
+/// How much faster the clock of a satellite is than on average, for which it needs an orbit.
+fn clock_rate(mu: f64, s: &Satellite) -> Option<f64> {
+    if s.is_free() { return None; }
     let r = s.by_elements().0.norm();
-    clock_rate_at(mu, s.elements.map_or_else(|| r / (2.0 - r * s.velocity.norm_sq() / s.mu), |e| e.orbit.a), r)
+    Some(clock_rate_at(mu, s.elements.map_or_else(|| r / (2.0 - r * s.velocity.norm_sq() / s.mu), |e| e.orbit.a), r))
 }
 
 fn clock_rate_at(mu: f64, a: f64, r: f64) -> f64 { -mu * (-2.0 / (C * C)) * (1.0 / a - 1.0 / r) }

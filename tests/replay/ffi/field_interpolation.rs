@@ -15,7 +15,7 @@ const RESULTS: usize = 12;
 
 /// How many numbers [`orekit_rs_field_interpolate`] gives for each item (0), and [`orekit_rs_field_clock_offsets`] (1).
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_interpolation_results(what: i32) -> usize { [RESULTS, CLOCKS][what as usize] }
+pub extern "C" fn orekit_rs_field_interpolation_results(what: i32) -> usize { [RESULTS, CLOCKS].get(what as usize).copied().unwrap_or(0) }
 
 /// Interpolates for each of `n` items `m` samples at a date. `rules` has for each item the number of points, or 0 for what is usual, and that of the known derivatives, `limits` the threshold
 /// and a tolerance for the dates of pairs. After the samples follow the derivatives of the date and a place for the polynomial of all samples.

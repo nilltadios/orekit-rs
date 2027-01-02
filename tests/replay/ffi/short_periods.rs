@@ -23,7 +23,7 @@ const MOST: usize = 1200;
 
 /// How many characters (0) and factors (1) there is room for.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_short_period_room(what: i32) -> usize { [TEXT, MOST][what as usize] }
+pub extern "C" fn orekit_rs_short_period_room(what: i32) -> usize { [TEXT, MOST].get(what as usize).copied().unwrap_or(0) }
 
 fn put<T: Row>(all: &[(String, [T; 6])], text: &mut [u8], out: &mut [f64]) -> i64 {
     let names = all.iter().map(|a| a.0.as_str()).collect::<Vec<_>>().join("\n");
@@ -56,10 +56,10 @@ const GIVEN: usize = 8;
 pub unsafe extern "C" fn orekit_rs_field_short_periods(growing: &mut Growing, ephemeris: &'static Ephemeris, ground: i32, field: &Field, rate: f64, mu: f64, kind: i32, n: usize, forces: *const i32, variables: i32, angle: i32,
         date: &Epoch, span: f64, steps: i32, x: *const f64, states: *mut f64, text: *mut u8, out: *mut f64) -> i64 {
     let bodies = [Center::Sun, Center::Moon].map(|b| growing.tree.body(ephemeris, Celestial::above(b)));
-    let ground = growing.frames[ground as usize];
+    let Some(&ground) = growing.frames.get(ground as usize) else { return -1 };
     let field = unsafe { field.harmonics() };
     let forces = unsafe { slice::from_raw_parts(forces, n) };
-    let variables = Variables::from_ids(variables, angle).expect("kind of elements");
+    let Some(variables) = Variables::from_ids(variables, angle) else { return -1 };
     let text = unsafe { slice::from_raw_parts_mut(text, TEXT) };
     let body = |k: usize, b: Body| MeanForce::Body(Celestial { ephemeris, center: b.into(), frame: bodies[k] }, ephemeris.gm(b));
     let acting = || forces.iter().map(|f| match f {
@@ -76,7 +76,7 @@ pub unsafe extern "C" fn orekit_rs_field_short_periods(growing: &mut Growing, ep
 pub unsafe extern "C" fn orekit_rs_field_averaged_push(ctx: &'static Context, set: &'static crate::ffi::Settings<'static>, growing: &mut Growing, ephemeris: &'static Ephemeris, ground: i32, mu: f64, kind: i32, variables: i32, angle: i32,
         date: &Epoch, span: f64, steps: i32, x: *const f64, states: *mut f64, text: *mut u8, out: *mut f64) -> i64 {
     let Some(force) = averaged(ctx, set, growing, ephemeris, ground) else { return -2 };
-    let variables = Variables::from_ids(variables, angle).expect("kind of elements");
+    let Some(variables) = Variables::from_ids(variables, angle) else { return -1 };
     unsafe { for_all(growing, kind, &|| vec![force()], mu, variables, (*date, span, grid(steps)), x, states, slice::from_raw_parts_mut(text, TEXT), out) }
 }
 

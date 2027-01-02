@@ -14,7 +14,7 @@ const NUMBERS: usize = 3 + 3 + 14;
 
 /// How many numbers are taken (0) for each message by [`orekit_rs_field_messages`], how many it gives (1), and how many words (2) of 8 bytes for each part of a number and once more for the message without them.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_message_count(what: i32) -> usize { [GIVEN, NUMBERS, WORDS][what as usize] }
+pub extern "C" fn orekit_rs_field_message_count(what: i32) -> usize { [GIVEN, NUMBERS, WORDS].get(what as usize).copied().unwrap_or(0) }
 
 /// Gives `n` messages derivatives. After the words of the message that comes back without them, `words` has for each part of the numbers those of a message made of these parts, with the first elements.
 /// # Safety

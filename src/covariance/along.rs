@@ -72,9 +72,9 @@ impl Orbit {
         let mu = self.mu;
         Some(match self.own {
             Own::Cartesian(_) => { let (p, v) = cartesian::shifted(self.position, self.velocity, mu, dt)?; Self::cartesian(p, v, mu) }
-            Own::Keplerian(k) => { let k = k.shifted(mu, dt); Self::of(k, Own::Keplerian(k), mu) }
-            Own::Circular(c) => { let c = c.shifted(mu, dt); Self::of(c, Own::Circular(c), mu) }
-            Own::Equinoctial(q) => { let q = q.shifted(mu, dt); Self::of(q, Own::Equinoctial(q), mu) }
+            Own::Keplerian(k) => { let k = k.shifted_by_number(mu, dt); Self::of(k, Own::Keplerian(k), mu) }
+            Own::Circular(c) => { let c = c.shifted_by_number(mu, dt); Self::of(c, Own::Circular(c), mu) }
+            Own::Equinoctial(q) => { let q = q.shifted_by_number(mu, dt); Self::of(q, Own::Equinoctial(q), mu) }
         })
     }
 

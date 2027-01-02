@@ -46,6 +46,8 @@ try() { # test, file, text to replace (must occur once), new text
   # two stations of a turn-around range that both have a delay in the ionosphere
   [[ $test == Estimation && $2 =~ rposition ]] && cases=17
   [[ $test == InitialOrbit ]] && cases=3000
+  # the frame of a first guess shows in one of 700
+  [[ $test == Measurement && $2 == *"turn(d, p)"* ]] && cases=700
   # a step without length during a burst, or a rhythm that ends where it starts, are rare
   [[ $test == Generation && $3 =~ \>=\ 0\.0 ]] && cases=2000
   # one case of 4000 has a last step as short as a rounding error in which a measurement is made, and some of 20000 have that among
@@ -320,6 +322,10 @@ try Measurement $m "one((observer.clock.offset(date)? - satellite.clock.offset(e
 try Measurement $m "let p = self.ellipsoid.geodetic(origin);" "let p = self.ellipsoid.geodetic(-self.base.offset);"
 try Measurement $m "(q - p).normalize().dot(w - v)) / 2.0)" "(receiver - p).normalize().dot(w - v)) / 2.0)"
 try Measurement $m "((down + up) + (out + start))" "(down + up + out + start)"
+try Measurement $m "if self.is_free() || self.acceleration.norm_sq() != 0.0 {" "if self.acceleration.norm_sq() != 0.0 {"
+try Measurement src/measurements/partials.rs "self.straight(rest).straight(first)" "self.straight(rest + first)"
+try Measurement src/measurements/partials.rs "if orbit.mu == 0.0 { p } else { turn(d, p) }" "turn(d, p)"
+try Measurement src/measurements/partials.rs "self.p + (self.v + self.a.scale(dt / 2.0)).scale(dt)" "self.straight(dt).p"
 try Measurement $m "let there = satellite.after(dt - up - out)?;" "let there = back.after(-up - out)?;"
 try Measurement $m "one((transit.since(start) + date.since(transit) + " "one((up + down + "
 try Measurement $m "emitter.at(earth, transit.shifted(-up))" "emitter.at(earth, transit)"
@@ -9956,5 +9962,61 @@ try AttitudeFrames src/gnss/attitude.rs "if sun.norm() * momentum.norm() == 0.0 
 CASES=30
 # a letter at the end of a number that Java reads with a Scanner
 try GnssFiles src/gnss/clock.rs "scanned(words.next()?)?" "number(words.next()?)?"
+# what an integration does with slopes that serve nothing and are not numbers (F290)
+# where slopes are not in doubt before a step is refused, only the unit test slopes_that_serve_nothing_end_an_integration shows it
+CASES=16
+try FreeMotion src/propagation/ode.rs "let lost = every_point && step.is_lost(P::CONTROLLED);" "let lost = false;"
+unset CASES
+# infinite times, products of times, and the first and last days that can be counted
+try Calendar src/time/offset.rs "if !self.is_finite() && !self.is_nan() && o.is_finite() {" "if false {"
+try Calendar src/time/offset.rs "if p < 0 { None }" "if false { None }"
+try Calendar src/time/calendar.rs "if year <= YEARS[0] || year > YEARS[1] { return None; }" ""
+# signs of zeros for a date whose derivatives are all zero
+try ForcedShift src/measurements/partials.rs "if at.shift == Gradient::ZERO {" "if false {"
+# the velocity of zero of a station on the Earth, in another frame
+CASES=3
+try Measurement src/measurements/partials.rs "Triple(apply(back.rotation, none.0)) - back.rate" "none - back.rate"
+try Measurement src/measurements/partials.rs "if date.shift == Gradient::ZERO { [there, revert(there)]" "if false { [there, revert(there)]"
+unset CASES
+# the turn of an Earth that is not turned, which Orekit applies for stations that move: only the sign of a few zeros
+CASES="1200 seed=9"
+try Measurement src/measurements/partials.rs "observer.moves.is_some().then(|| {" "(observer.moves.is_some() && (observer.shift().is_some() || variable.is_some())).then(|| {"
+unset CASES
+# corrections of measurements without a central body
+CASES=100
+try Correction src/measurements/partials.rs "if self.mu == 0.0 { self } else { Self { a: Triple([Gradient::ZERO; 3]), ..self } }" "Self { a: Triple([Gradient::ZERO; 3]), ..self }"
+unset CASES
+# chains of frames that ask each other: without room on the stack the process ends
+CASES=1500
+try FrameChain src/frames/tree/chain.rs "if chain <= USUAL {" "if true {"
+try FrameChain src/frames/tree/chain.rs "const EACH: usize = 48 << 10;" "const EACH: usize = 1 << 10;"
+unset CASES
+# accelerations of one's own in the adjoint equations
+try FieldControl src/control/own.rs "x.d[first + i] * lx" "x.d[first + i] * ly"
+try FieldControl src/control/own.rs "ax * lx" "ax * ly"
+# series of periodic terms at dates with derivatives
+try IersTables src/iers/poisson.rs "v * at.tc + j as f64 * a[k]" "v * at.tc + a[k]"
+try IersTables src/iers/arguments.rs "f(&self.coefficients[k - 1], tc)" "f(&self.coefficients[(k - 1).min(12)], tc)"
+# the time to a point of the quadrature for drag, rounded to attoseconds
+CASES="20 Harris"
+try MeanElements src/dsst/surface.rs "dt.moved_to(TimeOffset::held(dt.value()))" "dt"
+try MeanElements src/time/offset.rs "(1.0..1e15).contains(&t.abs())" "(1e-6..1e15).contains(&t.abs())"
+unset CASES
+# a variation that is off, with an activity that makes it infinite
+try MsisSettings src/atmosphere/msis.rs "if !USUAL && switch == 0.0 { T::ZERO } else { t * switch }" "t * switch"
+# products of times that are too large for a whole number of 64 bits
+try Calendar src/time/offset.rs "p as i128 - (1i128 << 64)" "p as i128 - (1i128 << 63)"
+try Calendar src/time/offset.rs "Some(-t.times(p.wrapping_neg())?)" "t.times(p.wrapping_neg())"
+# times as text that are infinite or no number
+try Calendar src/time/offset.rs 's.eq_ignore_ascii_case("NaN")' 's == "NaN"'
+# units in the text format, the parameter of the center, names of satellites, and sections of blanks
+try Ccsds src/ccsds/write.rs "saturating_sub(length)" "saturating_sub(length + 1)"
+try MessageSettings src/ccsds/odm.rs "[self.parsed, self.defaults.mu, self.of_center]" "[self.of_center, self.parsed, self.defaults.mu]"
+try MessageSettings src/ccsds/ocm.rs "r.histories[TRAJECTORIES].iter().rev().map(" "r.histories[TRAJECTORIES].iter().map("
+try OcmStates src/ccsds/ocm_states.rs '"INTERNATIONAL_DESIGNATOR", "OBJECT_DESIGNATOR"]' '"OBJECT_DESIGNATOR", "INTERNATIONAL_DESIGNATOR"]'
+# a covariance that is an element with nothing but blanks
+try Ccsds src/ephemeris/oem.rs 'self.core.reads.odd("no covariance is open").map(|_| Matrix::new())' 'Err("no covariance is open".into())'
+# the receiver of a navigation file
+try RinexWriter src/gnss/navigation_writer.rs "w.left(text, 20 * (i + 1))" "w.left(text, 19 * (i + 1))"
 unset CASES
 exit $missed

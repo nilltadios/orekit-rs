@@ -553,6 +553,8 @@ const NO_MARGINS: [f64; 2] = [f64::INFINITY, f64::NEG_INFINITY];
 
 impl Motion<'_, '_> {
     fn margins_with(&self, y: &State) -> [f64; 2] { let m = self.variables.margin(y); [self.margins[0].min(m), self.margins[1].max(m)] }
+    // gravity has a value everywhere, other forces do not, and those with changing parameters may send a satellite anywhere
+    fn may_refuse(&self) -> bool { self.burns || self.forces.drag.is_some() || self.forces.sunlight.is_some() || self.forces.more.is_some() }
     fn passes(&mut self, x: f64, y: f64, z: f64) { self.lowest = self.lowest.min(x * x + y * y + z * z); }
 }
 
@@ -716,8 +718,6 @@ impl Problem<7> for Motion<'_, '_> {
         self.margins = NO_MARGINS;
         low <= 2.0 * (high - low)
     }
-    // gravity has a value everywhere, other forces do not, and those with changing parameters may send a satellite anywhere
-    fn may_refuse(&self) -> bool { self.burns || self.forces.drag.is_some() || self.forces.sunlight.is_some() || self.forces.more.is_some() }
     fn is_lost(&self) -> bool { self.left_range && (self.guide.is_some() || self.work.inside) || self.watchers.iter().flatten().any(Watching::broken) }
     // at once, since some laws remember what they were asked
     fn tells(&self) -> bool { self.guide.as_ref().is_some_and(Guide::tells) }

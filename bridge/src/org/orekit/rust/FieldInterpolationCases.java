@@ -153,7 +153,7 @@ final class FieldInterpolationCases {
                 FieldClockOffset<T> a = new FieldClockOffset<>(first, Arrays.asList(all).subList(6, 6 + k)), b = new FieldClockOffset<>(at(kind, dates.get(i).get(1), x[i], 1), all[3], all[4], all[5]);
                 List<T> numbers = new ArrayList<>();
                 for (FieldClockOffset<T> o : List.of(a, a.add(b), a.subtract(b), a.negate())) numbers.addAll(List.of(o.getBias(), o.getRate(), o.getAcceleration()));
-                ClockOffset plain = a.toNonField();
+                ClockOffset plain = i % 2 == 0 ? a.toNonField() : new ClockOffset(first.toAbsoluteDate(), Arrays.stream(all, 6, 6 + k).mapToDouble(CalculusFieldElement::getReal).toArray());
                 for (double v : new double[] {plain.getBias(), plain.getRate(), plain.getAcceleration()}) numbers.add(kind.field.getZero().newInstance(v));
                 numbers.add(a.getValue(at(kind, dates.get(i).get(2), x[i], 2)).add(a.subtract(b).getDate().durationFrom(first)));
                 return kind.row(numbers);

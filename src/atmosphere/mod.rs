@@ -91,7 +91,7 @@ impl Atmosphere<'_> {
             Self::Exponential { density, altitude, scale } => exponential(ellipsoid, *density, *altitude, *scale, p),
             Self::Nrlmsise00(activities) | Self::Nrlmsise00By(activities, _) => {
                 let Some(activity) = activities.at(&earth.utc, date) else { return f64::NAN };
-                let day = seasons.day_of(earth, date);
+                let Some(day) = seasons.day_of(earth, date) else { return f64::NAN };
                 let g = ellipsoid.geodetic(p);
                 let longitude = fast::to_degrees(g.longitude);
                 let solar_time = date.since(day.midnight) / 3600.0 + longitude / 15.0;
@@ -116,7 +116,8 @@ impl Atmosphere<'_> {
 struct Day { of_year: i32, midnight: Epoch, sec: f64 }
 
 impl msis::Seasons {
-    fn day_of(&mut self, earth: &Earth, date: Epoch) -> Day {
+    /// None in the first year that days can be counted in.
+    fn day_of(&mut self, earth: &Earth, date: Epoch) -> Option<Day> {
         let dut1 = |d| earth.eop.at(d).ut1_utc;
         let ut1 = Scale::Ut1(&earth.utc, &dut1);
         let now = ut1.to_date_time(date);
@@ -126,7 +127,7 @@ impl msis::Seasons {
         };
         self.midnight = Some((now.date, midnight));
         let in_day = TimeOffset::new((now.hour * 3600 + now.minute * 60) as i64, 0) + now.second;
-        Day { of_year: now.date.day_of_year(), midnight, sec: in_day.to_f64() }
+        Some(Day { of_year: now.date.day_of_year()?, midnight, sec: in_day.to_f64() })
     }
 }
 

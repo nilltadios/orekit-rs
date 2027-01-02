@@ -41,6 +41,8 @@ pub struct Segment {
 #[derive(Clone, Debug, Default)]
 pub struct User { pub(super) notes: Comments, pub values: Vec<(String, String)> }
 
+pub(super) const UNKNOWN_GM: &str = "the gravitational parameter is not known";
+
 /// Values for what a message does not say: the gravitational parameter (m³/s²), NaN if not known, and the mass (kg).
 #[derive(Clone, Copy, Debug)]
 pub struct Defaults { pub mu: f64, pub mass: f64 }
@@ -187,6 +189,7 @@ const BLOCKS: u8 = 100;
 struct Reader<'u> {
     core: Core<'u>,
     defaults: Defaults,
+    of_center: f64,
     parts: &'static [&'static str],
     metadata: Option<Block>,
     /// The blocks before the user-defined one; that of an OPM manoeuvre is the one being read.
@@ -312,7 +315,7 @@ impl<'u> Reader<'u> {
     fn run(bytes: &[u8], times: Times<'u>, defaults: Defaults, format: &'static Format, parts: &'static [&'static str], how: &'u mut Reading, noted: &'u Cell<&'static str>) -> Outcome<(Header, Vec<Segment>, f64)> {
         let mut r = Self {
             core: Core::new(bytes, format, times, how, noted), defaults, parts, metadata: None, blocks: vec![None; parts.len() - 1], maneuvers: Vec::new(), user: None,
-            segments: Vec::new(), parsed: f64::NAN,
+            segments: Vec::new(), parsed: f64::NAN, of_center: f64::NAN,
         };
         r.read(bytes)?;
         r.end_data()?;
@@ -321,8 +324,7 @@ impl<'u> Reader<'u> {
     }
 
     fn mu(&self) -> Outcome<f64> {
-        let mu = if self.parsed.is_nan() { self.defaults.mu } else { self.parsed };
-        if mu.is_nan() { Err("the gravitational parameter is not known".into()) } else { Ok(mu) }
+        [self.parsed, self.defaults.mu, self.of_center].into_iter().find(|mu| !mu.is_nan()).ok_or_else(|| UNKNOWN_GM.into())
     }
 
     fn is_omm(&self) -> bool { self.parts.len() == OMM_PARTS.len() }
@@ -362,6 +364,8 @@ impl<'u> Reader<'u> {
     /// Checks a finished segment and keeps it.
     fn check(&mut self, metadata: Block) -> Outcome<Segment> {
         let omm = self.is_omm();
+        let of_center = self.core.reads.times.center_gm(&metadata);
+        if !of_center.is_nan() { self.of_center = of_center; }
         let mut blocks = std::mem::take(&mut self.blocks);
         self.blocks = vec![None; blocks.len()];
         let mut block = |name: &str| self.parts.iter().position(|p| *p == name).and_then(|i| blocks.get_mut(i)?.take());

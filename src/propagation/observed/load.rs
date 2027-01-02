@@ -70,7 +70,6 @@ impl<P: Host<7>, const N: usize> Problem<N> for Loaded<'_, P, N> {
     /// Equations may refuse any point.
     fn every_point(&self) -> bool { true }
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.inner.doubts(first(y)) }
-    fn may_refuse(&self) -> bool { true }
     fn begins(&mut self, t: f64, y: &[f64; N], slope: &[f64; N], again: bool) { self.inner.begins(t, first(y), first(slope), again); }
     fn start_again(&mut self, t: f64, y: &[f64; N]) { self.inner.start_again(t, first(y)); }
     fn whole(&self) -> bool { self.inner.whole() }

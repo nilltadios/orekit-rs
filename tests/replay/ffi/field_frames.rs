@@ -22,7 +22,7 @@ const DATES: usize = 12;
 /// Numbers and results of changes (0, 1), numbers of a sample (2), the most samples (3), results of an interpolation (4), the most dates of a generator (5), and the
 /// numbers for one of them (6).
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_field_change_count(what: i32) -> usize { [CHANGES, CHANGE_RESULTS, SAMPLE, MOST, CHANGE, DATES, 1 + CHANGE][what as usize] }
+pub extern "C" fn orekit_rs_field_change_count(what: i32) -> usize { [CHANGES, CHANGE_RESULTS, SAMPLE, MOST, CHANGE, DATES, 1 + CHANGE].get(what as usize).copied().unwrap_or(0) }
 
 pub(super) fn change<T: Row>(x: &mut Numbers) -> FieldTransform<T> { FieldTransform { place: x.place(), turn: x.turn() } }
 
