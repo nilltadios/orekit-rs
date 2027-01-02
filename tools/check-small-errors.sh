@@ -9547,6 +9547,9 @@ try BuiltEstimation src/estimation/built.rs "corrected.ok_or(Unfit::Measurement(
 # an eccentricity of 1, for which only growing noise asks the orbit
 CASES="200 NAVIGATION"
 one 91 BuiltEstimation src/estimation/built.rs "if self.builder.is_parabola()" "if false"
+# a true longitude that is no number
+CASES="3000 EVENTS seed=102"
+one 85 Effects src/events/flying.rs " && s.orbit.angle_alone(Anomaly::Eccentric).is_none()" ""
 unset CASES
 m=src/estimation/batch.rs
 try Estimation $m "(1.0 - rms(now) / rms(before)).abs()" "(1.0 - rms(before) / rms(now)).abs()"
