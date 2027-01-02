@@ -14,15 +14,18 @@ impl Sp3 {
     pub fn write(&self, utc: &Utc) -> Result<String, Error> {
         self.validate(false, self.satellites.iter().flat_map(|s| s.samples.iter().map(|s| s.date)).collect())?;
         let clock = Clock { utc, name: Some(self.header.time_system.clone()) };
-        let rows = self.satellites.iter().map(|s| s.samples.len()).max().unwrap_or(0) * self.satellites.len();
+        // one that the header names again has no rows of its own
+        let mut names = std::collections::BTreeSet::new();
+        let satellites: Vec<_> = self.satellites.iter().filter(|s| names.insert(&s.id)).collect();
+        let rows = satellites.iter().map(|s| s.samples.len()).max().unwrap_or(0) * satellites.len();
         let mut out = String::with_capacity(4000 + 160 * rows);
         self.write_header(&mut out, &clock)?;
-        let mut next = vec![0; self.satellites.len()];
-        while let Some(date) = self.satellites.iter().zip(&next).filter_map(|(s, &i)| Some(s.samples.get(i)?.date)).min() {
+        let mut next = vec![0; satellites.len()];
+        while let Some(date) = satellites.iter().zip(&next).filter_map(|(s, &i)| Some(s.samples.get(i)?.date)).min() {
             out.push_str("*  ");
             push_calendar(&mut out, clock.calendar(date)?);
             out.push('\n');
-            for (satellite, next) in self.satellites.iter().zip(&mut next) {
+            for (satellite, next) in satellites.iter().zip(&mut next) {
                 let i = Some(*next).filter(|&i| satellite.samples.get(i).is_some_and(|s| s.date.since(date).abs() <= 0.001 * self.interval));
                 *next += i.is_some() as usize;
                 self.write_row(&mut out, 'P', satellite, i)?;

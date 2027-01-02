@@ -10217,6 +10217,7 @@ try Sp3 src/sp3.rs '[h.version.into(), most.into(), found.into(), Part::File]' '
 try Sp3 src/sp3.rs '.map(|s| &s.id).collect::<std::collections::BTreeSet<_>>().len() }' '.count() }'
 try Sp3 src/sp3/write.rs 'position(|first| first.id == s.id)' 'rposition(|first| first.id == s.id)'
 try Sp3 src/sp3/write.rs '1.0e-3), 2.0, 1.0e-3), 3)' '1.0e-3), 2.0, 1.0e-3), 3).or_else(|_| fitting(0, 3))'
+try Sp3 src/sp3/write.rs '.filter(|s| names.insert(&s.id))' '.filter(|s| names.insert(&s.id) || true)'
 try Sp3 src/sp3.rs 'let known = file.different();' 'let known = file.satellites.len();'
 try Hostile src/orbits.rs 'let truth = self.angle(Anomaly::True);
             if 1.0' 'let truth = if e == 1.0 && self.kind != Anomaly::True { PI.copysign(self.anomaly) } else { self.angle(Anomaly::True) };
