@@ -163,7 +163,8 @@ public final class EventParity {
         }
         if (w.satellite.in != null && w.r.nextInt(3) == 0) {
             var f = FRAMES.get().get(w.r.nextInt(FRAMES.get().size()));
-            return new Looked(f.orekit(), RustEvents.Frame.of(f.rust()));
+            // Orekit goes to another frame and back between two objects for one frame, which changes the last digits; for the port they are one
+            return new Looked(f.rust().means(w.satellite.in.rust()) ? w.satellite.in.orekit() : f.orekit(), RustEvents.Frame.of(f.rust()));
         }
         return switch (w.r.nextInt(inertial ? 5 : 9)) {
             case 0 -> new Looked(w.satellite.frame(), RustEvents.Frame.OWN);

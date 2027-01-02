@@ -35,6 +35,8 @@ public final class RustBodyFrames {
         public BodyFrame(Center center, double radius, double flattening, double latitude, double longitude, double altitude) {
             this(center, Axes.STATION, center, Double.NaN, radius, flattening, latitude, longitude, altitude);
         }
+        /** Whether both are the same frame; a record compares its arrays as objects. */
+        boolean means(BodyFrame f) { return center == f.center && axes == f.axes && other == f.other && Double.compare(massRatio, f.massRatio) == 0 && java.util.Arrays.equals(station, f.station); }
         MemorySegment write(Arena arena) {
             MemorySegment s = arena.allocate(64, 8);
             s.set(JAVA_INT, 0, center.ordinal());
