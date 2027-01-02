@@ -9550,6 +9550,9 @@ one 91 BuiltEstimation src/estimation/built.rs "if self.builder.is_parabola()" "
 # a true longitude that is no number
 CASES="3000 EVENTS seed=102"
 one 85 Effects src/events/flying.rs " && s.orbit.angle_alone(Anomaly::Eccentric).is_none()" ""
+# an orbit exactly against the turn of the Earth whose acceleration Orekit does not find
+CASES="60000 seed=101"
+one 10953 OrbitFactory src/orbits/orbit.rs "self.acceleration()?;" ""
 unset CASES
 m=src/estimation/batch.rs
 try Estimation $m "(1.0 - rms(now) / rms(before)).abs()" "(1.0 - rms(before) / rms(now)).abs()"

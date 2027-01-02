@@ -237,6 +237,8 @@ impl Orbit {
 
     /// Changes of the variables that belong to one of the position (m), and of the velocity for the same energy; `None` where the derivatives do not exist.
     pub fn scales(&self, position: f64) -> Option<[f64; 6]> {
+        // Orekit asks for all of the motion, and does not find an acceleration for some orbits in the plane of the equator
+        self.acceleration()?;
         let speed = self.mu * position / (self.velocity.norm() * self.position.norm_sq());
         let scales = self.jacobian(self.variables.with_angle(Anomaly::True))?.map(|[a, b, c, d, e, f]| {
             a.abs() * position + b.abs() * position + c.abs() * position + d.abs() * speed + e.abs() * speed + f.abs() * speed
