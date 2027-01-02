@@ -208,18 +208,30 @@ def changed(text, list_):
         return "".join(f" if crate::changed::on({n}) {{ return {{{text[f[0] + 1:at]}{new}{text[at + len(old):f[1] - 1]}\n}}; }} " for n, at, old, new in by[f])
     return body(0, len(text)), left
 
-MODULE = """//! Which deliberate error is on: CHANGED=n; with CHANGED=reach none, but those that would have run are told.
+MODULE = """//! Which deliberate error is on: CHANGED=n; with CHANGED=n+m+.. several, and those that run are written to the file REACHED_TO; with CHANGED=reach none, but those that would have run are told.
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 const NONE: u32 = u32::MAX;
 const REACH: u32 = u32::MAX - 1;
 const ASK: u32 = u32::MAX - 2;
+const SOME: u32 = u32::MAX - 3;
 static NOW: AtomicU32 = AtomicU32::new(ASK);
 static SEEN: [AtomicBool; 1 << 16] = [const { AtomicBool::new(false) }; 1 << 16];
+static WANTED: [AtomicBool; 1 << 16] = [const { AtomicBool::new(false) }; 1 << 16];
 #[inline]
-pub fn on(n: u32) -> bool { let now = NOW.load(Relaxed); now == n || now != NONE && now >= ASK && other(n) }
+pub fn on(n: u32) -> bool { let now = NOW.load(Relaxed); now == n || now != NONE && now >= SOME && other(n) }
 #[cold]
 fn other(n: u32) -> bool {
-    if NOW.load(Relaxed) == ASK { NOW.store(match std::env::var("CHANGED").as_deref() { Ok("reach") => REACH, Ok(n) => n.parse().unwrap(), Err(_) => NONE }, Relaxed); }
+    if NOW.load(Relaxed) == ASK { NOW.store(match std::env::var("CHANGED").as_deref() { Ok("reach") => REACH,
+        Ok(some) if some.contains('+') => { for n in some.split('+').filter(|n| !n.is_empty()) { WANTED[n.parse::<usize>().unwrap()].store(true, Relaxed); } SOME }
+        Ok(n) => n.parse().unwrap(), Err(_) => NONE }, Relaxed); }
+    if NOW.load(Relaxed) == SOME {
+        let wanted = WANTED[n as usize].load(Relaxed);
+        if wanted && !SEEN[n as usize].swap(true, Relaxed) && let Ok(path) = std::env::var("REACHED_TO") {
+            use std::io::Write;
+            let _ = std::fs::OpenOptions::new().create(true).append(true).open(path).and_then(|mut f| f.write_all(format!("{n}\\n").as_bytes()));
+        }
+        return wanted;
+    }
     // the tests inside of the library have no end at which all could be told
     if NOW.load(Relaxed) == REACH && !SEEN[n as usize].swap(true, Relaxed) && cfg!(test) { use std::io::Write; let _ = writeln!(std::io::stderr(), "\nSEEN {n}"); }
     NOW.load(Relaxed) == n

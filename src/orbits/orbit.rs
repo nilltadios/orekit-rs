@@ -226,6 +226,8 @@ impl Orbit {
     /// Partial derivatives of the elements with this kind of angle with respect to position and velocity.
     fn partials(&self, kind: Anomaly) -> Option<Partials> {
         if !self.has_place() { return None; }
+        // Orekit refuses a motion along a straight line, whose momentum has no direction
+        if matches!(self.variables, Variables::Equinoctial(_)) && self.position.cross(self.velocity) == Vector3::ZERO { return None; }
         Some(with_elements!(self.variables, self.values, k => k.jacobian(kind, self.mu, self.position, self.velocity), return None))
     }
 

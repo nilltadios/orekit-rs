@@ -128,6 +128,14 @@ impl Elements for Equinoctial {
         self.mean_partials(mu, p, v).with_argument(kind, self.ex, self.ey, || sin_cos(self.angle(Anomaly::Eccentric)))
     }
 
+    fn jacobian_from_cartesian_orbit(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Partials> {
+        let k = Self::from_cartesian_orbit(p, v, mu, Anomaly::True)?;
+        let (p, v) = k.position_velocity(mu);
+        // Orekit refuses a motion along a straight line, whose momentum has no direction
+        if p.cross(v) == Vector3::ZERO { return None; }
+        Some(k.jacobian(kind, mu, p, v))
+    }
+
     fn position_velocity(&self, mu: f64) -> (Vector3, Vector3) { self.place(mu, sin_cos(self.angle(Anomaly::Eccentric))) }
 
     fn shifted(&self, mu: f64, dt: f64) -> Self {

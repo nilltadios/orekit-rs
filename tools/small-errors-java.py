@@ -5,6 +5,8 @@
                                              that are still missed with each, and notes the calls that show them
   tools/small-errors-java.py record <data> <seeds> [Comparison ...]   only records them
   tools/small-errors-java.py java [N ...]    runs the comparison with Java with each missed error that has no note, with the cases of tools/check-small-errors.sh
+  tools/small-errors-java.py together [N ...]   the same with many errors in one run, one in each function: only where values differ are the halves tried, until single errors are left. First
+                                             build with: tools/small-errors-java.py library [N ...]. SEEDS=1-3 gives the random numbers
   tools/small-errors-java.py sizes           finds how many bytes the calls of each noted error take alone
   tools/small-errors-java.py cut <most>      cuts the noted calls that take no more bytes out of the large tapes: new tapes in target/small-errors/new
 
@@ -187,6 +189,89 @@ def java(numbers):
             done[S.sign(all_[n])] = [result, line]; json.dump(done, open(path, "w"), indent=0)
             print(n, all_[n][0], result, line, flush=True)
 
+TOGETHER = "target/small-errors/together"
+
+def library(numbers):
+    """One library for Java with all of these errors."""
+    file, fitting, single = S.build(f"{S.FOLDER}/library", numbers, "--lib", "--features", "bridge")
+    shutil.copy(file, TOGETHER + ".so"); json.dump(sorted(fitting), open(TOGETHER + "-in.json", "w"))
+    print(len(fitting), "errors; not these:", *sorted(single), flush=True)
+
+def layers(numbers):
+    """Groups of errors that do not hide each other: no two of them in the same function, or in one inside of another."""
+    all_, out = S.errors(), []
+    def place(n):
+        path, old, new = all_[n][1:4]; text = open(path).read(); where = S.smallest(text, old, new)
+        inside = [f for f in S.functions(text) if where and f[0] < where[0] and where[0] + len(where[1]) < f[1]]
+        # errors in constants change no function
+        return (path, *max(inside)[:2]) if inside else (path, -n, -n)
+    for n in numbers:
+        p = place(n)
+        for layer in out:
+            if not any(q[0] == p[0] and q[1] <= p[2] and p[1] <= q[2] for q in layer.values()): layer[n] = p; break
+        else: out.append({n: p})
+    return [list(layer) for layer in out]
+
+def together(numbers):
+    """Results in target/small-errors/together.json: for each error and comparison whether Java noticed it, found all bits equal though it ran ("both"), or never came there ("reach")."""
+    import tempfile, threading
+    all_, there, path, lock = S.errors(), set(json.load(open(TOGETHER + "-in.json"))), TOGETHER + ".json", threading.Lock()
+    done = json.load(open(path)) if os.path.exists(path) else {}
+    numbers = [n for n in numbers or sorted(there) if n in there]
+    plan, where = {l.split()[0][:-6] for l in open("tests/tapes/list.txt") if l.strip() and l[0] != "#"}, reaching(numbers)
+    def run(c, arguments, seed, some, limit):
+        options, arguments = [a for a in arguments if a[:2] == "-D"], [a for a in arguments if a[:2] != "-D" and a[:5] != "seed="]
+        with tempfile.NamedTemporaryFile("r") as reached:
+            env = dict(os.environ, OREKIT_RS_LOCKED="1", OREKIT_RS_FILE=os.path.abspath(TOGETHER + ".so"), OREKIT_RS_PROFILE="quick", JAVA_LIMIT=str(int(limit)), CHANGED="+" + "+".join(map(str, some)),
+                REACHED_TO=reached.name, JAVA_OPTS=" ".join(["-Xmx2g -Dspeed=false", *options]) + (f" -Dorekit.seed={seed}" if seed else ""))
+            p, start, result = subprocess.Popen(["tools/java.sh", c + "Parity", *arguments], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"), time.time(), None
+            last = ""
+            for l in p.stdout:
+                if l.strip(): last = l.strip()
+                if re.match("FAIL.", l): p.kill(); result = "java"; break
+            p.wait()
+            result = result or {0: "both", 137: "endless", 134: "crash"}.get(p.returncode, "java" if re.search("DIFFER$|FAILED$", last) else "crash")
+            return result, {int(x) for x in reached.read().split()}, last[:200], time.time() - start
+    def tell(job, n, result, line=""):
+        with lock:
+            done.setdefault(S.sign(all_[n]), {})[" ".join([job[0], *job[1], f"seed={job[2]}"])] = [result, line]
+            with open(path, "w") as f: json.dump(done, f, indent=0)
+        if result not in ("both", "reach"): print(n, all_[n][1], *job, result, line, flush=True)
+    def settle(job, some):
+        some = [n for n in some if not any(v[0] == "java" for v in done.get(S.sign(all_[n]), {}).values())]
+        if not some: return
+        result, reached, line, seconds = run(*job, some, LIMIT)
+        if result == "java":
+            # it may not be an error that differs
+            if job not in good: good[job] = run(*job, [], LIMIT)[0]
+            if good[job] != "both": print(" ".join([job[0], *job[1]]), "seed", job[2], "differs without an error:", line, flush=True); return
+        print(f"{job[0]} {' '.join(job[1])} seed {job[2]}: {len(some)} together, {result}, {len(reached)} reached, {seconds:.0f} s", flush=True)
+        if result == "both":
+            for n in some: tell(job, n, "both" if n in reached else "reach")
+        elif len(some) == 1: tell(job, some[0], result, line)
+        else:
+            # the cause is among those that ran before the first difference
+            first = [n for n in some if n in reached]; rest = [n for n in some if n not in reached]
+            if first and rest: settle(job, first); settle(job, rest)
+            else: settle(job, some[:len(some) // 2]); settle(job, some[len(some) // 2:])
+    def one(job):
+        key = " ".join([job[0], *job[1], f"seed={job[2]}"])
+        for layer in layers([n for n in wanted[job[:2]] if key not in done.get(S.sign(all_[n]), {})]): settle(job, layer)
+    # the cases that showed an error once, now with other random numbers; a new error, for which there is none, goes with the usual cases of the comparisons that reach it
+    known, wanted, usual, good, LIMIT = cases(), collections.defaultdict(list), {}, {}, int(os.environ.get("LIMIT", 900))
+    for e, (arguments, options) in ((e, known.get(S.sign(e))) for e in all_ if S.sign(e) in known):
+        usual.setdefault(e[0], collections.Counter())[(*arguments, *re.findall(r"-D\S+", options))] += 1
+    for n in numbers:
+        arguments, options = known.get(S.sign(all_[n]), (None, None))
+        if arguments is not None: wanted[all_[n][0], (*arguments, *re.findall(r"-D(?!case)\S+", options))].append(n)
+        else:
+            for c in where.get(n, [])[:int(os.environ.get("TRY", 4))]:
+                if c in usual: wanted[c, usual[c].most_common(1)[0][0]].append(n)
+    a, b = map(int, os.environ.get("SEEDS", "1-1").split("-"))
+    jobs = [(c, arguments, seed) for seed in range(a, b + 1) for c, arguments in sorted(wanted, key=lambda k: -len(wanted[k])) if c in plan and c not in ALONE]
+    print(len(jobs), "runs at least", flush=True)
+    with ThreadPoolExecutor(int(os.environ.get("WORKERS", 2))) as pool: list(pool.map(one, jobs))
+
 SIZES = "target/small-errors/sizes.json"
 
 def size(name):
@@ -240,6 +325,8 @@ if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     if what in ("seek", "record"): a, b = ("1-0" if args[1] == "cases" else args[1]).split("-"); {"seek": seek, "record": prepare}[what](os.path.abspath(args[0]), range(int(a), int(b) + 1), args[2:])
     if what == "java": java([int(n) for n in args])
+    if what == "library": library([int(n) for n in args])
+    if what == "together": together([int(n) for n in args])
     if what == "size": size(args[0])
     if what == "sizes": sizes()
     if what == "cut": cut(int(args[0]))
