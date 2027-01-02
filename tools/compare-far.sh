@@ -6,6 +6,7 @@
 # ONLY='Propagator|Dsst' takes only comparisons whose name fits, WORKERS says how many run at once (the usual number is that of the cores, 1 GB of heap each).
 # The longest runs come first, by what they took before. With FAR_TIME=7000 none is begun that would not end within so many seconds from the start, so that nothing is lost where
 # the machine or a limit ends the script; then call it again.
+# KEEP='target/far/<code> ...' takes what has passed there, with an earlier version, as done. Without it, call the script again for the comparisons that the changes since then can touch.
 # A run that is ended because it takes more than FAR_GB (3) is made again at the end, alone and with more memory.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -16,6 +17,7 @@ SEEDS=${SEEDS:-101 102 103} workers=${WORKERS:-$(nproc)}
 code=$(git rev-parse HEAD:src HEAD:bridge HEAD:Cargo.toml HEAD:Cargo.lock | sha1sum | cut -c1-12)
 export FAR=$PWD/target/far/$code COMMIT; COMMIT=$(git rev-parse --short=8 HEAD)
 mkdir -p "$FAR"; [ -s "$FAR/results.tsv" ] || printf 'commit\tstate\tseconds\tlog\trun\n' > "$FAR/results.tsv"
+for folder in ${KEEP:-}; do [ -r "$folder/results.tsv" ] || { echo "no results in $folder" >&2; exit 2; }; done
 exec 7>"$FAR/lock"; flock -n 7 || { echo "already running" >&2; exit 2; }
 # another build in this folder would change the library under the runs
 if [ "$(cat target/far/built 2>/dev/null)" != "$code $OREKIT_RS_PROFILE $(sha1sum < "target/$OREKIT_RS_PROFILE/liborekit_rs.so" 2>/dev/null)" ]; then
@@ -70,8 +72,13 @@ one() { # the line of the plan; JAVA_GB and JAVA_OPTS say how much memory
 }
 export -f one
 
+results() { # those of this version after what has passed in the earlier ones
+  for folder in ${KEEP:-}; do awk -F'\t' '$2 == "PASS"' "$folder/results.tsv"; done
+  cat "$FAR/results.tsv"
+}
+
 left() { # what is still to do: the last state of each line counts
-  plan "$@" | awk -F'\t' -v again="${AGAIN:-}" 'NR == FNR { last[$5] = $2; next } !($0 in last) || last[$0] == "ENDED" || again != "" && last[$0] != "PASS"' "$FAR/results.tsv" - |
+  plan "$@" | awk -F'\t' -v again="${AGAIN:-}" 'NR == FNR { last[$5] = $2; next } !($0 in last) || last[$0] == "ENDED" || again != "" && last[$0] != "PASS"' <(results) - |
     while IFS= read -r line; do printf '%s\t%s\n' "$(took "$line")" "$line"; done | sort -t$'\t' -k1,1nr -s | cut -f2-
 }
 [ $# -gt 0 ] || set -- usual seeds long
@@ -84,4 +91,4 @@ left "$@" | grep -vE "$files" | run "$workers"; ended=$?
 wait $beside; beside=$?
 [ $ended -lt 124 ] && [ $beside -lt 124 ] || { echo "stopped; call it again to go on" >&2; exit 2; }
 left "$@" | tr '\n' '\0' | JAVA_GB=10 JAVA_OPTS="-Xmx4g -Dorekit.count=true" JAVA_LIMIT=${JAVA_LIMIT:-14400} xargs -0 -r -P1 -I{} bash -c 'one "$1"' _ {} 7>&-
-plan "$@" | awk -F'\t' 'NR == FNR { last[$5] = $2; next } { all++; if (last[$0] == "PASS") good++; else print (last[$0] == "" ? "NOT RUN" : last[$0]), $0 } END { printf "%d of %d runs have passed\n", good, all; exit good != all }' "$FAR/results.tsv" -
+plan "$@" | awk -F'\t' 'NR == FNR { last[$5] = $2; next } { all++; if (last[$0] == "PASS") good++; else print (last[$0] == "" ? "NOT RUN" : last[$0]), $0 } END { printf "%d of %d runs have passed\n", good, all; exit good != all }' <(results) -
