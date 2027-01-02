@@ -10,7 +10,7 @@ use crate::time::{Epoch, TimeOffset, Utc};
 /// Dates closer than this (s) go together.
 const SAME: f64 = 1.0e-9;
 /// The last year that Java counts days to, in which Orekit has dates that never come.
-const LAST_YEAR: i32 = 5_881_610;
+const LAST_YEAR: &str = "5881610";
 
 impl ClockFile {
     /// The file as text, in the format of [`Header::version`](super::clock::Header::version). Clocks are sorted by name, and lines by
