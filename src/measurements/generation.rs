@@ -354,6 +354,14 @@ fn values<'a>(earth: &Earth, parts: &[Part], involved: &[usize], at: impl Fn(usi
 mod tests {
     use super::*;
 
+    /// Halfway between two multiples Orekit takes the later one, also if its number is odd.
+    #[test]
+    fn halfway_between_two_dates() {
+        let selector = Selector::new(Rhythm::Steady(10.0), Some(Scale::Tt));
+        let to = |t: f64| { let date = Epoch::J2000.shifted(t); selector.aligned(date, 10.0, 0.0).unwrap().since(Epoch::J2000) };
+        assert_eq!([4.0, 5.0, 15.0, 16.0].map(to), [0.0, 10.0, 20.0, 20.0]);
+    }
+
     fn dates(rhythm: Rhythm, align: Option<Scale>, end: f64) -> Result<Vec<f64>, Endless> {
         let start = Epoch::J2000;
         Ok(Selector::new(rhythm, align).select(start, start.shifted(end))?.iter().map(|d| d.since(start)).collect())

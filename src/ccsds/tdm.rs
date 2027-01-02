@@ -299,3 +299,11 @@ impl<'u> Parser<'u> for Reader<'u> {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_end_at_underscores() { assert_eq!(words(" SPACECRAFT_RECEIVER\t1 ").collect::<Vec<_>>(), ["SPACECRAFT", "RECEIVER", "1"]); }
+}

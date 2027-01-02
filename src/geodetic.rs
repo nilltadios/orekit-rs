@@ -138,3 +138,19 @@ pub(crate) fn position<T: Timed>(earth: &Ellipsoid, [latitude, longitude, altitu
     let r = (n + altitude) * cp;
     [r * cl, r * sl, sp * (altitude + n * (g * g))]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Beyond a pole the longitude is that on the other side.
+    #[test]
+    fn across_a_pole() {
+        let [latitude, longitude, _] = normalized([Gradient::<1>::variable(0, 1.6), Gradient::constant(0.5), Gradient::constant(0.0)]);
+        assert_eq!((latitude.v, latitude.d, longitude.v), (PI - 1.6, [-1.0], normalize_angle(0.5 + PI, 0.0)));
+    }
+
+    /// A length far smaller than the other still counts.
+    #[test]
+    fn lengths_of_different_sizes() { assert_eq!(hypot(1.0, 1.0 / f64::from(1 << 22)), crate::math::fast::hypot(1.0, 1.0 / f64::from(1 << 22))); assert_ne!(hypot(1.0, 1.0 / f64::from(1 << 22)), 1.0); }
+}

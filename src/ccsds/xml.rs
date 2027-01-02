@@ -189,6 +189,9 @@ fn reference(name: &str) -> Option<char> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn line_breaks_of_all_systems() { assert_eq!(check("a\r\nb\rc\nd").unwrap(), "a\nb\nc\nd"); }
+
     fn events(text: &str) -> Result<String, String> {
         let text = format!("<?xml version=\"1.0\"?>{text}");
         let mut reader = Reader::new(&text)?;

@@ -640,6 +640,14 @@ mod tests {
             + T::weighted::<true>(&[(0.3, x), (2.0, y)]) + T::combine3([x, y, x], [y, y, x]) + T::combine([x, y], [y, -x]) + (x - y * 9.0).abs()
     }
 
+    /// A length that no longer counts for the value still counts for the derivatives: `tools/unit-values.sh`.
+    #[test]
+    fn lengths_of_different_sizes() {
+        use crate::math::gradient::Gradient;
+        let h = Scalar::hypot(Gradient::<2>::variable(0, 1.0), Gradient::variable(1, 1.0 / f64::from(1 << 27)));
+        assert_eq!([h.v, h.d[0], h.d[1]].map(f64::to_bits), [0x3ff0000000000000, 0x3ff0000000000000, 0x3e40000000000000]);
+    }
+
     /// The second derivative is a quotient, not a product with an inverse: values of `UnivariateDerivative2.rootN`, `tools/unit-values.sh`.
     #[test]
     fn roots_with_second_derivatives() {

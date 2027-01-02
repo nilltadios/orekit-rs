@@ -288,6 +288,15 @@ fn length(s: &str) -> usize { if s.is_ascii() { s.len() } else { s.encode_utf16(
 mod tests {
     use super::*;
 
+    /// A clock that is not ahead reads like its scale.
+    #[test]
+    fn clocks_follow_their_scales() {
+        let date = Epoch::J2000.shifted(5e8);
+        for scale in [FileScale::Gps, FileScale::Beidou, FileScale::Tai, FileScale::Offset(TimeOffset::new(7, 3))] {
+            assert_eq!(scale.reading_of(&|_| 0.0, date), scale.reading(date));
+        }
+    }
+
     #[test]
     fn the_last_moment_of_a_year_and_of_a_line() {
         let t = |year, month, day, hour, minute| DateTime { date: Date { year, month, day }, hour, minute, second: TimeOffset::ZERO };

@@ -389,6 +389,15 @@ impl Interval {
 mod tests {
     use super::*;
 
+    /// Zeros become the smallest number of the wanted sign, and count as positive.
+    #[test]
+    fn shapes_of_zeros() {
+        assert_eq!([Shape::Negative, Shape::Positive].map(|s| s.of(0.0)), [-f64::MIN_POSITIVE, f64::MIN_POSITIVE]);
+        let after = |shape: Shape, enabled| [-1.0, 0.0, 1.0].map(|before| shape.for_state(before, enabled));
+        assert_eq!(after(Shape::Negative, true), [Shape::Same, Shape::Opposite, Shape::Opposite]);
+        assert_eq!(after(Shape::Same, false), [Shape::Negative, Shape::Positive, Shape::Positive]);
+    }
+
     /// Asked again for the same date, a history keeps the value from before it.
     #[test]
     fn the_value_before_a_date() {

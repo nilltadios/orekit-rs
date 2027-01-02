@@ -343,3 +343,13 @@ pub fn normalized(text: &str) -> String {
 pub fn uppercase(text: &str) -> String { normalized(text).to_uppercase() }
 
 pub fn frame_text(text: &str) -> String { uppercase(text).replace('-', "").replace(' ', "_") }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn units_after_blanks_and_tabs() {
+        assert_eq!(["1.5 \t [km]", "1.5[km]", "1.5 [a b]"].map(split_unit), [("1.5", Some("km")), ("1.5[km]", None), ("1.5 [a b]", None)]);
+    }
+}

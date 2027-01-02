@@ -51,3 +51,14 @@ pub fn celestial_frame(name: &str) -> Option<String> {
     let known = (VERSIONS.contains(&long) || long == 2020) && (long != year || name.len() == 8);
     known.then(|| format!("ITRF{long}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Of two names that begin alike the longer one counts.
+    #[test]
+    fn longer_names_first() {
+        for (i, a) in EQUIPMENT.iter().enumerate() { assert!(EQUIPMENT[i + 1..].iter().all(|b| !b.starts_with(a)), "{a}"); }
+    }
+}

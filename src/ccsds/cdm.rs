@@ -433,3 +433,17 @@ impl<'u> Parser<'u> for Reader<'u> {
         match n { GENERAL => self.comment(t), USER => self.user(t), PARTS => self.choose(t), _ => self.part(n, t) }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Units of quantities that are seldom given, as in the tables of CCSDS 508.0-P-1.1.
+    #[test]
+    fn units_of_rare_quantities() {
+        for (name, unit) in [("OEB_MAX", "m"), ("OEB_INT", "m"), ("OEB_MIN", "m"), ("APOAPSIS_ALTITUDE", "km"), ("PERIAPSIS_ALTITUDE", "km")] {
+            let key = PARAMETERS.keys.iter().find(|k| k.name == name).unwrap();
+            assert!(matches!(key.kind, Type::Number(u) if u == unit), "{name}");
+        }
+    }
+}

@@ -212,6 +212,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sizes_of_a_thrust() {
+        for v in [[-3.0, 1.0, 2.0], [1.0, -3.0, 2.0], [1.0, 2.0, -3.0]] { assert_eq!((Cost::LargestComponent.of_field(Triple(v)), Cost::SumOfComponents.of_field(Triple(v))), (3.0, 6.0)); }
+    }
+
+    #[test]
     fn how_often_a_switch_is_looked_for() {
         let engine = Engine::<f64>::new(Epoch::J2000, 10.0, Thrust::Basic { unit: crate::math::Vector3::PLUS_I, thrust: 1.0, flow: -0.1 });
         assert_eq!((engine.max_calls, engine.threshold), (100, 1e-10));

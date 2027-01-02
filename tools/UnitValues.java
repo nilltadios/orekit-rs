@@ -41,6 +41,23 @@ public class UnitValues {
         System.out.println("exp, whole numbers" + hash(java.util.stream.IntStream.rangeClosed(-745, 709).mapToDouble(k -> FastMath.exp(k + 0.37))));
         System.out.println("exp, fractions" + hash(java.util.stream.IntStream.range(0, 1024).mapToDouble(k -> FastMath.exp(3.0 + k / 1024.0))));
         System.out.println("log" + hash(java.util.stream.IntStream.range(0, 1024).mapToDouble(k -> FastMath.log(3.0 + 3.0 * k / 1024.0))));
+        java.util.function.LongToDoubleFunction some = k -> Math.scalb((double) ((k * 6364136223846793005L + 1442695040888963407L) >> 11), (int) (k % 7) - 52);
+        for (int terms : new int[] { 3, 4 }) {
+            System.out.println("sums of " + terms + hash(java.util.stream.IntStream.range(0, 1000).mapToDouble(k -> {
+                double[] x = new double[terms], y = new double[terms];
+                for (int i = 0; i < terms; i++) { x[i] = some.applyAsDouble(8L * k + 2 * i + 1); y[i] = some.applyAsDouble(8L * k + 2 * i + 2); }
+                x[terms - 1] = -(x[0] * y[0] + x[1] * y[1] + (terms == 4 ? x[2] * y[2] : 0.0)) / y[terms - 1];
+                return MathArrays.linearCombination(x, y);
+            })) + hash(java.util.stream.IntStream.range(0, 1000).mapToDouble(k -> {
+                double[] x = new double[4], y = new double[4];
+                for (int i = 0; i < terms; i++) { x[i] = some.applyAsDouble(8L * k + 2 * i + 1); y[i] = some.applyAsDouble(8L * k + 2 * i + 2); }
+                x[terms - 1] = -(x[0] * y[0] + x[1] * y[1] + (terms == 4 ? x[2] * y[2] : 0.0)) / y[terms - 1];
+                return terms == 3 ? MathArrays.linearCombination(x[0], y[0], x[1], y[1], x[2], y[2]) : MathArrays.linearCombination(x[0], y[0], x[1], y[1], x[2], y[2], x[3], y[3]);
+            })));
+        }
+        Gradient far = Gradient.variable(2, 0, 1.0).hypot(Gradient.variable(2, 1, 0x1.0p-27));
+        print("hypotenuse", far.getValue(), far.getGradient()[0], far.getGradient()[1]);
+        for (int n : new int[] { -730123, -730122, -730121, -730120 }) System.out.println(n + " " + new org.orekit.time.DateComponents(n));
         double below = 1.0 - 0x1.0p-53;
         print("pow", FastMath.pow(below, 0x1.0p62), FastMath.pow(below, -0x1.0p62), FastMath.pow(below, 0x1.0p63));
         for (int k = 1; k <= 4; k++) {

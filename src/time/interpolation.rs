@@ -103,6 +103,22 @@ mod tests {
     use super::*;
     use crate::math::gradient::Gradient;
 
+    /// Two things belong together only if their dates differ by less than a nanosecond.
+    #[test]
+    fn pairs_at_different_dates() {
+        let at = |t: f64| Stamped { value: 1.0, at: FieldEpoch::after(Epoch::J2000, t) };
+        assert_eq!([0.0, 1e-10, 1e-8, 1e-5].map(|t| Paired::new::<f64>(at(0.0), at(t), None).is_some()), [true, true, false, false]);
+    }
+
+    /// Orekit's search among dates ends in the last interval if the date is not a number.
+    #[test]
+    fn samples_around_no_date() {
+        let samples: [Epoch; 8] = std::array::from_fn(|i| Epoch::J2000.shifted(i as f64));
+        let nowhere = Epoch::J2000.shifted(f64::NAN);
+        let first = |points| Interpolation { points, ..Default::default() }.around(&samples, nowhere, |d| *d).map(|s| s[0].since(Epoch::J2000));
+        assert_eq!([1, 2, 3, 4, 5].map(first), [6.0, 6.0, 5.0, 4.0, 3.0].map(Some));
+    }
+
     #[test]
     fn a_polynomial_with_the_derivatives_of_date_and_samples() {
         // 1 + p t + t^2, sampled every second

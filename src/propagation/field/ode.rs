@@ -400,6 +400,9 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_next_time_backward() { assert_eq!([true, false].map(|forward| Seconds(8.0).next(forward).0), [8f64.next_up(), 8.0 - (8f64.next_up() - 8.0)]); }
+
+    #[test]
     fn a_step_without_length_has_the_time_of_its_end() {
         let at = |t: f64| Seconds(t);
         assert!(at(1.0).serves(at(1.0f64.next_up())) && !at(1.0).serves(at(1.0f64.next_up().next_up())));

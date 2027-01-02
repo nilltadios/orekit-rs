@@ -278,6 +278,10 @@ impl Gooding {
 mod tests {
     use super::*;
 
+    /// Of several guesses that lead to an orbit the first one counts.
+    #[test]
+    fn order_of_the_guesses() { assert_eq!(RangeGuess::USUAL.map(|g| format!("{g:?}")), ["Far", "Projection", "CommonPerpendicular", "Near", "Gauss"]); }
+
     const MU: f64 = 3.986004415e14;
 
     #[test]

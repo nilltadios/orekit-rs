@@ -151,6 +151,13 @@ impl DateTime {
 mod tests {
     use super::*;
 
+    /// The first days of the Julian calendar without a date before our era, as `DateComponents` has them: `tools/unit-values.sh`.
+    #[test]
+    fn where_calendars_change() {
+        let days = [-730123, -730122, -730121, -730120].map(|n| { let Date { year, month, day } = Date::from_j2000_day(n); (year, month, day) });
+        assert_eq!(days, [(0, 12, 30), (0, 12, 31), (1, 1, 1), (1, 1, 2)]);
+    }
+
     #[test]
     fn last_day_of_week() {
         assert_eq!(Date::from_j2000_day(i32::MAX).day_of_week(), 3);

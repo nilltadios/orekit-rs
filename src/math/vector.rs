@@ -157,3 +157,26 @@ impl Neg for Vector3 {
     type Output = Self;
     #[inline(always)] fn neg(self) -> Self { Self::new(-self.x, -self.y, -self.z) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sums of products of arrays and of three or four pairs, which Hipparchus rounds in two ways: `tools/unit-values.sh`.
+    #[test]
+    fn sums_for_arrays_and_for_numbers() {
+        let some = |k: i64| (k.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) >> 11) as f64 * 2f64.powi((k % 7) as i32 - 52);
+        let hash = |values: [f64; 1000]| values.iter().fold(0u64, |h, v| h.wrapping_mul(6364136223846793005).wrapping_add(v.to_bits()));
+        let sums = [3, 4].map(|n| {
+            // the last product almost cancels the others
+            let given = |k: usize, i: usize| (some((8 * k + 2 * i + 1) as i64), some((8 * k + 2 * i + 2) as i64));
+            let pair = |k: usize, i: usize| {
+                let of = |i| { let (x, y) = given(k, i); x * y };
+                let y = given(k, i).1;
+                if i + 1 == n { (-(of(0) + of(1) + if n == 4 { of(2) } else { 0.0 }) / y, y) } else { given(k, i) }
+            };
+            [hash(std::array::from_fn(|k| sum_of_products::<true>(n, |i| pair(k, i)))), hash(std::array::from_fn(|k| sum_of_products::<false>(n, |i| pair(k, i))))]
+        });
+        assert_eq!(sums, [[0xfe0b401424644354; 2], [0x7708491e852692b3, 0x00639985a43cbfbc]]);
+    }
+}

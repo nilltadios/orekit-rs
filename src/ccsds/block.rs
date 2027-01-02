@@ -348,6 +348,12 @@ fn without_end(mut parts: Vec<&str>) -> impl Iterator<Item = &str> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn gravity_fields_and_flags() {
+        assert_eq!(gravity("EGM_96 : 36D 35O").as_deref(), Some("EGM_96: 36D 35O"));
+        assert_eq!(gravity("EGM 96: 36D 35O"), None);
+    }
+
     /// Java's `split` takes the blanks next to what parts a text, not those at its ends.
     #[test]
     fn blanks_at_the_end_of_a_list_stay() {

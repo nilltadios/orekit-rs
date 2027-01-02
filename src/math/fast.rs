@@ -951,6 +951,9 @@ mod tests {
     /// A number that changes with every bit of these values.
     fn hash(values: impl Iterator<Item = f64>) -> u64 { values.fold(0, |h: u64, v| h.wrapping_mul(6364136223846793005).wrapping_add(v.to_bits())) }
 
+    #[test]
+    fn logarithm_of_infinity() { assert_eq!(log1p(f64::INFINITY), f64::INFINITY); }
+
     /// Every entry of the tables, with the values of `FastMath`: `tools/unit-values.sh`.
     #[test]
     fn tables_entry_by_entry() {
