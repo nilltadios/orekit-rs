@@ -37,11 +37,19 @@ def number(n):
 class Call: pass
 
 class Tape:
-    def __init__(self, path):
+    """The first part of a tape, or the one after another: a tape that was cut from several large ones has as many parts, and then an empty one."""
+    def __init__(self, path, after=None):
         self.folder = os.path.dirname(path)
-        self.t = Bytes(unpacked(self.folder, os.path.basename(path)))
+        self.t = after.t if after else Bytes(unpacked(self.folder, os.path.basename(path)))
         self.names, self.events, self.used = [], [], None
         self.read()
+
+    @staticmethod
+    def parts(path):
+        """All parts that have something."""
+        out = [Tape(path)]
+        while out[-1].t.i < len(out[-1].t.b): out.append(Tape(path, out[-1]))
+        return [p for p in out if p.events]
 
     def reference(self, tag):
         t = self.t

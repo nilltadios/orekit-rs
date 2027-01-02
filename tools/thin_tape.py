@@ -14,6 +14,7 @@ if items != "-":
     for _, places in json.load(open(items)).get(name, {}).values():
         for f, k, place, byte in places: shown.setdefault((f, k), set()).add((place, byte))
 tape = T.Tape(source)
+assert len(T.Tape.parts(source)) == 1, "a tape with several parts would lose all but the first"
 sizes = [e[1] for e in tape.events if e[0] == "new"]
 keep, given = {i for i, e in enumerate(tape.events) if e[0] == "call"}, {}
 _, given = T.choose(tape, set(), 0)
