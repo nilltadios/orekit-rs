@@ -9,7 +9,7 @@
 
 ONLY_RECORDED=1 tools/small-errors-java.py seek .. leaves out what is not recorded yet.
 <data> is a folder of tools/make_test_data.py. Notes are in target/small-errors/shown.json: for each error the large tape and the fingerprints of the calls."""
-import collections, importlib.util, json, os, re, shutil, signal, subprocess, sys, time, zlib
+import collections, fcntl, importlib.util, json, os, re, shutil, signal, subprocess, sys, time, zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 spec = importlib.util.spec_from_file_location("small_errors", os.path.join(os.path.dirname(os.path.abspath(__file__)), "small-errors.py"))
 S = importlib.util.module_from_spec(spec); spec.loader.exec_module(S)
@@ -20,9 +20,13 @@ def built():
     return json.load(open("target/small-errors/built.json"))
 
 def notes(): return json.load(open(NOTES)) if os.path.exists(NOTES) else {}
-def note(all_):
-    with open(NOTES + ".new", "w") as f: json.dump(all_, f, indent=0)
-    os.replace(NOTES + ".new", NOTES)
+def note(new):
+    """Adds notes to those that are there, which another run may have written."""
+    with open(NOTES + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        all_ = {**new, **notes()}
+        with open(NOTES + ".new", "w") as f: json.dump(all_, f, indent=0)
+        os.replace(NOTES + ".new", NOTES)
 
 def record(c, tape, arguments, quota, data, seed):
     """A large tape with fingerprints; whether the comparison finds all bits equal to Orekit's."""

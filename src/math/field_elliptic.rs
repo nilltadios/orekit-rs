@@ -217,4 +217,19 @@ mod tests {
     fn the_nome_of_small_parameters() {
         for m in [1.0e-15, -2.0e-15] { assert!((nome(m) / (m / 16.0) - 1.0).abs() < 1e-14, "{m}"); }
     }
+
+    /// Values of Hipparchus, see `tools/UnitValues.java`.
+    #[test]
+    fn carlson_of_java() {
+        let wanted: [[u64; 1]; 4] = [
+            [0x3ff0_123a_ac46_546c],
+            [0x3fec_e378_7b3b_4e69],
+            [0x3fea_b79e_a39b_f3e9],
+            [0x3fe9_1457_e1f0_3f7c],
+        ];
+        for (i, wanted) in wanted.into_iter().enumerate() {
+            let k = (i + 1) as f64;
+            assert_eq!([carlson(0.3 * k, 1.0, 1.9 + 0.3 * k).to_bits()], wanted);
+        }
+    }
 }

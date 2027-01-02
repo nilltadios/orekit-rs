@@ -256,3 +256,27 @@ impl<const P: usize> Along for Partials<'_, P> {
         self.add::<3, 4>(p.scale(-((r2.sqrt() * r2).inverse() * Gradient::variable(3, mu))), Parameter::CentralAttraction);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Values of Orekit, see `tools/UnitValues.java`.
+    #[test]
+    fn derivatives_of_relativity_of_java() {
+        let wanted: [[u64; 7]; 4] = [
+            [0xbcfc_7217_faa1_5e89, 0xbcdf_f1d5_3336_7d8a, 0x3cb4_a0bf_223c_4adf, 0xbd49_846c_04c5_b407, 0xbd75_7697_e22d_6402, 0xbd4c_81a4_27b7_c6eb, 0x3b58_e43b_ec19_98ae],
+            [0xbcf2_fde5_1ed1_ae4d, 0xbce7_21d0_da53_0bc4, 0x3cb2_e76d_1d76_56d9, 0xbd58_c8be_429a_a631, 0xbd75_317d_1a8a_d007, 0xbd56_a666_fcff_d854, 0x3b53_a4df_8826_b62d],
+            [0xbce4_e8b4_cc41_82f7, 0xbce6_a10d_0a85_6754, 0x3c83_c1de_cbec_7550, 0xbd60_d4ad_52e1_0b90, 0xbd74_ead5_ddcf_1dbd, 0xbd59_7d78_350d_5676, 0x3b4c_68ab_59d1_cfce],
+            [0xbcd2_a05c_6742_cb01, 0xbce2_a87a_c71d_cee3, 0xbcb1_49d7_de4f_77ba, 0xbd63_7266_6719_a973, 0xbd74_787d_e6dc_537a, 0xbd58_9cf4_9d07_9917, 0x3b43_69a1_4ad5_72d9],
+        ];
+        for (i, wanted) in wanted.into_iter().enumerate() {
+            let k = (i + 1) as f64;
+            let (p, v) = (Vector3::new(7.0e6 + 1.1e5 * k, 1.2e6 * k, -3.0e5 * k), Vector3::new(-1100.0 * k, 6.9e3, 1.3e3 * k));
+            let mut partials = Partials::<1>::new(&[Parameter::CentralAttraction], false);
+            partials.relativity(p, v, 3.986004415e14);
+            let [x, y, z, vx, vy, vz] = partials.factor[0];
+            assert_eq!([x, y, z, vx, vy, vz, partials.columns[0][0]].map(f64::to_bits), wanted);
+        }
+    }
+}

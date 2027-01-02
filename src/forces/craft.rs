@@ -201,4 +201,22 @@ mod tests {
         let panel = |area| Panel { facing: Facing::Fixed(Vector3::PLUS_I), two_sided: false, area, drag: 2.0, lift: 0.0, absorption: 0.0, reflection: 0.0 };
         assert_eq!(Panels::new([1.0, 0.0, -1.0, 2.0].map(panel).into()).panels.iter().map(|p| p.area).collect::<Vec<_>>(), [1.0, 2.0]);
     }
+
+    /// Values of Orekit, see `tools/UnitValues.java`.
+    #[test]
+    fn light_on_a_sphere_of_java() {
+        let wanted: [[u64; 3]; 4] = [
+            [0x3e4d_9f98_1741_c1de, 0xbe5e_f84d_8cad_7939, 0x3e6b_9a87_e720_2ed3],
+            [0x3e4e_1453_2a8a_7982, 0xbe5f_7256_f24a_f365, 0x3e6c_074d_7ee9_c2ad],
+            [0x3e4e_85eb_3dcc_5309, 0xbe5f_e918_d7e1_3f89, 0x3e6c_7126_d6ac_f048],
+            [0x3e4e_f480_4107_945f, 0xbe60_2e5a_5089_c7bd, 0x3e6c_d831_b0f5_9bb5],
+        ];
+        for (i, wanted) in wanted.into_iter().enumerate() {
+            let k = (i + 1) as f64;
+            let craft = Craft::Sphere { factor: 1.1, area: 3.3 + 0.1 * k, surface: Surface::Single { reflection: 1.7 } };
+            let s = Satellite { date: Epoch::J2000, p: Vector3::PLUS_I, v: Vector3::PLUS_J, mass: 500.0 + 7.0 * k, attitude: crate::math::Rotation::IDENTITY, seen: None };
+            let a = craft.pushed(&s, Vector3::new(1.1e-6, -2.3e-6, 4.1e-6));
+            assert_eq!([a.x, a.y, a.z].map(f64::to_bits), wanted);
+        }
+    }
 }

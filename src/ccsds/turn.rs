@@ -673,4 +673,16 @@ mod tests {
         let found = [&samples, &wrong].map(|s| Motion::interpolate(s, 2).unwrap().rate.z);
         assert!((found[0] - 0.1).abs() < 1e-6 && (found[0] - found[1]).abs() > 1e-3, "{found:?}");
     }
+
+    /// Values of Hipparchus, see `tools/UnitValues.java`.
+    #[test]
+    fn inverse_cosine_of_java() {
+        let wanted: [[u64; 3]; 4] = [
+            [0x3ff6_6643_7022_a3dc, 0xbfd3_7bcd_58d9_3118, 0x3fc7_ee81_a50b_b9a8],
+            [0x3ff3_9502_98af_3baa, 0xbfd4_6a92_177b_6236, 0x3fc6_832c_ba23_8cd5],
+            [0x3ff0_91dd_670b_5efc, 0xbfd6_5230_a6e3_3a81, 0x3fc4_87b4_b63c_d7b1],
+            [0x3fea_564a_c0e7_3a33, 0xbfda_2fa7_518b_e276, 0x3fbe_1538_991c_211a],
+        ];
+        for (i, wanted) in wanted.into_iter().enumerate() { assert_eq!(Jet::<2>([0.17 * (i + 1) as f64, 0.3, -0.2]).acos().0.map(f64::to_bits), wanted); }
+    }
 }

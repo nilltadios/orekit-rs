@@ -890,3 +890,25 @@ fn run<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &S
     }
     outcome.map(|o| (o, recording))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Values of Orekit, see `tools/UnitValues.java`.
+    #[test]
+    fn relativity_of_java() {
+        let wanted: [[u64; 3]; 4] = [
+            [0x3e4e_b205_d66e_6077, 0x3e24_ebbc_f01e_8b69, 0xbe04_9515_8cbe_d1cb],
+            [0x3e47_527a_0072_4fde, 0x3e2c_b299_2916_ad43, 0xbe10_f84e_f79a_48d0],
+            [0x3e3f_995d_d047_9896, 0x3e28_5835_488d_6ddb, 0xbe15_02b4_49d6_f531],
+            [0x3e33_8718_e68d_0765, 0x3e1a_06f8_d131_2257, 0xbe17_d567_b2fc_970e],
+        ];
+        for (i, wanted) in wanted.into_iter().enumerate() {
+            let k = (i + 1) as f64;
+            let (p, v) = (Vector3::new(7.0e6 + 1.1e5 * k, 1.2e6 * k, -3.0e5 * k), Vector3::new(-1100.0 * k, 6.9e3, 1.3e3 * k));
+            let a = relativity(p, v, 3.986004415e14);
+            assert_eq!([a.x, a.y, a.z].map(f64::to_bits), wanted);
+        }
+    }
+}

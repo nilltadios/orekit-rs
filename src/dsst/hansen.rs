@@ -235,3 +235,23 @@ impl<T: Term> TesseralAt<'_, T> {
         self.of.next((offset - n - 1) as usize, self.chi, &self.roots[slice], &self.slopes[slice])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Values of Orekit, see `tools/UnitValues.java`.
+    #[test]
+    fn slopes_for_third_bodies_of_java() {
+        let (all, wanted) = (ThirdBody::new(8, 2), [
+            [0x3ff0_164e_ce9a_2c66, 0x4039_5a6d_6b29_887d],
+            [0x3fe9_7136_a400_fba8, 0x4034_f1eb_eaa7_dcb1],
+            [0x3fe3_b8b8_27fa_1a0e, 0x4030_e04c_b265_0ef0],
+            [0x3fdd_dc1e_7967_caea, 0x402a_707c_3653_c672],
+        ]);
+        for (i, wanted) in wanted.into_iter().enumerate() {
+            let at = all.at(1.0 - 0.07 * (i + 1) as f64);
+            assert_eq!([3, 6].map(|n| at.get(n).1.to_bits()), wanted);
+        }
+    }
+}

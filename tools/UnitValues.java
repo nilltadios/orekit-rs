@@ -1,0 +1,54 @@
+import org.hipparchus.analysis.differentiation.Gradient;
+import org.hipparchus.analysis.differentiation.UnivariateDerivative2;
+import org.hipparchus.geometry.euclidean.threed.FieldVector3D;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.hipparchus.special.elliptic.carlson.CarlsonEllipticIntegral;
+import org.hipparchus.util.Binary64;
+import org.orekit.forces.gravity.Relativity;
+import org.orekit.forces.radiation.IsotropicRadiationSingleCoefficient;
+import org.orekit.frames.FramesFactory;
+import org.orekit.orbits.CartesianOrbit;
+import org.orekit.orbits.FieldCartesianOrbit;
+import org.orekit.propagation.FieldSpacecraftState;
+import org.orekit.propagation.SpacecraftState;
+import org.orekit.propagation.semianalytical.dsst.utilities.hansen.HansenThirdBodyLinear;
+import org.orekit.time.AbsoluteDate;
+import org.orekit.time.FieldAbsoluteDate;
+import org.orekit.utils.FieldPVCoordinates;
+import org.orekit.utils.PVCoordinates;
+
+/** Values of Orekit and Hipparchus in the unit tests of the library, where the order of the operations decides about the last bit: tools/unit-values.sh */
+public class UnitValues {
+    static void print(String name, double... values) {
+        StringBuilder text = new StringBuilder(name);
+        for (double v : values) text.append(String.format(" 0x%016x", Double.doubleToRawLongBits(v)));
+        System.out.println(text);
+    }
+
+    static Gradient[] row(int first, double x, double y, double z) {
+        return new Gradient[] { Gradient.variable(7, first, x), Gradient.variable(7, first + 1, y), Gradient.variable(7, first + 2, z) };
+    }
+
+    public static void main(String[] args) {
+        double mu = 3.986004415e14;
+        for (int k = 1; k <= 4; k++) {
+            Vector3D p = new Vector3D(7.0e6 + 1.1e5 * k, 1.2e6 * k, -3.0e5 * k), v = new Vector3D(-1100.0 * k, 6.9e3, 1.3e3 * k);
+            SpacecraftState s = new SpacecraftState(new CartesianOrbit(new PVCoordinates(p, v), FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, mu)).withMass(500.0 + 7 * k);
+            Relativity force = new Relativity(mu);
+            print("relativity " + k, force.acceleration(s, new double[] { mu }).toArray());
+            FieldPVCoordinates<Gradient> pv = new FieldPVCoordinates<>(new FieldVector3D<>(row(0, p.getX(), p.getY(), p.getZ())), new FieldVector3D<>(row(3, v.getX(), v.getY(), v.getZ())));
+            Gradient gm = Gradient.variable(7, 6, mu);
+            FieldVector3D<Gradient> a = force.acceleration(new FieldSpacecraftState<>(new FieldCartesianOrbit<>(pv, FramesFactory.getGCRF(), new FieldAbsoluteDate<>(gm.getField(), AbsoluteDate.J2000_EPOCH), gm.newInstance(mu))), new Gradient[] { gm });
+            print("relativity by state and mu, x " + k, a.getX().getGradient());
+            Vector3D push = new IsotropicRadiationSingleCoefficient(3.3 + 0.1 * k, 1.7).radiationPressureAcceleration(s, new Vector3D(1.1e-6, -2.3e-6, 4.1e-6), new double[] { 1.1, 1.7 });
+            print("sphere " + k, push.toArray());
+            UnivariateDerivative2 angle = new UnivariateDerivative2(0.17 * k, 0.3, -0.2).acos();
+            print("acos " + k, angle.getValue(), angle.getFirstDerivative(), angle.getSecondDerivative());
+            double b = 1.0 - 0.07 * k;
+            HansenThirdBodyLinear hansen = new HansenThirdBodyLinear(8, 2);
+            hansen.computeInitValues(b, b * b, b * b * b);
+            print("hansen " + k, hansen.getDerivative(3, b), hansen.getDerivative(6, b));
+            print("carlson " + k, CarlsonEllipticIntegral.rF(new Binary64(0.3 * k), new Binary64(1.0), new Binary64(1.9 + 0.3 * k)).getReal());
+        }
+    }
+}
