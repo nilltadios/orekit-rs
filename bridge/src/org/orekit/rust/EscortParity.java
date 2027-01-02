@@ -173,8 +173,7 @@ public final class EscortParity {
         if (want.end == null || got == null) {
             if (want.end == null && got == null) synchronized (n) { n.failed++; } else wrong.append("\n  java: ").append(want.end == null ? want.error : "fine").append(", rust: ").append(got == null ? "failed" : "fine");
         } else {
-            PVCoordinates pv = want.end.getPVCoordinates();
-            double[] end = RelativeMotionParity.join(RelativeMotionParity.values(pv), new double[] {want.end.getMass()});
+            double[] end = RelativeMotionParity.join(ImpulseParity.place(want.end), new double[] {want.end.getMass()});
             values += 7;
             if (!same(end, got.end())) wrong.append("\n  end: ").append(Arrays.toString(end)).append("\n       ").append(Arrays.toString(got.end()));
             for (int i = 0; i < chasers.size(); i++) {

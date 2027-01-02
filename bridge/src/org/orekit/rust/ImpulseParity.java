@@ -214,7 +214,7 @@ public final class ImpulseParity {
     static void one(EventParity.Tools t, Model model, SplittableRandom r, org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements<?> message, TimeScale utc, Count n, String name, Dress dress) throws Exception { one(t, model, r, message, utc, n, name, dress, null); }
 
     /** Position and velocity, which are no numbers where Orekit has the elements but cannot solve Kepler's equation: then the port must not give any either. */
-    private static double[] place(SpacecraftState s) {
+    static double[] place(SpacecraftState s) {
         try { return KeplerParity.state(s.getPVCoordinates()); } catch (OrekitException e) {
             if (e.getSpecifier() != OrekitMessages.UNABLE_TO_COMPUTE_ECCENTRIC_LATITUDE_ARGUMENT && e.getSpecifier() != OrekitMessages.UNABLE_TO_COMPUTE_ECCENTRIC_LONGITUDE_ARGUMENT) throw e;
             double[] none = new double[6];
