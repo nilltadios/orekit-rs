@@ -298,8 +298,8 @@ impl Elements for Keplerian {
         if e < 0.0 { return Err(negative_eccentricity(e)); }
         // Orekit takes a semi-major axis that is not a number for one of a hyperbola here
         if a <= 0.0 || a.is_nan() {
-            // at an eccentricity of 1 the semi-major axis decides which equation holds, and that of a hyperbola leads to its very end
-            let truth = if a < 0.0 && e == 1.0 && self.kind != Anomaly::True && self.anomaly != 0.0 { PI.copysign(self.anomaly) } else { self.angle(Anomaly::True) };
+            // at an eccentricity of 1 the semi-major axis decides which equation holds: that of a hyperbola leads to its very end, and that of an ellipse to the far end of the same turn
+            let truth = if e != 1.0 || self.kind == Anomaly::True || self.anomaly == 0.0 { self.angle(Anomaly::True) } else if a < 0.0 { PI.copysign(self.anomaly) } else { PI * (2.0 * (self.anomaly / (2.0 * PI)).floor() + 1.0) };
             if 1.0 + e * fast::cos(truth) <= 0.0 { return Err(beyond_hyperbola(truth, e)); }
         }
         Ok(())

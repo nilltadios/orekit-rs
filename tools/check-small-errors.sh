@@ -9730,6 +9730,8 @@ try BuiltEstimation $m "self.builder.set_numbers(&self.builder.numbers())?;
         Ok(predicted.into_iter().zip(corrected).map(|(predicted, corrected)| Filtered { predicted, corrected, left_out }).collect())" ""
 try BuiltEstimation $m "let orbit = Orbit::from_motion(Variables::Cartesian, orbit.position" "let orbit = Orbit::from_motion(orbit.variables, orbit.position"
 try BuiltEstimation $m "if kind != Variables::Cartesian { change = Some" "if false { change = Some"
+CASES= try "BuiltEstimation 40 NAVIGATION" src/estimation/built.rs "builder.columns().unwrap_or_default();" "builder.columns().ok_or_else(no_derivatives)?;"
+CASES= try "BuiltEstimation 40 NAVIGATION" src/orbits.rs "if a < 0.0 { PI.copysign(self.anomaly) } else { PI * (2.0 * (self.anomaly / (2.0 * PI)).floor() + 1.0) }" "if a < 0.0 { PI.copysign(self.anomaly) } else { self.angle(Anomaly::True) }"
 unset CASES
 unset CASES
 CASES="10000 604 MEAN"

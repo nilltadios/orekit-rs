@@ -33,8 +33,8 @@ struct Ready<'a> {
 
 impl<'a> Ready<'a> {
     fn new(builder: &PropagatorBuilder<'a>, mut propagator: Box<dyn Propagator<'a> + 'a>) -> Result<Self, Error> {
-        // Orekit fails without a column for each parameter that is looked for, such as the central attraction
-        let columns = builder.columns().ok_or_else(no_derivatives)?;
+        // without a column for each parameter that is looked for, such as the central attraction, Orekit fails only where it needs them
+        let columns = builder.columns().unwrap_or_default();
         let matrices = propagator.matrices(Wanted { name: NAME.into(), first: None, columns })?;
         Ok(Self { propagator, matrices, tle: builder.elements(), first: builder.by_numbers() })
     }
