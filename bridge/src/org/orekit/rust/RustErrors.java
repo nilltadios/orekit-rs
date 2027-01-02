@@ -231,7 +231,8 @@ public final class RustErrors {
     private static boolean alike(String java, String rust) {
         if (OBJECT.matcher(java).find()) return ABSCISSA.matcher(java).replaceAll("").equals(ABSCISSA.matcher(rust).replaceAll(""));
         String pattern = OrekitMessages.FIND_ROOT.getSourceString().replace('\n', ' '), known = java.replace('\n', ' ');
-        return known.endsWith(pattern) ? rust.contains(" failed to find root between ") : whole(nameless(java)).equals(whole(rust));
+        // the frame of the Earth that the comparisons make themselves has the numbers of Orekit's, and another name
+        return known.endsWith(pattern) ? rust.contains(" failed to find root between ") : whole(nameless(java)).replace("\"exact ITRF\"", "\"CIO/2010-based ITRF simple EOP\"").equals(whole(rust));
     }
 
     /** What is different between two lines with errors at the same place, both as {@link #line} makes them; {@code null} if nothing is. */

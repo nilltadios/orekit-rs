@@ -9363,7 +9363,8 @@ try Interval $m "(TAU - fast::normalize_angle(mean, PI)) / n" "-fast::normalize_
 try Interval $m "+ gap / 2.0" "+ gap"
 try Interval $m "fast::max(*fine, delta / (spin + vp / rp))" "fast::max(*fine, delta / (vp / rp))"
 try Interval $m "mean_motion(o.values[0], s.mu)" "s.mean_motion()"
-CASES="200 0 STORED,ADAPTED" try Interval src/events/intervals.rs "lookout.broken() || " ""
+CASES="200 0 STORED,ADAPTED" try Interval src/events/intervals.rs "match lookout.why() {" "match None::<Error> {"
+CASES="300 0 ADAPTED" one 42 Interval src/events/intervals.rs "Some(why) => Err(why)," "Some(_) => Err(Orekit::UndefinedOrbit.into()),"
 
 # numbers that are integrated beside the motion behind the one interface, and the ways left behind that have them
 unset CASES
