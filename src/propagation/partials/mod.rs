@@ -493,7 +493,7 @@ fn run<const N: usize, const P: usize>(mut variation: Variation<P>, state: &Stat
         Err(why) => { outside.get_or_insert(why); }
     });
     if let Some(why) = outside { return Err(why.into()); }
-    if let Some(failure) = variation.motion.failure() { return Err(failure); }
+    if let Some(failure) = variation.motion.failure(&outcome) { return Err(failure); }
     let Outcome { t, y, slope, calls, events, changes } = outcome?;
     if let Some(w) = &mut variation.motion.watching { w.end(t); }
     let y = in_variables(variables, mu, epoch, &y)?;
@@ -535,7 +535,7 @@ impl<'a, const N: usize> Course<'a, N> {
             let slope = slope();
             output(i, start.shifted(seconds[i]), Snapshot { state: orbit(y), slope: orbit(&slope), tangent: Tangent(&y[7..]), tangent_slope: Tangent(&slope[7..]) });
         });
-        if let Some(failure) = variation.motion.failure() { return Err(failure); }
+        if let Some(failure) = variation.motion.failure(&outcome) { return Err(failure); }
         let Outcome { t, y, slope, .. } = outcome?;
         self.date = if t == span { end } else { start.shifted(t) };
         (self.y, self.slope) = (y, slope);

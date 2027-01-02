@@ -80,18 +80,19 @@ impl<'a> Surface<'a> {
         reach.rates(at.x, at.given(), mu, limits, &mut self.rule, &mut |elements, mu| T::acceleration(&mut push, elements, mu))
     }
 
-    /// Why the force has no value at a place of this orbit, for the first where that is so.
+    /// Why the force has no value at a place of this orbit, for the first where that is so. The short-period terms need it at other places than the rates.
     #[cold]
-    pub(super) fn fault(&mut self, at: &Place<f64>, known: Option<f64>) -> Option<Error> {
+    pub(super) fn fault(&mut self, at: &Place<f64>, known: Option<f64>, short: bool) -> Option<Error> {
         if let Some((_, ephemeris, _)) = &self.force.sunlight && let Some(why) = ephemeris.fault(Body::Sun, Moment::new(at.date)) { return Some(why); }
         let (reach, mu) = (self.reach(at), self.force.mu);
-        let limits = reach.limits(at.x, known.unwrap_or_else(|| f64::true_longitude(at.longitude, at.x.k, at.x.h)));
+        let longitude = known.unwrap_or_else(|| f64::true_longitude(at.longitude, at.x.k, at.x.h));
         let (mut push, mut lost) = (Push::new(&self.force, self.strength, &mut self.work, at.date, at.mass, &[]), None);
-        reach.rates(at.x, at.given(), mu, limits, &mut self.rule, &mut |elements, mu| {
+        let mut seen = |elements, mu| {
             let acceleration = f64::acceleration(&mut push, elements, mu);
             if acceleration.0[0].is_nan() { lost.get_or_insert(elements); }
             acceleration
-        });
+        };
+        if short { reach.short_period(at.x, at.given(), mu, longitude, self.rule, &mut seen); } else { reach.rates(at.x, at.given(), mu, reach.limits(at.x, longitude), &mut self.rule, &mut seen); }
         let [a, k, h, q, p, l] = lost?;
         match Variables::Equinoctial(Anomaly::Mean).to_cartesian(&[a, k, h, q, p, l, at.mass], mu) {
             Ok(there) => self.force.fault(at.date, &there, &mut self.work),

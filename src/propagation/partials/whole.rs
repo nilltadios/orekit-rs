@@ -374,7 +374,7 @@ impl Plan {
         let mut seen = Vec::new();
         let outcome = integrate(&mut whole, &start, span, &widened::<N>(steps), wanted, |i, y, slope| seen.push((i, y[..self.size].to_vec(), slope()[..self.size].to_vec())));
         self.edges = whole.edges;
-        if let Some(failure) = whole.motion.failure() { return Err(failure); }
+        if let Some(failure) = whole.motion.failure(&outcome) { return Err(failure); }
         let Outcome { t, y, slope, calls, events, changes } = outcome?;
         let changes = changes.iter().map(|(e, y)| (*e, *orbit(y))).collect();
         Ok(Leg { t, y: y[..self.size].to_vec(), slope: slope[..self.size].to_vec(), calls, events, changes, seen })

@@ -442,7 +442,9 @@ const IMMENSE: f64 = 1e60;
 
 impl<'a> Motion<'a, '_> {
     /// The same as a reason to give no result.
-    fn failure(&self) -> Option<Failure> { if self.underivable { Some(Failure::NoDerivatives) } else if self.lost() { Some(self.why()) } else { None } }
+    fn failure<T>(&self, outcome: &Result<T, Failure>) -> Option<Failure> { if self.underivable { Some(Failure::NoDerivatives) } else if self.gave_up(outcome) { Some(self.why()) } else { None } }
+    /// Whether nothing could go on, also from the start: a force without an answer there is not what the integrator says.
+    fn gave_up<T>(&self, outcome: &Result<T, Failure>) -> bool { self.lost() || outcome.is_err() && self.reason.is_some() }
     /// Whether engines have detectors that start and stop them.
     fn has_watchers(&self) -> bool { self.watchers.iter().any(Option::is_some) }
 
@@ -917,7 +919,7 @@ fn run<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &S
     (motion.recording, motion.ends) = (recording, ends.is_some().then(Vec::new));
     motion.begin(state);
     let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, output);
-    if motion.lost() { return Err(motion.why()); }
+    if motion.gave_up(&outcome) { return Err(motion.why()); }
     if let Ok(o) = &outcome && motion.tell_end(end, o).is_none() { return Err(motion.why()); }
     let Motion { watching, recording, ends: finished, .. } = motion;
     if let (Ok(o), Some(w)) = (&outcome, watching) { w.end(o.t); }

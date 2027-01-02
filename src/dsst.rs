@@ -217,12 +217,12 @@ impl<'a> Averaged<'a> {
 
     /// Why there are no rates at a state, for the first force that has none; `None` if it is not known.
     #[cold]
-    fn fault(&mut self, date: Epoch, state: &State) -> Option<Error> { self.faults(&[(date, *state)], None) }
+    fn fault(&mut self, date: Epoch, state: &State) -> Option<Error> { self.faults(&[(date, *state)], None, false) }
 
-    /// The same for several states. Orekit asks one force after the other, each of them for all states.
-    #[cold]
+    /// The same for several states, for the rates or the short-period terms. Orekit asks one force after the other, each of them for all states.
     /// The search for mean elements has the true longitude argument, and does not solve Kepler's equation for it.
-    fn faults(&mut self, states: &[(Epoch, State)], known: Option<f64>) -> Option<Error> {
+    #[cold]
+    fn faults(&mut self, states: &[(Epoch, State)], known: Option<f64>, short: bool) -> Option<Error> {
         let (ephemeris, mut first) = (self.forces.bodies.map(|b| b.0), true);
         let mut each = |own: &mut dyn FnMut(&Place<f64>) -> Option<Error>| states.iter().find_map(|(date, state)| {
             let x = Auxiliary::of(state);
@@ -237,7 +237,7 @@ impl<'a> Averaged<'a> {
             if let Some(why) = each(&mut |at| field.fault(at.date)) { return Some(why); }
         }
         for (body, ..) in &self.bodies { if let Some(why) = each(&mut |at| ephemeris?.fault(*body, Moment::new(at.date))) { return Some(why); } }
-        for s in &mut self.surface { if let Some(why) = each(&mut |at| s.fault(at, known)) { return Some(why); } }
+        for s in &mut self.surface { if let Some(why) = each(&mut |at| s.fault(at, known, short)) { return Some(why); } }
         // without any force the orbit alone may be the reason
         each(&mut |_| None)
     }
@@ -444,13 +444,13 @@ impl Motion<'_, '_> {
         for (_, y) in points { if y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(crate::orbits::not_closed("EquinoctialOrbit")); } }
         let states = |start: Epoch| points.iter().map(|(t, y)| (start.shifted(*t), *y)).collect::<Vec<_>>();
         if any && points.iter().any(|(_, y)| !argument::solvable(y[1], y[2], y[5])) {
-            return Err(self.averaged.faults(&states(self.start), None).unwrap_or_else(|| no_argument(Origin::Longitude)));
+            return Err(self.averaged.faults(&states(self.start), None, true).unwrap_or_else(|| no_argument(Origin::Longitude)));
         }
         let given: Vec<_> = points.iter().map(|(t, y)| (self.start.shifted(*t), Orbit::mean(y), y[6])).collect();
         let terms = self.averaged.short_periods(&given);
         let lost = terms.is_lost();
         short.borrow_mut().put([given[0].0, given[given.len() - 1].0], terms);
-        if lost && let Some(why) = self.averaged.faults(&states(self.start), None) { return Err(why); }
+        if lost && let Some(why) = self.averaged.faults(&states(self.start), None, true) { return Err(why); }
         Ok(())
     }
 }

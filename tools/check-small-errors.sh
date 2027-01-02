@@ -1455,7 +1455,7 @@ try FreeManeuver $m "if !with_rate {" "if !with_rate || true {"
 try FreeManeuver $m "&|| earth.turning_to_itrf(false, date).now(), &|| centre]" "&|| earth.gcrf_to_itrf(date, None).rotation, &|| centre]"
 try FreeManeuver src/propagation/free.rs "self.others.mass_rate(date, work)]" "0.0]"
 try FreeForce src/propagation/free.rs "let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
-    if motion.lost() { return Err(motion.why()); }" "let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));"
+    if motion.gave_up(&outcome) { return Err(motion.why()); }" "let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));"
 try FreeManeuver src/propagation/mod.rs "f.stop.is_some()) { event - 1 }" "f.stop.is_some()) { event.max(2) - 2 }"
 m=src/forces/light.rs
 try FreeForce $m "let sun = s.body(self.ephemeris, Body::Sun);
@@ -10128,8 +10128,9 @@ try DamagedFiles src/gnss/antenna.rs "if !self.counted { return Err(Error::unche
 try DamagedFiles src/ionosphere/ionex.rs "how.error(i + 1, whole)" "how.error(i + 1, line)"
 try DamagedFiles src/orbex.rs "[second.into(), 0.into(), 86401.into()]" "[second.into(), 0.into(), 86400.into()]"
 CASES="300 0 INTEGRATED_GLONASS" one 99 PropagatorMatrices src/propagator/kept.rs "near).ok_or_else(|| no_numbers(&self.names[0].0))" "near).ok_or_else(|| never_there(state.date))"
-CASES="400 0 NUMERICAL" one 254 PropagatorBuilder src/propagation/mod.rs "if g.is_nan() { self.left_range = true; self.blame_at(date, &y); }" "self.left_range |= g.is_nan();"
+CASES="400 0 NUMERICAL" one 254 PropagatorBuilder src/propagation/mod.rs "self.lost() || outcome.is_err() && self.reason.is_some()" "self.lost()"
 CASES= one 146 ParametersEstimation src/atmosphere/mod.rs "if p.x.is_nan() { anywhere } else { p }, spin, seasons).is_err()" "if p.x.is_nan() { anywhere } else { p }, spin, seasons).map_or(true, f64::is_nan)"
+CASES="240 MEAN_ELEMENTS" one 200 ForceFit src/dsst/osculating.rs "Some(mean.longitude(Anomaly::True)), true)" "Some(mean.longitude(Anomaly::True)), false)"
 CASES=400 one 243 FreeEvent src/propagation/faults.rs "Some(Hipparchus::CannotNormalizeAZeroNormVector.into())" "Some(Hipparchus::ZeroNorm.into())"
 CASES="3000 0 NUMERICAL" one 26 PropagatorEquations src/propagation/mod.rs "            if self.reason.is_none() { self.reason = why; }" "            let _ = why;"
 CASES="300 0 ECKSTEIN" try PropagatorMatrices src/analytical/partials/eckstein_hechler.rs "AlmostEquatorialOrbit, [i.to_degrees().into()]" "AlmostEquatorialOrbit, [i.into()]"
