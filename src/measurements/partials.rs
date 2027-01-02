@@ -400,7 +400,7 @@ impl<const N: usize> Shift<N> {
     }
 }
 
-/// A station whose clock and offset may be variables. `origin` is where it is if nothing moves it, and `shift` how the Earth is turned if that matters.
+/// A station whose clock and offset may be variables. `origin` is where it is if nothing moves it, and `shift` how the Earth is turned for a station that looks at that.
 pub(super) struct Place<'a, const N: usize> { observer: &'a Observer<'a>, earth: &'a Earth, origin: V<N>, clock: Running<'a, N>, shift: Option<Shift<N>> }
 
 /// Rotation from GCRF to the Earth-fixed frame.
@@ -419,7 +419,8 @@ impl<'a, const N: usize> Place<'a, N> {
     /// The first of its variables has number `i`: three of the clock, then the offsets. Those of the shift of the Earth may be anywhere, or none.
     pub fn new(observer: &'a Observer<'a>, earth: &'a Earth, unknowns: Unknowns<'a>, i: usize, shift: Option<[usize; EarthShift::COUNT]>) -> Self {
         let variable = shift.filter(|s| s.iter().any(|&k| unknowns.has(k)));
-        let shift = (observer.moves.is_some() && (observer.shift().is_some() || variable.is_some())).then(|| {
+        // Orekit turns the Earth for these stations also if it is not turned at all, which matters for the signs of zeros
+        let shift = observer.moves.is_some().then(|| {
             let known = observer.shift.values();
             Shift { dates: observer.shift.dates(), values: from_fn(|k| variable.map_or(number(known[k]), |v| unknowns.number(v[k], known[k]))) }
         });

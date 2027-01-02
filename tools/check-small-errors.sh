@@ -9952,6 +9952,10 @@ CASES=3
 try Measurement src/measurements/partials.rs "Triple(apply(back.rotation, none.0)) - back.rate" "none - back.rate"
 try Measurement src/measurements/partials.rs "if date.shift == Gradient::ZERO { [there, revert(there)]" "if false { [there, revert(there)]"
 unset CASES
+# the turn of an Earth that is not turned, which Orekit applies for stations that move: only the sign of a few zeros
+CASES="1200 seed=9"
+try Measurement src/measurements/partials.rs "observer.moves.is_some().then(|| {" "(observer.moves.is_some() && (observer.shift().is_some() || variable.is_some())).then(|| {"
+unset CASES
 # corrections of measurements without a central body
 CASES=100
 try Correction src/measurements/partials.rs "if self.mu == 0.0 { self } else { Self { a: Triple([Gradient::ZERO; 3]), ..self } }" "Self { a: Triple([Gradient::ZERO; 3]), ..self }"
