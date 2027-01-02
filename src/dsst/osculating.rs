@@ -137,6 +137,8 @@ impl<'a> Averaged<'a> {
     fn osculating_now(&mut self, date: Epoch, mean: &Orbit, mass: f64) -> Result<State, Error> {
         let all = self.short_periods(&[(date, *mean, mass)]).add_to(date, mean, mass);
         if all.iter().any(|x| x.is_nan()) && let Some(why) = self.faults(&[(date, mean.state(mass))], Some(mean.longitude(Anomaly::True)), true) { return Err(why); }
+        // Orekit only notices elements that are no numbers when it asks for the longitude
+        if all[1].is_nan() || all[2].is_nan() { return Err(smooth::no_argument(Origin::Longitude)); }
         Auxiliary::of(&all).closed().map(|()| all)
     }
 
